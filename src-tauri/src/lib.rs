@@ -836,13 +836,54 @@ fn walk_recursive(root: &Path, current: &Path, run_id: &str, state: &mut WalkSta
     }
 }
 
+#[allow(dead_code)]
+fn is_allowed_android_storage_path(candidate: &Path, data_dir: &Path) -> bool {
+    if candidate
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if !candidate.is_absolute() {
+        return false;
+    }
+    if candidate.starts_with(data_dir) {
+        return true;
+    }
+
+    let allowed_roots = [
+        Path::new("/storage"),
+        Path::new("/sdcard"),
+        Path::new("/mnt/sdcard"),
+    ];
+    if !allowed_roots.iter().any(|root| candidate.starts_with(root)) {
+        return false;
+    }
+    // Disallow walking the raw container mounts themselves; require an actual volume/subpath
+    // such as /storage/emulated/0/... or /storage/<volume>/... or /sdcard(/...).
+    if candidate == Path::new("/storage") || candidate == Path::new("/storage/emulated") {
+        return false;
+    }
+
+    // If the path already exists, ensure symlink resolution (e.g. /sdcard -> /storage/emulated/0)
+    // still lands inside app data or shared storage volumes rather than private OS directories.
+    if let Ok(canon) = std::fs::canonicalize(candidate) {
+        let canon_data = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        return canon.starts_with(&canon_data)
+            || canon.starts_with(Path::new("/storage"))
+            || canon.starts_with(Path::new("/mnt/"));
+    }
+
+    true
+}
+
 #[tauri::command]
 async fn read_dir_recursive(
     app: tauri::AppHandle,
     path: String,
     run_id: Option<String>,
 ) -> Result<WalkOutput, String> {
-    #[cfg(mobile)]
+    #[cfg(target_os = "ios")]
     {
         let data_dir = app
             .path()
@@ -851,7 +892,20 @@ async fn read_dir_recursive(
         let requested = Path::new(&path);
         if !requested.starts_with(&data_dir) {
             return Err(format!(
-                "Mobile: directory access is restricted to the app data directory. Requested: {path}"
+                "iOS: directory access is restricted to the app data directory. Requested: {path}"
+            ));
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+        let requested = Path::new(&path);
+        if !is_allowed_android_storage_path(requested, &data_dir) {
+            return Err(format!(
+                "Android: directory access is restricted to app data and shared storage (/storage/... or /sdcard/...). Requested: {path}"
             ));
         }
     }
@@ -863,10 +917,12 @@ async fn read_dir_recursive(
     let meta = match std::fs::metadata(root) {
         Ok(m) => m,
         Err(err) => {
-            let status = if err.kind() == std::io::ErrorKind::NotFound {
-                "missing"
+            let (status, code) = if err.kind() == std::io::ErrorKind::NotFound {
+                ("missing", "missing")
+            } else if err.kind() == std::io::ErrorKind::PermissionDenied {
+                ("unreadable", "permission_denied")
             } else {
-                "unreadable"
+                ("unreadable", "unreadable")
             };
             return Ok(WalkOutput {
                 entries: Vec::new(),
@@ -879,7 +935,7 @@ async fn read_dir_recursive(
                 complete: false,
                 errors: vec![WalkError {
                     path: path.clone(),
-                    code: status.to_string(),
+                    code: code.to_string(),
                 }],
             });
         }
@@ -917,8 +973,11 @@ async fn read_dir_recursive(
             &mut state,
         );
         let has_files = state.entries.iter().any(|e| !e.is_dir);
+        let root_failed = state.errors.iter().any(|e| e.path == path_owned);
         let status = if state.truncated {
             "truncated"
+        } else if root_failed && state.entries.is_empty() {
+            "unreadable"
         } else if has_files {
             "ok"
         } else {
@@ -1802,5 +1861,55 @@ mod tests {
             "123_clip_2026_final_.mkv"
         );
         assert_eq!(sanitize_preview_cache_filename("..."), "preview.bin");
+    }
+
+    #[test]
+    fn android_storage_path_allows_shared_storage_and_blocks_private_paths() {
+        let data_dir = Path::new("/data/user/0/com.teledrive.app/files");
+        assert!(is_allowed_android_storage_path(
+            Path::new("/data/user/0/com.teledrive.app/files/backups"),
+            data_dir
+        ));
+        assert!(is_allowed_android_storage_path(
+            Path::new("/storage/emulated/0/DCIM/Camera"),
+            data_dir
+        ));
+        assert!(is_allowed_android_storage_path(
+            Path::new("/storage/emulated/0/Download"),
+            data_dir
+        ));
+        assert!(is_allowed_android_storage_path(
+            Path::new("/storage/1234-5678/Photos"),
+            data_dir
+        ));
+        assert!(is_allowed_android_storage_path(
+            Path::new("/sdcard/Documents"),
+            data_dir
+        ));
+
+        assert!(!is_allowed_android_storage_path(
+            Path::new("relative/folder"),
+            data_dir
+        ));
+        assert!(!is_allowed_android_storage_path(
+            Path::new("/storage/emulated/0/../system"),
+            data_dir
+        ));
+        assert!(!is_allowed_android_storage_path(
+            Path::new("/storage"),
+            data_dir
+        ));
+        assert!(!is_allowed_android_storage_path(
+            Path::new("/storage/emulated"),
+            data_dir
+        ));
+        assert!(!is_allowed_android_storage_path(
+            Path::new("/data/user/0/com.other.app/files"),
+            data_dir
+        ));
+        assert!(!is_allowed_android_storage_path(
+            Path::new("/etc/passwd"),
+            data_dir
+        ));
     }
 }

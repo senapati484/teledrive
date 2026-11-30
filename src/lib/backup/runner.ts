@@ -64,7 +64,7 @@ import {
   type ManifestVersion,
   type BackupRunSummary,
 } from "./manifest";
-import { sanitizeFolderSegment, walkSourceFolders } from "./walker";
+import { sanitizeFolderSegment, walkSourceFolders, type WalkResult } from "./walker";
 import { detectOS, getDeviceName } from "../secure/deviceInfo";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
 import { logVaultState } from "@/lib/runtime/bridge";
@@ -75,7 +75,8 @@ import { isChannelQueueRateLimited } from "../storage/indexQueue";
 import { flushBackupIndexSave, queueBackupIndexSave } from "./indexSave";
 import { deleteMessages } from "./telegramOps";
 import { isWebRuntime } from "../runtime/bridge";
-import { isMobilePlatform } from "@/lib/platform";
+import { getPlatform, isMobilePlatform } from "@/lib/platform";
+import { hasAndroidBackupStoragePermission } from "./androidStorage";
 import type { TeleFile } from "../types";
 import { buildUploadCheckpointKey } from "../upload/uploadCheckpoints";
 import i18n from "@/i18n";
@@ -307,6 +308,17 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     };
   }
 
+  if (getPlatform() === "android" && !hasAndroidBackupStoragePermission()) {
+    return {
+      ...baseResult,
+      missingFolders: [...folders.paths],
+      error: i18n.t("messages:backup.errors.androidStoragePermission"),
+      status: "failed",
+      durationMs: Date.now() - startedAt,
+      finishedAt: Date.now(),
+    };
+  }
+
   const rootDisplayBasename = buildRootDisplayNames(folders.paths);
   const channelId = await resolveChannelId();
   if (!channelId) {
@@ -438,14 +450,15 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
   let filesUploaded = 0;
   let filesSkipped = diff.unchanged.length;
   let filesFailed = 0;
-  let firstError: string | null = null;
+  let firstError: string | null =
+    !walkHealthy && walk.files.length === 0 ? describeWalkFailure(walk) : null;
   let indexPaused = false;
   let floodPauses = 0;
 
   const indexReady = await waitForIndexReady(8000);
   if (!indexReady) {
     indexPaused = true;
-    firstError = i18n.t("messages:indexLoad.changesPaused");
+    firstError ??= i18n.t("messages:indexLoad.changesPaused");
   }
 
   // Publish verified moves and new directories before starting transfers.
@@ -940,6 +953,34 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     durationMs: Date.now() - startedAt,
     finishedAt: Date.now(),
   };
+}
+
+function describeWalkFailure(walk: WalkResult): string | null {
+  const firstErr = walk.errors[0];
+  const errCode = (firstErr?.code ?? "").toLowerCase();
+  if (
+    errCode === "permission_denied" ||
+    errCode.includes("permission") ||
+    errCode.includes("restricted")
+  ) {
+    return getPlatform() === "android"
+      ? i18n.t("messages:backup.errors.androidStoragePermission")
+      : i18n.t("messages:backup.errors.permissionDenied", {
+          path: firstErr?.path ?? "",
+        });
+  }
+  const badRoot = walk.roots.find(
+    (r) =>
+      r.status === "missing" ||
+      r.status === "unreadable" ||
+      r.status === "truncated",
+  );
+  if (badRoot) {
+    return i18n.t("messages:backup.errors.folderUnavailable", {
+      path: badRoot.path,
+    });
+  }
+  return null;
 }
 
 function moveCandidateKey(path: string, size: number): string {

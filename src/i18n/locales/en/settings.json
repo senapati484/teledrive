@@ -175,6 +175,13 @@
       "maxExcludes_other": "At most {{count}} exclude patterns.",
       "pickerFailed": "Could not open folder picker",
       "noFolders": "Pick at least one source folder first"
+    },
+    "androidPermission": {
+      "title": "Android storage access required",
+      "description": "Allow TeleDrive to read shared device folders (Photos, Downloads, Documents) before running backup sync.",
+      "grant": "Grant storage access",
+      "settingsOpened": "Enable 'All files access' for TeleDrive, then return to start sync.",
+      "prompted": "Allow storage access when prompted to start syncing your folders."
     }
   },
   "appearance": {
