@@ -29,6 +29,9 @@
   "backup": {
     "errors": {
       "noFolders": "Pick at least one folder in Settings → Device Backup first.",
+      "androidStoragePermission": "Storage access is required on Android. Enable 'All files access' for TeleDrive in Settings → Backup, then run sync again.",
+      "permissionDenied": "Access denied for \"{{path}}\". Check folder permissions and try again.",
+      "folderUnavailable": "Could not read folder \"{{path}}\". Verify it exists and is accessible.",
       "channelNotReady": "Storage channel is not ready. Please complete first login.",
       "clientUnreachable": "Telegram client unreachable: {{message}}",
       "walkerFailed": "Walker failed: {{message}}",

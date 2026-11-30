@@ -17,7 +17,7 @@
  *   app root), NOT inline in this section. The user can navigate away
  *   from Settings and still see the backup progress.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { logger } from "@/lib/logger";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -62,7 +62,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { isMobilePlatform } from "@/lib/platform";
+import { getPlatform, isMobilePlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useBackupSchedule } from "@/hooks/useBackupSchedule";
 import { useBackupFolders } from "@/hooks/useBackupFolders";
@@ -77,6 +77,12 @@ import { onManifestCorruptChange, rebuildManifest } from "@/lib/backup/manifest"
 import { useBackupWatchStatus } from "@/lib/backup/watch";
 import { formatClock, formatRemaining, useNow } from "@/lib/backup/waitFormat";
 import { isWebRuntime } from "@/lib/runtime/bridge";
+import { isBackupRunning } from "@/lib/backup/controller";
+import {
+  hasAndroidBackupStoragePermission,
+  requestAndroidBackupStoragePermission,
+  subscribeAndroidStoragePermission,
+} from "@/lib/backup/androidStorage";
 
 const INTERVAL_PRESETS: Array<{
   value: string;
@@ -177,6 +183,29 @@ export default function BackupSection() {
   const [pendingInterval, setPendingInterval] = useState<string | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [manualFolderInput, setManualFolderInput] = useState("");
+  const isAndroid = getPlatform() === "android";
+  const [androidStorageGranted, setAndroidStorageGranted] = useState<boolean>(() =>
+    hasAndroidBackupStoragePermission(),
+  );
+  const pendingSyncAfterPermissionRef = useRef(false);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    const handlePermissionUpdate = (granted: boolean) => {
+      setAndroidStorageGranted(granted);
+      if (granted && pendingSyncAfterPermissionRef.current) {
+        pendingSyncAfterPermissionRef.current = false;
+        if (
+          useLicenseStore.getState().backupFolders.paths.length > 0 &&
+          !isBackupRunning()
+        ) {
+          void runRunnerNow();
+        }
+      }
+    };
+    handlePermissionUpdate(hasAndroidBackupStoragePermission());
+    return subscribeAndroidStoragePermission(handlePermissionUpdate);
+  }, [isAndroid, runRunnerNow]);
 
   const MOBILE_FOLDER_PRESETS = [
     { label: t("backup.folders.dialog.camera"), path: "/storage/emulated/0/DCIM/Camera", icon: Camera },
@@ -257,10 +286,39 @@ export default function BackupSection() {
     setExcludeDraft("");
   }
 
+  function handleGrantAndroidStorage() {
+    const outcome = requestAndroidBackupStoragePermission();
+    if (outcome === "granted") {
+      setAndroidStorageGranted(true);
+      return;
+    }
+    if (outcome !== "unsupported") {
+      toast.info(
+        outcome === "settings_opened"
+          ? t("backup.androidPermission.settingsOpened")
+          : t("backup.androidPermission.prompted"),
+      );
+    }
+  }
+
   async function handleRunNow() {
     if (paths.length === 0) {
       toast.warning(t("backup.toasts.noFolders"));
       return;
+    }
+    if (isAndroid && !hasAndroidBackupStoragePermission()) {
+      const outcome = requestAndroidBackupStoragePermission();
+      if (outcome === "granted") {
+        setAndroidStorageGranted(true);
+      } else if (outcome !== "unsupported") {
+        pendingSyncAfterPermissionRef.current = true;
+        toast.info(
+          outcome === "settings_opened"
+            ? t("backup.androidPermission.settingsOpened")
+            : t("backup.androidPermission.prompted"),
+        );
+        return;
+      }
     }
     try {
       await runRunnerNow();
@@ -344,6 +402,33 @@ export default function BackupSection() {
                   </li>
                 ))}
               </ul>
+            )}
+            {isAndroid && !androidStorageGranted && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 text-xs"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      {t("backup.androidPermission.title")}
+                    </p>
+                    <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                      {t("backup.androidPermission.description")}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleGrantAndroidStorage}
+                  className="rounded-full text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white h-8 px-3.5 shrink-0 cursor-pointer"
+                >
+                  <Shield className="h-3.5 w-3.5 mr-1.5" />
+                  {t("backup.androidPermission.grant")}
+                </Button>
+              </div>
             )}
             <div className="flex items-center gap-2 flex-wrap">
               <Button

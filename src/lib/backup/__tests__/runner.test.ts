@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   backend: null as MemoryBackend | null,
   /** Message ids Telegram reports as existing; null = none. */
   liveIds: null as Set<number> | null,
+  platform: "desktop" as "desktop" | "android" | "ios",
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -57,7 +58,8 @@ vi.mock("../../runtime/bridge", async (importOriginal) => ({
 }));
 vi.mock("@/lib/platform", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  isMobilePlatform: () => false,
+  isMobilePlatform: () => h.platform !== "desktop",
+  getPlatform: () => h.platform,
 }));
 vi.mock("../../secure/deviceInfo", () => ({
   detectOS: () => "macos",
@@ -120,6 +122,8 @@ async function seed(entries: Record<string, ManifestEntryV2>, extra: Record<stri
 beforeEach(() => {
   resetBackupTestState();
   h.liveIds = null;
+  h.platform = "desktop";
+  vi.unstubAllGlobals();
   h.backend = createMemoryBackend();
   walkMock.mockReset();
   uploadMock.mockReset();
@@ -544,6 +548,76 @@ describe("backup runner", () => {
       await runBackup({ triggeredBy: "manual" });
 
       expect(deleteCalls()).toHaveLength(0);
+    });
+  });
+
+  describe("walk failure diagnostics and Android storage access", () => {
+    it("surfaces permission error details when every configured folder is unreadable", async () => {
+      walkMock.mockResolvedValue(
+        walk([], {
+          roots: [{ path: ROOT, status: "unreadable", skipped: 0 }],
+          complete: false,
+          errors: [{ path: ROOT, code: "permission_denied" }],
+        }),
+      );
+
+      const result = await runBackup({ triggeredBy: "manual" });
+
+      expect(result.status).toBe("failed");
+      expect(result.missingFolders).toEqual([ROOT]);
+      expect(result.error).toBe("messages:backup.errors.permissionDenied");
+    });
+
+    it("fails fast on Android when shared storage access has not been granted", async () => {
+      h.platform = "android";
+      vi.stubGlobal("window", {
+        TeleDriveAndroidStorage: {
+          hasBackupStoragePermission: () => false,
+        },
+      });
+      useLicenseStore.setState({
+        backupFolders: { paths: ["/storage/emulated/0/DCIM/Camera"], excludes: [] },
+      });
+
+      const result = await runBackup({ triggeredBy: "manual" });
+
+      expect(result.status).toBe("failed");
+      expect(result.error).toBe("messages:backup.errors.androidStoragePermission");
+      expect(result.missingFolders).toEqual(["/storage/emulated/0/DCIM/Camera"]);
+      expect(walkMock).not.toHaveBeenCalled();
+    });
+
+    it("proceeds with folder walk on Android once storage access is granted", async () => {
+      h.platform = "android";
+      vi.stubGlobal("window", {
+        TeleDriveAndroidStorage: {
+          hasBackupStoragePermission: () => true,
+        },
+      });
+      const androidFolder = "/storage/emulated/0/DCIM/Camera";
+      useLicenseStore.setState({
+        backupFolders: { paths: [androidFolder], excludes: [] },
+      });
+      walkMock.mockResolvedValue({
+        files: [
+          {
+            absPath: `${androidFolder}/IMG_001.jpg`,
+            relPath: "IMG_001.jpg",
+            size: 1024,
+            mtimeMs: 1000,
+          },
+        ],
+        roots: [{ path: androidFolder, status: "ok", skipped: 0 }],
+        cancelled: false,
+        complete: true,
+        errors: [],
+      } as any);
+
+      const result = await runBackup({ triggeredBy: "manual" });
+
+      expect(walkMock).toHaveBeenCalledTimes(1);
+      expect(result.status).toBe("success");
+      expect(result.filesUploaded).toBe(1);
     });
   });
 });
