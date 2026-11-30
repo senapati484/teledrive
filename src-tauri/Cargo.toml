@@ -51,7 +51,7 @@ tokio = { version = "1", features = ["sync", "time", "net", "io-util"] }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
-notify = "8.2"
+notify = "9.0"
 
 [profile.release]
 opt-level = 3
