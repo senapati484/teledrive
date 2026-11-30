@@ -508,7 +508,7 @@ pub(crate) fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
 }
 
 fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-    getrandom::getrandom(buf).map_err(|e| format!("CSPRNG failure: {e}"))
+    getrandom::fill(buf).map_err(|e| format!("CSPRNG failure: {e}"))
 }
 
 fn current_unix_secs() -> u32 {
