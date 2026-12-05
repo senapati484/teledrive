@@ -262,9 +262,9 @@ export function LockScreen() {
       : t("security.lockScreen.deviceCreds", "Unlock with Device Password");
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-between p-6 sm:p-10 select-none bg-white/90 dark:bg-[#090A0D]/95 backdrop-blur-3xl animate-in fade-in duration-200 overflow-y-auto max-h-screen">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-[max(1rem,var(--safe-area-top,0px))] pb-[max(1rem,var(--safe-area-bottom,0px))] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] sm:p-10 select-none bg-white/95 dark:bg-[#090A0D]/95 backdrop-blur-3xl animate-in fade-in duration-200 overflow-y-auto overscroll-contain">
       {/* Top TeleDrive emblem & header */}
-      <div className="w-full flex items-center justify-between max-w-sm sm:max-w-md">
+      <div className="w-full flex items-center justify-between max-w-sm sm:max-w-md shrink-0 mb-2">
         <div className="flex items-center gap-2.5">
           <img
             src="/teledrive.png"
@@ -285,17 +285,17 @@ export function LockScreen() {
       {/* Main Lock Content */}
       <div
         className={cn(
-          "w-full max-w-sm sm:max-w-md flex flex-col items-center text-center my-auto",
+          "w-full max-w-sm sm:max-w-md flex-1 flex flex-col items-center justify-center text-center py-2",
           shake && "animate-shake"
         )}
       >
         {/* Animated Avatar / Lock Icon */}
-        <div className="relative mb-5">
-          <div className="h-20 w-20 rounded-full bg-[#E8F0FE] dark:bg-[#0B57D0]/20 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shadow-inner">
+        <div className="relative mb-4 sm:mb-5 [@media(max-height:560px)]:mb-2">
+          <div className="h-16 w-16 sm:h-20 sm:w-20 [@media(max-height:560px)]:h-12 [@media(max-height:560px)]:w-12 rounded-full bg-[#E8F0FE] dark:bg-[#0B57D0]/20 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shadow-inner">
             {mode === "device_biometric" ? (
-              <Fingerprint className="h-10 w-10 stroke-[1.6]" />
+              <Fingerprint className="h-8 w-8 sm:h-10 sm:w-10 [@media(max-height:560px)]:h-6 [@media(max-height:560px)]:w-6 stroke-[1.6]" />
             ) : (
-              <Lock className="h-9 w-9 stroke-[1.8]" />
+              <Lock className="h-7 w-7 sm:h-9 sm:w-9 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5 stroke-[1.8]" />
             )}
           </div>
         </div>
@@ -305,7 +305,7 @@ export function LockScreen() {
         </h1>
 
         {phoneNumber && (
-          <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mb-6">
+          <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mb-4 sm:mb-6 [@media(max-height:560px)]:mb-2.5">
             {phoneNumber}
           </p>
         )}
@@ -363,7 +363,7 @@ export function LockScreen() {
         {mode === "custom_passcode" && passcodeFormat === "pin" && (
           <div className="w-full flex flex-col items-center">
             {/* Dynamic Dot Indicators */}
-            <div className="flex items-center gap-4 mb-8">
+            <div className="flex items-center gap-4 mb-6 sm:mb-8 [@media(max-height:560px)]:mb-3.5">
               {Array.from({ length: pinLength || 4 }).map((_, idx) => {
                 const filled = pinDigits.length > idx;
                 return (

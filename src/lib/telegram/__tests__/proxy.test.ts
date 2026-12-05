@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { StringSession } from "telegram/sessions";
 import {
+  buildProxySettingsFromLink,
   decodeMtproxySecret,
   normalizeMtproxySecretForGramJs,
   normalizeStringSessionTransport,
@@ -131,6 +132,19 @@ describe("Proxy link parser", () => {
     expect(() => parseProxyLink("not-a-url")).toThrow();
     expect(() => parseProxyLink("ftp://example.com:21")).toThrow();
     expect(() => parseProxyLink("tg://proxy?server=1.2.3.4&port=443")).toThrow();
+  });
+
+  it("builds complete enabled ProxySettings from proxy links", () => {
+    const cfg = buildProxySettingsFromLink(`https://t.me/proxy?server=10.0.0.2&port=8443&secret=dd${hex16}`);
+    expect(cfg).toEqual({
+      enabled: true,
+      proxyType: "mtproxy",
+      host: "10.0.0.2",
+      port: 8443,
+      secret: `dd${hex16}`,
+      username: "",
+      password: "",
+    });
   });
 });
 

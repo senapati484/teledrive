@@ -11,6 +11,7 @@ import {
   normalizeMtproxySecretForGramJs,
   normalizeStringSessionTransport,
   resolveTelegramDcEndpoint,
+  subscribeProxySettings,
   validateProxySettings,
   type ProxySettings,
 } from "./proxy";
@@ -24,6 +25,10 @@ let activeSessionString: string | null = null;
 let activeRouteSignature: string | null = null;
 /** Remembers the last working native route in this session so subsequent connects avoid probing delay. */
 let sessionPreferredRoute: ProxySettings | null | undefined = undefined;
+
+subscribeProxySettings(() => {
+  sessionPreferredRoute = undefined;
+});
 
 function routeSignature(route: ProxySettings | null): string {
   return route ? JSON.stringify(route) : "wss-direct";

@@ -402,6 +402,24 @@ export async function testProxyConnection(settings: ProxySettings): Promise<Test
  * Clears proxy settings and returns to direct connection.
  * Silently saves `enabled: false` via Rust backend.
  */
+export async function clearProxySettings(): Promise<ProxySettings> {
+  return saveProxySettings({ ...DEFAULT_PROXY_SETTINGS, enabled: false });
+}
+
+/** Parses a proxy URL into a complete enabled `ProxySettings` object. */
+export function buildProxySettingsFromLink(rawInput: string): ProxySettings {
+  const parsed = parseProxyLink(rawInput);
+  const next: ProxySettings = {
+    ...DEFAULT_PROXY_SETTINGS,
+    ...parsed,
+    enabled: true,
+  };
+  const err = validateProxySettings(next);
+  if (err) {
+    throw new Error(err);
+  }
+  return next;
+}
 /**
  * Silently probes Direct Native MTProto TCP and OS/environment SOCKS5/HTTP proxies
  * in Rust, returning the first reachable transport route (or `null` if none work).

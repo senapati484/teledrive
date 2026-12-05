@@ -23,7 +23,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HTTP_HEADER_BYTES: usize = 16 * 1024;
 const MAX_TLS_RECORD_BYTES: usize = 16 * 1024;
-const READ_BUFFER_BYTES: usize = 32 * 1024;
+const READ_BUFFER_BYTES: usize = 128 * 1024;
 /// Canonical Telegram DC4 IPv4 address used by the active connectivity test probe.
 const TELEGRAM_TEST_DC_IP: &str = "149.154.167.91";
 const TELEGRAM_TEST_DC_PORT: u16 = 443;
