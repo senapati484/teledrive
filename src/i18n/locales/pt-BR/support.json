@@ -10,15 +10,15 @@
     "title": "Novidades no TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Cofre Seguro Multiconta — Chaves automáticas isoladas por conta com proteção consistente de sessão e metadados",
-      "Transferências >2/4 GB retomáveis — Pontos de retomada, divisão automática em segmentos e deduplicação SHA-256",
-      "Inicialização instantânea e pipeline 3× — Cache IndexedDB, Catálogo v3 e downloads MTProto paralelos",
-      "Visualização universal e miniaturas — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML e miniaturas de PDF/vídeo",
-      "Sincronização multiplataforma refinada — Mais velocidade com Tauri v2 em todos os 11 idiomas"
+      "Bloqueio Biométrico e Cofre TDE1 — Touch ID, Windows Hello, PIN dinâmico, chaves isoladas por conta e criptografia zero-knowledge",
+      "Transferências >2/4 GB e Recuperação — Pontos de retomada, divisão automática em segmentos, deduplicação SHA-256 e índice resiliente",
+      "Inicialização Instantânea e Pipeline IPC — Trabalhadores adaptativos, streaming binário direto, cache IndexedDB e Catálogo v3",
+      "Visualização Universal e Miniaturas — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML e miniaturas de PDF/vídeo",
+      "Sincronização Multiplataforma e Proxy — Configuração de proxy SOCKS5/HTTP/MTProto, layout simétrico e suporte completo a 11 idiomas"
     ],
     "starCta": "Gostou da atualização? Deixe uma ⭐",
     "starButton": "⭐ Dar uma estrela no GitHub",
     "close": "Fechar",
-    "subtitle": "Destaques do TeleDrive v0.1.4"
+    "subtitle": "Destaques do TeleDrive v0.1.6"
   }
 }

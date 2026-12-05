@@ -10,15 +10,15 @@
     "title": "TeleDrive 最新功能",
     "badge": "v{{version}}",
     "features": [
-      "強化的多帳號安全保險庫 — 自動管理獨立帳號金鑰與中繼資料隔離，保障多端穩定啟動",
-      ">2/4 GB 斷點續傳與分段傳輸 — 支援上傳斷點續傳、自動分段及 SHA-256 去重秒傳",
-      "極速啟動與 3× 管線化下載 — IndexedDB 本機快取、Catalog v3 與並行 MTProto 串流",
+      "生物辨識鎖與 TDE1 安全保險庫 — 支援 Touch ID、Windows Hello、動態 PIN 鎖、獨立多帳號金鑰隔離與零知識加密",
+      ">2/4 GB 斷點續傳與目錄復原 — 支援上傳斷點續傳、自動分段、SHA-256 去重秒傳與強化頻道索引復原",
+      "極速啟動與 Raw-IPC 管線化串流 — 自適應分塊排程、二進位零開銷 IPC、IndexedDB 快取與 Catalog v3",
       "萬用內建預覽與網格縮圖 — 支援 DOCX、ODT、RTF、EPUB、XLSX/ODS、PPTX/ODP、ZIP/TAR、HTML 與 PDF/影片縮圖",
-      "跨平台同步與效能優化 — 全面強化 Tauri v2 體驗並支援 11 種語言"
+      "跨平台同步、代理設定與介面優化 — 支援 SOCKS5/HTTP/MTProto 代理、開機啟動與 11 種語言響應式排版"
     ],
     "starCta": "喜歡這次更新嗎？給我們一顆 ⭐",
     "starButton": "⭐ 在 GitHub 上給星",
     "close": "關閉",
-    "subtitle": "TeleDrive v0.1.4 更新亮點"
+    "subtitle": "TeleDrive v0.1.6 更新亮點"
   }
 }

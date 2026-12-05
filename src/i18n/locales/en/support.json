@@ -10,15 +10,15 @@
     "title": "What's New in TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Resilient Multi-Account Vault — Auto-generated per-account vault storage isolated cleanly across sessions & devices",
-      "Resumable >2/4 GB Multi-Segment Transfers — Checkpoint resume, auto-splitting & SHA-256 zero-upload deduplication",
-      "Instant Cold Boot & 3x Pipelined Streaming — Non-blocking IndexedDB cache, Catalog v3 & parallel MTProto downloads",
+      "Biometric App Lock & TDE1 Vault — Touch ID, Windows Hello, dynamic PIN lock, isolated multi-account keys & zero-knowledge encryption",
+      "Resumable >2/4 GB Transfers & Recovery — Checkpoint resume, auto-splitting, SHA-256 deduplication & hardened channel index recovery",
+      "Pipelined Raw-IPC Streaming — Faster adaptive chunk workers, zero-overhead binary IPC, IndexedDB cache & Catalog v3 startup",
       "Universal Previews & Grid Thumbnails — Native DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML & PDF/video thumbnails",
-      "Refined Cross-Platform Sync — Hardened Tauri v2 performance & full parity across all 11 languages"
+      "Cross-Platform Sync, Proxy & UI Polish — SOCKS5/HTTP/MTProto proxy setup, launch at login & balanced UI across all 11 languages"
     ],
     "starCta": "Love the update? Give us a ⭐",
     "starButton": "⭐ Star on GitHub",
     "close": "Close",
-    "subtitle": "Highlights in TeleDrive v0.1.4"
+    "subtitle": "Highlights in TeleDrive v0.1.6"
   }
 }

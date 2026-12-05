@@ -10,15 +10,15 @@
     "title": "Novedades en TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Bóveda Segura Multicuenta — Almacenamiento aislado automáticamente por cuenta en metadatos y dispositivo",
-      "Transferencias >2/4 GB reanudables — Puntos de control, división automática y deduplicación SHA-256 sin resubida",
-      "Inicio instantáneo y 3× pipelining — Caché IndexedDB, Catálogo v3 y descargas MTProto en paralelo",
-      "Vista previa universal y miniaturas — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML y miniaturas PDF/vídeo",
-      "Sincronización multiplataforma refinada — Rendimiento optimizado en Tauri v2 con soporte para 11 idiomas"
+      "Bloqueo Biométrico y Bóveda TDE1 — Touch ID, Windows Hello, PIN dinámico, claves multicuenta aisladas y cifrado de conocimiento cero",
+      "Transferencias >2/4 GB y Recuperación — Puntos de control, división automática, deduplicación SHA-256 y recuperación de catálogo",
+      "Inicio Instantáneo y Pipelining IPC — Trabajadores adaptativos más rápidos, streaming binario directo, caché IndexedDB y Catálogo v3",
+      "Vista Previa Universal y Miniaturas — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML y miniaturas PDF/vídeo",
+      "Sincronización Multiplataforma y Proxy — Configuración de proxy SOCKS5/HTTP/MTProto, inicio automático e interfaz pulida en 11 idiomas"
     ],
     "starCta": "¿Te gusta la actualización? Danos una ⭐",
     "starButton": "⭐ Destacar en GitHub",
     "close": "Cerrar",
-    "subtitle": "Novedades en TeleDrive v0.1.4"
+    "subtitle": "Novedades en TeleDrive v0.1.6"
   }
 }

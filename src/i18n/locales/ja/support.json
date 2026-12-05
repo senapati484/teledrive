@@ -10,15 +10,15 @@
     "title": "TeleDrive の新機能",
     "badge": "v{{version}}",
     "features": [
-      "強化されたマルチアカウント Vault — アカウントごとの安全な鍵分離と高信頼メタデータ管理",
-      ">2/4 GB 分割転送とチェックポイント再開 — 自動セグメント分割と SHA-256 重複排除",
-      "高速起動と 3並列パイプライン転送 — IndexedDB キャッシュ、Catalog v3、並列 MTProto ダウンロード",
+      "生体認証ロックと安全な TDE1 Vault — Touch ID・Windows Hello・動的 PIN・マルチアカウント鍵分離・ゼロ知識暗号化",
+      ">2/4 GB 再開対応転送とインデックス復旧 — チェックポイント再開、自動セグメント分割、SHA-256 重複排除",
+      "高速パイプライン起動とバイナリ IPC — IndexedDB キャッシュ、Catalog v3、適応型チャンクによる高速ストリーミング",
       "汎用プレビューとサムネイル表示 — DOCX/ODT/RTF/EPUB、XLSX/ODS、PPTX/ODP、ZIP/TAR、HTML、PDF・動画サムネイル対応",
-      "クロスプラットフォーム同期の最適化 — Tauri v2 の性能向上と 11言語フル対応"
+      "クロスプラットフォーム同期とプロキシ設定 — SOCKS5/HTTP/MTProto プロキシ対応、洗練されたレスポンシブ UI と 11言語フル対応"
     ],
     "starCta": "アップデートを気に入っていただけましたか？ ⭐ をお願いします",
     "starButton": "⭐ GitHub でスターを付ける",
     "close": "閉じる",
-    "subtitle": "TeleDrive v0.1.4 の新機能"
+    "subtitle": "TeleDrive v0.1.6 の新機能"
   }
 }

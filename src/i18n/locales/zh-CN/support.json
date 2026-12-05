@@ -10,15 +10,15 @@
     "title": "TeleDrive 最新动态",
     "badge": "v{{version}}",
     "features": [
-      "强化的多账号安全保险库 — 自动管理独立账号密钥与元数据隔离，保障多端稳定启动",
-      ">2/4 GB 断点续传与分片传输 — 支持上传断点恢复、自动分段及 SHA-256 秒传去重",
-      "极速冷启动与 3× 并发下载 — IndexedDB 本地快照缓存、Catalog v3 与并行 MTProto 拉取",
+      "生物识别锁与 TDE1 安全保险库 — 支持 Touch ID、Windows Hello、动态 PIN 锁、独立多账号密钥隔离与零知识加密",
+      ">2/4 GB 断点续传与目录恢复 — 支持上传断点恢复、自动分段、SHA-256 秒传去重及强化频道索引恢复",
+      "极速冷启动与 Raw-IPC 并发流 — 自适应分块调度、二进制零开销 IPC、IndexedDB 本地缓存与 Catalog v3",
       "全格式内置预览与网格缩略图 — 原生预览 DOCX、ODT、RTF、EPUB、XLSX/ODS、PPTX/ODP、ZIP/TAR、HTML 与 PDF/视频缩略图",
-      "多端协同与性能优化 — 更流畅的 Tauri v2 体验，完整覆盖 11 种语言"
+      "多端同步、代理配置与界面优化 — 支持 SOCKS5/HTTP/MTProto 代理、开机自启及覆盖 11 种语言的响应式布局"
     ],
     "starCta": "喜欢这次更新吗？给我们一颗 ⭐ 吧",
     "starButton": "⭐ 在 GitHub 上点赞",
     "close": "关闭",
-    "subtitle": "TeleDrive v0.1.4 更新亮点"
+    "subtitle": "TeleDrive v0.1.6 更新亮点"
   }
 }

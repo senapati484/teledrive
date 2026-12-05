@@ -10,15 +10,15 @@
     "title": "Nouveautés de TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Coffre Multi-Comptes Renforcé — Clés de compte générées automatiquement avec isolation fiable entre sessions",
-      "Transferts >2/4 Go reprenables — Reprise sur point d'arrêt, découpage multi-segments et déduplication SHA-256",
-      "Démarrage instantané & 3× pipelining — Cache IndexedDB, Catalogue v3 et flux MTProto parallèles",
-      "Aperçu universel & vignettes — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML et vignettes PDF/vidéo",
-      "Synchronisation multiplateforme — Performances Tauri v2 optimisées et 11 langues prises en charge"
+      "Verrouillage Biométrique & Coffre TDE1 — Touch ID, Windows Hello, PIN dynamique, clés multi-comptes isolées et chiffrement zéro-connaissance",
+      "Transferts >2/4 Go & Récupération — Reprise sur point d'arrêt, découpage multi-segments, déduplication SHA-256 et indexation renforcée",
+      "Démarrage Instantané & Pipelining IPC — Workers adaptatifs plus rapides, flux binaires directs, cache IndexedDB et Catalogue v3",
+      "Aperçu Universel & Vignettes — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML et vignettes PDF/vidéo",
+      "Synchronisation Multiplateforme & Proxy — Configuration proxy SOCKS5/HTTP/MTProto, lancement auto et interface soignée en 11 langues"
     ],
     "starCta": "Vous aimez la mise à jour ? Donnez-nous une ⭐",
     "starButton": "⭐ Étoiler sur GitHub",
     "close": "Fermer",
-    "subtitle": "Nouveautés de TeleDrive v0.1.4"
+    "subtitle": "Nouveautés de TeleDrive v0.1.6"
   }
 }

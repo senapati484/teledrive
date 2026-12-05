@@ -4878,7 +4878,7 @@ dependencies = [
 
 [[package]]
 name = "teledrive"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "aes 0.9.4",
  "argon2",
