@@ -2,12 +2,14 @@ import { useState } from "react";
 import { logger } from "@/lib/logger";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal } from "lucide-react";
-import { useIsMobile } from "@/hooks/useIsMobile";
+import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe } from "lucide-react";
+import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isDesktopStartupSupported } from "@/lib/runtime/desktopStartup";
+import { isProxySupported } from "@/lib/telegram/proxy";
 import { Button } from "@/components/ui/button";
 import TelegramAccountSection from "@/components/settings/TelegramAccountSection";
 import GeneralSection from "@/components/settings/GeneralSection";
+import NetworkSection from "@/components/settings/NetworkSection";
 import AppearanceSection from "@/components/settings/AppearanceSection";
 import LanguageSection from "@/components/settings/LanguageSection";
 import StorageSection from "@/components/settings/StorageSection";
@@ -16,12 +18,13 @@ import SecuritySection from "@/components/settings/SecuritySection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 
-type SectionType = "account" | "backup" | "security" | "general" | "appearance" | "language" | "storage" | "about";
+type SectionType = "account" | "backup" | "security" | "general" | "network" | "appearance" | "language" | "storage" | "about";
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const navigate = useNavigate();
-  const isMobile = useIsMobile();
+  const { isCompact: isMobile, isTouchInput } = useViewportLayout();
+  const rowHeightClass = isMobile || isTouchInput ? "h-12 md:h-11" : "h-12 md:h-10";
 
   // Default active section is Telegram Account
   const [activeSection, setActiveSection] = useState<SectionType>("account");
@@ -55,6 +58,16 @@ export default function SettingsPage() {
             label: t("nav.general", "General"),
             icon: SlidersHorizontal,
             component: GeneralSection,
+          },
+        ]
+      : []),
+    ...(isProxySupported()
+      ? [
+          {
+            id: "network" as const,
+            label: t("nav.network", "Network & Proxy"),
+            icon: Globe,
+            component: NetworkSection,
           },
         ]
       : []),
@@ -169,7 +182,7 @@ export default function SettingsPage() {
   return (
     <div className="flex flex-col h-[100dvh] min-h-[100dvh] overflow-hidden bg-background text-foreground select-none">
       {/* Topbar Settings Header */}
-      <header className="flex items-center gap-3 px-4 md:px-6 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-16 pt-[var(--safe-area-top,0px)] md:pt-0 shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.04]">
+      <header className="flex items-center gap-3 px-4 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.08]">
         <Button
           variant="ghost"
           size="icon"
@@ -199,7 +212,7 @@ export default function SettingsPage() {
       <div className="flex-1 flex overflow-hidden">
         {/* Desktop Split View: Nav List */}
         {(!isMobile || !mobileShowContent) && (
-          <aside className="w-full md:w-64 shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-2 flex flex-col justify-between">
+          <aside className="w-full md:w-56 lg:w-64 shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between">
             <div className="space-y-1">
               {sections.map((sec) => {
                 const Icon = sec.icon;
@@ -208,7 +221,7 @@ export default function SettingsPage() {
                   <button
                     key={sec.id}
                     onClick={() => (isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id))}
-                    className={`w-full flex items-center justify-between gap-3.5 px-4 h-12 md:h-10 rounded-2xl md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer ${
                       isSelected && !isMobile
                         ? "bg-[#C2E7FF] dark:bg-[#004A77]/60 text-[#001D35] dark:text-[#C2E7FF] font-semibold"
                         : "text-[#444746] dark:text-[#C4C7C5] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04] active:bg-[#F0F4F9] dark:active:bg-white/[0.06] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]"
@@ -225,10 +238,10 @@ export default function SettingsPage() {
             </div>
 
             {/* Logout button pinned to bottom of sidebar */}
-            <div className="pt-4 border-t border-slate-200/60 dark:border-white/[0.04] mb-2">
+            <div className="pt-4 border-t border-slate-200/60 dark:border-white/[0.08] mb-2">
               <button
                 onClick={() => setLogoutDialogOpen(true)}
-                className="w-full flex items-center gap-3.5 px-4 h-12 md:h-10 rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors text-left cursor-pointer"
+                className={`w-full flex items-center gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors text-left cursor-pointer`}
               >
                 <svg
                   className="h-4.5 w-4.5 shrink-0 text-rose-500"
@@ -251,9 +264,9 @@ export default function SettingsPage() {
 
         {/* Settings Panel Content Area */}
         {(!isMobile || mobileShowContent) && (
-          <div className="flex-1 overflow-hidden md:mr-4 md:mb-4 md:rounded-3xl bg-surface dark:bg-surface border-0 md:border md:border-slate-200/60 md:dark:border-white/[0.04] shadow-xs flex flex-col">
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-8 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-8">
-              <div key={activeSection} className="max-w-3xl animate-fade-in">
+          <div className="flex-1 overflow-hidden md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] bg-surface dark:bg-surface border-0 md:border md:border-slate-200/60 md:dark:border-white/[0.08] shadow-xs flex flex-col">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(1.25rem,var(--safe-area-bottom,0px))]">
+              <div key={activeSection} className="max-w-3xl xl:max-w-4xl mx-auto animate-fade-in">
                 <ActiveComponent />
               </div>
             </div>

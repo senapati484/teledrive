@@ -186,7 +186,8 @@
     "folder": {
       "alreadyExists": "La carpeta \"{{name}}\" ya existe",
       "created": "Carpeta \"{{name}}\" creada con éxito",
-      "createFailed": "Error al crear la carpeta"
+      "createFailed": "Error al crear la carpeta",
+      "invalidSlash": "Los nombres de carpeta no pueden contener '/'"
     },
     "rename": {
       "success": "Renombrado con éxito",

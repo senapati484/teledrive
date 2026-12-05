@@ -65,7 +65,7 @@ let fileCounter = 0;
 
 class FakeClient {
   messages = new Map<number, string>();
-  calls: Array<{ op: string; id?: number; text?: string; ids?: number[] }> = [];
+  calls: Array<{ op: string; id?: number; text?: string; ids?: number[]; parseMode?: unknown }> = [];
   nextId = 10_000;
   sendCount = 0;
   failSend: ((n: number) => Error | null) | null = null;
@@ -76,9 +76,9 @@ class FakeClient {
     return { channelId: 1 };
   }
 
-  async sendMessage(_peer: any, { message }: { message: string }) {
+  async sendMessage(_peer: any, { message, parseMode }: { message: string; parseMode?: unknown }) {
     this.sendCount++;
-    this.calls.push({ op: "send", text: message });
+    this.calls.push({ op: "send", text: message, parseMode });
     const err = this.failSend?.(this.sendCount);
     if (err) throw err;
     const id = this.nextId++;
@@ -86,8 +86,8 @@ class FakeClient {
     return { id };
   }
 
-  async editMessage(_peer: any, { message, text }: { message: number; text: string }) {
-    this.calls.push({ op: "edit", id: message, text });
+  async editMessage(_peer: any, { message, text, parseMode }: { message: number; text: string; parseMode?: unknown }) {
+    this.calls.push({ op: "edit", id: message, text, parseMode });
     const err = this.failEdit?.(message, text);
     if (err) throw err;
     this.messages.set(message, text);
@@ -509,7 +509,21 @@ describe("atomic index writer", () => {
 
     expect(edits()).toHaveLength(1);
     expect(edits()[0].id).toBe(ids[0]);
+    expect(edits()[0].parseMode).toBe(false);
     expect(fake.calls.some((c) => c.op === "send")).toBe(false);
     expect(fake.calls.some((c) => c.op === "delete")).toBe(false);
+  });
+
+  it("passes parseMode: false on sendMessage so punctuation delimiters remain intact", async () => {
+    const files = makeFiles(5);
+    fake.calls = [];
+
+    await enqueueSave(CHANNEL, files);
+
+    const sends = fake.calls.filter((c) => c.op === "send");
+    expect(sends.length).toBeGreaterThan(0);
+    for (const send of sends) {
+      expect(send.parseMode).toBe(false);
+    }
   });
 });

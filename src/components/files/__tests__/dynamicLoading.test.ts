@@ -4,6 +4,11 @@ import {
   formatShortDate,
   formatFullDate,
   compareNames,
+  computeNextRenderLimit,
+  shouldExpandRenderLimitOnScroll,
+  shouldExpandRenderLimitForViewport,
+  resolveScrollableContainer,
+  computeInitialRenderLimitForScroll,
 } from "../FileBrowser";
 
 describe("Dynamic Loading & High-Performance Helpers", () => {
@@ -71,6 +76,92 @@ describe("Dynamic Loading & High-Performance Helpers", () => {
       for (const cols of responsiveColCounts) {
         expect(BATCH_SIZE % cols).toBe(0);
       }
+    });
+  });
+
+  describe("Progressive Scroll & Outer Container Pagination (#198)", () => {
+    it("advances render limit across all 306 items without stopping at the initial 72-item batch", () => {
+      let limit = 72;
+      const seen = [limit];
+      while (limit < 306) {
+        limit = computeNextRenderLimit(limit, 72, 306);
+        seen.push(limit);
+      }
+      expect(seen).toEqual([72, 144, 216, 288, 306]);
+      expect(computeNextRenderLimit(306, 72, 306)).toBe(306);
+    });
+
+    it("detects when scroll metrics or viewport sentinel should expand remaining items", () => {
+      expect(
+        shouldExpandRenderLimitOnScroll(
+          { scrollTop: 1500, clientHeight: 800, scrollHeight: 2800 },
+          650,
+          72,
+          306
+        )
+      ).toBe(true);
+
+      expect(
+        shouldExpandRenderLimitOnScroll(
+          { scrollTop: 100, clientHeight: 800, scrollHeight: 2800 },
+          650,
+          72,
+          306
+        )
+      ).toBe(false);
+
+      expect(shouldExpandRenderLimitForViewport(1100, 900, 650, 72, 306)).toBe(true);
+      expect(shouldExpandRenderLimitForViewport(2000, 900, 650, 72, 306)).toBe(false);
+      expect(shouldExpandRenderLimitForViewport(100, 900, 650, 306, 306)).toBe(false);
+    });
+
+    it("resolves outer DriveLayout <main> when inner container expands to content height", () => {
+      const outerMain = {
+        tagName: "MAIN",
+        clientHeight: 820,
+        scrollHeight: 4200,
+        parentElement: null,
+        overflowY: "auto",
+      };
+      const wrapperOutlet = {
+        tagName: "DIV",
+        clientHeight: 4200,
+        scrollHeight: 4200,
+        parentElement: outerMain,
+        overflowY: "visible",
+      };
+      const innerContainer = {
+        tagName: "DIV",
+        clientHeight: 4200,
+        scrollHeight: 4200,
+        parentElement: wrapperOutlet,
+        overflowY: "auto",
+      };
+
+      const resolved = resolveScrollableContainer(innerContainer as any, (el: any) => ({
+        overflowY: el.overflowY,
+      }));
+      expect(resolved).toBe(outerMain);
+
+      // And keeps innerContainer when innerContainer itself genuinely overflows
+      const selfScrollingInner = {
+        tagName: "DIV",
+        clientHeight: 700,
+        scrollHeight: 4200,
+        parentElement: wrapperOutlet,
+        overflowY: "auto",
+      };
+      const selfResolved = resolveScrollableContainer(
+        selfScrollingInner as any,
+        (el: any) => ({ overflowY: el.overflowY })
+      );
+      expect(selfResolved).toBe(selfScrollingInner);
+    });
+
+    it("expands initial render limit when restoring a deep scroll offset", () => {
+      expect(computeInitialRenderLimitForScroll(0, 72, 306)).toBe(72);
+      expect(computeInitialRenderLimitForScroll(6000, 72, 306)).toBeGreaterThan(72);
+      expect(computeInitialRenderLimitForScroll(999999, 72, 306)).toBe(306);
     });
   });
 });

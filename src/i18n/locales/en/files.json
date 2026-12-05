@@ -187,7 +187,8 @@
     "folder": {
       "alreadyExists": "Folder \"{{name}}\" already exists",
       "created": "Folder \"{{name}}\" created successfully",
-      "createFailed": "Failed to create folder"
+      "createFailed": "Failed to create folder",
+      "invalidSlash": "Folder names cannot contain '/'"
     },
     "rename": {
       "success": "Renamed successfully",

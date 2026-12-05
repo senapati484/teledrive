@@ -1,6 +1,11 @@
 import { getSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "../lib/secure/vault";
 import { logger } from "@/lib/logger";
-import { getErrorMessage } from "@/lib/utils";
+import {
+  getErrorMessage,
+  normalizeFolderFullPath,
+  normalizeFolderPath,
+  validateFolderName,
+} from "@/lib/utils";
 import {
   deleteTelegramMessage,
   folderIdForPath,
@@ -89,20 +94,38 @@ function isFolder(file: TeleFile): boolean {
   return DIRECTORY_MIMES.has(file.mime);
 }
 
-function normalizeFolderPath(path: string): string {
-  if (!path || path === "/") return "/";
-  return `/${path.split("/").filter(Boolean).join("/")}`;
-}
-
 function getFolderFullPath(folder: TeleFile): string {
-  const parentPath = normalizeFolderPath(folder.folderPath);
-  return parentPath === "/" ? `/${folder.name}` : `${parentPath}/${folder.name}`;
+  return normalizeFolderFullPath(folder.folderPath, folder.name);
 }
 
 function isSameOrDescendantPath(path: string, parentPath: string): boolean {
   const normalizedPath = normalizeFolderPath(path);
   const normalizedParentPath = normalizeFolderPath(parentPath);
   return normalizedPath === normalizedParentPath || normalizedPath.startsWith(`${normalizedParentPath}/`);
+}
+
+function matchesSingleFileOrSubtree(candidate: TeleFile, target: TeleFile): boolean {
+  if (candidate.id === target.id) return true;
+  if (!isFolder(target)) return false;
+  const folderPathPrefix = getFolderFullPath(target);
+  return (
+    (isFolder(candidate) && getFolderFullPath(candidate) === folderPathPrefix) ||
+    isSameOrDescendantPath(candidate.folderPath, folderPathPrefix)
+  );
+}
+
+function matchesBulkFilesOrSubtree(
+  candidate: TeleFile,
+  fileIdSet: Set<string>,
+  folderPrefixes: string[]
+): boolean {
+  if (fileIdSet.has(candidate.id)) return true;
+  if (folderPrefixes.length === 0) return false;
+  return folderPrefixes.some(
+    (prefix) =>
+      (isFolder(candidate) && getFolderFullPath(candidate) === prefix) ||
+      isSameOrDescendantPath(candidate.folderPath, prefix)
+  );
 }
 
 /**
@@ -332,34 +355,29 @@ export function useFileActions() {
   }, [phoneNumber, t]);
 
   const createFolder = useCallback(async (name: string) => {
-    if (!name.trim()) return;
+    const validation = validateFolderName(name);
+    if (!validation.ok) {
+      if (validation.reason === "slash") {
+        toast.error(t("actions.folder.invalidSlash"));
+      }
+      return;
+    }
     try {
       const channelId = await getChannelId();
-      const trimmed = name.trim();
+      const cleanName = validation.name;
 
-      // No-op if a folder with the same full path already exists. With the
-      // pre-fix code, the UI would happily create a second `Code` folder
-      // every time the user typed the same name — and `reconstructMissingFolders`
-      // would also re-create one on the next bootstrap. This guard closes that
-      // loop at the user-facing entry point.
+      // No-op if a folder with the same full path already exists.
       const files = useFileStore.getState().files;
       const targetParent = normalizeFolderPath(currentFolder);
-      const newFullPath =
-        targetParent === "/" ? `/${trimmed}` : `${targetParent}/${trimmed}`;
+      const newFullPath = normalizeFolderFullPath(targetParent, cleanName);
       if (findFoldersByPath(files, newFullPath).length > 0) {
-        toast.info(t("actions.folder.alreadyExists", { name: trimmed }));
+        toast.info(t("actions.folder.alreadyExists", { name: cleanName }));
         return;
       }
 
       const newFolder: TeleFile = {
-        // Deterministic id keyed on the full path. Mirrors the canonical
-        // scheme used by `reconstructMissingFolders` in metadataStore.ts —
-        // every cold start computing this folder arrives at the same id,
-        // so the dedup pass on recovery (collapseDuplicateFolders) does not
-        // see two different ids for the same path. A random id here would
-        // create one entry per cold start with no way to dedupe later.
         id: folderIdForPath(newFullPath),
-        name: trimmed,
+        name: cleanName,
         size: 0,
         mime: "inode/directory",
         folderPath: targetParent,
@@ -370,8 +388,8 @@ export function useFileActions() {
         trashed: false,
       };
 
-      toast.success(t("actions.folder.created", { name: trimmed }));
-      await applyOptimistic(channelId, [...files, newFolder], { eventType: "folder.created", eventPayload: { name: trimmed } });
+      toast.success(t("actions.folder.created", { name: cleanName }));
+      await applyOptimistic(channelId, [...files, newFolder], { eventType: "folder.created", eventPayload: { name: cleanName } });
     } catch (err: unknown) {
       logger.error("Failed to create folder:", err);
       toast.error(getErrorMessage(err, t("actions.folder.createFailed")));
@@ -390,39 +408,36 @@ export function useFileActions() {
 
       let oldPath = "";
       let newPath = "";
+      let cleanNewName = newName.trim().normalize("NFC");
       if (isFolderRename) {
-        // Match by path, not by id — every folder entry sharing the same
-        // full path gets renamed together. With duplicates, matching by id
-        // would only rename one entry and leave the others at the old name,
-        // which is exactly what produced the "stale folder" bug.
+        const validation = validateFolderName(newName);
+        if (!validation.ok) {
+          if (validation.reason === "slash") {
+            toast.error(t("actions.folder.invalidSlash"));
+          }
+          return;
+        }
+        cleanNewName = validation.name;
         oldPath = fullPathForFolder(fileToRename);
-        const trimmedName = newName.trim();
-        newPath = fileToRename.folderPath === "/"
-          ? `/${trimmedName}`
-          : `${fileToRename.folderPath}/${trimmedName}`;
+        newPath = normalizeFolderFullPath(fileToRename.folderPath, cleanNewName);
       }
 
       const updatedFiles = allFiles.map((f) => {
         if (isFolderRename) {
-          // Apply rename to ALL folder entries sharing the old full path
-          // (handles duplicates from the pre-fix bootstrap bug).
           if (isFolder(f) && fullPathForFolder(f) === oldPath) {
-            return { ...f, name: newName.trim() };
+            return { ...f, name: cleanNewName };
           }
-          // Children whose folderPath equals the old folder path get moved.
-          if (f.folderPath === oldPath) {
+          const currentPath = normalizeFolderPath(f.folderPath);
+          if (currentPath === oldPath) {
             return { ...f, folderPath: newPath };
           }
-          // Descendants (subfolders / files inside subfolders) get the new prefix.
-          if (f.folderPath.startsWith(oldPath + "/")) {
-            return { ...f, folderPath: newPath + f.folderPath.substring(oldPath.length) };
+          if (currentPath.startsWith(oldPath + "/")) {
+            return { ...f, folderPath: newPath + currentPath.substring(oldPath.length) };
           }
           return f;
         }
-        // File (non-folder) rename: id-based rename still works because
-        // each uploaded file has exactly one entry per messageId now.
         if (f.id === fileId) {
-          return { ...f, name: newName.trim() };
+          return { ...f, name: cleanNewName };
         }
         return f;
       });
@@ -464,19 +479,10 @@ export function useFileActions() {
   const moveToTrash = useCallback(async (file: TeleFile) => {
     try {
       const channelId = await getChannelId();
-      const isFolder = file.mime === "inode/directory" || file.mime === "application/x-directory";
       const allFiles = useFileStore.getState().files;
-
-      const folderPathPrefix = file.folderPath === "/"
-        ? `/${file.name}`
-        : `${file.folderPath}/${file.name}`;
-
-      const updatedFiles = allFiles.map((f) => {
-        if (f.id === file.id || (isFolder && (f.folderPath === folderPathPrefix || f.folderPath.startsWith(folderPathPrefix + "/")))) {
-          return { ...f, trashed: true };
-        }
-        return f;
-      });
+      const updatedFiles = allFiles.map((f) =>
+        matchesSingleFileOrSubtree(f, file) ? { ...f, trashed: true } : f
+      );
 
       toast.success(t("actions.trash.moved", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.trashed", eventPayload: { name: file.name } });
@@ -489,19 +495,10 @@ export function useFileActions() {
   const restoreFromTrash = useCallback(async (file: TeleFile) => {
     try {
       const channelId = await getChannelId();
-      const isFolder = file.mime === "inode/directory" || file.mime === "application/x-directory";
       const allFiles = useFileStore.getState().files;
-
-      const folderPathPrefix = file.folderPath === "/"
-        ? `/${file.name}`
-        : `${file.folderPath}/${file.name}`;
-
-      const updatedFiles = allFiles.map((f) => {
-        if (f.id === file.id || (isFolder && (f.folderPath === folderPathPrefix || f.folderPath.startsWith(folderPathPrefix + "/")))) {
-          return { ...f, trashed: false };
-        }
-        return f;
-      });
+      const updatedFiles = allFiles.map((f) =>
+        matchesSingleFileOrSubtree(f, file) ? { ...f, trashed: false } : f
+      );
 
       toast.success(t("actions.trash.restored", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.restored", eventPayload: { name: file.name } });
@@ -514,19 +511,10 @@ export function useFileActions() {
   const archiveFile = useCallback(async (file: TeleFile) => {
     try {
       const channelId = await getChannelId();
-      const isFolder = file.mime === "inode/directory" || file.mime === "application/x-directory";
       const allFiles = useFileStore.getState().files;
-
-      const folderPathPrefix = file.folderPath === "/"
-        ? `/${file.name}`
-        : `${file.folderPath}/${file.name}`;
-
-      const updatedFiles = allFiles.map((f) => {
-        if (f.id === file.id || (isFolder && (f.folderPath === folderPathPrefix || f.folderPath.startsWith(folderPathPrefix + "/")))) {
-          return { ...f, archived: true, starred: false };
-        }
-        return f;
-      });
+      const updatedFiles = allFiles.map((f) =>
+        matchesSingleFileOrSubtree(f, file) ? { ...f, archived: true, starred: false } : f
+      );
 
       toast.success(t("actions.archive.archived", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.archived", eventPayload: { name: file.name } });
@@ -539,19 +527,10 @@ export function useFileActions() {
   const unarchiveFile = useCallback(async (file: TeleFile) => {
     try {
       const channelId = await getChannelId();
-      const isFolder = file.mime === "inode/directory" || file.mime === "application/x-directory";
       const allFiles = useFileStore.getState().files;
-
-      const folderPathPrefix = file.folderPath === "/"
-        ? `/${file.name}`
-        : `${file.folderPath}/${file.name}`;
-
-      const updatedFiles = allFiles.map((f) => {
-        if (f.id === file.id || (isFolder && (f.folderPath === folderPathPrefix || f.folderPath.startsWith(folderPathPrefix + "/")))) {
-          return { ...f, archived: false };
-        }
-        return f;
-      });
+      const updatedFiles = allFiles.map((f) =>
+        matchesSingleFileOrSubtree(f, file) ? { ...f, archived: false } : f
+      );
 
       toast.success(t("actions.archive.unarchived", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.unarchived", eventPayload: { name: file.name } });
@@ -568,22 +547,8 @@ export function useFileActions() {
       const fileToDelete = allFiles.find((f) => f.id === fileId);
       if (!fileToDelete) throw new Error(t("actions.fileNotFound"));
 
-      const isFolder = fileToDelete.mime === "inode/directory" || fileToDelete.mime === "application/x-directory";
-
-      let targets: TeleFile[] = [];
-      let active: TeleFile[] = [];
-
-      if (isFolder) {
-        const folderPathPrefix = fileToDelete.folderPath === "/"
-          ? `/${fileToDelete.name}`
-          : `${fileToDelete.folderPath}/${fileToDelete.name}`;
-
-        targets = allFiles.filter((f) => f.id === fileId || f.folderPath === folderPathPrefix || f.folderPath.startsWith(folderPathPrefix + "/"));
-        active = allFiles.filter((f) => f.id !== fileId && f.folderPath !== folderPathPrefix && !f.folderPath.startsWith(folderPathPrefix + "/"));
-      } else {
-        targets = [fileToDelete];
-        active = allFiles.filter((f) => f.id !== fileId);
-      }
+      const targets = allFiles.filter((f) => matchesSingleFileOrSubtree(f, fileToDelete));
+      const active = allFiles.filter((f) => !matchesSingleFileOrSubtree(f, fileToDelete));
 
       toast.success(t("actions.delete.success"));
       await applyDeletion(channelId, active, targets, {
@@ -654,16 +619,9 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const updatedFiles = files.map((f) => {
-        const isInTarget = fileIdSet.has(f.id);
-        const isInTrashedFolder = folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-        if (isInTarget || isInTrashedFolder) {
-          return { ...f, trashed: true };
-        }
-        return f;
-      });
+      const updatedFiles = files.map((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, trashed: true } : f
+      );
 
       toast.success(t("actions.bulk.trashed", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.trashed", eventPayload: { count: fileIds.length } });
@@ -685,16 +643,9 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const updatedFiles = files.map((f) => {
-        const isInTarget = fileIdSet.has(f.id);
-        const isInRestoredFolder = folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-        if (isInTarget || isInRestoredFolder) {
-          return { ...f, trashed: false };
-        }
-        return f;
-      });
+      const updatedFiles = files.map((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, trashed: false } : f
+      );
 
       toast.success(t("actions.bulk.restored", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.restored", eventPayload: { count: fileIds.length } });
@@ -716,14 +667,12 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const isTargetOrInFolder = (f: TeleFile) => {
-        return fileIdSet.has(f.id) || folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-      };
-
-      const targets = files.filter(isTargetOrInFolder);
-      const active = files.filter((f) => !isTargetOrInFolder(f));
+      const targets = files.filter((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes)
+      );
+      const active = files.filter(
+        (f) => !matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes)
+      );
 
       toast.success(t("actions.bulk.deleted", { count: fileIds.length }));
       await applyDeletion(channelId, active, targets, {
@@ -758,16 +707,11 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const updatedFiles = files.map((f) => {
-        const isInTarget = fileIdSet.has(f.id);
-        const isInArchivedFolder = folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-        if (isInTarget || isInArchivedFolder) {
-          return { ...f, archived: true, starred: false };
-        }
-        return f;
-      });
+      const updatedFiles = files.map((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes)
+          ? { ...f, archived: true, starred: false }
+          : f
+      );
 
       toast.success(t("actions.bulk.archived", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.archived", eventPayload: { count: fileIds.length } });
@@ -789,16 +733,11 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const updatedFiles = files.map((f) => {
-        const isInTarget = fileIdSet.has(f.id);
-        const isInTargetFolder = folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-        if ((isInTarget || isInTargetFolder) && !f.trashed && !f.archived) {
-          return { ...f, starred: true };
-        }
-        return f;
-      });
+      const updatedFiles = files.map((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) && !f.trashed && !f.archived
+          ? { ...f, starred: true }
+          : f
+      );
 
       toast.success(t("actions.bulk.starred", { count: fileIds.length }));
       // skipRollbackOnHardError: same rationale as toggleStar — queue retries automatically.
@@ -825,16 +764,9 @@ export function useFileActions() {
         .filter(isFolder)
         .map(getFolderFullPath);
 
-      const updatedFiles = files.map((f) => {
-        const isInTarget = fileIdSet.has(f.id);
-        const isInArchivedFolder = folderPrefixes.some(
-          (prefix) => f.folderPath === prefix || f.folderPath.startsWith(prefix + "/")
-        );
-        if (isInTarget || isInArchivedFolder) {
-          return { ...f, archived: false };
-        }
-        return f;
-      });
+      const updatedFiles = files.map((f) =>
+        matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, archived: false } : f
+      );
 
       toast.success(t("actions.bulk.unarchived", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.unarchived", eventPayload: { count: fileIds.length } });

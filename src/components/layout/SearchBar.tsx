@@ -7,6 +7,7 @@ import { useFileStore } from "@/stores/fileStore";
 import { fuzzySearch } from "@/lib/search/searchEngine";
 import { FileIcon } from "../files/FileIcon";
 import { TeleFile } from "@/lib/types";
+import { buildDriveFolderRoute, normalizeFolderFullPath } from "@/lib/utils";
 
 export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; onBlur?: () => void }) {
   const [query, setQuery] = useState("");
@@ -53,7 +54,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
     const isDir = file.mime === "inode/directory" || file.mime === "application/x-directory";
     if (isDir) {
       // Navigate to the virtual folder
-      navigate(`/drive/folder${file.folderPath === "/" ? "" : file.folderPath}/${file.name}`);
+      navigate(buildDriveFolderRoute(normalizeFolderFullPath(file.folderPath, file.name)));
     } else {
       // Trigger global preview event
       const event = new CustomEvent("teledrive-preview-file", { detail: file });
@@ -87,7 +88,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
               onBlur?.();
             }, 200);
           }}
-          className="w-full h-full bg-transparent border-0 outline-none focus:outline-none focus:ring-0 px-0 text-sm text-foreground placeholder:text-muted-foreground"
+          className="w-full h-full bg-transparent border-0 outline-none focus:outline-none focus:ring-0 px-0 text-base md:text-sm text-foreground placeholder:text-muted-foreground"
         />
 
         {query && (

@@ -32,9 +32,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useIsMobile } from "@/hooks/useIsMobile";
+import { useViewportLayout } from "@/hooks/useIsMobile";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { cn, normalizeFolderPath } from "@/lib/utils";
+import {
+  buildBackupsFolderRoute,
+  buildDriveFolderRoute,
+  cn,
+  normalizeFolderFullPath,
+  normalizeFolderPath,
+} from "@/lib/utils";
 import { TeleFile } from "@/lib/types";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore } from "@/stores/uiStore";
@@ -117,6 +123,91 @@ export function formatFullDate(timestamp: number, locale: string): string {
     fullDateFormatterCache.set(locale, fmt);
   }
   return fmt.format(timestamp);
+}
+
+export interface ScrollMetrics {
+  scrollTop: number;
+  clientHeight: number;
+  scrollHeight: number;
+}
+
+export interface ScrollableElementLike {
+  tagName?: string;
+  clientHeight: number;
+  scrollHeight: number;
+  parentElement: ScrollableElementLike | null;
+}
+
+export function computeNextRenderLimit(
+  currentLimit: number,
+  batchSize: number,
+  totalCount: number
+): number {
+  if (totalCount <= 0) return currentLimit;
+  return Math.min(currentLimit + Math.max(1, batchSize), totalCount);
+}
+
+export function shouldExpandRenderLimitOnScroll(
+  metrics: ScrollMetrics,
+  lookaheadPx: number,
+  currentLimit: number,
+  totalCount: number
+): boolean {
+  if (currentLimit >= totalCount) return false;
+  if (metrics.clientHeight <= 0) return false;
+  return metrics.scrollTop + metrics.clientHeight >= metrics.scrollHeight - lookaheadPx;
+}
+
+export function shouldExpandRenderLimitForViewport(
+  sentinelTop: number,
+  viewportHeight: number,
+  lookaheadPx: number,
+  currentLimit: number,
+  totalCount: number
+): boolean {
+  if (currentLimit >= totalCount) return false;
+  return sentinelTop <= viewportHeight + lookaheadPx;
+}
+
+export function computeInitialRenderLimitForScroll(
+  savedScrollTop: number,
+  batchSize: number,
+  totalCount: number
+): number {
+  if (totalCount <= 0) return batchSize;
+  if (!Number.isFinite(savedScrollTop) || savedScrollTop <= 0) {
+    return Math.min(batchSize, totalCount);
+  }
+  const estimatedExtraBatches = Math.ceil(savedScrollTop / 1800);
+  return Math.min((1 + estimatedExtraBatches) * batchSize, totalCount);
+}
+
+export function resolveScrollableContainer<T extends ScrollableElementLike>(
+  startElement: T | null,
+  getStyle: (el: T) => { overflowY?: string } = (el) =>
+    typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle(el as unknown as Element)
+      : { overflowY: undefined }
+): T | null {
+  if (!startElement) return null;
+  let current: T | null = startElement;
+  let firstMainOrOverflow: T | null = null;
+  while (current) {
+    const overflowY = getStyle(current)?.overflowY;
+    const allowsScroll = overflowY === "auto" || overflowY === "scroll";
+    const hasOverflow = current.scrollHeight > current.clientHeight + 1;
+    if (allowsScroll && hasOverflow) {
+      return current;
+    }
+    if (
+      !firstMainOrOverflow &&
+      (current.tagName === "MAIN" || (allowsScroll && current !== startElement))
+    ) {
+      firstMainOrOverflow = current;
+    }
+    current = current.parentElement as T | null;
+  }
+  return firstMainOrOverflow ?? startElement;
 }
 
 const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -277,11 +368,11 @@ const FolderGridCard = React.memo(function FolderGridCard({
         data-folder-id={folder.id}
         style={{ animationDelay: `${Math.min(index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex items-center justify-between gap-2 h-11 sm:h-12 px-2.5 sm:px-3.5 rounded-xl transition-all duration-150 cursor-pointer select-none border border-transparent hover:border-slate-300/80 dark:hover:border-white/[0.08]",
+          "group relative flex items-center justify-between gap-2 h-11 sm:h-12 px-3 sm:px-3.5 rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-slate-300/80 dark:hover:border-white/[0.08]",
           isSelected
             ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium shadow-xs border-transparent"
             : isDragOver
-            ? "bg-[#c2e7ff]/60 dark:bg-[#004a77]/60 ring-2 ring-[#0b57d0]"
+            ? "bg-[#c2e7ff]/60 dark:bg-[#004a77]/60 ring-2 ring-inset ring-[#0b57d0]"
             : "bg-[#f0f4f9] dark:bg-[#161719] hover:bg-[#e1e7ef] dark:hover:bg-[#1f2124] text-[#1f1f1f] dark:text-[#e3e3e3]",
           isBeingDragged && "opacity-40"
         )}
@@ -416,15 +507,15 @@ const FileGridCard = React.memo(function FileGridCard({
         onTouchMove={onTouchEndItem}
         style={{ animationDelay: `${Math.min(foldersCount + index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex flex-col rounded-2xl transition-all duration-150 cursor-pointer overflow-hidden text-left select-none h-38 sm:h-48 md:h-52 bg-white dark:bg-[#111214] hover:bg-[#f8fafd] dark:hover:bg-[#161719] border border-slate-200/90 dark:border-white/[0.04] hover:border-slate-300 dark:hover:border-white/[0.08] hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
+          "group relative flex flex-col rounded-xl sm:rounded-2xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer overflow-hidden text-left select-none h-38 sm:h-48 md:h-52 bg-white dark:bg-[#111214] hover:bg-[#f8fafd] dark:hover:bg-[#161719] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
           isSelected
-            ? "bg-[#c2e7ff]/30 dark:bg-[#004a77]/30 ring-2 ring-[#0b57d0] dark:ring-[#a8c7fa] border-transparent shadow-xs"
+            ? "bg-[#c2e7ff]/30 dark:bg-[#004a77]/30 ring-2 ring-inset ring-[#0b57d0] dark:ring-[#a8c7fa] border-transparent shadow-xs"
             : "",
           isBeingDragged && "opacity-40"
         )}
       >
         {/* Top bar with mini typed icon, title, and action menu */}
-        <div className="flex items-center justify-between gap-1.5 px-2.5 sm:px-3.5 pt-2 sm:pt-3 pb-1 shrink-0">
+        <div className="flex items-center justify-between gap-1.5 px-3 pt-2.5 pb-1.5 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 pointer-events-none">
             <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
             <p className="text-[11px] sm:text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
@@ -458,7 +549,7 @@ const FileGridCard = React.memo(function FileGridCard({
         </div>
 
         {/* Centered Preview Canvas */}
-        <div className="flex-1 bg-[#f8fafd] dark:bg-[#0a0a0a] mx-2.5 my-1 rounded-xl border border-slate-100 dark:border-white/[0.04] flex items-center justify-center relative overflow-hidden pointer-events-none">
+        <div className="flex-1 bg-[#f8fafd] dark:bg-[#0a0a0a] mx-3 rounded-lg border border-slate-100 dark:border-white/[0.06] flex items-center justify-center relative overflow-hidden pointer-events-none">
           {thumbSrc ? (
             <img
               src={thumbSrc}
@@ -493,7 +584,7 @@ const FileGridCard = React.memo(function FileGridCard({
         </div>
 
         {/* Bottom details footer */}
-        <div className="px-3.5 py-2 flex items-center justify-between text-[11px] text-[#747775] dark:text-[#8e918f] pointer-events-none shrink-0 font-normal">
+        <div className="px-3 py-2 flex items-center justify-between text-[11px] text-[#747775] dark:text-[#8e918f] pointer-events-none shrink-0 font-normal">
           <span>{formattedSize}</span>
           <span>{formattedDate}</span>
         </div>
@@ -597,16 +688,16 @@ const FileListRow = React.memo(function FileListRow({
           isBeingDragged && "opacity-40"
         )}
       >
-        <td className="py-2 sm:py-3 px-3 sm:px-4 text-center" data-no-drag onClick={(e) => e.stopPropagation()}>
+        <td className="py-2.5 sm:py-3 px-2.5 sm:px-4 text-center" data-no-drag onClick={(e) => e.stopPropagation()}>
           <input
             type="checkbox"
             checked={isSelected}
             onChange={() => onToggleSelect(file.id)}
             aria-label={file.name}
-            className="h-4 w-4 rounded-sm border-slate-300 dark:border-white/[0.1] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer"
+            className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer"
           />
         </td>
-        <td className="py-2 sm:py-3 px-2.5 sm:px-4 font-medium text-[#1f1f1f] dark:text-[#e3e3e3] text-xs md:text-sm w-full sm:w-auto">
+        <td className="py-2 sm:py-3 px-2.5 sm:px-4 font-medium text-[#1f1f1f] dark:text-[#e3e3e3] text-xs md:text-sm min-w-0">
           <div className="flex items-center gap-2.5 sm:gap-3 pointer-events-none">
             <FileIcon name={file.name} mime={file.mime} size="sm" className="shrink-0" />
             <div className="min-w-0 flex-1">
@@ -715,7 +806,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     moveMultipleFilesOrFolders,
   } = useFileActions();
 
-  const isMobile = useIsMobile();
+  const { isCompact: isMobile, isTouchInput } = useViewportLayout();
+  const showTouchAffordances = isMobile || isTouchInput;
   const touchTimeoutRef = useRef<number | null>(null);
   const [mobileContextFile, setMobileContextFile] = useState<TeleFile | null>(null);
   const [dateRangeFilter, setDateRangeFilter] = useState<DateRangeFilter>("all");
@@ -735,7 +827,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   } = useFileBrowserDragAndDrop({
     files,
     folderPath,
-    isMobile,
+    isMobile: showTouchAffordances,
     selectedIds,
     selectedIdsSet,
     clearSelection,
@@ -766,41 +858,69 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   renderLimitRef.current = renderLimit;
   const isExpandingBatchRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const totalDisplayCountRef = useRef(0);
 
-  // Restore scroll position for current folder/mode
+  const expandRenderBatch = useCallback(() => {
+    if (isExpandingBatchRef.current) return;
+    if (renderLimitRef.current >= totalDisplayCountRef.current) return;
+    isExpandingBatchRef.current = true;
+    setRenderLimit((prev) =>
+      computeNextRenderLimit(prev, SCROLL_BATCH_SIZE, totalDisplayCountRef.current)
+    );
+    requestAnimationFrame(() => {
+      isExpandingBatchRef.current = false;
+    });
+  }, []);
+
+  // Reset render limit on folder/mode change and pre-expand if restoring a deep scroll offset
   useEffect(() => {
-    if (scrollContainerRef.current) {
-      const saved = sessionStorage.getItem(`teledrive_scroll_${mode}_${folderPath}`);
-      if (saved) {
-        scrollContainerRef.current.scrollTop = Number(saved);
-      }
+    const saved = sessionStorage.getItem(`teledrive_scroll_${mode}_${folderPath}`);
+    const savedTop = saved ? Number(saved) : 0;
+    const minLimit = computeInitialRenderLimitForScroll(
+      savedTop,
+      INITIAL_RENDER_LIMIT,
+      totalDisplayCountRef.current > 0 ? totalDisplayCountRef.current : INITIAL_RENDER_LIMIT * 20
+    );
+    setRenderLimit(minLimit);
+    const target = resolveScrollableContainer(scrollContainerRef.current);
+    if (target) {
+      requestAnimationFrame(() => {
+        target.scrollTop = Number.isFinite(savedTop) && savedTop > 0 ? savedTop : 0;
+      });
     }
   }, [folderPath, mode]);
 
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const target = e.currentTarget;
-    const scrollTop = target.scrollTop;
-    // 650px lookahead buffer ensures smooth scrolling without ever showing empty space or bottom hitch
-    if (
-      !isExpandingBatchRef.current &&
-      renderLimitRef.current < totalDisplayCountRef.current &&
-      target.scrollTop + target.clientHeight >= target.scrollHeight - SCROLL_TRIGGER_LOOKAHEAD_PX
-    ) {
-      isExpandingBatchRef.current = true;
-      setRenderLimit((prev) => Math.min(prev + SCROLL_BATCH_SIZE, totalDisplayCountRef.current));
-      requestAnimationFrame(() => {
-        isExpandingBatchRef.current = false;
-      });
-    }
-    if (scrollSaveTimerRef.current) {
-      clearTimeout(scrollSaveTimerRef.current);
-    }
-    scrollSaveTimerRef.current = setTimeout(() => {
-      sessionStorage.setItem(`teledrive_scroll_${mode}_${folderPath}`, String(scrollTop));
-    }, 120);
-  }, [mode, folderPath]);
+  const recordScrollPosition = useCallback(
+    (scrollTop: number) => {
+      if (scrollSaveTimerRef.current) {
+        clearTimeout(scrollSaveTimerRef.current);
+      }
+      scrollSaveTimerRef.current = setTimeout(() => {
+        sessionStorage.setItem(`teledrive_scroll_${mode}_${folderPath}`, String(scrollTop));
+      }, 120);
+    },
+    [mode, folderPath]
+  );
+
+  const handleScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => {
+      const target = e.currentTarget;
+      if (
+        shouldExpandRenderLimitOnScroll(
+          target,
+          SCROLL_TRIGGER_LOOKAHEAD_PX,
+          renderLimitRef.current,
+          totalDisplayCountRef.current
+        )
+      ) {
+        expandRenderBatch();
+      }
+      recordScrollPosition(target.scrollTop);
+    },
+    [expandRenderBatch, recordScrollPosition]
+  );
 
   // Clean up scroll save timer on unmount
   useEffect(() => {
@@ -1059,8 +1179,96 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   }, [dedupedActiveFiles, activeSortBy, filterType, dateRangeFilter, sizeRangeFilter, indexedFiles, mode, searchQuery]);
 
   // Keep total display count ref fresh for the bounded scroll handler
-  totalDisplayCountRef.current =
+  const totalDisplayCount =
     viewMode === "grid" ? Math.max(folders.length, regularFiles.length) : displayFiles.length;
+  totalDisplayCountRef.current = totalDisplayCount;
+
+  // DriveLayout's <main> owns page scrolling while FileBrowser grows with its content;
+  // observe both a bottom sentinel (IntersectionObserver) and the real scroll container
+  // so progressive batching always advances past the initial 72 items.
+  useEffect(() => {
+    if (renderLimit >= totalDisplayCount) return;
+
+    const scrollParent = resolveScrollableContainer(scrollContainerRef.current);
+    const checkViewportAndExpand = () => {
+      const sentinel = loadMoreSentinelRef.current;
+      if (sentinel) {
+        const rect = sentinel.getBoundingClientRect();
+        const containerBottom =
+          scrollParent && scrollParent !== scrollContainerRef.current
+            ? Math.min(window.innerHeight, scrollParent.getBoundingClientRect().bottom || window.innerHeight)
+            : window.innerHeight;
+        if (
+          shouldExpandRenderLimitForViewport(
+            rect.top,
+            containerBottom,
+            SCROLL_TRIGGER_LOOKAHEAD_PX,
+            renderLimitRef.current,
+            totalDisplayCountRef.current
+          )
+        ) {
+          expandRenderBatch();
+          return;
+        }
+      }
+      if (
+        scrollParent &&
+        shouldExpandRenderLimitOnScroll(
+          scrollParent,
+          SCROLL_TRIGGER_LOOKAHEAD_PX,
+          renderLimitRef.current,
+          totalDisplayCountRef.current
+        )
+      ) {
+        expandRenderBatch();
+      }
+    };
+
+    const rafId = requestAnimationFrame(checkViewportAndExpand);
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined" && loadMoreSentinelRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            expandRenderBatch();
+          }
+        },
+        {
+          root: null,
+          rootMargin: `${SCROLL_TRIGGER_LOOKAHEAD_PX}px 0px`,
+        }
+      );
+      observer.observe(loadMoreSentinelRef.current);
+    }
+
+    const onAncestorScroll = () => {
+      if (!scrollParent) return;
+      if (
+        shouldExpandRenderLimitOnScroll(
+          scrollParent,
+          SCROLL_TRIGGER_LOOKAHEAD_PX,
+          renderLimitRef.current,
+          totalDisplayCountRef.current
+        )
+      ) {
+        expandRenderBatch();
+      }
+      recordScrollPosition(scrollParent.scrollTop);
+    };
+
+    if (scrollParent && scrollParent !== scrollContainerRef.current) {
+      scrollParent.addEventListener("scroll", onAncestorScroll, { passive: true });
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      if (scrollParent && scrollParent !== scrollContainerRef.current) {
+        scrollParent.removeEventListener("scroll", onAncestorScroll);
+      }
+    };
+  }, [renderLimit, totalDisplayCount, viewMode, mode, folderPath, expandRenderBatch, recordScrollPosition]);
 
   // Lazily resolve compact thumbnails for visible Grid cards without writing
   // ephemeral local/blob URLs back into the synced Telegram Schema v3 index.
@@ -1124,13 +1332,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       // it, so we skip it and start building crumbs from segments[1]
       // (the device segment) onwards.
       const segments = folderPath.split("/").filter(Boolean);
-      const crumbs: { name: string; link: string }[] = [];
+      const crumbs: { name: string; link: string; path: string }[] = [];
       let accumPath = "";
       for (let i = 1; i < segments.length; i++) {
         accumPath += `/${segments[i]}`;
         crumbs.push({
           name: segments[i],
-          link: `/drive/backups/folder${accumPath}`,
+          link: buildBackupsFolderRoute(accumPath),
+          path: `${BACKUP_ROOT}${accumPath}`,
         });
       }
       return crumbs;
@@ -1140,7 +1349,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     let accumPath = "";
     return segments.map((seg) => {
       accumPath += `/${seg}`;
-      return { name: seg, link: `/drive/folder${accumPath}` };
+      return { name: seg, link: buildDriveFolderRoute(accumPath), path: accumPath };
     });
   }, [folderPath, mode]);
 
@@ -1264,7 +1473,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     const isDir = file.mime === "inode/directory" || file.mime === "application/x-directory";
     if (isDir) {
       clearSelection();
-      const fullPath = file.folderPath === "/" ? `/${file.name}` : `${file.folderPath}/${file.name}`;
+      const fullPath = normalizeFolderFullPath(file.folderPath, file.name);
       // Backups folders live under `/TeleDrive Backups/...`; route them
       // through the dedicated Backups sub-route so the user stays in
       // the read-only Backups view rather than landing on a 404.
@@ -1282,9 +1491,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             : fullPath.startsWith(BACKUP_ROOT_PREFIX)
             ? fullPath.substring(BACKUP_ROOT_PREFIX.length)
             : fullPath.replace(/^\/+/, "");
-        navigate(`/drive/backups/folder${relative ? `/${relative}` : ""}`);
+        navigate(buildBackupsFolderRoute(relative));
       } else {
-        navigate(`/drive/folder${fullPath}`);
+        navigate(buildDriveFolderRoute(fullPath));
       }
     } else {
       toastPreview(file);
@@ -1301,13 +1510,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       e.preventDefault();
     }
     const isDir = file.mime === "inode/directory" || file.mime === "application/x-directory";
-    // On mobile touch devices without active multi-selection, single-tap a directory to navigate directly
-    if (isMobile && selectedIds.length === 0 && isDir) {
+    // On mobile & touch devices without active multi-selection, single-tap a directory to navigate directly
+    if (showTouchAffordances && selectedIds.length === 0 && isDir) {
       handleItemDoubleClick(file);
       return;
     }
     toggleSelect(file.id);
-  }, [isMobile, selectedIds.length, handleItemDoubleClick, toggleSelect]);
+  }, [showTouchAffordances, selectedIds.length, handleItemDoubleClick, toggleSelect]);
 
   // Dialog actions
   const handleCreateFolderSubmit = (e: React.FormEvent) => {
@@ -1365,12 +1574,12 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   }, [openRenameDialog, deletePermanently, selectedIds, clearSelection]);
 
   const handleTouchStartItem = useCallback((file: TeleFile) => {
-    if (!isMobile) return;
+    if (!showTouchAffordances) return;
     if (touchTimeoutRef.current) window.clearTimeout(touchTimeoutRef.current);
     touchTimeoutRef.current = window.setTimeout(() => {
       setMobileContextFile(file);
     }, 600);
-  }, [isMobile]);
+  }, [showTouchAffordances]);
 
   const handleTouchEndItem = useCallback(() => {
     if (touchTimeoutRef.current) {
@@ -1482,10 +1691,10 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   };
 
   return (
-    <div className={cn("flex flex-col h-full px-3 pt-2 pb-4 md:p-6 lg:p-7 space-y-4", isDraggingActive && "dragging-active")}>
+    <div className={cn("flex flex-col h-full min-w-0 overflow-x-hidden px-3.5 pt-2.5 pb-3 md:p-5 space-y-3.5", isDraggingActive && "dragging-active")}>
       {/* File Browser Header Toolbar: Show on desktop OR when there are breadcrumbs on mobile */}
       {(!isMobile || breadcrumbs.length > 0) && (
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between pb-1 sm:pb-2 shrink-0">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between shrink-0">
           <div className="space-y-1">
             {/* Hide h1 on mobile — the DriveLayout topbar already shows the page title inline */}
             <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]">
@@ -1535,24 +1744,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         to={crumb.link}
                         onClick={clearSelection}
                         onDragOver={mode !== "backups" ? (e) => handleDragOverCard(e, `crumb_${crumb.link}`) : undefined}
-                        onDrop={mode !== "backups" ? (e) => {
-                          const drivePrefix = "/drive/folder";
-                          const backupsPrefix = "/drive/backups/folder";
-                          let targetPath: string;
-                          if (crumb.link.startsWith(backupsPrefix)) {
-                            targetPath = crumb.link.substring(backupsPrefix.length);
-                          } else {
-                            targetPath = crumb.link.substring(drivePrefix.length);
-                          }
-                          handleDrop(e, targetPath);
-                        } : undefined}
-                        data-drop-path={
-                          mode === "backups"
-                            ? undefined
-                            : ((crumb.link.startsWith("/drive/backups/folder")
-                              ? crumb.link.substring("/drive/backups/folder".length)
-                              : crumb.link.substring("/drive/folder".length)) || "/")
-                        }
+                        onDrop={mode !== "backups" ? (e) => handleDrop(e, crumb.path) : undefined}
+                        data-drop-path={mode === "backups" ? undefined : crumb.path}
                         className={cn(
                           "hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] transition-colors font-medium text-[#444746] dark:text-[#c4c7c5] px-1.5 py-0.5 rounded-md",
                           isDraggingActive && "pointer-events-none-children",
@@ -1569,7 +1762,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           </div>
 
           {/* Desktop Toolbar Controls */}
-          <div className="hidden sm:flex items-center gap-1.5 sm:mt-1">
+          <div className="hidden md:flex items-center gap-1.5">
             {mode === "trash" && displayFiles.length > 0 && (
               <Button
                 variant="outline"
@@ -1850,20 +2043,20 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         /* GRID VIEW */
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto min-h-0 select-none pb-20 pr-1 space-y-8"
+          className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-20 md:pb-2 space-y-6"
           onDragOver={handleGlobalDragOver}
           onDrop={handleGlobalDrop}
           onScroll={handleScroll}
         >
           {/* Folders Section */}
           {folders.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <h2 className="text-xs font-semibold text-[#444746] dark:text-[#c4c7c5] tracking-wide block">
                 {folders.length > renderLimit
                   ? t("browser.sections.foldersPartial", { shown: Math.min(folders.length, renderLimit), total: folders.length })
                   : t("browser.sections.folders")}
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2 sm:gap-3 px-0.5">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3.5">
                 {folders.slice(0, renderLimit).map((folder, index) => {
                   const isSelected = selectedIdsSet.has(folder.id);
                   const isBeingDragged = draggedId !== null && (draggedId === folder.id || (isSelected && selectedIdsSet.has(draggedId)));
@@ -1876,7 +2069,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       isBeingDragged={isBeingDragged}
                       isDragOver={dragOverId === folder.id}
                       isDraggingActive={isDraggingActive}
-                      isMobile={isMobile}
+                      isMobile={showTouchAffordances}
                       onItemClick={handleItemClick}
                       onItemDoubleClick={handleItemDoubleClick}
                       onPointerDown={handlePointerDown}
@@ -1901,13 +2094,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
           {/* Files Section */}
           {regularFiles.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <h2 className="text-xs font-semibold text-[#444746] dark:text-[#c4c7c5] tracking-wide block">
                 {regularFiles.length > renderLimit
                   ? t("browser.sections.filesPartial", { shown: Math.min(regularFiles.length, renderLimit), total: regularFiles.length })
                   : t("browser.sections.files")}
               </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-4 px-0.5">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3.5">
                 {regularFiles.slice(0, renderLimit).map((file, index) => {
                   const isSelected = selectedIdsSet.has(file.id);
                   const isBeingDragged =
@@ -1925,7 +2118,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       foldersCount={folders.length}
                       isSelected={isSelected}
                       isBeingDragged={isBeingDragged}
-                      isMobile={isMobile}
+                      isMobile={showTouchAffordances}
                       thumbSrc={thumbSrc}
                       formattedSize={formatFileSize(file.size)}
                       formattedDate={formatShortDate(file.uploadedAt, i18n.language)}
@@ -1953,20 +2146,35 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               </div>
             </div>
           )}
+
+          {renderLimit < totalDisplayCount && (
+            <div ref={loadMoreSentinelRef} className="flex justify-center pt-2 pb-4">
+              <button
+                type="button"
+                onClick={expandRenderBatch}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-full border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
+              >
+                {t("browser.sections.filesPartial", {
+                  shown: Math.min(renderLimit, totalDisplayCount),
+                  total: totalDisplayCount,
+                })}
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* LIST VIEW */
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto min-h-0 select-none pb-20 border border-slate-200/80 dark:border-white/[0.04] rounded-2xl bg-white dark:bg-[#0a0a0a] shadow-xs"
+          className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-14 md:pb-0 border border-slate-200/80 dark:border-white/[0.08] rounded-xl sm:rounded-2xl bg-white dark:bg-[#0a0a0a] shadow-xs"
           onDragOver={handleGlobalDragOver}
           onDrop={handleGlobalDrop}
           onScroll={handleScroll}
         >
-          <table className="w-full text-left border-collapse">
+          <table className="w-full table-fixed text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-white/[0.04] text-[11px] font-semibold text-[#444746] dark:text-[#8e918f] select-none bg-slate-50/70 dark:bg-[#111214]/60">
-                <th className="py-3 px-4 w-12 text-center">
+              <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold text-[#444746] dark:text-[#8e918f] select-none bg-slate-50/70 dark:bg-[#111214]/60">
+                <th className="py-3 px-3 sm:px-4 w-11 sm:w-12 text-center">
                   <input
                     type="checkbox"
                     aria-label={t("browser.selectAll", "Select all items")}
@@ -1978,14 +2186,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         clearSelection();
                       }
                     }}
-                    className="h-4 w-4 rounded-sm border-slate-300 dark:border-white/[0.1] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer"
+                    className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer"
                   />
                 </th>
-                <th className="py-3 px-4 font-semibold w-full sm:w-auto">{t("browser.columns.name")}</th>
-                <th className="py-3 px-4 hidden sm:table-cell font-semibold">{t("browser.columns.type")}</th>
-                <th className="py-3 px-4 hidden md:table-cell font-semibold">{t("browser.columns.fileSize")}</th>
-                <th className="py-3 px-4 hidden lg:table-cell font-semibold">{t("browser.columns.lastModified")}</th>
-                <th className="py-3 px-4 w-14"></th>
+                <th className="py-3 px-2.5 sm:px-4 font-semibold">{t("browser.columns.name")}</th>
+                <th className="py-3 px-4 hidden sm:table-cell sm:w-28 md:w-32 font-semibold whitespace-nowrap">{t("browser.columns.type")}</th>
+                <th className="py-3 px-4 hidden md:table-cell md:w-24 font-semibold whitespace-nowrap">{t("browser.columns.fileSize")}</th>
+                <th className="py-3 px-4 hidden lg:table-cell lg:w-36 font-semibold whitespace-nowrap">{t("browser.columns.lastModified")}</th>
+                <th className="py-3 px-2 sm:px-4 w-12 sm:w-14"></th>
               </tr>
             </thead>
             <tbody>
@@ -2003,7 +2211,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     isSelected={isSelected}
                     isBeingDragged={isBeingDragged}
                     isDragOver={dragOverId === file.id}
-                    isMobile={isMobile}
+                    isMobile={showTouchAffordances}
                     formattedSize={isDir ? "—" : formatFileSize(file.size)}
                     formattedDateShort={formatShortDate(file.uploadedAt, i18n.language)}
                     formattedDateFull={formatFullDate(file.uploadedAt, i18n.language)}
@@ -2031,6 +2239,20 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               })}
             </tbody>
           </table>
+          {renderLimit < totalDisplayCount && (
+            <div ref={loadMoreSentinelRef} className="flex justify-center py-4 border-t border-slate-100 dark:border-white/[0.04]">
+              <button
+                type="button"
+                onClick={expandRenderBatch}
+                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-full border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
+              >
+                {t("browser.sections.filesPartial", {
+                  shown: Math.min(renderLimit, totalDisplayCount),
+                  total: totalDisplayCount,
+                })}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -2093,10 +2315,10 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-6 left-1/2 transform -translate-x-1/2 z-50 flex items-center gap-2.5 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white/95 dark:bg-[#141518]/95 text-[#1f1f1f] dark:text-[#e3e3e3] px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.06] backdrop-blur-md animate-slide-up select-none">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258]">{selectedIds.length}</span>
-            <span className="text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
+        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white/95 dark:bg-[#141518]/95 text-[#1f1f1f] dark:text-[#e3e3e3] px-3 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] backdrop-blur-md animate-slide-up select-none">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258] shrink-0">{selectedIds.length}</span>
+            <span className="hidden min-[380px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
           </div>
           <div className="h-4 w-px bg-slate-300/80 dark:bg-white/[0.06]" />
           
@@ -2224,7 +2446,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       </Dialog>
 
       {/* Mobile Context Menu Bottom Sheet */}
-      {isMobile && (
+      {showTouchAffordances && (
         <Sheet open={!!mobileContextFile} onOpenChange={(open) => !open && setMobileContextFile(null)}>
           <SheetContent side="bottom" className="rounded-t-2xl px-4 sm:px-6 pt-5 pb-[calc(var(--safe-area-bottom,0px)+1rem)] max-h-[85dvh] overflow-y-auto bg-white dark:bg-[#0d0e11] border-t dark:border-white/[0.08]">
             {mobileContextFile && (

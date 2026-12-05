@@ -88,6 +88,7 @@ export async function takeSnapshot(
           `${SNAPSHOT_PREFIX}\n` + JSON.stringify(snapshotPayload, null, 2);
         const result = await client.sendMessage(peer, {
           message: body,
+          parseMode: false,
           // silent: don't notify the user. Snapshots are background work.
           silent: true,
         } as any);

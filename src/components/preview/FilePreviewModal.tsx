@@ -2294,7 +2294,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
                   {/* Main Viewport */}
                   <div
-                    className="flex-1 h-full flex items-center justify-center p-6 relative overflow-hidden select-none cursor-grab active:cursor-grabbing"
+                    className="flex-1 h-full flex items-center justify-center p-3 sm:p-6 relative overflow-hidden select-none cursor-grab active:cursor-grabbing"
                     onMouseDown={handleMouseDown}
                     onMouseMove={handleMouseMove}
                     onMouseUp={handleMouseUp}
@@ -2362,7 +2362,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                             logger.warn(`[FilePreviewModal] Image failed to render: ${file.name}`);
                             setImageError(true);
                           }}
-                          className="max-w-[85vw] max-h-[80vh] object-contain pointer-events-none"
+                          className="max-w-[92vw] sm:max-w-[85vw] max-h-[78dvh] sm:max-h-[80vh] object-contain pointer-events-none"
                           style={{
                             boxShadow: "0 25px 60px rgba(0,0,0,0.35)",
                             borderRadius: "4px",
@@ -2372,7 +2372,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     </div>
 
                   {/* Floating bottom controls bar (glassmorphic pill) */}
-                  <div className="absolute bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] left-1/2 -translate-x-1/2 flex items-center gap-2.5 px-4 py-2 rounded-full border shadow-xl backdrop-blur-md bg-white/75 dark:bg-[#141518]/90 border-slate-200/50 dark:border-white/[0.06] text-slate-700 dark:text-slate-200 z-20">
+                  <div className="absolute bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-1/2 -translate-x-1/2 flex items-center gap-1.5 sm:gap-2.5 max-w-[calc(100vw-1.5rem)] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full border shadow-xl backdrop-blur-md bg-white/80 dark:bg-[#141518]/90 border-slate-200/60 dark:border-white/[0.1] text-slate-700 dark:text-slate-200 z-20">
                     <button
                       onClick={zoomOut}
                       title={t("image.zoomOut")}
@@ -2424,10 +2424,10 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   </div>
                 </div>
 
-                {/* Collapsible Info Panel */}
+                {/* Collapsible Info Panel (bottom sheet on compact screens, side drawer on tablet/desktop) */}
                 {showDetails && (
                   <div
-                    className="w-64 border-l flex flex-col shrink-0 animate-in slide-in-from-right duration-250"
+                    className="absolute inset-x-0 bottom-0 max-h-[60dvh] rounded-t-2xl border-t md:rounded-none md:static md:max-h-none md:w-72 md:border-t-0 md:border-l flex flex-col shrink-0 z-30 shadow-2xl md:shadow-none pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))] md:pb-0 animate-in slide-in-from-bottom md:slide-in-from-right duration-200"
                     style={{
                       background: isDark ? "#111214" : "#fafafa",
                       borderColor: colors.border,
@@ -2569,12 +2569,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
                 {/* Glassmorphic Control Bar */}
                 <div
-                  className={`absolute bottom-6 left-6 right-6 p-4 rounded-2xl flex flex-col gap-2.5 transition-all duration-300 shadow-2xl border border-white/10 backdrop-blur-md bg-black/60 text-white z-20 ${
+                  className={`absolute bottom-[calc(1rem+var(--safe-area-bottom,env(safe-area-inset-bottom,0px)))] left-3 right-3 sm:left-6 sm:right-6 p-3 sm:p-4 rounded-2xl flex flex-col gap-2 sm:gap-2.5 transition-all duration-300 shadow-2xl border border-white/10 backdrop-blur-md bg-black/60 text-white z-20 ${
                     showVideoControls ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2 pointer-events-none"
                   }`}
                 >
                   {/* Progress Timeline Slider */}
-                  <div className="flex items-center gap-3 w-full">
+                  <div className="flex items-center gap-2.5 sm:gap-3 w-full">
                     <span className="text-[10px] font-mono text-white/70 min-w-[35px] text-right">
                       {formatTime(videoCurrentTime)}
                     </span>
@@ -2593,12 +2593,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   </div>
 
                   {/* Buttons & Sliders */}
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     {/* Left: Play/Pause, Skip Back, Skip Forward, Volume */}
-                    <div className="flex items-center gap-3.5">
+                    <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
                       <button
                         onClick={togglePlayVideo}
-                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/90 hover:text-white"
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/90 hover:text-white"
                       >
                         {isVideoPlaying ? <Pause className="h-4.5 w-4.5" /> : <Play className="h-4.5 w-4.5" />}
                       </button>
@@ -2606,7 +2606,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       <button
                         onClick={() => skipVideo(-10)}
                         title={t("media.skipBack")}
-                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
                       >
                         <SkipBack className="h-4 w-4" />
                       </button>
@@ -2614,18 +2614,18 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       <button
                         onClick={() => skipVideo(10)}
                         title={t("media.skipForward")}
-                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
                       >
                         <SkipForward className="h-4 w-4" />
                       </button>
 
-                      <div className="h-4 w-px bg-white/10" />
+                      <div className="h-4 w-px bg-white/10 hidden sm:block" />
 
                       {/* Volume controls */}
                       <div className="flex items-center gap-1.5 group/volume">
                         <button
                           onClick={toggleVideoMute}
-                          className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                          className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
                         >
                           {isVideoMuted || videoVolume === 0 ? (
                             <VolumeX className="h-4.5 w-4.5" />
@@ -2640,13 +2640,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           step={0.05}
                           value={isVideoMuted ? 0 : videoVolume}
                           onChange={handleVideoVolumeChange}
-                          className="w-16 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white hover:accent-blue-500 focus:outline-none transition-all duration-200"
+                          className="hidden sm:block w-16 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white hover:accent-blue-500 focus:outline-none transition-all duration-200"
                         />
                       </div>
                     </div>
 
                     {/* Right: Speed, Fullscreen */}
-                    <div className="flex items-center gap-3 relative">
+                    <div className="flex items-center gap-2 sm:gap-3 relative shrink-0">
                       {/* Playback Speed selector */}
                       <div className="relative">
                         <button
@@ -2687,7 +2687,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
             {/* AUDIO */}
             {isAudio && contentUrl && !mediaError && (
-              <div className="w-full h-full flex items-center justify-center p-6 bg-slate-950/5 animate-in fade-in duration-200">
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-slate-950/5 animate-in fade-in duration-200">
                 {/* Audio Element */}
                 <audio
                   ref={audioRef}
@@ -2716,7 +2716,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
                 {/* Glassmorphic Music Card */}
                 <div
-                  className={`flex flex-col items-center gap-6 p-8 rounded-3xl max-w-sm w-full border backdrop-blur-lg shadow-2xl transition-all duration-350 ${
+                  className={`flex flex-col items-center gap-4 sm:gap-6 [@media(max-height:540px)]:gap-3 p-5 sm:p-8 [@media(max-height:540px)]:p-4 rounded-3xl max-w-sm w-full my-auto border backdrop-blur-lg shadow-2xl transition-all duration-350 ${
                     isDark
                       ? "bg-slate-900/60 border-slate-800/40 shadow-[0_0_50px_rgba(20,184,166,0.15)]"
                       : "bg-white/60 border-slate-200/50 shadow-[0_0_40px_rgba(20,184,166,0.1)]"
@@ -2726,7 +2726,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <div className="relative group select-none">
                     {/* Outer glowing border */}
                     <div
-                      className={`h-40 w-40 rounded-full flex items-center justify-center bg-slate-950/95 dark:bg-black/90 relative shadow-2xl transition-transform duration-300 ${
+                      className={`h-32 w-32 sm:h-40 sm:w-40 [@media(max-height:540px)]:h-24 [@media(max-height:540px)]:w-24 rounded-full flex items-center justify-center bg-slate-950/95 dark:bg-black/90 relative shadow-2xl transition-transform duration-300 ${
                         isAudioPlaying ? "scale-105" : "scale-100"
                       }`}
                       style={{
@@ -3120,9 +3120,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       {/* ── Status bar ───────────────────────────────────────────────────── */}
       {(isCode || isMarkdownFile || isHtmlFile || isTableData || isPresentationView || isEditMode) && !loading && !error && (textContent !== null || isWorkbookFile || isPresentationView) ? (
         <div
-          className="flex items-center justify-between px-3 sm:px-4 shrink-0 select-none overflow-x-auto no-scrollbar pb-[env(safe-area-inset-bottom,0px)]"
+          className="flex items-center justify-between px-3 sm:px-4 shrink-0 select-none overflow-x-auto no-scrollbar pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
           style={{
-            height: "calc(26px + env(safe-area-inset-bottom, 0px))",
+            height: "calc(26px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)))",
             background: colors.statusbar,
             borderTop: `1px solid ${colors.border}`,
           }}
@@ -3141,7 +3141,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           )}
         </div>
       ) : (
-        <div className="h-[env(safe-area-inset-bottom,0px)] shrink-0" />
+        <div className="h-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))] shrink-0" />
       )}
     </div>
   );

@@ -156,6 +156,7 @@ export async function cloneTelegramFileMessages(
       file: doc,
       forceDocument: true,
       caption,
+      parseMode: false,
     });
 
     if (i === 0) primaryMessage = sent;

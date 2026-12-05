@@ -259,7 +259,8 @@
     "folder": {
       "alreadyExists": "Folder \"{{name}}\" sudah ada",
       "created": "Folder \"{{name}}\" berhasil dibuat",
-      "createFailed": "Gagal membuat folder"
+      "createFailed": "Gagal membuat folder",
+      "invalidSlash": "Nama folder tidak boleh berisi '/'"
     },
     "rename": {
       "success": "Berhasil mengganti nama",

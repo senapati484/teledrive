@@ -186,7 +186,8 @@
     "folder": {
       "alreadyExists": "Der Ordner „{{name}}“ existiert bereits",
       "created": "Ordner „{{name}}“ erfolgreich erstellt",
-      "createFailed": "Ordner konnte nicht erstellt werden"
+      "createFailed": "Ordner konnte nicht erstellt werden",
+      "invalidSlash": "Ordnernamen dürfen kein „/“ enthalten"
     },
     "rename": {
       "success": "Erfolgreich umbenannt",

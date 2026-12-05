@@ -259,7 +259,8 @@
     "folder": {
       "alreadyExists": "Le dossier « {{name}} » existe déjà",
       "created": "Dossier « {{name}} » créé avec succès",
-      "createFailed": "Échec de la création du dossier"
+      "createFailed": "Échec de la création du dossier",
+      "invalidSlash": "Les noms de dossier ne peuvent pas contenir « / »"
     },
     "rename": {
       "success": "Renommé avec succès",

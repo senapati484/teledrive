@@ -195,7 +195,9 @@ describe("dedupeCheck & zero-byte clone", () => {
     expect(sendFileMock).toHaveBeenCalledTimes(2);
     expect(sendFileMock.mock.calls[0][1].caption).toContain("teledrive_file:");
     expect(sendFileMock.mock.calls[0][1].caption).toContain('"seg":0');
+    expect(sendFileMock.mock.calls[0][1].parseMode).toBe(false);
     expect(sendFileMock.mock.calls[1][1].caption).toContain("teledrive_file_part:");
     expect(sendFileMock.mock.calls[1][1].caption).toContain('"seg":1');
+    expect(sendFileMock.mock.calls[1][1].parseMode).toBe(false);
   });
 });

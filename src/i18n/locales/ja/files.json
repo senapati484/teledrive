@@ -186,7 +186,8 @@
     "folder": {
       "alreadyExists": "フォルダ「{{name}}」はすでに存在します",
       "created": "フォルダ「{{name}}」が正常に作成されました",
-      "createFailed": "フォルダーの作成に失敗しました"
+      "createFailed": "フォルダーの作成に失敗しました",
+      "invalidSlash": "フォルダ名に「/」を含めることはできません"
     },
     "rename": {
       "success": "名前が正常に変更されました",
