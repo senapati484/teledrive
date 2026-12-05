@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -48,7 +49,17 @@ vi.mock("@/components/settings/SecuritySection", () => ({ default: () => null })
 vi.mock("@/components/settings/AboutSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/RecoveryDialog", () => ({ default: () => null }));
 
-const ROOT_DIR = path.resolve(import.meta.dirname, "../../..");
+function findRepoRoot(startDir: string): string {
+  let dir = startDir;
+  while (dir && !fs.existsSync(path.join(dir, "src", "index.css"))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) return process.cwd();
+    dir = parent;
+  }
+  return dir;
+}
+
+const ROOT_DIR = findRepoRoot(fileURLToPath(new URL(".", import.meta.url)));
 
 function stubViewport(width: number, height: number, mobileOS: boolean) {
   platformState.width = width;
