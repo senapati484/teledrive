@@ -12,7 +12,8 @@
     "about": "О программе",
     "encryption": "Шифрование",
     "security": "Security & App Lock",
-    "general": "Общие"
+    "general": "Общие",
+    "network": "Сеть и прокси"
   },
   "language": {
     "title": "Язык",
@@ -235,6 +236,20 @@
       "cancel": "Отмена",
       "scanningHint": "Поиск неиндексированных файлов и старых снимков каталога в вашем канале хранения…",
       "rateLimited": "Достигнут лимит Telegram — повторная попытка через {{seconds}}с…"
+    },
+    "channel": {
+      "title": "Канал хранения Telegram",
+      "connectedId": "ID подключённого канала: {{id}}",
+      "switchButton": "Сменить канал",
+      "switchHint": "Если файлы находятся в другом канале TeleDrive или другом вашем канале, выберите его ниже или вставьте ссылку, @username или -100 ID.",
+      "inputPlaceholder": "Вставьте ссылку, @username или -100 ID",
+      "connectButton": "Подключить",
+      "loadingList": "Загрузка ваших каналов Telegram…",
+      "activeBadge": "Активен",
+      "ownerBadge": "Владелец",
+      "adminBadge": "Админ",
+      "switchedToast": "Канал переключён, файлы синхронизированы.",
+      "switchFailed": "Не удалось переключить канал хранения."
     }
   },
   "about": {
@@ -408,6 +423,52 @@
       "startMinimizedEnabled": "TeleDrive будет запускаться свернутым в системный трей.",
       "startMinimizedDisabled": "При запуске TeleDrive будет открывать главное окно.",
       "startMinimizedFailed": "Не удалось обновить настройку окна при запуске."
+    }
+  },
+  "network": {
+    "title": "Сеть и прокси",
+    "dialogTitle": "Настройка прокси Telegram",
+    "description": "Укажите прокси MTProto, SOCKS5 или HTTP, если прямое подключение к Telegram ограничено в вашем регионе.",
+    "autoFallbackNote": "Без пользовательского прокси TeleDrive автоматически переключается между WebSocket, прямым MTProto TCP и системным SOCKS5/HTTP.",
+    "desktopOnlyHint": "Пользовательские прокси работают только в нативном приложении TeleDrive.",
+    "status": {
+      "direct": "Прямое / автоподключение",
+      "testing": "Проверка прокси…",
+      "connected": "Прокси {{protocol}} активен"
+    },
+    "linkInput": {
+      "label": "Быстрое подключение по ссылке",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... или t.me/proxy...",
+      "hint": "Поддерживаются tg://proxy, t.me/proxy (включая Fake-TLS), tg://socks, socks5:// и http://."
+    },
+    "manual": {
+      "toggle": "Ручная настройка сервера",
+      "protocol": "Тип прокси",
+      "host": "Сервер / Хост",
+      "port": "Порт",
+      "secret": "Секрет MTProto",
+      "username": "Логин (необязательно)",
+      "password": "Пароль (необязательно)"
+    },
+    "actions": {
+      "paste": "Вставить ссылку",
+      "connect": "Проверить и подключить",
+      "testAndSave": "Проверить и сохранить",
+      "useDirect": "Отключить прокси",
+      "saveAnyway": "Сохранить всё равно"
+    },
+    "toasts": {
+      "connectedWithLatency": "Прокси подключён ({{ms}} мс)",
+      "saved": "Настройки прокси сохранены",
+      "clipboardEmpty": "Вставьте ссылку прокси в поле.",
+      "directRestored": "Восстановлено прямое подключение"
+    },
+    "errors": {
+      "linkRequired": "Сначала вставьте ссылку прокси.",
+      "invalidLink": "Некорректная ссылка прокси.",
+      "invalidFields": "Проверьте адрес, порт и секрет.",
+      "saveFailed": "Не удалось применить настройки прокси.",
+      "clearFailed": "Не удалось отключить прокси."
     }
   }
 }

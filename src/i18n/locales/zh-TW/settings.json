@@ -12,7 +12,8 @@
     "about": "關於",
     "encryption": "端對端加密",
     "security": "Security & App Lock",
-    "general": "一般"
+    "general": "一般",
+    "network": "網路與代理"
   },
   "language": {
     "title": "語言",
@@ -235,6 +236,20 @@
       "cancel": "取消",
       "scanningHint": "正在儲存頻道中尋找未建立索引的檔案與較早的目錄快照…",
       "rateLimited": "已達 Telegram 速率限制 — {{seconds}}秒後重試…"
+    },
+    "channel": {
+      "title": "Telegram 儲存頻道",
+      "connectedId": "已連線頻道 ID：{{id}}",
+      "switchButton": "切換頻道",
+      "switchHint": "如果檔案位於另一個 TeleDrive 頻道或自訂頻道，請在下方選擇或貼上頻道連結、@使用者名稱或 -100 ID。",
+      "inputPlaceholder": "貼上連結、@使用者名稱或 -100 ID",
+      "connectButton": "連線",
+      "loadingList": "正在載入你的 Telegram 頻道…",
+      "activeBadge": "目前使用",
+      "ownerBadge": "擁有者",
+      "adminBadge": "管理員",
+      "switchedToast": "已切換儲存頻道並同步檔案。",
+      "switchFailed": "無法切換儲存頻道。"
     }
   },
   "about": {
@@ -408,6 +423,52 @@
       "startMinimizedEnabled": "TeleDrive 將在啟動時直接最小化至系統匣。",
       "startMinimizedDisabled": "TeleDrive 將在啟動時正常開啟主視窗。",
       "startMinimizedFailed": "無法更新啟動視窗設定。"
+    }
+  },
+  "network": {
+    "title": "網路與代理",
+    "dialogTitle": "Telegram 代理設定",
+    "description": "當所在地區限制直接連線至 Telegram 時，可設定 MTProto、SOCKS5 或 HTTP 代理。",
+    "autoFallbackNote": "未設定自訂代理時，TeleDrive 會在 Telegram WebSocket、直連 MTProto TCP 與系統 SOCKS5/HTTP 代理間自動切換。",
+    "desktopOnlyHint": "自訂代理通道需使用原生 TeleDrive 應用程式（桌面、Android 或 iOS）。",
+    "status": {
+      "direct": "直連 / 自動路由",
+      "testing": "正在測試代理連線…",
+      "connected": "{{protocol}} 代理已啟用"
+    },
+    "linkInput": {
+      "label": "透過代理連結快速連線",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... 或 t.me/proxy...",
+      "hint": "支援 tg://proxy、t.me/proxy（含 Fake-TLS）、tg://socks、socks5:// 與 http:// 連結。"
+    },
+    "manual": {
+      "toggle": "手動伺服器設定",
+      "protocol": "代理類型",
+      "host": "伺服器 / 主機名稱",
+      "port": "連接埠",
+      "secret": "MTProto 金鑰 (Secret)",
+      "username": "使用者名稱（選填）",
+      "password": "密碼（選填）"
+    },
+    "actions": {
+      "paste": "貼上代理連結",
+      "connect": "測試並連線",
+      "testAndSave": "測試並儲存代理",
+      "useDirect": "使用直連",
+      "saveAnyway": "仍要儲存"
+    },
+    "toasts": {
+      "connectedWithLatency": "代理已連線 ({{ms}} ms)",
+      "saved": "代理設定已儲存",
+      "clipboardEmpty": "請在欄位中貼上代理連結。",
+      "directRestored": "已切換回直接連線"
+    },
+    "errors": {
+      "linkRequired": "請先貼上代理連結。",
+      "invalidLink": "無效的代理連結。",
+      "invalidFields": "請檢查主機、連接埠與金鑰。",
+      "saveFailed": "無法套用代理設定。",
+      "clearFailed": "無法停用代理。"
     }
   }
 }

@@ -5,6 +5,7 @@ const { clientMock } = vi.hoisted(() => ({
   clientMock: {
     getEntity: vi.fn(),
     getDialogs: vi.fn(),
+    getMessages: vi.fn(),
     invoke: vi.fn(),
   },
 }));
@@ -95,6 +96,38 @@ describe("ensureStorageChannel", () => {
     await expect(ensureStorageChannel("+15550001")).rejects.toThrow(
       ChannelCreationRestrictedError
     );
+  });
+
+  it("prefers the matching channel containing teledrive_index when duplicate TeleDrive Storage channels exist", async () => {
+    clientMock.getDialogs.mockImplementation(async ({ folder }: any) =>
+      folder === 0
+        ? [
+            {
+              id: -1001,
+              title: STORAGE_TITLE,
+              isChannel: true,
+              entity: { id: 1, creator: true, className: "Channel" },
+            },
+            {
+              id: -1002,
+              title: STORAGE_TITLE,
+              isChannel: true,
+              entity: { id: 2, creator: true, className: "Channel" },
+            },
+          ]
+        : []
+    );
+
+    clientMock.getMessages.mockImplementation(async (peer: any) => {
+      const rawId = typeof peer === "string" ? peer : String(peer?.id ?? peer?.channelId ?? "");
+      if (rawId === "2" || rawId === "-1002") {
+        return [{ id: 50, text: '{"teledrive_index":true,"files":[]}' }];
+      }
+      return [];
+    });
+
+    await expect(ensureStorageChannel("+15550001")).resolves.toBe("-1002");
+    expect(mockSaveSecret).toHaveBeenCalledWith("telegram_channel_id_+15550001", "-1002");
   });
 });
 

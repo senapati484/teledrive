@@ -12,7 +12,8 @@
     "about": "À propos",
     "encryption": "Chiffrement",
     "security": "Security & App Lock",
-    "general": "Général"
+    "general": "Général",
+    "network": "Réseau et proxy"
   },
   "language": {
     "title": "Langue",
@@ -271,6 +272,20 @@
       "cancel": "Annuler",
       "scanningHint": "Recherche de fichiers non indexés et d'anciens instantanés du catalogue dans votre canal de stockage…",
       "rateLimited": "Limite Telegram atteinte — nouvelle tentative dans {{seconds}}s…"
+    },
+    "channel": {
+      "title": "Canal de stockage Telegram",
+      "connectedId": "ID du canal connecté : {{id}}",
+      "switchButton": "Changer de canal",
+      "switchHint": "Si vos fichiers sont dans un autre canal TeleDrive ou personnalisé, sélectionnez-le ci-dessous ou collez son lien, @nom ou ID -100.",
+      "inputPlaceholder": "Collez un lien, @nom ou ID -100",
+      "connectButton": "Connecter",
+      "loadingList": "Chargement de vos canaux Telegram…",
+      "activeBadge": "Actif",
+      "ownerBadge": "Propriétaire",
+      "adminBadge": "Admin",
+      "switchedToast": "Canal modifié et fichiers synchronisés.",
+      "switchFailed": "Impossible de changer de canal."
     }
   },
   "about": {
@@ -453,6 +468,52 @@
       "startMinimizedEnabled": "TeleDrive démarrera réduit dans la zone de notification.",
       "startMinimizedDisabled": "TeleDrive affichera la fenêtre principale au démarrage.",
       "startMinimizedFailed": "Impossible de mettre à jour l'option de fenêtre au démarrage."
+    }
+  },
+  "network": {
+    "title": "Réseau et proxy",
+    "dialogTitle": "Configuration du proxy Telegram",
+    "description": "Configurez un proxy MTProto, SOCKS5 ou HTTP si les connexions directes à Telegram sont restreintes dans votre région.",
+    "autoFallbackNote": "Sans proxy personnalisé, TeleDrive bascule automatiquement entre WebSocket, MTProto TCP direct et les proxies système SOCKS5/HTTP.",
+    "desktopOnlyHint": "Les tunnels proxy personnalisés nécessitent l’application native TeleDrive.",
+    "status": {
+      "direct": "Connexion directe / automatique",
+      "testing": "Test du proxy en cours…",
+      "connected": "Proxy {{protocol}} actif"
+    },
+    "linkInput": {
+      "label": "Connexion rapide via lien proxy",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... ou t.me/proxy...",
+      "hint": "Prend en charge tg://proxy, t.me/proxy (MTProto incl. Fake-TLS), tg://socks, socks5:// et http://."
+    },
+    "manual": {
+      "toggle": "Configuration manuelle du serveur",
+      "protocol": "Type de proxy",
+      "host": "Serveur / Hôte",
+      "port": "Port",
+      "secret": "Secret MTProto",
+      "username": "Nom d’utilisateur (optionnel)",
+      "password": "Mot de passe (optionnel)"
+    },
+    "actions": {
+      "paste": "Coller le lien proxy",
+      "connect": "Tester et connecter",
+      "testAndSave": "Tester et enregistrer",
+      "useDirect": "Connexion directe",
+      "saveAnyway": "Enregistrer quand même"
+    },
+    "toasts": {
+      "connectedWithLatency": "Proxy connecté ({{ms}} ms)",
+      "saved": "Paramètres proxy enregistrés",
+      "clipboardEmpty": "Collez un lien proxy dans le champ.",
+      "directRestored": "Retour à la connexion directe"
+    },
+    "errors": {
+      "linkRequired": "Collez d’abord un lien proxy.",
+      "invalidLink": "Lien proxy invalide.",
+      "invalidFields": "Vérifiez l’hôte, le port et le secret.",
+      "saveFailed": "Impossible d’appliquer le proxy.",
+      "clearFailed": "Impossible de désactiver le proxy."
     }
   }
 }

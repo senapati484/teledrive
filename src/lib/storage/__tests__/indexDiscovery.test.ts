@@ -286,6 +286,37 @@ describe("discoverIndex", () => {
     expect(result.ids).toEqual([100, 101]);
     expect(result.files.map((f) => f.id).sort()).toEqual(["file_3", "file_4"]);
   });
+
+  it("does not treat a capped 10,000-message history scan as a brand-new empty drive", async () => {
+    const makePage = (highestId: number, count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: highestId - idx,
+        text: "uploaded media noise",
+        date: 1700000000,
+      }));
+
+    let nextTop = 20_000;
+    const recent = makePage(nextTop, 100);
+    nextTop -= 100;
+
+    fakeHolder.client = {
+      getInputEntity: vi.fn(async () => "peer"),
+      getMessages: vi.fn(async (_peer: any, params: any) => {
+        if (params?.filter) return [];
+        if (params?.search) return [];
+        if (params?.offsetId != null) {
+          const page = makePage(nextTop, 100);
+          nextTop -= 100;
+          return page;
+        }
+        return recent;
+      }),
+    };
+
+    const result = await discoverIndex("chan");
+
+    expect(result.status).toBe("incomplete");
+  });
 });
 
 describe("loadIndexOutcome", () => {

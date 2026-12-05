@@ -12,7 +12,8 @@
     "about": "परिचय",
     "encryption": "एन्क्रिप्शन",
     "security": "Security & App Lock",
-    "general": "सामान्य"
+    "general": "सामान्य",
+    "network": "नेटवर्क और प्रॉक्सी"
   },
   "language": {
     "title": "भाषा",
@@ -271,6 +272,20 @@
       "cancel": "रद्द करें",
       "scanningHint": "आपके स्टोरेज चैनल में अनइंडेक्स्ड फ़ाइलों और पुराने कैटलॉग स्नैपशॉट को खोजा जा रहा है…",
       "rateLimited": "Telegram दर सीमा पूरी हुई — {{seconds}} सेकंड में पुनः प्रयास…"
+    },
+    "channel": {
+      "title": "Telegram स्टोरेज चैनल",
+      "connectedId": "कनेक्टेड चैनल ID: {{id}}",
+      "switchButton": "चैनल बदलें",
+      "switchHint": "यदि आपकी फ़ाइलें किसी अन्य TeleDrive या कस्टम चैनल में हैं, तो नीचे चुनें या उसका लिंक, @username, या -100 ID पेस्ट करें।",
+      "inputPlaceholder": "लिंक, @username, या -100 ID पेस्ट करें",
+      "connectButton": "कनेक्ट करें",
+      "loadingList": "आपके Telegram चैनल लोड हो रहे हैं…",
+      "activeBadge": "सक्रिय",
+      "ownerBadge": "मालिक",
+      "adminBadge": "एडमिन",
+      "switchedToast": "स्टोरेज चैनल बदला गया और फ़ाइलें सिंक हो गईं।",
+      "switchFailed": "स्टोरेज चैनल नहीं बदला जा सका।"
     }
   },
   "about": {
@@ -453,6 +468,52 @@
       "startMinimizedEnabled": "TeleDrive अब सिस्टम ट्रे में मिनिमाइज़ होकर शुरू होगा।",
       "startMinimizedDisabled": "TeleDrive अब स्टार्टअप पर मुख्य विंडो खोलेगा।",
       "startMinimizedFailed": "स्टार्टअप विंडो सेटिंग अपडेट नहीं की जा सकी।"
+    }
+  },
+  "network": {
+    "title": "नेटवर्क और प्रॉक्सी",
+    "dialogTitle": "Telegram प्रॉक्सी सेटअप",
+    "description": "यदि आपके क्षेत्र में Telegram का सीधा कनेक्शन प्रतिबंधित है, तो MTProto, SOCKS5 या HTTP प्रॉक्सी कॉन्फ़िगर करें।",
+    "autoFallbackNote": "कोई कस्टम प्रॉक्सी न होने पर, TeleDrive अपने आप Telegram WebSocket, सीधे MTProto TCP और सिस्टम SOCKS5/HTTP प्रॉक्सी के बीच स्विच करता है।",
+    "desktopOnlyHint": "कस्टम प्रॉक्सी टनल के लिए नेटिव TeleDrive ऐप (Desktop, Android, या iOS) आवश्यक है।",
+    "status": {
+      "direct": "डायरेक्ट / स्वचालित रूट",
+      "testing": "प्रॉक्सी कनेक्शन जाँचा जा रहा है…",
+      "connected": "{{protocol}} प्रॉक्सी सक्रिय"
+    },
+    "linkInput": {
+      "label": "प्रॉक्सी लिंक से तुरंत कनेक्ट करें",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... या t.me/proxy...",
+      "hint": "tg://proxy, t.me/proxy (Fake-TLS सहित), tg://socks, socks5:// और http:// समर्थित हैं।"
+    },
+    "manual": {
+      "toggle": "मैन्युअल सर्वर कॉन्फ़िगरेशन",
+      "protocol": "प्रॉक्सी प्रकार",
+      "host": "सर्वर / होस्टनेम",
+      "port": "पोर्ट",
+      "secret": "MTProto सीक्रेट",
+      "username": "यूज़रनेम (वैकल्पिक)",
+      "password": "पासवर्ड (वैकल्पिक)"
+    },
+    "actions": {
+      "paste": "प्रॉक्सी लिंक पेस्ट करें",
+      "connect": "जाँचें और कनेक्ट करें",
+      "testAndSave": "जाँचें और सहेजें",
+      "useDirect": "डायरेक्ट उपयोग करें",
+      "saveAnyway": "फिर भी सहेजें"
+    },
+    "toasts": {
+      "connectedWithLatency": "प्रॉक्सी कनेक्ट हो गया ({{ms}} ms)",
+      "saved": "प्रॉक्सी सेटिंग्स सहेजी गईं",
+      "clipboardEmpty": "फ़ील्ड में प्रॉक्सी लिंक पेस्ट करें।",
+      "directRestored": "वापस डायरेक्ट कनेक्शन पर स्विच किया गया"
+    },
+    "errors": {
+      "linkRequired": "पहले प्रॉक्सी लिंक पेस्ट करें।",
+      "invalidLink": "अमान्य प्रॉक्सी लिंक।",
+      "invalidFields": "सर्वर, पोर्ट और सीक्रेट जांचें।",
+      "saveFailed": "प्रॉक्सी लागू नहीं हो सका।",
+      "clearFailed": "प्रॉक्सी बंद नहीं हो सका।"
     }
   }
 }
