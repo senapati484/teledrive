@@ -193,8 +193,40 @@ async function commitUploadedFileToStore(channelId: string, newFile: TeleFile): 
   });
 }
 
+export const SMALL_UPLOAD_BATCH_MAX_BYTES = 2 * 1024 * 1024;
+export const MAX_CONCURRENT_SMALL_UPLOADS = 4;
+export const MAX_CONCURRENT_LARGE_UPLOADS = 2;
+
 let isProcessing = false;
 let queueRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let floodBackoffUntilMs = 0;
+
+/**
+ * Resolves the safe active upload slot ceiling based on item sizes and recent
+ * Telegram rate-limit backoff: small-file batches (< 2 MiB) can overlap 4 RPC
+ * pipelines, whereas large multi-part files stay capped at 2 to avoid FLOOD_WAIT.
+ */
+export function resolveMaxConcurrentUploads(
+  uploadingItems: Pick<UploadItem, "size">[],
+  pendingItems: Pick<UploadItem, "size">[],
+  backoffUntilMs: number,
+  nowMs = Date.now()
+): number {
+  if (nowMs < backoffUntilMs) {
+    return MAX_CONCURRENT_LARGE_UPLOADS;
+  }
+  const hasLargeActive = uploadingItems.some(
+    (item) => (item.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES
+  );
+  if (hasLargeActive) {
+    return MAX_CONCURRENT_LARGE_UPLOADS;
+  }
+  const nextPending = pendingItems[0];
+  if (nextPending && (nextPending.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES) {
+    return MAX_CONCURRENT_LARGE_UPLOADS;
+  }
+  return MAX_CONCURRENT_SMALL_UPLOADS;
+}
 
 function scheduleQueueRetry(delayMs = 5000): void {
   if (queueRetryTimer) return;
@@ -237,9 +269,12 @@ export async function processQueue(): Promise<void> {
       scheduleUploadIndexSave(activeSavingChannelId, true);
     }
 
-    // Concurrency limit is 2. Parallel uploads beyond 2 trigger Telegram MTProto FLOOD_WAIT on single sessions.
-    const MAX_CONCURRENT_UPLOADS = 2;
-    if (uploadingItems.length >= MAX_CONCURRENT_UPLOADS || pendingItems.length === 0) {
+    const maxConcurrentUploads = resolveMaxConcurrentUploads(
+      uploadingItems,
+      pendingItems,
+      floodBackoffUntilMs
+    );
+    if (uploadingItems.length >= maxConcurrentUploads || pendingItems.length === 0) {
       isProcessing = false;
       if (pendingItems.length > 0) {
         scheduleQueueRetry(3000);
@@ -277,8 +312,18 @@ export async function processQueue(): Promise<void> {
     const activeChannelId: string = channelId;
 
     // Determine how many parallel uploads we can start (max 2 concurrent)
-    const openSlots = MAX_CONCURRENT_UPLOADS - uploadingItems.length;
-    const itemsToStart = pendingItems.slice(0, openSlots);
+    const openSlots = maxConcurrentUploads - uploadingItems.length;
+    const rawCandidates = pendingItems.slice(0, openSlots);
+    const itemsToStart: typeof pendingItems = [];
+    for (const candidate of rawCandidates) {
+      if (
+        (candidate.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES &&
+        uploadingItems.length + itemsToStart.length >= MAX_CONCURRENT_LARGE_UPLOADS
+      ) {
+        break;
+      }
+      itemsToStart.push(candidate);
+    }
 
     await invoke("log_vault_state", {
       state: `PROCESS_QUEUE: Starting ${itemsToStart.length} uploads`
@@ -476,6 +521,12 @@ export async function processQueue(): Promise<void> {
                 }
               },
               (retryEvent) => {
+                if (retryEvent.floodSeconds) {
+                  floodBackoffUntilMs = Math.max(
+                    floodBackoffUntilMs,
+                    Date.now() + Math.max(retryEvent.waitMs, 30_000)
+                  );
+                }
                 const sec = retryEvent.floodSeconds ?? Math.ceil(retryEvent.waitMs / 1000);
                 updateQueueItem(item.id, {
                   error: retryEvent.floodSeconds

@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { Api } from "telegram";
 import { errors } from "telegram";
 import bigInt from "big-integer";
-import { iteratePipelinedDownloadParts } from "../pipelinedDownload";
+import {
+  DEFAULT_DOWNLOAD_CONCURRENCY,
+  iteratePipelinedDownloadParts,
+} from "../pipelinedDownload";
 
 function makeFakeDocMedia(size: number, dcId = 2): Api.MessageMediaDocument {
   return new Api.MessageMediaDocument({
@@ -180,4 +183,42 @@ describe("iteratePipelinedDownloadParts", () => {
     expect(calls).toBeLessThan(8);
     expect(maxInFlightAfterFlood).toBe(1);
   });
+
+  it("defaults to 4 concurrent GetFile requests and allows up to 6 when requested", async () => {
+    expect(DEFAULT_DOWNLOAD_CONCURRENCY).toBe(4);
+
+    const partSize = 512 * 1024;
+    const totalSize = partSize * 6;
+    const runWithConcurrency = async (concurrency?: number) => {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const client = {
+        getSender: vi.fn(async (dcId: number) => ({ dcId })),
+        invokeWithSender: vi.fn(async (req: Api.upload.GetFile) => {
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((r) => setTimeout(r, 12));
+          inFlight--;
+          return new Api.upload.File({
+            type: new Api.storage.FileUnknown(),
+            mtime: 1700000000,
+            bytes: Buffer.alloc(Number(req.limit), 1),
+          });
+        }),
+      };
+      for await (const _chunk of iteratePipelinedDownloadParts({
+        client,
+        media: makeFakeDocMedia(totalSize),
+        fileSize: totalSize,
+        concurrency,
+        requestSize: partSize,
+      })) {
+        // consume
+      }
+      return maxInFlight;
+    };
+
+    expect(await runWithConcurrency(undefined)).toBe(4);
+    expect(await runWithConcurrency(6)).toBe(6);
+  }, 15_000);
 });

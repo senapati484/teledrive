@@ -1297,14 +1297,30 @@ fn normalize_local_file_path(path: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(path))
 }
 
+/// Shared pool of open temporary `.part` file descriptors for fast streaming downloads.
+/// Keyed by temp `.part` path so parallel downloads of distinct files do not block each other.
+fn local_stream_writers() -> &'static Mutex<std::collections::HashMap<PathBuf, std::fs::File>> {
+    static WRITERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, std::fs::File>>> =
+        OnceLock::new();
+    WRITERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn take_local_stream_writer(tmp: &Path) -> Option<std::fs::File> {
+    local_stream_writers()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(tmp))
+}
+
 /// Appends or writes a chunk of binary data to disk.
 /// The first chunk truncates a private temp file, subsequent chunks append to
-/// it, and the final chunk (`done = true`) atomically renames it over the
+/// it (reusing an open file handle to avoid repeated open/close syscalls),
+/// and the final chunk (`done = true`) atomically renames it over the
 /// destination. A crash therefore never leaves a half-written file at `path`.
 ///
-/// `discard = true` removes the temp file and leaves the destination untouched
-/// (used when a download is cancelled or fails), and `sync = false` skips the
-/// per-chunk fsync so streaming a large file only pays for it once at the end.
+/// `discard = true` closes any open handle, removes the temp file, and leaves
+/// the destination untouched (used when a download is cancelled or fails), and
+/// `sync = false` skips per-chunk fsync so streaming only pays for it at the end.
 fn write_file_chunk_sync(
     path: &str,
     data: &[u8],
@@ -1316,24 +1332,44 @@ fn write_file_chunk_sync(
     use std::io::Write;
     let p = normalize_local_file_path(path)?;
     let tmp = temp_sibling(&p, "part")?;
+    // Close any open handle first so Windows allows removing/renaming the temp file.
+    let cached = take_local_stream_writer(&tmp);
     if discard {
+        drop(cached);
         return match std::fs::remove_file(&tmp) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("Failed to discard {}: {e}", tmp.display())),
         };
     }
-    if let Some(parent) = p.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(!append)
-        .append(append)
-        .open(&tmp)
-        .map_err(|e| format!("Failed to open temp file {}: {e}", tmp.display()))?;
+    let mut file = if append {
+        if let Some(existing) = cached {
+            existing
+        } else {
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            }
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .append(true)
+                .open(&tmp)
+                .map_err(|e| format!("Failed to open temp file {}: {e}", tmp.display()))?
+        }
+    } else {
+        drop(cached);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp)
+            .map_err(|e| format!("Failed to open temp file {}: {e}", tmp.display()))?
+    };
     if !data.is_empty() {
         file.write_all(data)
             .map_err(|e| format!("Failed to write chunk to {}: {e}", tmp.display()))?;
@@ -1342,8 +1378,8 @@ fn write_file_chunk_sync(
         file.sync_all()
             .map_err(|e| format!("Failed to sync {}: {e}", tmp.display()))?;
     }
-    drop(file);
     if done {
+        drop(file);
         if let Err(rename_err) = std::fs::rename(&tmp, &p) {
             std::fs::copy(&tmp, &p).map_err(|copy_err| {
                 let _ = std::fs::remove_file(&tmp);
@@ -1354,8 +1390,51 @@ fn write_file_chunk_sync(
             })?;
             let _ = std::fs::remove_file(&tmp);
         }
+    } else if let Ok(mut writers) = local_stream_writers().lock() {
+        writers.insert(tmp, file);
     }
     Ok(())
+}
+
+fn parse_raw_write_chunk_headers(
+    headers: &tauri::http::HeaderMap,
+) -> Result<(String, bool), String> {
+    let encoded_path = headers
+        .get("x-file-path-b64")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "Missing or invalid x-file-path-b64 header.".to_string())?;
+    let path_bytes = decode_base64(encoded_path)?;
+    let path = String::from_utf8(path_bytes)
+        .map_err(|e| format!("Invalid UTF-8 path in x-file-path-b64 header: {e}"))?;
+    if path.is_empty() {
+        return Err("Empty path in x-file-path-b64 header.".to_string());
+    }
+    if path.starts_with("content://") {
+        return Err("content:// URIs must use write_file_chunk.".to_string());
+    }
+    let append = headers
+        .get("x-append")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    Ok((path, append))
+}
+
+#[tauri::command]
+async fn write_file_chunk_raw(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let (path, append) = parse_raw_write_chunk_headers(request.headers())?;
+    let bytes: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("Expected raw binary payload for write_file_chunk_raw.".to_string());
+        }
+    };
+
+    tauri::async_runtime::spawn_blocking(move || {
+        write_file_chunk_sync(&path, &bytes, append, false, false, false)
+    })
+    .await
+    .map_err(|e| format!("write_file_chunk_raw task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -1679,6 +1758,7 @@ pub fn run() {
             hash_file,
             write_file_binary,
             write_file_chunk,
+            write_file_chunk_raw,
             get_preview_cache_path,
             check_preview_cache,
             cleanup_preview_cache,
@@ -1822,6 +1902,12 @@ mod tests {
         write_file_chunk_sync(path_str, b"", true, true, false, true).unwrap();
 
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello world");
+
+        // Starting a fresh non-append stream truncates even if a cached handle existed previously
+        write_file_chunk_sync(path_str, b"stale", false, false, false, false).unwrap();
+        write_file_chunk_sync(path_str, b"fresh", false, false, false, false).unwrap();
+        write_file_chunk_sync(path_str, b"", true, true, false, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1911,5 +1997,39 @@ mod tests {
             Path::new("/etc/passwd"),
             data_dir
         ));
+    }
+
+    #[test]
+    fn raw_write_headers_decode_utf8_paths_and_reject_content_uris() {
+        let mut headers = tauri::http::HeaderMap::new();
+        // "/tmp/café 🎬.mkv" UTF-8 -> L3RtcC9jYWbDqSDwn46sLm1rdg==
+        headers.insert(
+            "x-file-path-b64",
+            tauri::http::HeaderValue::from_static("L3RtcC9jYWbDqSDwn46sLm1rdg=="),
+        );
+        headers.insert("x-append", tauri::http::HeaderValue::from_static("1"));
+
+        let (decoded, append) = parse_raw_write_chunk_headers(&headers).unwrap();
+        assert_eq!(decoded, "/tmp/café 🎬.mkv");
+        assert!(append);
+
+        // Missing x-append defaults cleanly to false
+        let mut no_append = tauri::http::HeaderMap::new();
+        no_append.insert(
+            "x-file-path-b64",
+            tauri::http::HeaderValue::from_static("L3RtcC9maWxlLmJpbg=="),
+        );
+        assert_eq!(
+            parse_raw_write_chunk_headers(&no_append).unwrap(),
+            ("/tmp/file.bin".to_string(), false)
+        );
+
+        // Rejects Android content:// URIs on raw path command
+        let mut content_headers = tauri::http::HeaderMap::new();
+        content_headers.insert(
+            "x-file-path-b64",
+            tauri::http::HeaderValue::from_static("Y29udGVudDovL2Rvd25sb2Fkcy8x"),
+        );
+        assert!(parse_raw_write_chunk_headers(&content_headers).is_err());
     }
 }
