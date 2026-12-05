@@ -4,10 +4,32 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { APP_VERSION } from "@/lib/telegram/config";
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+function isRepoRoot(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, "package.json")) &&
+    fs.existsSync(path.join(dir, "src-tauri", "tauri.conf.json"))
+  );
+}
+
+function findRepoRoot(startDir: string): string {
+  for (const seed of [startDir, process.cwd()]) {
+    let dir = path.resolve(seed);
+    while (dir) {
+      if (isRepoRoot(dir)) return dir;
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return process.cwd();
+}
+
+const ROOT_DIR = findRepoRoot(fileURLToPath(new URL(".", import.meta.url)));
 
 function readRepoFile(relativePath: string): string {
-  return fs.readFileSync(path.join(ROOT_DIR, relativePath), "utf8");
+  return fs
+    .readFileSync(path.join(ROOT_DIR, ...relativePath.split("/")), "utf8")
+    .replace(/\r\n/g, "\n");
 }
 
 function matchSingle(content: string, pattern: RegExp, label: string): string {
@@ -86,7 +108,7 @@ describe("application version synchronization", () => {
     expect(readRepoFile(".github/ISSUE_TEMPLATE/bug_report.yml")).toContain(`placeholder: v${APP_VERSION}`);
     expect(readRepoFile(".github/ISSUE_TEMPLATE/question.yml")).toContain(`placeholder: v${APP_VERSION}`);
 
-    const localesDir = path.join(ROOT_DIR, "src/i18n/locales");
+    const localesDir = path.join(ROOT_DIR, "src", "i18n", "locales");
     const locales = fs
       .readdirSync(localesDir, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
