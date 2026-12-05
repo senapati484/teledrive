@@ -18,8 +18,12 @@ vi.mock("@tauri-apps/api/core", () => ({
   Channel: class MockChannel<T> {
     onmessage?: (msg: T) => void;
   },
-  invoke: vi.fn(async (cmd: string) => {
+  invoke: vi.fn(async (cmd: string, args?: any) => {
     if (cmd === "get_proxy_settings") return savedProxy;
+    if (cmd === "save_proxy_settings") {
+      savedProxy = { ...args.settings };
+      return savedProxy;
+    }
     if (cmd === "discover_telegram_route") return discoveredRoute;
     return undefined;
   }),
@@ -69,6 +73,7 @@ vi.mock("telegram", () => {
 });
 
 import { initClient, isClientConnected, resetClient } from "../client";
+import { clearProxySettings, saveProxySettings } from "../proxy";
 
 describe("initClient silent automatic route fallback", () => {
   beforeEach(() => {
@@ -155,5 +160,27 @@ describe("initClient silent automatic route fallback", () => {
       { useWSS: false, hasSocket: true, hasProxy: false },
       { useWSS: true, hasSocket: false, hasProxy: false },
     ]);
+  });
+
+  it("invalidates cached direct route when saving MTProxy settings and restores direct on clear", async () => {
+    await initClient(12345, "hash", "");
+    expect(connectAttempts[0]).toEqual({ useWSS: true, hasSocket: false, hasProxy: false });
+
+    await saveProxySettings({
+      enabled: true,
+      proxyType: "mtproxy",
+      host: "1.2.3.4",
+      port: 443,
+      secret: "0123456789abcdef0123456789abcdef",
+      username: "",
+      password: "",
+    });
+
+    await initClient(12345, "hash", "");
+    expect(connectAttempts[1]).toEqual({ useWSS: false, hasSocket: true, hasProxy: true });
+
+    await clearProxySettings();
+    await initClient(12345, "hash", "");
+    expect(connectAttempts[2]).toEqual({ useWSS: true, hasSocket: false, hasProxy: false });
   });
 });

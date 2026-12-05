@@ -1,7 +1,16 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 import i18n from "@/i18n"
-export { normalizeFolderPath } from "./files/pathUtils";
+export {
+  buildBackupsFolderRoute,
+  buildDriveFolderRoute,
+  encodeFolderRoutePath,
+  normalizeFolderFullPath,
+  normalizeFolderPath,
+  safeDecodeURIComponent,
+  validateFolderName,
+  type FolderNameValidation,
+} from "./files/pathUtils";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

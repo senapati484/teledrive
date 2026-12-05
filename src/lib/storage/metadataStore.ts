@@ -7,7 +7,7 @@ import { useFileStore } from "../../stores/fileStore";
 import { useEncryptionStore } from "../secure/e2ee";
 import { enqueueSave, getIndexQueue } from "./indexQueue";
 import { filterDeletedMessages } from "./tombstones";
-import { normalizeFolderPath } from "../utils";
+import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
 import { folderIdForPath } from "./folderIdentity";
 export { folderIdForPath } from "./folderIdentity";
 import { withTelegramRetry } from "../telegram/rateLimit";
@@ -149,6 +149,17 @@ export function dedupeByContentKey(files: TeleFile[]): TeleFile[] {
  * `selectedIds` references in the user's current selection state. Keeping
  * the lowest existing id avoids that churn.
  */
+function sanitizeCollapsedFolderEntry(f: TeleFile): TeleFile {
+  const trimmedName = String(f.name ?? "").trim().normalize("NFC").replace(/^\/+|\/+$/g, "");
+  const normalizedParent = normalizeFolderPath(f.folderPath);
+  if (f.name === trimmedName && f.folderPath === normalizedParent) return f;
+  return {
+    ...f,
+    ...(trimmedName ? { name: trimmedName } : {}),
+    folderPath: normalizedParent,
+  };
+}
+
 export function collapseDuplicateFolders(files: TeleFile[]): TeleFile[] {
   const byPath = new Map<string, TeleFile>();
   const nonFolders: TeleFile[] = [];
@@ -157,14 +168,15 @@ export function collapseDuplicateFolders(files: TeleFile[]): TeleFile[] {
       nonFolders.push(f);
       continue;
     }
-    const fullPath = getFolderFullPath(f);
+    const candidate = sanitizeCollapsedFolderEntry(f);
+    const fullPath = getFolderFullPath(candidate);
     const existing = byPath.get(fullPath);
     if (!existing) {
-      byPath.set(fullPath, f);
+      byPath.set(fullPath, candidate);
       continue;
     }
     // Keep the lower-id entry so the result is deterministic.
-    const keeper = f.id < existing.id ? f : existing;
+    const keeper = candidate.id < existing.id ? candidate : existing;
     byPath.set(fullPath, keeper);
   }
   return [...byPath.values(), ...nonFolders];
@@ -175,8 +187,7 @@ function isFolderMime(mime: string | undefined): boolean {
 }
 
 function getFolderFullPath(f: TeleFile): string {
-  const parent = !f.folderPath || f.folderPath === "/" ? "" : f.folderPath.replace(/\/+$/, "");
-  return `${parent}/${f.name}`;
+  return normalizeFolderFullPath(f.folderPath, f.name);
 }
 
 /**
@@ -195,10 +206,11 @@ export function fullPathForFolder(folder: TeleFile): string {
  * leave the others behind; with this helper, callers can update all of them.
  */
 export function findFoldersByPath(files: TeleFile[], fullPath: string): TeleFile[] {
+  const targetPath = normalizeFolderPath(fullPath);
   const out: TeleFile[] = [];
   for (const f of files) {
     if (!isFolderMime(f.mime)) continue;
-    if (getFolderFullPath(f) === fullPath) out.push(f);
+    if (getFolderFullPath(f) === targetPath) out.push(f);
   }
   return out;
 }
@@ -315,9 +327,7 @@ export function reconstructMissingFolders(
   const existingFolderPaths = new Set<string>();
   for (const f of files) {
     if (f.mime === "inode/directory" || f.mime === "application/x-directory") {
-      const parent = normalizeFolderPath(f.folderPath);
-      const fullPath = parent === "/" ? `/${f.name}` : `${parent}/${f.name}`;
-      existingFolderPaths.add(fullPath);
+      existingFolderPaths.add(getFolderFullPath(f));
     }
   }
 
@@ -888,6 +898,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
         )
       : 0;
   let scanned = messagesById.size;
+  let reachedHistoryEnd = false;
 
   while (scanned < HISTORY_MAX_MESSAGES && Date.now() < historyDeadline) {
     let pageMessages: any[] = [];
@@ -906,13 +917,19 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       logger.warn("[metadataStore] discoverIndex: history page failed:", err);
       break;
     }
-    if (!Array.isArray(pageMessages) || pageMessages.length === 0) break;
+    if (!Array.isArray(pageMessages) || pageMessages.length === 0) {
+      reachedHistoryEnd = true;
+      break;
+    }
 
     const fresh = pageMessages.filter((m: any) => {
       const id = Number(m?.id);
       return Number.isFinite(id) && id > 0 && !messagesById.has(id);
     });
-    if (fresh.length === 0) break;
+    if (fresh.length === 0) {
+      reachedHistoryEnd = true;
+      break;
+    }
     addMessages(fresh);
     scanned += fresh.length;
 
@@ -920,13 +937,21 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       .map((m: any) => Number(m?.id))
       .filter((id: number) => Number.isFinite(id) && id > 0);
     const nextOffset = Math.min(...ids);
-    if (historyOffset > 0 && nextOffset >= historyOffset) break;
+    if (historyOffset > 0 && nextOffset >= historyOffset) {
+      reachedHistoryEnd = true;
+      break;
+    }
     historyOffset = nextOffset;
 
     result = await evaluate();
     if (result) return result;
+    if (pageMessages.length < 100) {
+      reachedHistoryEnd = true;
+      break;
+    }
   }
   if (Date.now() >= historyDeadline) timedOut = true;
+  const historyTruncated = !reachedHistoryEnd && scanned >= HISTORY_MAX_MESSAGES;
 
   result = await evaluate();
   if (result) return result;
@@ -959,7 +984,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
     };
   }
 
-  if (!sawIndexMarker && !fetchFailed && !scanFailed && !timedOut) {
+  if (!sawIndexMarker && !fetchFailed && !scanFailed && !timedOut && !historyTruncated) {
     // The channel is readable and a full search/history pass found no index
     // message at all. This is an authoritative "no index exists" result —
     // a new channel, a channel used by an older upload-only build, or one
@@ -979,7 +1004,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       chunks: [],
     };
   }
-  if (timedOut) {
+  if (timedOut || historyTruncated) {
     return { status: "incomplete", reason: "timeout" };
   }
   return { status: "incomplete", reason: "not_found" };

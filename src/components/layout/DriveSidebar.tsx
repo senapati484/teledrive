@@ -15,6 +15,7 @@ interface DriveSidebarProps {
   }>;
   formattedUsedSize: string;
   isMobile: boolean;
+  isTouchInput?: boolean;
   setSidebarOpen: (open: boolean) => void;
   draggedItemIds: string[];
   actionableSidebarPaths: Set<string>;
@@ -30,6 +31,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
   navItems,
   formattedUsedSize,
   isMobile,
+  isTouchInput = false,
   setSidebarOpen,
   draggedItemIds,
   actionableSidebarPaths,
@@ -81,7 +83,8 @@ export const DriveSidebar = React.memo(function DriveSidebar({
               }}
               data-drop-target={item.dropTarget ?? undefined}
               className={cn(
-                "flex items-center gap-3.5 px-4 h-11 sm:h-10 rounded-full text-sm font-medium transition-colors select-none cursor-pointer",
+                "flex items-center gap-3.5 px-4 rounded-full text-sm font-medium transition-colors select-none cursor-pointer",
+                isMobile || isTouchInput ? "h-11" : "h-11 sm:h-10",
                 isActive
                   ? "bg-[#c2e7ff] text-[#001d35] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]"
                   : sidebarDragOverPath === item.path
@@ -128,7 +131,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
       </nav>
 
       {/* Storage panel: Google Drive Cloud Storage meter */}
-      <div className="px-5 pb-[max(var(--safe-area-bottom,0px),24px)] pt-3.5 space-y-2.5 select-none border-t border-slate-200/50 dark:border-white/[0.04]">
+      <div className="px-4 pb-[max(var(--safe-area-bottom,0px),20px)] pt-3.5 space-y-2.5 select-none border-t border-slate-200/50 dark:border-white/[0.06]">
         <div className="flex items-center gap-2 text-xs font-semibold text-[#444746] dark:text-[#c4c7c5]">
           <Cloud className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa]" />
           <span>{t("sidebar.storage")}</span>

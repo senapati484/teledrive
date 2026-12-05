@@ -1,5 +1,6 @@
 import { useTheme } from "next-themes";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import {
   Check,
   Info,
@@ -10,17 +11,26 @@ import {
 
 export const Toaster = ({ ...props }: ToasterProps) => {
   const { theme, resolvedTheme } = useTheme();
+  const isCompact = useIsMobile();
   const activeTheme = (resolvedTheme || theme || "light") as ToasterProps["theme"];
 
   return (
     <Sonner
       theme={activeTheme}
       className="toaster group"
-      position="bottom-right"
+      position={isCompact ? "top-center" : "bottom-right"}
       richColors={false}
       closeButton
       gap={10}
-      offset="20px"
+      offset={{
+        bottom: "max(20px, var(--safe-area-bottom, 20px))",
+        right: "max(20px, var(--safe-area-right, 20px))",
+      }}
+      mobileOffset={{
+        top: "calc(var(--safe-area-top, 0px) + 64px)",
+        left: "max(12px, var(--safe-area-left, 12px))",
+        right: "max(12px, var(--safe-area-right, 12px))",
+      }}
       icons={{
         success: (
           <div className="flex items-center justify-center h-8 w-8 rounded-full bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200/80 dark:border-emerald-800/80 text-emerald-600 dark:text-emerald-400 shrink-0 shadow-xs">

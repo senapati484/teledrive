@@ -12,7 +12,8 @@
     "about": "Acerca de",
     "encryption": "Cifrado",
     "security": "Seguridad y Bloqueo",
-    "general": "General"
+    "general": "General",
+    "network": "Red y Proxy"
   },
   "language": {
     "title": "Idioma",
@@ -259,6 +260,20 @@
       "cancel": "Cancelar",
       "scanningHint": "Buscando archivos sin indexar e instantáneas antiguas del catálogo en tu canal de almacenamiento…",
       "rateLimited": "Límite de Telegram alcanzado: reintentando en {{seconds}}s…"
+    },
+    "channel": {
+      "title": "Canal de almacenamiento de Telegram",
+      "connectedId": "ID de canal conectado: {{id}}",
+      "switchButton": "Cambiar canal",
+      "switchHint": "Si tus archivos están en otro canal de TeleDrive o canal personalizado, selecciónalo abajo o pega su enlace, @usuario o ID -100.",
+      "inputPlaceholder": "Pega el enlace, @usuario o ID -100",
+      "connectButton": "Conectar",
+      "loadingList": "Cargando tus canales de Telegram…",
+      "activeBadge": "Activo",
+      "ownerBadge": "Propietario",
+      "adminBadge": "Admin",
+      "switchedToast": "Canal cambiado y archivos sincronizados.",
+      "switchFailed": "No se pudo cambiar el canal de almacenamiento."
     }
   },
   "about": {
@@ -432,6 +447,52 @@
       "startMinimizedEnabled": "TeleDrive se iniciará minimizado en la bandeja del sistema.",
       "startMinimizedDisabled": "TeleDrive abrirá la ventana principal al iniciarse.",
       "startMinimizedFailed": "No se pudo actualizar la preferencia de ventana inicial."
+    }
+  },
+  "network": {
+    "title": "Red y Proxy",
+    "dialogTitle": "Configurar proxy de Telegram",
+    "description": "Configura un proxy MTProto, SOCKS5 o HTTP si las conexiones directas a Telegram están restringidas en tu región.",
+    "autoFallbackNote": "Sin proxy personalizado, TeleDrive alterna automáticamente entre WebSocket, TCP MTProto directo y proxies SOCKS5/HTTP del sistema.",
+    "desktopOnlyHint": "Los túneles proxy personalizados requieren la app nativa de TeleDrive (Escritorio, Android o iOS).",
+    "status": {
+      "direct": "Ruta directa / automática",
+      "testing": "Probando conexión proxy…",
+      "connected": "Proxy {{protocol}} activo"
+    },
+    "linkInput": {
+      "label": "Conexión rápida con enlace proxy",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... o t.me/proxy...",
+      "hint": "Admite tg://proxy, t.me/proxy (MTProto incl. Fake-TLS), tg://socks, socks5:// y http://."
+    },
+    "manual": {
+      "toggle": "Configuración manual del servidor",
+      "protocol": "Tipo de proxy",
+      "host": "Servidor / Host",
+      "port": "Puerto",
+      "secret": "Secreto MTProto",
+      "username": "Usuario (opcional)",
+      "password": "Contraseña (opcional)"
+    },
+    "actions": {
+      "paste": "Pegar enlace proxy",
+      "connect": "Probar y conectar",
+      "testAndSave": "Probar y guardar",
+      "useDirect": "Usar directo",
+      "saveAnyway": "Guardar de todos modos"
+    },
+    "toasts": {
+      "connectedWithLatency": "Proxy conectado ({{ms}} ms)",
+      "saved": "Configuración de proxy guardada",
+      "clipboardEmpty": "Pega un enlace proxy en el campo.",
+      "directRestored": "Conexión directa restaurada"
+    },
+    "errors": {
+      "linkRequired": "Pega primero un enlace de Telegram o proxy.",
+      "invalidLink": "Enlace proxy no válido.",
+      "invalidFields": "Revisa servidor, puerto y secreto.",
+      "saveFailed": "No se pudo aplicar el proxy.",
+      "clearFailed": "No se pudo desactivar el proxy."
     }
   }
 }

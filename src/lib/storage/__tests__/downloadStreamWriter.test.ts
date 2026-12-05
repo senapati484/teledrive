@@ -9,11 +9,13 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 import {
   discardDownloadFile,
   finalizeDownloadFile,
+  resetRawChunkIpcForTests,
   uint8ToBase64,
   writeDownloadChunk,
 } from "../downloadStreamWriter";
 
 beforeEach(() => {
+  resetRawChunkIpcForTests();
   invokeMock.mockReset();
   invokeMock.mockResolvedValue(undefined);
 });
@@ -27,13 +29,49 @@ describe("uint8ToBase64", () => {
 });
 
 describe("writeDownloadChunk", () => {
-  it("streams local chunks through the native temp writer", async () => {
-    await writeDownloadChunk("/tmp/file.bin", new Uint8Array([1, 2]), false);
+  it("streams local chunks through raw binary IPC without JSON array expansion", async () => {
+    const chunk = new Uint8Array([1, 2, 3, 4]);
+    await writeDownloadChunk("/tmp/file.bin", chunk, false);
 
+    expect(invokeMock).toHaveBeenCalledWith("write_file_chunk_raw", chunk, {
+      headers: {
+        "x-file-path-b64": "L3RtcC9maWxlLmJpbg==",
+        "x-append": "0",
+      },
+    });
+  });
+
+  it("encodes UTF-8 paths safely and falls back once to base64 if raw IPC body is unsupported", async () => {
+    const path = "/tmp/café 🎬.mkv";
+    const expectedB64 = uint8ToBase64(new TextEncoder().encode(path));
+    const chunk1 = new Uint8Array([9, 8]);
+    const chunk2 = new Uint8Array([7, 6]);
+
+    invokeMock.mockRejectedValueOnce(new Error("unexpected invoke body"));
+
+    await writeDownloadChunk(path, chunk1, true);
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "write_file_chunk_raw", chunk1, {
+      headers: {
+        "x-file-path-b64": expectedB64,
+        "x-append": "1",
+      },
+    });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, "write_file_chunk", {
+      path,
+      dataB64: "CQg=",
+      append: true,
+      done: false,
+      sync: false,
+    });
+
+    // Subsequent local chunk reuses cached fallback without failing on raw IPC again
+    invokeMock.mockClear();
+    await writeDownloadChunk(path, chunk2, true);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith("write_file_chunk", {
-      path: "/tmp/file.bin",
-      data: [1, 2],
-      append: false,
+      path,
+      dataB64: "BwY=",
+      append: true,
       done: false,
       sync: false,
     });

@@ -55,12 +55,16 @@ const CHANNEL = "chan_recovery_test";
 class FakeClient {
   messages: Array<any> = [];
   calls: any[] = [];
+  disableSearch = false;
 
   async getMessages(_peer: any, opts: any) {
     this.calls.push(opts);
     if (opts.ids) {
       const ids = new Set<number>(opts.ids.map(Number));
       return this.messages.filter((m) => ids.has(m.id));
+    }
+    if (opts.search && this.disableSearch) {
+      return [];
     }
     const offset = Number(opts.offsetId ?? 0);
     return [...this.messages]
@@ -209,6 +213,24 @@ describe("scanIndexHistory", () => {
 
     expect(report.recoverable).toHaveLength(1);
     expect(report.recoverable[0].file.id).toBe("second");
+  });
+
+  it("recovers old index epochs via pinned/history fallback when Telegram search returns empty", async () => {
+    const oldFolder = file("folder_old", {
+      name: "Work",
+      size: 0,
+      mime: "inode/directory",
+      messageId: 0,
+      folderPath: "/",
+    });
+    const oldDoc = file("old_doc", { folderPath: "/Work", messageId: 77 });
+    fake.disableSearch = true;
+    fake.messages = [chunk(150, 0, 1, [oldFolder, oldDoc], { savedAt: 1700000000000 })];
+
+    const report = await scanIndexHistory(CHANNEL);
+
+    expect(report.scannedEpochs).toBeGreaterThanOrEqual(1);
+    expect(report.recoverable.map((r) => r.file.id).sort()).toEqual(["folder_old", "old_doc"]);
   });
 });
 

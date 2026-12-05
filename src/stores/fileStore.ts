@@ -185,7 +185,11 @@ const debouncedCacheFiles = (files: TeleFile[], hasActiveTransfers = false) => {
 function isFolderPathCanonical(path: string | undefined): boolean {
   if (!path || path[0] !== "/") return false;
   if (path.length === 1) return true;
-  return !path.endsWith("/") && !path.includes("//");
+  if (path.endsWith("/") || path.includes("//")) return false;
+  if (path.startsWith("/ ") || path.endsWith(" ") || path.includes("/ ") || path.includes(" /")) {
+    return false;
+  }
+  return path.normalize("NFC") === path;
 }
 
 const SNAPSHOT_RING_LIMIT = 3;

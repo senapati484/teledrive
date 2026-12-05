@@ -12,7 +12,8 @@
     "about": "关于",
     "encryption": "端到端加密",
     "security": "Security & App Lock",
-    "general": "常规"
+    "general": "常规",
+    "network": "网络与代理"
   },
   "language": {
     "title": "语言",
@@ -235,6 +236,20 @@
       "cancel": "取消",
       "scanningHint": "正在存储频道中查找未编入索引的文件和较早的目录快照…",
       "rateLimited": "已达到 Telegram 速率限制 — {{seconds}}秒后重试…"
+    },
+    "channel": {
+      "title": "Telegram 存储频道",
+      "connectedId": "已连接频道 ID：{{id}}",
+      "switchButton": "切换频道",
+      "switchHint": "如果文件位于另一个 TeleDrive 频道或自定义频道，请在下方选择或粘贴频道链接、@用户名或 -100 ID。",
+      "inputPlaceholder": "粘贴链接、@用户名或 -100 ID",
+      "connectButton": "连接",
+      "loadingList": "正在加载你的 Telegram 频道…",
+      "activeBadge": "当前使用",
+      "ownerBadge": "创建者",
+      "adminBadge": "管理员",
+      "switchedToast": "已切换存储频道并同步文件。",
+      "switchFailed": "无法切换存储频道。"
     }
   },
   "about": {
@@ -408,6 +423,52 @@
       "startMinimizedEnabled": "TeleDrive 将在启动时直接最小化到系统托盘。",
       "startMinimizedDisabled": "TeleDrive 将在启动时正常打开主窗口。",
       "startMinimizedFailed": "无法更新启动窗口设置。"
+    }
+  },
+  "network": {
+    "title": "网络与代理",
+    "dialogTitle": "Telegram 代理设置",
+    "description": "当所在地区限制直接连接 Telegram 时，可配置 MTProto、SOCKS5 或 HTTP 代理。",
+    "autoFallbackNote": "未配置自定义代理时，TeleDrive 会在 Telegram WebSocket、直连 MTProto TCP 和系统 SOCKS5/HTTP 代理间自动回退。",
+    "desktopOnlyHint": "自定义代理隧道仅在原生 TeleDrive 应用（桌面端、Android、iOS）中受支持。",
+    "status": {
+      "direct": "直连 / 自动路由",
+      "testing": "正在测试代理连接…",
+      "connected": "{{protocol}} 代理已启用"
+    },
+    "linkInput": {
+      "label": "通过代理链接快速连接",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... 或 t.me/proxy...",
+      "hint": "支持 tg://proxy、t.me/proxy（含 Fake-TLS）、tg://socks、socks5:// 和 http:// 链接。"
+    },
+    "manual": {
+      "toggle": "手动服务器配置",
+      "protocol": "代理类型",
+      "host": "服务器 / 主机名",
+      "port": "端口",
+      "secret": "MTProto 密钥 (Secret)",
+      "username": "用户名（可选）",
+      "password": "密码（可选）"
+    },
+    "actions": {
+      "paste": "粘贴代理链接",
+      "connect": "测试并连接",
+      "testAndSave": "测试并保存代理",
+      "useDirect": "使用直连",
+      "saveAnyway": "仍然保存"
+    },
+    "toasts": {
+      "connectedWithLatency": "代理已连接 ({{ms}} ms)",
+      "saved": "代理设置已保存",
+      "clipboardEmpty": "请在输入框中粘贴代理链接。",
+      "directRestored": "已恢复直连"
+    },
+    "errors": {
+      "linkRequired": "请先粘贴代理链接。",
+      "invalidLink": "代理链接格式无效。",
+      "invalidFields": "请检查服务器、端口和密钥。",
+      "saveFailed": "无法应用代理设置。",
+      "clearFailed": "无法停用代理。"
     }
   }
 }

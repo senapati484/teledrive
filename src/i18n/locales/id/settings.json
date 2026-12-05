@@ -12,7 +12,8 @@
     "about": "Tentang",
     "encryption": "Enkripsi",
     "security": "Security & App Lock",
-    "general": "Umum"
+    "general": "Umum",
+    "network": "Jaringan & Proxy"
   },
   "language": {
     "title": "Bahasa",
@@ -271,6 +272,20 @@
       "cancel": "Batal",
       "scanningHint": "Mencari file yang belum terindeks dan snapshot katalog lama di saluran penyimpanan Anda…",
       "rateLimited": "Batas laju Telegram tercapai — mencoba lagi dalam {{seconds}} detik…"
+    },
+    "channel": {
+      "title": "Channel Penyimpanan Telegram",
+      "connectedId": "ID channel terhubung: {{id}}",
+      "switchButton": "Ganti Channel",
+      "switchHint": "Jika file Anda ada di channel TeleDrive lain atau channel khusus, pilih di bawah atau tempel tautan, @username, atau ID -100.",
+      "inputPlaceholder": "Tempel tautan, @username, atau ID -100",
+      "connectButton": "Hubungkan",
+      "loadingList": "Memuat channel Telegram Anda…",
+      "activeBadge": "Aktif",
+      "ownerBadge": "Pemilik",
+      "adminBadge": "Admin",
+      "switchedToast": "Channel diganti dan file disinkronkan.",
+      "switchFailed": "Tidak dapat mengganti channel."
     }
   },
   "about": {
@@ -453,6 +468,52 @@
       "startMinimizedEnabled": "TeleDrive akan dimulai tersembunyi di system tray.",
       "startMinimizedDisabled": "TeleDrive akan membuka jendela utama saat dijalankan.",
       "startMinimizedFailed": "Tidak dapat memperbarui pengaturan jendela startup."
+    }
+  },
+  "network": {
+    "title": "Jaringan & Proxy",
+    "dialogTitle": "Pengaturan Proxy Telegram",
+    "description": "Atur proxy MTProto, SOCKS5, atau HTTP jika koneksi langsung ke Telegram dibatasi di wilayah Anda.",
+    "autoFallbackNote": "Tanpa proxy khusus, TeleDrive otomatis beralih antara WebSocket Telegram, MTProto TCP langsung, dan proxy SOCKS5/HTTP sistem.",
+    "desktopOnlyHint": "Terowongan proxy khusus memerlukan aplikasi TeleDrive native.",
+    "status": {
+      "direct": "Rute Langsung / Otomatis",
+      "testing": "Menguji koneksi proxy…",
+      "connected": "Proxy {{protocol}} Aktif"
+    },
+    "linkInput": {
+      "label": "Sambung Cepat dengan Tautan Proxy",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... atau t.me/proxy...",
+      "hint": "Mendukung tautan tg://proxy, t.me/proxy (termasuk Fake-TLS), tg://socks, socks5://, dan http://."
+    },
+    "manual": {
+      "toggle": "Konfigurasi server manual",
+      "protocol": "Tipe proxy",
+      "host": "Server / Hostname",
+      "port": "Port",
+      "secret": "Secret MTProto",
+      "username": "Nama pengguna (opsional)",
+      "password": "Kata sandi (opsional)"
+    },
+    "actions": {
+      "paste": "Tempel tautan proxy",
+      "connect": "Uji & Sambungkan",
+      "testAndSave": "Uji & Simpan Proxy",
+      "useDirect": "Gunakan Langsung",
+      "saveAnyway": "Tetap simpan"
+    },
+    "toasts": {
+      "connectedWithLatency": "Proxy terhubung ({{ms}} ms)",
+      "saved": "Pengaturan proxy disimpan",
+      "clipboardEmpty": "Tempel tautan proxy ke kolom.",
+      "directRestored": "Kembali ke koneksi langsung"
+    },
+    "errors": {
+      "linkRequired": "Tempel tautan proxy terlebih dahulu.",
+      "invalidLink": "Tautan proxy tidak valid.",
+      "invalidFields": "Periksa host, port, dan secret.",
+      "saveFailed": "Gagal menerapkan pengaturan proxy.",
+      "clearFailed": "Gagal menonaktifkan proxy."
     }
   }
 }

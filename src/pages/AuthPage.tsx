@@ -22,6 +22,7 @@ import {
   Copy,
   PhoneCall,
   RefreshCw,
+  Globe,
 } from "lucide-react";
 import { Api, TelegramClient } from "telegram";
 import { useAuthStore } from "@/stores/authStore";
@@ -90,6 +91,15 @@ import {
   isTauriRuntime,
   runtimeOpenUrl,
 } from "@/lib/runtime/bridge";
+import {
+  DEFAULT_PROXY_SETTINGS,
+  getProxySettings,
+  isProxySupported,
+  subscribeProxySettings,
+  type ProxySettings,
+} from "@/lib/telegram/proxy";
+import { ProxySettingsDialog } from "@/components/network/ProxySettingsDialog";
+import { formatProxyBadgeLabel } from "@/components/network/proxyFormUtils";
 
 type Step = "phone" | "qr" | "otp" | "password" | "email" | "bootstrap";
 type EmailStage = "address" | "code";
@@ -500,7 +510,28 @@ export default function AuthPage() {
   const [qrTgUrl, setQrTgUrl] = useState<string | null>(null);
   const [qrLoading, setQrLoading] = useState(false);
   const [openingTelegram, setOpeningTelegram] = useState(false);
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const [proxySettings, setProxySettings] = useState<ProxySettings>(DEFAULT_PROXY_SETTINGS);
+  const [qrRetryNonce, setQrRetryNonce] = useState(0);
+  const proxySupported = isProxySupported();
   const qrCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (!proxySupported) return;
+    let active = true;
+    void getProxySettings()
+      .then((s) => {
+        if (active) setProxySettings(s);
+      })
+      .catch(() => {});
+    const unsub = subscribeProxySettings((next) => {
+      if (active) setProxySettings(next);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [proxySupported]);
 
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const sendInFlightRef = useRef(false);
@@ -844,7 +875,7 @@ export default function AuthPage() {
         qrCleanupRef.current = null;
       }
     };
-  }, [step, configApiId, configApiHash, completeAuthentication, showError]);
+  }, [step, configApiId, configApiHash, qrRetryNonce, completeAuthentication, showError]);
 
   const handleOpenTelegram = useCallback(
     async (url: string, oneTap = false) => {
@@ -1525,15 +1556,37 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="fixed inset-0 h-[100dvh] w-full overflow-hidden bg-background select-none flex flex-col justify-between items-center py-3 sm:py-6 px-4 relative">
-      <div className="absolute top-[max(calc(var(--safe-area-top,0px)+0.75rem),1.5rem)] sm:top-4 right-4 sm:right-4 z-30">
+    <div className="min-h-[100dvh] w-full overflow-y-auto overscroll-contain bg-background select-none flex flex-col items-center pt-[max(0.75rem,var(--safe-area-top,0px))] pb-[max(0.75rem,var(--safe-area-bottom,0px))] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] sm:py-6">
+      <div className="w-full max-w-5xl z-30 flex items-center justify-end gap-2 shrink-0 pb-2 [@media(max-height:540px)]:pb-1">
+        {proxySupported && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setProxyOpen(true)}
+            className="h-10 sm:h-8.5 px-3 sm:px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/50 transition-all flex items-center gap-1.5 cursor-pointer max-w-[168px]"
+            title={t("proxy.tooltip", "Configure Telegram MTProto / SOCKS5 proxy")}
+          >
+            <span className="relative flex items-center justify-center shrink-0">
+              <Globe className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
+              {proxySettings.enabled && (
+                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background" />
+              )}
+            </span>
+            <span className="truncate">
+              {proxySettings.enabled
+                ? formatProxyBadgeLabel(proxySettings)
+                : t("proxy.button", "Proxy")}
+            </span>
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/40 transition-all flex items-center gap-1.5 cursor-pointer"
+              className="h-10 sm:h-8.5 px-3 sm:px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/50 transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Languages className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
               <span>
@@ -1572,8 +1625,9 @@ export default function AuthPage() {
         </DropdownMenu>
       </div>
 
-      <div className="my-auto w-full max-w-[340px] sm:max-w-[380px] flex flex-col items-center justify-center z-10">
-        <div className="flex flex-col items-center mb-3 sm:mb-4">
+      <div className="flex-1 w-full flex flex-col items-center justify-center py-2 z-10">
+        <div className="w-full max-w-[340px] sm:max-w-[390px] flex flex-col items-center justify-center">
+          <div className="flex flex-col items-center mb-3 sm:mb-4 [@media(max-height:540px)]:mb-2">
           <Link
             to="/drive/my-drive"
             className="inline-flex items-center gap-2.5 group"
@@ -1591,8 +1645,18 @@ export default function AuthPage() {
 
         <div className="w-full bg-white dark:bg-[#141517] rounded-2xl sm:rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.05)] dark:shadow-[0_16px_44px_rgba(0,0,0,0.6)] p-4 sm:p-5 transition-all duration-300">
           {error && (
-            <div className="mb-3">
+            <div className="mb-3 space-y-2">
               <ErrorBanner message={error} />
+              {proxySupported && lastError?.isNetwork && (
+                <button
+                  type="button"
+                  onClick={() => setProxyOpen(true)}
+                  className="w-full min-h-10 sm:min-h-8 px-3 py-1.5 rounded-xl text-xs font-medium text-[#0B57D0] dark:text-[#A8C7FA] bg-[#EDF2FC] dark:bg-[#004A77]/30 hover:bg-[#D2E3FC] dark:hover:bg-[#004A77]/50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>{t("proxy.configureOnError", "Connect via MTProto / SOCKS5 Proxy")}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -2393,13 +2457,30 @@ export default function AuthPage() {
             <StepDots current={step} />
           </div>
         )}
+        </div>
       </div>
 
-      <footer className="w-full text-center z-10 shrink-0">
+      <footer className="w-full text-center z-10 shrink-0 pt-2">
         <p className="text-[10px] text-muted-foreground/60">
           {t("footer", { version: APP_VERSION })}
         </p>
       </footer>
+
+      {proxySupported && (
+        <ProxySettingsDialog
+          open={proxyOpen}
+          onOpenChange={setProxyOpen}
+          onApplied={(next) => {
+            setProxySettings(next);
+            setError(null);
+            setLastError(null);
+            void disconnectClient().catch(() => {});
+            if (step === "qr") {
+              setQrRetryNonce((n) => n + 1);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

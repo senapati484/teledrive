@@ -273,38 +273,101 @@ export async function scanIndexHistory(
   const started = Date.now();
 
   const parsed = new Map<number, ParsedIndexChunk>();
-  let offsetId = 0;
   let cancelled = false;
 
+  const collectFromMessages = (messages: any[]): number | null => {
+    let oldest: number | null = null;
+    for (const msg of messages) {
+      const id = Number(msg?.id);
+      if (Number.isFinite(id) && id > 0) {
+        oldest = oldest === null ? id : Math.min(oldest, id);
+      }
+      const chunk = parseIndexMessage(msg);
+      if (chunk) parsed.set(chunk.msgId, chunk);
+    }
+    return oldest;
+  };
+
+  // 1. Pinned messages often hold chunk 0 or older epochs regardless of server search.
+  try {
+    const pinned = await withTimeout(
+      client.getMessages(peer, {
+        filter: new Api.InputMessagesFilterPinned(),
+        limit: PAGE_SIZE,
+      }),
+      10_000,
+      "recovery.pinned"
+    );
+    if (Array.isArray(pinned)) collectFromMessages(pinned);
+  } catch (err) {
+    logger.warn("[recovery] Pinned index check failed (continuing):", err);
+  }
+
+  // 2. Server-side search for all historical `teledrive_index` chunks.
+  let offsetId = 0;
   while (parsed.size < MAX_SCAN_CHUNKS && Date.now() - started < MAX_SCAN_MS) {
     if (signal?.aborted) {
       cancelled = true;
       break;
     }
-    const page = await withTimeout(
-      client.getMessages(peer, {
-        search: "teledrive_index",
-        limit: PAGE_SIZE,
-        offsetId,
-      }),
-      10_000,
-      "recovery.scan"
-    );
+    let page: any = [];
+    try {
+      page = await withTimeout(
+        client.getMessages(peer, {
+          search: "teledrive_index",
+          limit: PAGE_SIZE,
+          offsetId,
+        }),
+        10_000,
+        "recovery.scan"
+      );
+    } catch (err) {
+      logger.warn("[recovery] Search scan page failed (continuing to fallback):", err);
+      break;
+    }
     const messages = Array.isArray(page) ? page : [];
     if (messages.length === 0) break;
 
-    let oldest = offsetId;
-    for (const msg of messages) {
-      const id = Number(msg?.id);
-      if (Number.isFinite(id) && id > 0) {
-        oldest = oldest === 0 ? id : Math.min(oldest, id);
-      }
-      const chunk = parseIndexMessage(msg);
-      if (chunk) parsed.set(chunk.msgId, chunk);
-    }
-    if (oldest === offsetId) break;
-    offsetId = oldest;
+    const pageOldest = collectFromMessages(messages);
+    if (pageOldest === null || pageOldest === offsetId) break;
+    offsetId = pageOldest;
     if (messages.length < PAGE_SIZE) break;
+  }
+
+  // 3. Fallback when Telegram search misses compressed/old `teledrive_index` messages:
+  // walk recent channel history directly so older epochs remain recoverable.
+  if (parsed.size === 0 && !signal?.aborted) {
+    const FALLBACK_HISTORY_PAGES = 20;
+    let historyOffset = 0;
+    for (
+      let pageIdx = 0;
+      pageIdx < FALLBACK_HISTORY_PAGES && Date.now() - started < MAX_SCAN_MS;
+      pageIdx++
+    ) {
+      if (signal?.aborted) {
+        cancelled = true;
+        break;
+      }
+      let page: any = [];
+      try {
+        page = await withTimeout(
+          client.getMessages(peer, {
+            limit: PAGE_SIZE,
+            ...(historyOffset > 0 ? { offsetId: historyOffset } : {}),
+          }),
+          10_000,
+          "recovery.historyFallback"
+        );
+      } catch {
+        break;
+      }
+      const messages = Array.isArray(page) ? page : [];
+      if (messages.length === 0) break;
+      const pageOldest = collectFromMessages(messages);
+      if (pageOldest === null || pageOldest === historyOffset) break;
+      historyOffset = pageOldest;
+      if (messages.length < PAGE_SIZE) break;
+    }
   }
 
   const candidates: EpochCandidate[] = [];

@@ -1,14 +1,25 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { logger } from "@/lib/logger";
-import { HardDrive, RefreshCw, Info, Loader2, Files, Folder, Trash2, ShieldCheck, RotateCcw, Radio } from "lucide-react";
+import { HardDrive, RefreshCw, Info, Loader2, Files, Folder, Trash2, ShieldCheck, RotateCcw, Radio, MessageSquare, ArrowLeftRight } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore, type SyncIntervalMs } from "@/stores/uiStore";
 import { loadIndexOutcome } from "@/lib/storage/metadataStore";
+import { clearCachedFilesSnapshot } from "@/lib/storage/localIndexCache";
 import { runSyncTickOnce } from "@/lib/sync/remoteSync";
-import { retryIndexDiscovery } from "@/lib/telegram/bootstrap";
+import {
+  bootstrapTeleDrive,
+  retryIndexDiscovery,
+  stopIndexRetries,
+} from "@/lib/telegram/bootstrap";
+import {
+  getStorageChannelId,
+  listEligibleStorageChannels,
+  setCustomStorageChannel,
+  type EligibleChannel,
+} from "@/lib/telegram/channelManager";
+import { useEncryptionStore } from "@/lib/secure/e2ee";
 import { useRecoveryStore } from "@/stores/recoveryStore";
-import { getSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "@/lib/secure/vault";
 import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/utils";
@@ -42,7 +53,23 @@ export default function StorageSection() {
   const setSyncIntervalMs = useUIStore((state) => state.setSyncIntervalMs);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
+  const [showChannelSwitcher, setShowChannelSwitcher] = useState(false);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [switchingChannel, setSwitchingChannel] = useState(false);
+  const [eligibleChannels, setEligibleChannels] = useState<EligibleChannel[]>([]);
+  const [customChannelInput, setCustomChannelInput] = useState("");
   const openRecovery = useRecoveryStore((s) => s.openFor);
+
+  useEffect(() => {
+    let active = true;
+    void getStorageChannelId(phoneNumber).then((id) => {
+      if (active) setActiveChannelId(id ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [phoneNumber]);
 
   const activeFiles = files.filter((f) => !f.trashed && f.mime !== "inode/directory");
   const activeFolders = files.filter((f) => !f.trashed && f.mime === "inode/directory");
@@ -54,17 +81,12 @@ export default function StorageSection() {
   const handleRecalculate = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      let channelId: string | null = null;
-      if (phoneNumber) {
-        channelId = await getSecret(channelIdKey(phoneNumber));
-      }
-      if (!channelId) {
-        channelId = await getSecret(VAULT_KEY_CHANNEL_ID);
-      }
+      const channelId = await getStorageChannelId(phoneNumber);
       if (!channelId) {
         toast.error(t("storage.toasts.channelNotInitialised"));
         return;
       }
+      setActiveChannelId(channelId);
       const outcome = await loadIndexOutcome(channelId);
       if (outcome.status !== "ready") {
         retryIndexDiscovery(channelId);
@@ -86,37 +108,27 @@ export default function StorageSection() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [setFiles, phoneNumber]);
+  }, [setFiles, phoneNumber, t]);
 
   const handleOpenRecovery = useCallback(async () => {
-    let channelId: string | null = null;
-    if (phoneNumber) {
-      channelId = await getSecret(channelIdKey(phoneNumber));
-    }
-    if (!channelId) {
-      channelId = await getSecret(VAULT_KEY_CHANNEL_ID);
-    }
+    const channelId = await getStorageChannelId(phoneNumber);
     if (!channelId) {
       toast.error(t("storage.toasts.channelNotInitialised"));
       return;
     }
+    setActiveChannelId(channelId);
     openRecovery(channelId);
   }, [openRecovery, phoneNumber, t]);
 
   const handleSyncNow = useCallback(async () => {
     setIsSyncingNow(true);
     try {
-      let channelId: string | null = null;
-      if (phoneNumber) {
-        channelId = await getSecret(channelIdKey(phoneNumber));
-      }
-      if (!channelId) {
-        channelId = await getSecret(VAULT_KEY_CHANNEL_ID);
-      }
+      const channelId = await getStorageChannelId(phoneNumber);
       if (!channelId) {
         toast.error(t("storage.toasts.channelNotInitialised"));
         return;
       }
+      setActiveChannelId(channelId);
       const changed = await runSyncTickOnce(channelId);
       toast.success(
         changed
@@ -134,6 +146,64 @@ export default function StorageSection() {
       setIsSyncingNow(false);
     }
   }, [phoneNumber, t]);
+
+  const handleToggleChannelSwitcher = useCallback(async () => {
+    const next = !showChannelSwitcher;
+    setShowChannelSwitcher(next);
+    if (!next || eligibleChannels.length > 0) return;
+    setLoadingChannels(true);
+    try {
+      const list = await listEligibleStorageChannels();
+      setEligibleChannels(list);
+    } catch (err) {
+      logger.warn("[StorageSection] Failed to list eligible channels:", err);
+    } finally {
+      setLoadingChannels(false);
+    }
+  }, [showChannelSwitcher, eligibleChannels.length]);
+
+  const handleSwitchChannel = useCallback(
+    async (channelInput: string) => {
+      const trimmed = channelInput.trim();
+      if (!trimmed) return;
+      setSwitchingChannel(true);
+      try {
+        stopIndexRetries();
+        void clearCachedFilesSnapshot();
+        useEncryptionStore.getState().resetSessionOnLogout();
+        useFileStore.setState({
+          files: [],
+          selectedIds: [],
+          selectedIdsSet: new Set(),
+          currentFolder: "/",
+          lastIndexMsgId: 0,
+          bootstrapComplete: false,
+          indexLoadState: "loading",
+          indexLoadError: null,
+        });
+
+        const boundId = await setCustomStorageChannel(phoneNumber ?? "", trimmed);
+        setActiveChannelId(boundId);
+        setCustomChannelInput("");
+        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
+        setShowChannelSwitcher(false);
+        toast.success(
+          t("storage.channel.switchedToast", "Switched storage channel and synced files.")
+        );
+      } catch (err: unknown) {
+        logger.error("[StorageSection] Failed to switch storage channel:", err);
+        toast.error(
+          getErrorMessage(
+            err,
+            t("storage.channel.switchFailed", "Could not switch storage channel.")
+          )
+        );
+      } finally {
+        setSwitchingChannel(false);
+      }
+    },
+    [phoneNumber, t]
+  );
 
   return (
     <div className="space-y-6 select-none">
@@ -348,6 +418,115 @@ export default function StorageSection() {
             );
           })}
         </div>
+      </div>
+
+      {/* Storage Channel Card */}
+      <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-full bg-indigo-500/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+              <MessageSquare className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                {t("storage.channel.title", "Telegram Storage Channel")}
+              </h3>
+              <p className="text-xs text-[#747775] dark:text-[#8E918F] truncate">
+                {activeChannelId
+                  ? t("storage.channel.connectedId", {
+                      id: activeChannelId,
+                      defaultValue: `Connected channel ID: ${activeChannelId}`,
+                    })
+                  : t("storage.toasts.channelNotInitialised")}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleToggleChannelSwitcher()}
+            disabled={switchingChannel}
+            className="rounded-full text-xs font-medium gap-1.5 h-8 px-3.5 border border-slate-300 dark:border-white/[0.08] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer self-start sm:self-auto shrink-0"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {t("storage.channel.switchButton", "Switch Channel")}
+          </Button>
+        </div>
+
+        {showChannelSwitcher && (
+          <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
+            <p className="text-xs text-[#747775] dark:text-[#8E918F]">
+              {t(
+                "storage.channel.switchHint",
+                "If your files live in another TeleDrive Storage channel or custom channel, select it below or paste its channel link, @username, or -100 ID."
+              )}
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={customChannelInput}
+                onChange={(e) => setCustomChannelInput(e.target.value)}
+                placeholder={t(
+                  "storage.channel.inputPlaceholder",
+                  "Paste link, @username, or -100 ID"
+                )}
+                className="flex-1 min-w-0 text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus:ring-1 focus:ring-[#0B57D0]"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={switchingChannel || !customChannelInput.trim()}
+                onClick={() => void handleSwitchChannel(customChannelInput)}
+                className="rounded-xl text-xs h-8.5 px-3.5 cursor-pointer shrink-0"
+              >
+                {switchingChannel ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  t("storage.channel.connectButton", "Connect")
+                )}
+              </Button>
+            </div>
+
+            {loadingChannels ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t("storage.channel.loadingList", "Loading your Telegram channels…")}
+              </div>
+            ) : eligibleChannels.length > 0 ? (
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                {eligibleChannels.map((ch) => {
+                  const isCurrent = activeChannelId === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      disabled={switchingChannel || isCurrent}
+                      onClick={() => void handleSwitchChannel(ch.id)}
+                      className={`w-full text-left text-xs px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                        isCurrent
+                          ? "bg-[#C2E7FF]/40 dark:bg-[#004A77]/40 border-[#0B57D0]/30 text-foreground"
+                          : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/70 dark:border-white/[0.06] hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium truncate block">{ch.title}</span>
+                        <span className="text-[11px] text-muted-foreground font-mono">{ch.id}</span>
+                      </div>
+                      <span className="text-[11px] font-medium shrink-0 text-muted-foreground">
+                        {isCurrent
+                          ? t("storage.channel.activeBadge", "Active")
+                          : ch.isCreator
+                          ? t("storage.channel.ownerBadge", "Owner")
+                          : t("storage.channel.adminBadge", "Admin")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
 
       {/* Storage Guidelines Info Box */}

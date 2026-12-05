@@ -12,7 +12,8 @@
     "about": "について",
     "encryption": "暗号化",
     "security": "Security & App Lock",
-    "general": "一般"
+    "general": "一般",
+    "network": "ネットワークとプロキシ"
   },
   "language": {
     "title": "言語",
@@ -235,6 +236,20 @@
       "cancel": "キャンセル",
       "scanningHint": "ストレージチャンネル内の未インデックスファイルと過去のカタログスナップショットを検索しています…",
       "rateLimited": "Telegram のレート制限に達しました — {{seconds}}秒後に再試行します…"
+    },
+    "channel": {
+      "title": "Telegram ストレージチャンネル",
+      "connectedId": "接続中のチャンネル ID: {{id}}",
+      "switchButton": "チャンネルを切り替え",
+      "switchHint": "別の TeleDrive チャンネルやカスタムチャンネルにファイルがある場合は、下から選択するかリンク、@username、または -100 ID を貼り付けてください。",
+      "inputPlaceholder": "リンク、@username、または -100 ID を貼り付け",
+      "connectButton": "接続",
+      "loadingList": "Telegram チャンネルを読み込み中…",
+      "activeBadge": "使用中",
+      "ownerBadge": "オーナー",
+      "adminBadge": "管理者",
+      "switchedToast": "ストレージチャンネルを切り替え、ファイルを同期しました。",
+      "switchFailed": "ストレージチャンネルを切り替えられませんでした。"
     }
   },
   "about": {
@@ -408,6 +423,52 @@
       "startMinimizedEnabled": "次回からシステムトレイに最小化して起動します。",
       "startMinimizedDisabled": "次回から起動時にメインウィンドウを表示します。",
       "startMinimizedFailed": "起動ウィンドウ設定を更新できませんでした。"
+    }
+  },
+  "network": {
+    "title": "ネットワークとプロキシ",
+    "dialogTitle": "Telegram プロキシ設定",
+    "description": "Telegram への直接接続が制限されている地域では、MTProto、SOCKS5、または HTTP プロキシを設定してください。",
+    "autoFallbackNote": "カスタムプロキシ未設定時、TeleDrive は Telegram WebSocket、直接 MTProto TCP、システム SOCKS5/HTTP プロキシ間で自動的にフォールバックします。",
+    "desktopOnlyHint": "カスタムプロキシはネイティブの TeleDrive アプリ（Desktop / Android / iOS）で利用できます。",
+    "status": {
+      "direct": "直接 / 自動ルート",
+      "testing": "プロキシ接続をテスト中…",
+      "connected": "{{protocol}} プロキシ有効"
+    },
+    "linkInput": {
+      "label": "プロキシリンクでクイック接続",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... または t.me/proxy...",
+      "hint": "tg://proxy、t.me/proxy（Fake-TLS 含む）、tg://socks、socks5://、http:// に対応しています。"
+    },
+    "manual": {
+      "toggle": "手動サーバー設定",
+      "protocol": "プロキシ種別",
+      "host": "サーバー / ホスト名",
+      "port": "ポート",
+      "secret": "MTProto シークレット",
+      "username": "ユーザー名（任意）",
+      "password": "パスワード（任意）"
+    },
+    "actions": {
+      "paste": "リンクを貼り付け",
+      "connect": "テストして接続",
+      "testAndSave": "テストして保存",
+      "useDirect": "直接接続を使う",
+      "saveAnyway": "このまま保存"
+    },
+    "toasts": {
+      "connectedWithLatency": "プロキシに接続しました ({{ms}} ms)",
+      "saved": "プロキシ設定を保存しました",
+      "clipboardEmpty": "入力欄にプロキシリンクを貼り付けてください。",
+      "directRestored": "直接接続に戻しました"
+    },
+    "errors": {
+      "linkRequired": "先にプロキシリンクを貼り付けてください。",
+      "invalidLink": "無効なプロキシリンクです。",
+      "invalidFields": "サーバー・ポート・シークレットを確認してください。",
+      "saveFailed": "プロキシ設定を適用できませんでした。",
+      "clearFailed": "プロキシを無効化できませんでした。"
     }
   }
 }

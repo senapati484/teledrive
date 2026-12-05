@@ -42,14 +42,78 @@ interface DialogSearchResult {
   complete: boolean;
 }
 
+async function scoreStorageChannelCandidate(
+  id: string,
+  entity: any,
+  isCreator: boolean
+): Promise<number> {
+  const client = getClient();
+  let score = isCreator ? 1 : 0;
+  const target = entity ?? id;
+
+  try {
+    const recent = await client.getMessages(target, { limit: 20 });
+    const list = Array.isArray(recent) ? recent : [];
+    if (list.length > 0) score += 5;
+    let sawIndex = false;
+    for (const msg of list) {
+      const text = String((msg as any)?.text ?? (msg as any)?.message ?? "");
+      if (text.includes("teledrive_index")) {
+        score += 100;
+        sawIndex = true;
+        break;
+      }
+      if (text.startsWith("teledrive_file:")) {
+        score += 20;
+      }
+    }
+    if (!sawIndex) {
+      const searched = await client.getMessages(target, {
+        search: "teledrive_index",
+        limit: 5,
+      });
+      if (
+        Array.isArray(searched) &&
+        searched.some((m: any) =>
+          String(m?.text ?? m?.message ?? "").includes("teledrive_index")
+        )
+      ) {
+        score += 100;
+        sawIndex = true;
+      }
+    }
+    if (!sawIndex) {
+      const pinned = await client.getMessages(target, {
+        filter: new Api.InputMessagesFilterPinned(),
+        limit: 10,
+      });
+      if (
+        Array.isArray(pinned) &&
+        pinned.some((m: any) =>
+          String(m?.text ?? m?.message ?? "").includes("teledrive_index")
+        )
+      ) {
+        score += 100;
+      }
+    }
+  } catch (err) {
+    logger.warn(`[channelManager] Failed to inspect candidate channel ${id}:`, err);
+  }
+
+  return score;
+}
+
 /**
  * Look for the storage channel in both the main chat list and the archive.
  * `getDialogs({})` only scans the main folder, so an archived channel would
  * otherwise be invisible and we'd create a duplicate on the other device.
+ * If multiple matching channels exist, prefer the one holding a TeleDrive index.
  */
 async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
   const client = getClient();
   let complete = true;
+  const matches: Array<{ id: string; entity: any; isCreator: boolean }> = [];
+  const seenIds = new Set<string>();
 
   // 0 = main folder, 1 = archive. Scan both before concluding it's absent.
   for (const folder of [0, 1]) {
@@ -61,7 +125,14 @@ async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
           (dialog.isChannel || dialog.isGroup || dialog.entity?.className === "Channel" || dialog.entity?.className === "Chat") &&
           dialog.id
         ) {
-          return { id: canonicalChannelId(String(dialog.id)), complete: true };
+          const id = canonicalChannelId(String(dialog.id));
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+          matches.push({
+            id,
+            entity: dialog.entity,
+            isCreator: Boolean((dialog.entity as any)?.creator),
+          });
         }
       }
     } catch (err) {
@@ -70,7 +141,21 @@ async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
     }
   }
 
-  return { id: null, complete };
+  if (matches.length === 0) {
+    return { id: null, complete };
+  }
+  if (matches.length === 1) {
+    return { id: matches[0].id, complete: true };
+  }
+
+  const scored = await Promise.all(
+    matches.map(async (candidate) => ({
+      id: candidate.id,
+      score: await scoreStorageChannelCandidate(candidate.id, candidate.entity, candidate.isCreator),
+    }))
+  );
+  scored.sort((a, b) => b.score - a.score);
+  return { id: scored[0].id, complete: true };
 }
 
 export async function ensureStorageChannel(phone: string): Promise<string> {

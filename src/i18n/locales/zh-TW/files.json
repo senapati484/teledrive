@@ -186,7 +186,8 @@
     "folder": {
       "alreadyExists": "資料夾“{{name}}”已存在",
       "created": "資料夾“{{name}}”建立成功",
-      "createFailed": "建立資料夾失敗"
+      "createFailed": "建立資料夾失敗",
+      "invalidSlash": "資料夾名稱不能包含「/」"
     },
     "rename": {
       "success": "更名成功",

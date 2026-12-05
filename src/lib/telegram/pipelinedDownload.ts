@@ -3,7 +3,8 @@ import { Api, errors, utils } from "telegram";
 import { parseFloodWaitSeconds, FLOOD_WAIT_CAP_SECONDS } from "./rateLimit";
 
 export const DEFAULT_DOWNLOAD_CHUNK_SIZE = 512 * 1024;
-export const DEFAULT_DOWNLOAD_CONCURRENCY = 3;
+export const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
+export const MAX_DOWNLOAD_CONCURRENCY = 6;
 const MIN_ALIGN = 4096;
 
 export interface PipelinedDownloadOptions {
@@ -156,7 +157,7 @@ export async function* iteratePipelinedDownloadParts(
 
   let activeConcurrency = Math.max(
     1,
-    Math.min(opts.concurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY, 4)
+    Math.min(opts.concurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY, MAX_DOWNLOAD_CONCURRENCY)
   );
 
   // Serialize DC switches & fileRef upgrades across concurrent workers.

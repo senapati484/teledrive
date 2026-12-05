@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
 import { useFileStore } from "@/stores/fileStore";
+import { useTransferStore } from "@/stores/transferStore";
 import { cancelBackup } from "@/lib/backup/controller";
 import { cn } from "@/lib/utils";
 import { formatClock, formatRemaining, useNow } from "@/lib/backup/waitFormat";
@@ -41,6 +42,9 @@ export function BackupProgressOverlay() {
   const state = useBackupProgressStore();
   const catalogRetrySec = useFileStore((s) => s.indexQueueRetryInSec);
   const catalogRetrying = useFileStore((s) => s.indexQueueState === "retrying");
+  const hasActiveUploads = useFileStore((s) => s.uploadQueue.length > 0);
+  const hasActiveDownloads = useTransferStore((s) => s.downloads.length > 0);
+  const hasActiveTransfers = hasActiveUploads || hasActiveDownloads;
   const { t } = useTranslation("drive");
   const now = useNow(state.waitingUntil !== null || state.retry !== null);
 
@@ -175,7 +179,12 @@ export function BackupProgressOverlay() {
 
   return (
     <div
-      className="fixed bottom-[calc(var(--mobile-nav-height)+env(safe-area-inset-bottom,0px)+12px)] md:bottom-6 right-3 md:right-6 z-50 w-[360px] max-w-[calc(100vw-24px)] animate-in slide-in-from-bottom-4 fade-in duration-300 select-none"
+      className={cn(
+        "fixed right-[max(0.75rem,var(--safe-area-right,0px))] md:right-6 z-50 w-[360px] max-w-[calc(100vw-24px)] animate-in slide-in-from-bottom-4 fade-in duration-300 select-none",
+        hasActiveTransfers
+          ? "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+9.25rem)] md:bottom-[max(5.25rem,calc(var(--safe-area-bottom,0px)+4.5rem))]"
+          : "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+5.25rem)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))]"
+      )}
       role="status"
       aria-live="polite"
     >

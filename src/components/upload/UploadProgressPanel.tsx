@@ -146,10 +146,10 @@ export function UploadProgressPanel() {
       aria-label={t("transfers.panelLabel", "File transfers")}
       aria-live="polite"
       className={cn(
-        "fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+12px)] md:bottom-6 z-50 flex flex-col bg-white dark:bg-[#111214] border border-slate-200/90 dark:border-white/[0.06] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
+        "fixed z-50 flex flex-col bg-white dark:bg-[#111214] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
         isMinimized
-          ? "h-12 left-3 right-20 sm:left-auto sm:right-6 sm:w-88"
-          : "h-[min(24rem,calc(100dvh-10rem))] left-3 right-3 sm:left-auto sm:right-6 sm:w-88"
+          ? "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-12 left-3 right-20 md:left-auto md:right-6 md:w-88"
+          : "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+5.25rem)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-[min(22rem,calc(100dvh-13rem))] md:h-[min(24rem,calc(100dvh-6rem))] left-3 right-3 md:left-auto md:right-6 md:w-88"
       )}
     >
       <div

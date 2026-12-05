@@ -21,6 +21,7 @@ vi.mock("../client", () => ({
 }));
 
 import {
+  DEFAULT_BIG_PART_CONCURRENCY,
   FREE_MAX_FILE_PARTS,
   PREMIUM_MAX_FILE_PARTS,
   resetCachedPremiumStatus,
@@ -121,6 +122,65 @@ describe("uploadFileToTelegram enhancements", () => {
     expect(sendFileMock).toHaveBeenCalledTimes(1);
     expect(sendFileMock.mock.calls[0][1].thumb).toBeDefined();
     expect(sendFileMock.mock.calls[0][1].caption).toBe('teledrive_file:{"folder":"/Movies"}');
+  });
+
+  it("pipelines multi-part small/medium uploads (<=10 MB) up to 4 concurrent SaveFilePart RPCs and preserves SHA-256", async () => {
+    expect(DEFAULT_BIG_PART_CONCURRENCY).toBe(4);
+
+    // 2.5 MiB -> 5 parts using SaveFilePart (not SaveBigFilePart)
+    const size = 2 * 1024 * 1024 + 512 * 1024;
+    const payload = new Uint8Array(size);
+    for (let i = 0; i < size; i += 251) {
+      payload[i] = i & 0xff;
+    }
+    const expectedHash = createHash("sha256").update(payload).digest("hex");
+    const fakeFile = new File([payload], "bundle.zip", { type: "application/zip" });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const uploadedParts = new Map<number, Uint8Array>();
+    invokeMock.mockImplementation(async (req: any) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      uploadedParts.set(req.filePart, new Uint8Array(req.bytes));
+      return true;
+    });
+
+    const res = await uploadFileToTelegram(
+      "-100123",
+      "bundle.zip",
+      size,
+      fakeFile,
+      "/",
+      undefined,
+      undefined,
+      true
+    );
+
+    expect(maxInFlight).toBe(4);
+    expect(uploadedParts.size).toBe(5);
+    expect(res.hash).toBe(expectedHash);
+  }, 15_000);
+
+  it("disables GramJS markdown parsing on teledrive_file captions so punctuation like ** and __ is preserved", async () => {
+    const payload = new Uint8Array([1, 2, 3, 4]);
+    const fakeFile = new File([payload], "note__v1**.txt", { type: "text/plain" });
+
+    await uploadFileToTelegram(
+      "-100123",
+      "note__v1**.txt",
+      payload.length,
+      fakeFile,
+      "/__Work__/**Drafts**"
+    );
+
+    expect(sendFileMock).toHaveBeenCalledTimes(1);
+    expect(sendFileMock.mock.calls[0][1].parseMode).toBe(false);
+    expect(sendFileMock.mock.calls[0][1].caption).toBe(
+      'teledrive_file:{"folder":"/__Work__/**Drafts**"}'
+    );
   });
 });
 

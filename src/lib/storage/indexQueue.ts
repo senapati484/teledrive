@@ -1164,7 +1164,7 @@ class ChannelQueue {
       await this.rpc(
         () =>
           withTimeout(
-            client.editMessage(peer, { message: id, text }),
+            client.editMessage(peer, { message: id, text, parseMode: false } as any),
             EDIT_TIMEOUT_MS,
             `editMessage(${label})`
           ),
@@ -1185,7 +1185,7 @@ class ChannelQueue {
     const result = await this.rpc(
       () =>
         withTimeout(
-          client.sendMessage(peer, { message: text }),
+          client.sendMessage(peer, { message: text, parseMode: false } as any),
           EDIT_TIMEOUT_MS,
           `sendMessage(${label})`
         ),
