@@ -10,15 +10,15 @@
     "title": "Apa yang Baru di TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Keamanan Vault Multi-Akun — Kunci vault otomatis per akun dengan isolasi sesi & perangkat yang aman",
-      "Transfer Multi-Segmen >2/4 GB — Dukungan checkpoint lanjutkan, pemecahan otomatis & deduplikasi SHA-256",
-      "Startup Instan & Streaming 3× Pipeline — Cache IndexedDB, Katalog v3 & unduhan MTProto paralel",
+      "Kunci Biometrik & Keamanan Vault TDE1 — Touch ID, Windows Hello, PIN dinamis, isolasi kunci multi-akun & enkripsi zero-knowledge",
+      "Transfer >2/4 GB & Pemulihan Indeks — Dukungan checkpoint lanjutkan, pemecahan segmen otomatis & deduplikasi SHA-256",
+      "Startup Instan & Streaming Pipeline IPC — Pekerja chunk adaptif lebih cepat, cache IndexedDB & streaming biner langsung",
       "Pratinjau Universal & Thumbnail Grid — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML serta thumbnail PDF/video",
-      "Sinkronisasi Lintas Platform — Performa Tauri v2 lebih mulus dengan dukungan penuh 11 bahasa"
+      "Sinkronisasi Lintas Platform & Proxy — Pengaturan proxy SOCKS5/HTTP/MTProto, tata letak responsif & dukungan penuh 11 bahasa"
     ],
     "starCta": "Suka pembaruannya? Beri kami ⭐",
     "starButton": "⭐ Beri Bintang di GitHub",
     "close": "Tutup",
-    "subtitle": "Sorotan di TeleDrive v0.1.4"
+    "subtitle": "Sorotan di TeleDrive v0.1.6"
   }
 }

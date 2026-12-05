@@ -10,15 +10,15 @@
     "title": "Was ist neu in TeleDrive",
     "badge": "v{{version}}",
     "features": [
-      "Sicheres Multi-Konto-Vault — Automatisch verwaltete Kontodaten mit sicherer Isolation über Geräte & Sitzungen hinweg",
-      "Fortsetzbare >2/4-GB-Transfers — Checkpoints, automatische Segmentierung & SHA-256-Deduplizierung ohne erneuten Upload",
-      "Sofortstart & 3×-Pipelining — IndexedDB-Snapshot-Cache, Katalog v3 & paralleles MTProto-Streaming",
+      "Biometrie-Sperre & TDE1-Vault — Touch ID, Windows Hello, dynamische PIN, isolierte Multi-Konto-Schlüssel & Ende-zu-Ende-Verschlüsselung",
+      "Fortsetzbare >2/4-GB-Transfers & Index-Schutz — Checkpoints, Segmentierung, SHA-256-Deduplizierung & zuverlässige Kanal-Wiederherstellung",
+      "Sofortstart & Raw-IPC-Pipelining — Adaptive Chunk-Worker, schneller Binär-IPC-Streaming-Pfad, IndexedDB-Cache & Katalog-v3-Start",
       "Universelle Vorschau & Grid-Thumbnails — DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML sowie PDF-/Video-Vorschaubilder",
-      "Plattformübergreifende Synchronisierung — Optimierte Tauri-v2-Leistung in allen 11 Sprachen"
+      "Plattformübergreifende Synchronisierung & Proxy — SOCKS5/HTTP/MTProto-Proxy, Autostart & ausgewogenes Design in allen 11 Sprachen"
     ],
     "starCta": "Gefällt dir das Update? Gib uns ein ⭐",
     "starButton": "⭐ Auf GitHub bewerten",
     "close": "Schließen",
-    "subtitle": "Highlights in TeleDrive v0.1.4"
+    "subtitle": "Highlights in TeleDrive v0.1.6"
   }
 }
