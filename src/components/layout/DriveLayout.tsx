@@ -24,6 +24,7 @@ import {
 import { DriveSidebar } from "./DriveSidebar";
 import { NewActionButton } from "./NewActionButton";
 import { useAuthStore } from "@/stores/authStore";
+import { formatAccountInitials, formatAccountLabel } from "@/lib/telegram/accounts";
 import { useUIStore } from "@/stores/uiStore";
 import { useFileStore } from "@/stores/fileStore";
 import { useFileActions } from "@/hooks/useFileActions";
@@ -211,6 +212,9 @@ export default function DriveLayout() {
   const appLockEnabled = useAppLockStore((s) => s.enabled);
   const lockNow = useAppLockStore((s) => s.lockNow);
   const phoneNumber = useAuthStore((state) => state.phoneNumber);
+  const activeAccountId = useAuthStore((state) => state.activeAccountId);
+  const displayName = useAuthStore((state) => state.displayName);
+  const username = useAuthStore((state) => state.username);
   const modKey = useMemo(() => getModKey(), []);
   
   const {
@@ -571,15 +575,28 @@ export default function DriveLayout() {
   // Razorpay webhook succeeds and `plan` flips from FREE → PRO.
   const isPro = useIsPro();
 
-  // Extract phone initials (e.g. "+91 9876..." -> "+9")
-  const getInitials = (phone: string | null) => {
-    if (!phone) return "TD";
-    const cleaned = phone.replace(/[^0-9+]/g, "");
-    if (cleaned.startsWith("+")) {
-      return cleaned.slice(0, 2);
-    }
-    return cleaned.slice(0, 2).toUpperCase() || "TD";
-  };
+  const accountInitials = useMemo(
+    () =>
+      formatAccountInitials({
+        displayName,
+        username,
+        phone: phoneNumber || "",
+      }),
+    [displayName, username, phoneNumber]
+  );
+
+  const accountLabel = useMemo(
+    () =>
+      phoneNumber || displayName || username
+        ? formatAccountLabel({
+            id: activeAccountId || phoneNumber || "account",
+            displayName: displayName ?? undefined,
+            username: username ?? undefined,
+            phone: phoneNumber || "",
+          })
+        : t("header.settings"),
+    [activeAccountId, displayName, username, phoneNumber, t]
+  );
 
   const { archivedCount, starredCount, trashCount, totalCount, backupCount } = useMemo(() => {
     let archived = 0;
@@ -795,9 +812,10 @@ export default function DriveLayout() {
                 <Avatar
                   className="h-8.5 w-8.5 border border-border cursor-pointer active:scale-95 transition-all shrink-0 mr-0.5"
                   onClick={() => navigate("/settings")}
+                  title={accountLabel}
                 >
                   <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-[11px] select-none">
-                    {getInitials(phoneNumber)}
+                    {accountInitials}
                   </AvatarFallback>
                 </Avatar>
               </div>
@@ -806,9 +824,9 @@ export default function DriveLayout() {
         </header>
       ) : (
         /* Desktop & Tablet Topbar */
-        <header className="relative z-40 flex items-center justify-between pl-[var(--safe-area-left,0px)] pr-[max(0.75rem,var(--safe-area-right,0px))] lg:pr-[max(1rem,var(--safe-area-right,0px))] h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.08] select-none">
-          <div className="md:w-[var(--sidebar-width)] px-4 flex items-center shrink-0 min-w-0">
-            <Link to="/drive/my-drive" className="flex items-center gap-2.5 group">
+        <header className="relative z-40 grid grid-cols-[minmax(var(--sidebar-width),1fr)_minmax(0,42rem)_minmax(var(--sidebar-width),1fr)] items-center gap-3 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.08] select-none">
+          <div className="px-4 flex items-center min-w-0">
+            <Link to="/drive/my-drive" className="flex items-center gap-2.5 group shrink-0">
               <img
                 src="/teledrive.png"
                 alt={t("logoAlt")}
@@ -820,13 +838,11 @@ export default function DriveLayout() {
             </Link>
           </div>
 
-          <div className="flex-1 min-w-0 pr-3 md:pr-4 flex items-center">
-            <div className="w-full max-w-2xl">
-              <SearchBar />
-            </div>
+          <div className="w-full min-w-0">
+            <SearchBar />
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="pr-3 lg:pr-4 flex items-center justify-end gap-2 lg:gap-2.5 min-w-0">
             <IndexQueuePill />
 
             <Button
@@ -863,11 +879,12 @@ export default function DriveLayout() {
             </Button>
 
             <Avatar
-              className="h-9 w-9 border border-border cursor-pointer hover:opacity-90 transition-opacity outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+              className="h-9 w-9 border border-border cursor-pointer hover:opacity-90 transition-opacity outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background shrink-0"
               onClick={() => navigate("/settings")}
+              title={accountLabel}
             >
               <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-xs select-none">
-                {getInitials(phoneNumber)}
+                {accountInitials}
               </AvatarFallback>
             </Avatar>
           </div>

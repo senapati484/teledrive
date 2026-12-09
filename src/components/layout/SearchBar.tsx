@@ -66,10 +66,10 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
     <div className="relative w-full">
       <form
         onSubmit={handleSubmit}
-        className={`relative flex items-center w-full h-10 md:h-12 transition-all duration-200 rounded-full px-3.5 md:px-4.5 border ${
+        className={`relative flex items-center w-full h-10 md:h-11 transition-all duration-200 rounded-full px-3.5 md:px-4 border ${
           isFocused
-            ? "bg-white dark:bg-card border-transparent shadow-[0_1px_3px_0_rgba(60,64,67,0.3),0_4px_8px_3px_rgba(60,64,67,0.15)] dark:shadow-[0_1px_3px_0_rgba(0,0,0,0.6)] ring-1 ring-black/5 dark:ring-white/5"
-            : "bg-[#edf2fc] hover:bg-[#e1e8f5] dark:bg-secondary dark:hover:bg-muted border-transparent shadow-xs"
+            ? "bg-white dark:bg-[#111318] border-slate-300/80 dark:border-white/[0.14] shadow-[0_1px_3px_0_rgba(60,64,67,0.28),0_4px_8px_3px_rgba(60,64,67,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.65)] ring-1 ring-[#0B57D0]/15 dark:ring-[#8ab4f8]/20"
+            : "bg-[#edf2fc] hover:bg-[#e1e8f5] dark:bg-secondary dark:hover:bg-muted border-slate-200/70 dark:border-white/[0.08] shadow-xs"
         }`}
       >
         <Search className="h-4.5 w-4.5 md:h-5 md:w-5 text-[#444746] dark:text-[#c4c7c5] mr-2 md:mr-3 shrink-0" />
