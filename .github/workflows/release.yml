@@ -58,7 +58,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.os_name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -75,7 +75,7 @@ jobs:
         run: npm run build
 
       - name: Set up Python for DMG packaging (macOS)
-        if: matrix.platform == 'macos-latest'
+        if: matrix.os_name == 'macos'
         uses: actions/setup-python@v7
         with:
           python-version: '3.11'
