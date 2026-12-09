@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
+          - platform: 'macos-15-intel'
             os_name: 'macos'
             args: '--target universal-apple-darwin --bundles app,dmg'
           - platform: 'windows-latest'
@@ -88,6 +88,7 @@ jobs:
       - name: Standardize and stage deliverables
         shell: bash
         run: |
+          if matrix_os=$(uname -m); then echo "Runner arch: $matrix_os"; fi
           mkdir -p staging
           echo "=== Organizing deliverables for ${{ matrix.os_name }} ==="
 
@@ -252,6 +253,7 @@ jobs:
 
       - name: Standardize and stage Android deliverables
         run: |
+          if matrix_os=$(uname -m); then echo "Runner arch: $matrix_os"; fi
           mkdir -p staging
           RELEASE_APK=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" | head -n 1)
           if [ -z "$RELEASE_APK" ]; then
@@ -275,7 +277,7 @@ jobs:
   build-ios:
     name: Build iOS IPA
     needs: [build-desktop]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     continue-on-error: true
 
@@ -309,12 +311,14 @@ jobs:
         run: |
           which xcodegen || brew install xcodegen
           sudo mkdir -p /usr/local/bin
-          sudo ln -sf $(which node) /usr/local/bin/node || true
-          sudo ln -sf $(which npm) /usr/local/bin/npm || true
-          sudo ln -sf $(which cargo) /usr/local/bin/cargo || true
-          sudo ln -sf $(which rustc) /usr/local/bin/rustc || true
-          sudo ln -sf $(which xcodegen) /usr/local/bin/xcodegen || true
+          for bin in node npm cargo rustc xcodegen; do
+            BIN_PATH="$(which "$bin" 2>/dev/null || true)"
+            if [ -n "$BIN_PATH" ] && [ "$BIN_PATH" != "/usr/local/bin/$bin" ]; then
+              sudo ln -sf "$BIN_PATH" "/usr/local/bin/$bin" || true
+            fi
+          done
           echo "/opt/homebrew/bin" | sudo tee -a /etc/paths >/dev/null || true
+          echo "/usr/local/bin" | sudo tee -a /etc/paths >/dev/null || true
           echo "$HOME/.cargo/bin" | sudo tee -a /etc/paths >/dev/null || true
 
       - name: Initialize and regenerate iOS project
@@ -340,6 +344,7 @@ jobs:
       - name: Standardize and stage iOS deliverables (.IPA)
         continue-on-error: true
         run: |
+          if matrix_os=$(uname -m); then echo "Runner arch: $matrix_os"; fi
           mkdir -p staging
           VERSION=$(node -p "require('./package.json').version")
           echo "Packaging iOS installation deliverables for version v${VERSION}..."
