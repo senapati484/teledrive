@@ -33,7 +33,13 @@
     "emptyFile": "\"{{name}}\" खाली है। खाली फ़ाइलें (0 बाइट्स) Telegram द्वारा समर्थित नहीं हैं।",
     "exceedsFreeLimit": "\"{{name}}\" सामान्य Telegram खातों की ~2 GB अपलोड सीमा से अधिक है (Telegram Premium ~4 GB तक सपोर्ट करता है)।",
     "exceedsPremiumLimit": "\"{{name}}\" Telegram की ~4 GB एकल फ़ाइल सीमा से अधिक है।",
-    "duplicateSkipped": "\"{{name}}\" समान सामग्री के साथ इस फ़ोल्डर में पहले से मौजूद है।"
+    "duplicateSkipped": "\"{{name}}\" समान सामग्री के साथ इस फ़ोल्डर में पहले से मौजूद है।",
+    "scanningFolders": "फ़ोल्डर स्कैन हो रहे हैं…",
+    "scanFailed": "छोड़ी गई फ़ाइलें या फ़ोल्डर पढ़े नहीं जा सके।",
+    "nothingToUpload": "अपलोड करने योग्य कोई फ़ाइल या फ़ोल्डर नहीं मिला।",
+    "skippedUnreadable": "{{count}} न पढ़े जा सकने वाले आइटम छोड़े गए।",
+    "folderTruncated": "बड़ा फ़ोल्डर ट्री अधिकतम स्कैन सीमा तक पहुँच गया; कुछ आइटम छोड़े गए।",
+    "emptyFilesSkipped": "{{count}} खाली (0-बाइट) फ़ाइलें छोड़ी गईं (Telegram 0-बाइट फ़ाइलें स्वीकार नहीं करता)।"
   },
   "download": {
     "cancelled": "डाउनलोड रद्द किया गया।",

@@ -100,7 +100,8 @@
         "subtitle": "Laden Sie Dateien hoch oder erstellen Sie Ordner in diesem Verzeichnis."
       },
       "uploadFiles": "Dateien hochladen",
-      "newFolder": "Neuer Ordner"
+      "newFolder": "Neuer Ordner",
+      "uploadFolder": "Ordner hochladen"
     },
     "emptyTrashButton": "Leeren Sie den Papierkorb",
     "switchToListView": "Wechseln Sie zur Listenansicht",

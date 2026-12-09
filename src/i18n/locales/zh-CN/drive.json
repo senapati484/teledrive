@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "拖放要上传到“我的云端硬盘”的文件",
-    "description": "释放立即开始上传"
+    "description": "释放立即开始上传",
+    "titleWithFolders": "拖放文件或文件夹到此处上传"
   },
   "offlineBanner": "您目前处于离线状态。某些功能可能不可用。",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "排队",
     "uploading": "正在上传...",
     "retry": "重试上传",
-    "remove": "移除"
+    "remove": "移除",
+    "retryAllFailed": "重试失败项 ({{count}})"
   },
   "backup": {
     "scanning": "正在扫描文件夹...",
@@ -152,6 +154,9 @@
     "failedStatus": "失败",
     "retry": "重试下载",
     "androidBatteryHint": "允许无限制电池权限以在后台保持传输",
-    "androidAllow": "允许"
+    "androidAllow": "允许",
+    "batchActive": "正在上传 {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "上传列表 ({{done}}/{{total}})",
+    "moreItems": "队列中还有 +{{count}} 项"
   }
 }

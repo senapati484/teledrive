@@ -9,6 +9,7 @@ import {
   Archive,
   Shield,
   Upload,
+  FolderUp,
   FolderPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ export interface EmptyStateProps {
   folderPath?: string;
   searchQuery?: string;
   onUploadFiles?: () => void;
+  onUploadFolder?: () => void;
   onCreateFolder?: () => void;
 }
 
@@ -26,6 +28,7 @@ export const EmptyState = React.memo(function EmptyState({
   folderPath = "/",
   searchQuery = "",
   onUploadFiles,
+  onUploadFolder,
   onCreateFolder,
 }: EmptyStateProps) {
   const { t } = useTranslation("files");
@@ -81,7 +84,7 @@ export const EmptyState = React.memo(function EmptyState({
         {subtitle}
       </p>
 
-      {mode === "drive" && (onUploadFiles || onCreateFolder) && (
+      {mode === "drive" && (onUploadFiles || onUploadFolder || onCreateFolder) && (
         <div className="flex flex-wrap gap-2.5 sm:gap-3 justify-center">
           {onUploadFiles && (
             <Button
@@ -90,6 +93,16 @@ export const EmptyState = React.memo(function EmptyState({
             >
               <Upload className="mr-2 h-4 w-4" />
               {t("browser.emptyState.uploadFiles")}
+            </Button>
+          )}
+          {onUploadFolder && (
+            <Button
+              variant="outline"
+              onClick={onUploadFolder}
+              className="rounded-full font-semibold px-4.5 h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all"
+            >
+              <FolderUp className="mr-2 h-4 w-4" />
+              {t("browser.emptyState.uploadFolder", "Upload Folder")}
             </Button>
           )}
           {onCreateFolder && (

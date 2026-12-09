@@ -100,7 +100,8 @@
         "subtitle": "Upload files or create folders in this directory."
       },
       "uploadFiles": "Upload Files",
-      "newFolder": "New Folder"
+      "newFolder": "New Folder",
+      "uploadFolder": "Upload Folder"
     },
     "emptyTrashButton": "Empty Trash",
     "switchToListView": "Switch to list view",

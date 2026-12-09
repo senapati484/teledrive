@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Déposez des fichiers pour les téléverser sur Mon Drive",
-    "description": "Relâchez pour lancer immédiatement le téléversement"
+    "description": "Relâchez pour lancer immédiatement le téléversement",
+    "titleWithFolders": "Déposez des fichiers ou dossiers pour les importer"
   },
   "offlineBanner": "Vous êtes actuellement hors ligne. Certaines fonctionnalités peuvent être indisponibles.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "En attente",
     "uploading": "Téléversement...",
     "retry": "Réessayer le téléversement",
-    "remove": "Retirer"
+    "remove": "Retirer",
+    "retryAllFailed": "Réessayer les échecs ({{count}})"
   },
   "backup": {
     "scanning": "Analyse des dossiers…",
@@ -152,6 +154,9 @@
     "failedStatus": "Échec",
     "retry": "Réessayer le téléchargement",
     "androidBatteryHint": "Autorisez la batterie sans restriction pour les transferts en arrière-plan",
-    "androidAllow": "Autoriser"
+    "androidAllow": "Autoriser",
+    "batchActive": "Importation {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Importations ({{done}}/{{total}})",
+    "moreItems": "+{{count}} autres éléments en file d’attente"
   }
 }

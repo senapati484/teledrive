@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Legen Sie Dateien ab, um sie auf „Mein Laufwerk“ hochzuladen",
-    "description": "Lassen Sie es los, um sofort mit dem Hochladen zu beginnen"
+    "description": "Lassen Sie es los, um sofort mit dem Hochladen zu beginnen",
+    "titleWithFolders": "Dateien oder Ordner zum Hochladen ablegen"
   },
   "offlineBanner": "Sie sind derzeit offline. Einige Funktionen sind möglicherweise nicht verfügbar.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "In der Warteschlange",
     "uploading": "Hochladen...",
     "retry": "Upload wiederholen",
-    "remove": "Entfernen"
+    "remove": "Entfernen",
+    "retryAllFailed": "Fehlgeschlagene wiederholen ({{count}})"
   },
   "backup": {
     "scanning": "Ordner scannen…",
@@ -152,6 +154,9 @@
     "failedStatus": "Fehlgeschlagen",
     "retry": "Download wiederholen",
     "androidBatteryHint": "Uneingeschränkten Akku aktivieren für Hintergrund-Transfers",
-    "androidAllow": "Erlauben"
+    "androidAllow": "Erlauben",
+    "batchActive": "Hochladen {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Uploads ({{done}}/{{total}})",
+    "moreItems": "+{{count}} weitere Elemente in der Warteschlange"
   }
 }

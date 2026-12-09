@@ -1525,6 +1525,10 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     window.dispatchEvent(new CustomEvent("teledrive-trigger-upload"));
   }, []);
 
+  const triggerFolderUpload = useCallback(() => {
+    window.dispatchEvent(new CustomEvent("teledrive-trigger-folder-upload"));
+  }, []);
+
 
   const handleItemDoubleClick = useCallback((file: TeleFile) => {
     if (suppressClickRef.current) return;
@@ -1743,6 +1747,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         folderPath={folderPath}
         searchQuery={searchQuery}
         onUploadFiles={mode === "drive" ? triggerUpload : undefined}
+        onUploadFolder={mode === "drive" ? triggerFolderUpload : undefined}
         onCreateFolder={mode === "drive" ? () => setCreateDialogOpen(true) : undefined}
       />
     );

@@ -100,7 +100,8 @@
         "subtitle": "Téléversez des fichiers ou créez des dossiers dans ce répertoire."
       },
       "uploadFiles": "Téléverser des fichiers",
-      "newFolder": "Nouveau dossier"
+      "newFolder": "Nouveau dossier",
+      "uploadFolder": "Importer un dossier"
     },
     "trashBanner": {
       "title": "Les éléments de la corbeille seront conservés jusqu'à ce que vous les supprimiez définitivement.",

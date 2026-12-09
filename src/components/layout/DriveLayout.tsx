@@ -16,10 +16,10 @@ import {
   RefreshCw,
   Cloud,
   Shield,
-  Upload,
   Sun,
   Moon,
   ChevronLeft,
+  FolderUp,
 } from "lucide-react";
 import { DriveSidebar } from "./DriveSidebar";
 import { NewActionButton } from "./NewActionButton";
@@ -40,8 +40,10 @@ import { bootstrapTeleDrive, retryIndexNow } from "@/lib/telegram/bootstrap";
 import { isBackupItem } from "@/lib/backup/visibility";
 import { triggerFilePicker, triggerFolderPicker } from "@/lib/upload/fileSelector";
 import { collectDroppedFilesAndFolders } from "@/lib/upload/droppedFiles";
+import { isTauriRuntime } from "@/lib/runtime/bridge";
 import {
   addFilesToUploadQueue,
+  enqueueNativePathsForUpload,
   ensureDroppedEmptyFolders,
 } from "@/lib/upload/uploadManager";
 import { UploadProgressPanel } from "@/components/upload/UploadProgressPanel";
@@ -373,6 +375,17 @@ export default function DriveLayout() {
     e.dataTransfer.dropEffect = isInternalDrag ? "move" : "copy";
   };
 
+  const dropBaseFolderOverride = useMemo(
+    () =>
+      location.pathname === "/drive/my-drive" ||
+      location.pathname.startsWith("/drive/folder/")
+        ? undefined
+        : "/",
+    [location.pathname]
+  );
+  const dropBaseFolderRef = useRef<string | undefined>(dropBaseFolderOverride);
+  dropBaseFolderRef.current = dropBaseFolderOverride;
+
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -382,16 +395,67 @@ export default function DriveLayout() {
     // Capture webkitGetAsEntry synchronously before any await clears DataTransferItemList.
     const dropPromise = collectDroppedFilesAndFolders(e.dataTransfer);
     const { files: droppedFiles, emptyFolderPaths } = await dropPromise;
+    const baseOverride = dropBaseFolderRef.current;
 
     if (emptyFolderPaths.length > 0) {
-      await ensureDroppedEmptyFolders(emptyFolderPaths).catch((err) => {
+      await ensureDroppedEmptyFolders(emptyFolderPaths, baseOverride).catch((err) => {
         logger.warn("[DnD] Failed to create empty dropped folders:", err);
       });
     }
     if (droppedFiles.length > 0) {
-      addFilesToUploadQueue(droppedFiles);
+      addFilesToUploadQueue(droppedFiles, baseOverride);
     }
   };
+
+  // Native desktop drag-and-drop via Tauri window events (`dragDropEnabled: true`).
+  // Essential on Windows WebView2 where HTML5 DataTransfer often leaves dropped
+  // Explorer folders empty or omits nested directories.
+  useEffect(() => {
+    if (!isTauriRuntime() || isMobile) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) =>
+        getCurrentWindow().onDragDropEvent((event) => {
+          if (cancelled) return;
+          const payload = event.payload;
+          if (payload.type === "enter" || payload.type === "over") {
+            setIsDragging(true);
+            return;
+          }
+          if (payload.type === "leave") {
+            setIsDragging(false);
+            return;
+          }
+          if (payload.type === "drop") {
+            setIsDragging(false);
+            dragCounter.current = 0;
+            if (Array.isArray(payload.paths) && payload.paths.length > 0) {
+              void enqueueNativePathsForUpload(
+                payload.paths,
+                dropBaseFolderRef.current
+              );
+            }
+          }
+        })
+      )
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch((err) => {
+        logger.debug("[DnD] Native window dragDrop listener unavailable:", err);
+      });
+
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [isMobile]);
 
 
   useEffect(() => {
@@ -708,9 +772,11 @@ export default function DriveLayout() {
       <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#edf2fc]/90 dark:bg-surface/90 backdrop-blur-sm border-2 border-dashed border-[#0b57d0] m-4 rounded-3xl animate-in fade-in zoom-in-95 duration-200 select-none pointer-events-none">
           <div className="flex flex-col items-center gap-4 text-[#0b57d0] dark:text-[#a8c7fa]">
             <div className="p-5 rounded-full bg-white dark:bg-card shadow-lg border border-slate-200/80 dark:border-white/[0.04] transition-transform duration-300 scale-105">
-              <Upload className="h-10 w-10 text-[#0b57d0] dark:text-[#a8c7fa]" />
+              <FolderUp className="h-10 w-10 text-[#0b57d0] dark:text-[#a8c7fa]" />
             </div>
-            <h2 className="text-2xl font-bold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]">{t("dropOverlay.title")}</h2>
+            <h2 className="text-2xl font-bold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]">
+              {t("dropOverlay.titleWithFolders", "Drop files or folders to upload")}
+            </h2>
             <p className="text-sm font-medium text-[#444746] dark:text-[#c4c7c5]">{t("dropOverlay.description")}</p>
           </div>
         </div>

@@ -33,7 +33,13 @@
     "emptyFile": "「{{名前}}」は空です。空のファイル (0 バイト) は Telegram ではサポートされていません。",
     "exceedsFreeLimit": "「{{name}}」は通常アカウントの Telegram アップロード上限（約 2 GB）を超えています（Telegram Premium は最大約 4 GB 対応）。",
     "exceedsPremiumLimit": "「{{name}}」は Telegram の単一ファイル上限（約 4 GB）を超えています。",
-    "duplicateSkipped": "「{{name}}」は同じ内容で既にこのフォルダーに存在します。"
+    "duplicateSkipped": "「{{name}}」は同じ内容で既にこのフォルダーに存在します。",
+    "scanningFolders": "フォルダーをスキャン中…",
+    "scanFailed": "ドロップされたファイルまたはフォルダーを読み取れませんでした。",
+    "nothingToUpload": "アップロード可能なファイルまたはフォルダーが見つかりません。",
+    "skippedUnreadable": "読み取れない {{count}} 件の項目をスキップしました。",
+    "folderTruncated": "大規模なフォルダー階層がスキャン上限に達したため、一部項目がスキップされました。",
+    "emptyFilesSkipped": "{{count}} 件の空ファイル (0 バイト) をスキップしました (Telegram は 0 バイトファイルをサポートしていません)。"
   },
   "download": {
     "cancelled": "ダウンロードがキャンセルされました。",

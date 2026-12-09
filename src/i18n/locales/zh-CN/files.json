@@ -100,7 +100,8 @@
         "subtitle": "在此目录中上传文件或创建文件夹。"
       },
       "uploadFiles": "上传文件",
-      "newFolder": "新建文件夹"
+      "newFolder": "新建文件夹",
+      "uploadFolder": "上传文件夹"
     },
     "emptyTrashButton": "清空垃圾箱",
     "switchToListView": "切换到列表视图",

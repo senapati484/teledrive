@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Drop files to upload to My Drive",
-    "description": "Release to begin uploading immediately"
+    "description": "Release to begin uploading immediately",
+    "titleWithFolders": "Drop files or folders to upload"
   },
   "offlineBanner": "You are currently offline. Some features may be unavailable.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "Queued",
     "uploading": "Uploading...",
     "retry": "Retry upload",
-    "remove": "Remove"
+    "remove": "Remove",
+    "retryAllFailed": "Retry failed ({{count}})"
   },
   "backup": {
     "scanning": "Scanning folders…",
@@ -152,6 +154,9 @@
     "failedStatus": "Failed",
     "retry": "Retry download",
     "androidBatteryHint": "Enable unrestricted battery so transfers keep running when minimized",
-    "androidAllow": "Allow"
+    "androidAllow": "Allow",
+    "batchActive": "Uploading {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Uploads ({{done}}/{{total}})",
+    "moreItems": "+{{count}} more items in queue"
   }
 }

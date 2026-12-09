@@ -33,7 +33,13 @@
     "emptyFile": "“{{name}}”為空。 Telegram 不支援空檔案（0 位元組）。",
     "exceedsFreeLimit": "「{{name}}」超過標準 Telegram 帳號約 2 GB 的單一檔案上傳上限（Telegram Premium 最高支援約 4 GB）。",
     "exceedsPremiumLimit": "「{{name}}」超過 Telegram 約 4 GB 的單一檔案上傳上限。",
-    "duplicateSkipped": "此資料夾中已存在相同內容的「{{name}}」。"
+    "duplicateSkipped": "此資料夾中已存在相同內容的「{{name}}」。",
+    "scanningFolders": "正在掃描資料夾…",
+    "scanFailed": "無法讀取拖放的檔案或資料夾。",
+    "nothingToUpload": "找不到可上傳的檔案或資料夾。",
+    "skippedUnreadable": "已略過 {{count}} 個無法讀取的項目。",
+    "folderTruncated": "大型資料夾已達掃描上限，部分項目已略過。",
+    "emptyFilesSkipped": "已略過 {{count}} 個空檔案（0 位元組，Telegram 不支援 0 位元組檔案）。"
   },
   "download": {
     "cancelled": "下載已取消。",

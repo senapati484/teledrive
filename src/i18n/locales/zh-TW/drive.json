@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "拖放要上傳到“我的雲端硬碟”的檔案",
-    "description": "釋放立即開始上傳"
+    "description": "釋放立即開始上傳",
+    "titleWithFolders": "拖放檔案或資料夾到此處上傳"
   },
   "offlineBanner": "您目前處於離線狀態。某些功能可能不可用。",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "排隊",
     "uploading": "正在上傳...",
     "retry": "重試上傳",
-    "remove": "移除"
+    "remove": "移除",
+    "retryAllFailed": "重試失敗項目 ({{count}})"
   },
   "backup": {
     "scanning": "正在掃描資料夾...",
@@ -152,6 +154,9 @@
     "failedStatus": "失敗",
     "retry": "重試下載",
     "androidBatteryHint": "允許無限制電池權限以在背景持續傳輸",
-    "androidAllow": "允許"
+    "androidAllow": "允許",
+    "batchActive": "正在上傳 {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "上傳清單 ({{done}}/{{total}})",
+    "moreItems": "佇列中還有 +{{count}} 項"
   }
 }

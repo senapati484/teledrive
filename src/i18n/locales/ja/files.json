@@ -100,7 +100,8 @@
         "subtitle": "このディレクトリにファイルをアップロードするか、フォルダーを作成します。"
       },
       "uploadFiles": "ファイルをアップロードする",
-      "newFolder": "新しいフォルダー"
+      "newFolder": "新しいフォルダー",
+      "uploadFolder": "フォルダーをアップロード"
     },
     "emptyTrashButton": "ゴミ箱を空にする",
     "switchToListView": "リストビューに切り替える",

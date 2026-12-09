@@ -1,4 +1,10 @@
-import { addFilesToUploadQueue } from "./uploadManager";
+import {
+  addFilesToUploadQueue,
+  enqueueNativePathsForUpload,
+} from "./uploadManager";
+import { getPlatform } from "@/lib/platform";
+import { isTauriRuntime } from "@/lib/runtime/bridge";
+import { logger } from "@/lib/logger";
 
 /**
  * Triggers the standard HTML browser file picker and enqueues selected files for upload.
@@ -49,6 +55,28 @@ export async function triggerFilePicker(): Promise<void> {
  * Recursively selects all files inside chosen folders.
  */
 export async function triggerFolderPicker(): Promise<void> {
+  if (isTauriRuntime() && getPlatform() === "desktop") {
+    try {
+      const { open: tauriOpenDialog } = await import("@tauri-apps/plugin-dialog");
+      const selected = await tauriOpenDialog({
+        directory: true,
+        multiple: true,
+      });
+      if (!selected) {
+        return;
+      }
+      const paths = (Array.isArray(selected) ? selected : [selected]).filter(
+        (p): p is string => typeof p === "string" && p.trim().length > 0
+      );
+      if (paths.length > 0) {
+        await enqueueNativePathsForUpload(paths);
+      }
+      return;
+    } catch (err) {
+      logger.warn("[fileSelector] Native folder dialog failed, falling back to HTML input:", err);
+    }
+  }
+
   return new Promise<void>((resolve) => {
     const input = document.createElement("input");
     input.type = "file";

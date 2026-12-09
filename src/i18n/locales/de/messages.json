@@ -33,7 +33,13 @@
     "emptyFile": "„{{name}}“ ist leer. Leere Dateien (0 Bytes) werden von Telegram nicht unterstützt.",
     "exceedsFreeLimit": "„{{name}}“ überschreitet das Upload-Limit von ~2 GB für Standardkonten (Telegram Premium unterstützt bis zu ~4 GB).",
     "exceedsPremiumLimit": "„{{name}}“ überschreitet das Telegram-Einzeldateilimit von ~4 GB.",
-    "duplicateSkipped": "„{{name}}“ existiert bereits mit identischem Inhalt in diesem Ordner."
+    "duplicateSkipped": "„{{name}}“ existiert bereits mit identischem Inhalt in diesem Ordner.",
+    "scanningFolders": "Ordner werden gescannt…",
+    "scanFailed": "Abgelegte Dateien oder Ordner konnten nicht gelesen werden.",
+    "nothingToUpload": "Keine hochladbaren Dateien oder Ordner gefunden.",
+    "skippedUnreadable": "{{count}} nicht lesbare(s) Element(e) übersprungen.",
+    "folderTruncated": "Großer Ordnerbaum hat das Scan-Limit erreicht; einige Einträge wurden übersprungen.",
+    "emptyFilesSkipped": "{{count}} leere (0-Byte-)Dateien wurden übersprungen (Telegram unterstützt keine 0-Byte-Dateien)."
   },
   "download": {
     "cancelled": "Download abgebrochen.",

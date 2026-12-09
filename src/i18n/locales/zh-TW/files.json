@@ -100,7 +100,8 @@
         "subtitle": "在此目錄中上傳檔案或建立資料夾。"
       },
       "uploadFiles": "上傳檔案",
-      "newFolder": "新建資料夾"
+      "newFolder": "新建資料夾",
+      "uploadFolder": "上傳資料夾"
     },
     "emptyTrashButton": "清空垃圾桶",
     "switchToListView": "切換到列表檢視",
