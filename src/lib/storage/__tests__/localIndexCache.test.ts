@@ -183,5 +183,35 @@ describe("localIndexCache", () => {
     syncSmallCacheFallback([makeFile(2)]);
     expect(ls.getItem("teledrive_cached_files")).toBeNull();
   });
+
+  it("isolates snapshots per channelId across account switches", async () => {
+    const ls = new MemoryStorage();
+    (globalThis as any).localStorage = ls;
+    (globalThis as any).indexedDB = createFakeIndexedDb();
+
+    const chAFiles = [makeFile(10)];
+    const chBFiles = [makeFile(20), makeFile(21)];
+
+    await saveCachedFilesSnapshot(chAFiles, "-100111");
+    await saveCachedFilesSnapshot(chBFiles, "-100222");
+
+    expect(hasCachedFilesHint("-100111")).toBe(true);
+    expect(hasCachedFilesHint("-100222")).toBe(true);
+
+    expect((await loadCachedFilesSnapshot("-100111")).map((f) => f.id)).toEqual([
+      "f_10",
+    ]);
+    expect((await loadCachedFilesSnapshot("-100222")).map((f) => f.id)).toEqual([
+      "f_20",
+      "f_21",
+    ]);
+
+    await clearCachedFilesSnapshot("-100111");
+    expect(await loadCachedFilesSnapshot("-100111")).toEqual([]);
+    expect((await loadCachedFilesSnapshot("-100222")).map((f) => f.id)).toEqual([
+      "f_20",
+      "f_21",
+    ]);
+  });
 });
 

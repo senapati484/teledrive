@@ -1,4 +1,8 @@
 import { logger } from "@/lib/logger";
+import {
+  startBackgroundKeepAlive,
+  stopBackgroundKeepAlive,
+} from "@/lib/runtime/backgroundKeepAlive";
 
 let wakeLockSentinel: any = null;
 let activeLocksCount = 0;
@@ -35,6 +39,7 @@ function handleVisibilityChange(): void {
  */
 export async function acquireWakeLock(): Promise<void> {
   activeLocksCount++;
+  startBackgroundKeepAlive();
   if (!listenerAttached && typeof document !== "undefined") {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     listenerAttached = true;
@@ -49,6 +54,9 @@ export async function acquireWakeLock(): Promise<void> {
  */
 export async function releaseWakeLock(): Promise<void> {
   activeLocksCount = Math.max(0, activeLocksCount - 1);
+  if (activeLocksCount === 0) {
+    stopBackgroundKeepAlive();
+  }
   if (activeLocksCount === 0 && wakeLockSentinel) {
     try {
       await wakeLockSentinel.release();
@@ -65,6 +73,7 @@ export async function releaseWakeLock(): Promise<void> {
  */
 export async function resetWakeLock(): Promise<void> {
   activeLocksCount = 0;
+  stopBackgroundKeepAlive();
   if (wakeLockSentinel) {
     try {
       await wakeLockSentinel.release();

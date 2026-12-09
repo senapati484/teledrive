@@ -344,7 +344,7 @@ export default function GeneralSection() {
         );
 
   return (
-    <div className="space-y-6 select-none max-w-2xl">
+    <div className="space-y-6 select-none">
       <div className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
           <SlidersHorizontal className="h-5 w-5 text-[#0B57D0] dark:text-[#8ab4f8]" />

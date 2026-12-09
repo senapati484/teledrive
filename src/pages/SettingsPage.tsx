@@ -2,6 +2,7 @@ import { useState } from "react";
 import { logger } from "@/lib/logger";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe } from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
@@ -106,70 +107,30 @@ export default function SettingsPage() {
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      // Step 0: Push any queued index state while the client is still alive.
-      // A failed flush keeps the queue/stuck state for a later retry.
-      const { flushAllQueues } = await import("@/lib/storage/indexQueue");
-      const flushResults = await flushAllQueues();
-      const flushFailed = flushResults.filter((r) => r.status === "failed");
-      if (flushFailed.length > 0) {
-        logger.error("Index flush failed on logout:", flushFailed);
-      }
-
-      // Step 1: Log out on the server first so Telegram returns a future auth
-      // token, then disconnect and destroy the GramJS client singleton.
-      const { logoutTelegram } = await import("@/lib/telegram/logout");
-      await logoutTelegram();
-
-      // Step 2: Clear the Rust session file — but KEEP the phone number.
-      //
-      // We call `clear_session_only` (not `clear_session`) so the session file
-      // becomes { session: null, phone: "+91..." }.
-      //
-      // Why keep the phone?
-      //   Channel IDs are stored in the vault under per-phone keys:
-      //     "telegram_channel_id_+918653420095"
-      //     "telegram_channel_id_+14155551234"
-      //   On the next login, bootstrapTeleDrive(phone) looks up THAT account's
-      //   channel and finds all previously uploaded files — even if a different
-      //   account was used in between.
-      //
-      // Why NOT delete channel IDs?
-      //   They are NOT credentials. Deleting them forces a dialog search on
-      //   next login where GramJS returns BigInt IDs in a different format,
-      //   causing metadataStore to fail to resolve the channel → empty drive.
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("clear_session_only").catch((e: unknown) =>
-        logger.warn("clear_session_only failed (non-fatal):", e)
-      );
-
-      // Step 3: Also wipe the vault's secondary session backup.
-      //         Leave VAULT_KEY_PHONE and all channel ID entries intact.
-      const { deleteSecret, VAULT_KEY_SESSION } = await import("@/lib/secure/vault");
-      await deleteSecret(VAULT_KEY_SESSION).catch(() => {});
-
-      // Step 4: Reset in-memory stores
       const { useAuthStore } = await import("@/stores/authStore");
-      const { useFileStore } = await import("@/stores/fileStore");
-      const { stopIndexRetries } = await import("@/lib/telegram/bootstrap");
-      useAuthStore.getState().logout({ preserveCache: flushFailed.length > 0 });
-      stopIndexRetries();
-      // Reset both gates — see TelegramAccountSection.handleDisconnect.
-      useFileStore.setState({
-        files: [],
-        selectedIds: [],
-        selectedIdsSet: new Set(),
-        currentFolder: "/",
-        bootstrapComplete: false,
-        indexLoadState: "loading",
-        indexLoadError: null,
-      });
-
-      // (Backend license session removed — nothing to wipe)
-    } catch (err) {
+      const { signOutAccount } = await import("@/lib/telegram/accounts");
+      const { activeAccountId, phoneNumber } = useAuthStore.getState();
+      const targetId = activeAccountId ?? phoneNumber ?? "";
+      if (targetId) {
+        const res = await signOutAccount(targetId);
+        if (res.switchedTo) {
+          toast.success(
+            t(
+              "account.toasts.switchedAfterSignOut",
+              "Signed out and switched to {{account}}",
+              { account: res.switchedTo.displayName || res.switchedTo.phone }
+            )
+          );
+          setLogoutDialogOpen(false);
+          return;
+        }
+      }
+      navigate("/auth", { replace: true });
+    } catch (err: any) {
       logger.error("Logout error:", err);
+      toast.error(err?.message || t("account.toasts.disconnectFailed"));
     } finally {
       setIsLoggingOut(false);
-      navigate("/auth", { replace: true });
     }
   };
 
@@ -194,7 +155,7 @@ export default function SettingsPage() {
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="flex items-center gap-2.5">
-          <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain" />
+          <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain rounded-lg" />
           <h2 className="text-lg font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
             {isMobile && mobileShowContent
               ? sections.find((s) => s.id === activeSection)?.label ?? t("page.title")
@@ -207,7 +168,7 @@ export default function SettingsPage() {
       <div className="flex-1 flex overflow-hidden">
         {/* Desktop Split View: Nav List */}
         {(!isMobile || !mobileShowContent) && (
-          <aside className="w-full md:w-56 lg:w-64 shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between">
+          <aside className="w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between">
             <div className="space-y-1">
               {sections.map((sec) => {
                 const Icon = sec.icon;
@@ -260,8 +221,8 @@ export default function SettingsPage() {
         {/* Settings Panel Content Area */}
         {(!isMobile || mobileShowContent) && (
           <div className="flex-1 overflow-hidden md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] bg-surface dark:bg-surface border-0 md:border md:border-slate-200/60 md:dark:border-white/[0.08] shadow-xs flex flex-col">
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(1.25rem,var(--safe-area-bottom,0px))]">
-              <div key={activeSection} className="max-w-3xl xl:max-w-4xl mx-auto animate-fade-in">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 md:p-6 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(1.5rem,var(--safe-area-bottom,0px))]">
+              <div key={activeSection} className="w-full max-w-4xl animate-fade-in">
                 <ActiveComponent />
               </div>
             </div>

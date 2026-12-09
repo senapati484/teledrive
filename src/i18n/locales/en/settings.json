@@ -58,7 +58,8 @@
       "description": "Select a different private Telegram channel to use for TeleDrive files.",
       "warning": "<strong>Warning:</strong> Switching storage channels resets the local cache. TeleDrive will look for an existing manifest in the selected channel or create a new one.",
       "cancel": "Cancel",
-      "confirm": "Confirm"
+      "confirm": "Confirm",
+      "selectDescription": "Pick one of your Telegram admin channels or enter a channel ID to share files across accounts."
     },
     "toasts": {
       "channelIdCopied": "Channel ID copied to clipboard",
@@ -68,7 +69,22 @@
       "disconnected": "Disconnected Telegram account successfully.",
       "disconnectFailed": "Failed to disconnect account.",
       "channelReset": "Storage channel reset. Restart the app to re-map it.",
-      "channelResetFailed": "Failed to reset storage channel."
+      "channelResetFailed": "Failed to reset storage channel.",
+      "transfersInProgress": "Wait for active uploads, downloads, or backups to finish before switching accounts.",
+      "switchedAccount": "Switched to {{account}}",
+      "switchFailed": "Could not switch Telegram account.",
+      "switchedAfterSignOut": "Signed out and switched to {{account}}",
+      "removedAccount": "Removed {{account}}"
+    },
+    "accounts": {
+      "title": "Signed-In Accounts",
+      "description": "Add multiple Telegram accounts and switch between their storage channels with one click.",
+      "add": "Add Account",
+      "switch": "Switch",
+      "switching": "Switching…",
+      "remove": "Remove account",
+      "removeShort": "Remove",
+      "sharedChannelTip": "To share one drive across two accounts (e.g. using a Premium account for 4 GB uploads and another account for browsing), make both accounts administrators of the same Telegram channel and bind it via Switch Channel."
     }
   },
   "backup": {

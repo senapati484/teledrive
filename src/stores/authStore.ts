@@ -1,5 +1,16 @@
 import { create } from "zustand";
-import { clearCachedFilesSnapshot } from "../lib/storage/localIndexCache";
+import {
+  clearCachedFilesSnapshot,
+  getActiveCacheChannelId,
+  setActiveCacheChannelId,
+} from "../lib/storage/localIndexCache";
+
+export interface AuthAccountProfile {
+  accountId?: string | null;
+  displayName?: string | null;
+  username?: string | null;
+  isPremium?: boolean;
+}
 
 interface AuthState {
   isAuthenticated: boolean;
@@ -7,8 +18,17 @@ interface AuthState {
   sessionString: string | null;
   apiId: number | null;
   apiHash: string | null;
+  activeAccountId: string | null;
+  displayName: string | null;
+  username: string | null;
+  isPremium: boolean;
   setCredentials: (apiId: number, apiHash: string) => void;
-  setSession: (sessionString: string, phoneNumber: string) => void;
+  setSession: (
+    sessionString: string,
+    phoneNumber: string,
+    profile?: AuthAccountProfile
+  ) => void;
+  setAccountProfile: (profile: AuthAccountProfile) => void;
   logout: (options?: { preserveCache?: boolean }) => void;
 }
 
@@ -18,19 +38,50 @@ export const useAuthStore = create<AuthState>((set) => ({
   sessionString: null,
   apiId: null,
   apiHash: null,
+  activeAccountId: null,
+  displayName: null,
+  username: null,
+  isPremium: false,
   setCredentials: (apiId, apiHash) => set({ apiId, apiHash }),
-  setSession: (sessionString, phoneNumber) =>
-    set({ sessionString, phoneNumber, isAuthenticated: true }),
+  setSession: (sessionString, phoneNumber, profile) =>
+    set({
+      sessionString,
+      phoneNumber,
+      isAuthenticated: true,
+      activeAccountId:
+        profile?.accountId !== undefined
+          ? profile.accountId
+          : phoneNumber.trim() || null,
+      displayName: profile?.displayName ?? null,
+      username: profile?.username ?? null,
+      isPremium: Boolean(profile?.isPremium),
+    }),
+  setAccountProfile: (profile) =>
+    set((state) => ({
+      activeAccountId:
+        profile.accountId !== undefined ? profile.accountId : state.activeAccountId,
+      displayName:
+        profile.displayName !== undefined ? profile.displayName : state.displayName,
+      username:
+        profile.username !== undefined ? profile.username : state.username,
+      isPremium:
+        profile.isPremium !== undefined ? Boolean(profile.isPremium) : state.isPremium,
+    })),
   logout: (options) => {
     if (!options?.preserveCache) {
-      void clearCachedFilesSnapshot();
+      void clearCachedFilesSnapshot(getActiveCacheChannelId());
     }
+    setActiveCacheChannelId(null);
     set({
       sessionString: null,
       phoneNumber: null,
       isAuthenticated: false,
       apiId: null,
       apiHash: null,
+      activeAccountId: null,
+      displayName: null,
+      username: null,
+      isPremium: false,
     });
   },
 }));

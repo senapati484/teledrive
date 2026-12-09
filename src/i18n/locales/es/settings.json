@@ -58,7 +58,8 @@
       "description": "Selecciona un canal privado de Telegram diferente para usar para los archivos de TeleDrive.",
       "warning": "<strong>Advertencia:</strong> cambiar el canal de almacenamiento restablece la caché local. TeleDrive buscará un manifiesto existente en el canal seleccionado o creará uno nuevo.",
       "cancel": "Cancelar",
-      "confirm": "Confirmar"
+      "confirm": "Confirmar",
+      "selectDescription": "Elige uno de tus canales donde eres administrador o introduce un ID para compartir archivos entre cuentas."
     },
     "toasts": {
       "channelIdCopied": "ID del canal copiado al portapapeles",
@@ -68,7 +69,22 @@
       "disconnected": "Cuenta de Telegram desconectada con éxito.",
       "disconnectFailed": "Error al desconectar la cuenta.",
       "channelReset": "Canal de almacenamiento restablecido. Reinicia la aplicación para volver a asignarlo.",
-      "channelResetFailed": "Error al restablecer el canal de almacenamiento."
+      "channelResetFailed": "Error al restablecer el canal de almacenamiento.",
+      "transfersInProgress": "Espera a que terminen las transferencias o copias activas antes de cambiar de cuenta.",
+      "switchedAccount": "Cambiado a {{account}}",
+      "switchFailed": "No se pudo cambiar de cuenta de Telegram.",
+      "switchedAfterSignOut": "Sesión cerrada; cambiado a {{account}}",
+      "removedAccount": "Eliminada {{account}}"
+    },
+    "accounts": {
+      "title": "Cuentas conectadas",
+      "description": "Añade varias cuentas de Telegram y cambia entre sus unidades con un solo clic.",
+      "add": "Añadir cuenta",
+      "switch": "Cambiar",
+      "switching": "Cambiando…",
+      "remove": "Quitar cuenta",
+      "removeShort": "Quitar",
+      "sharedChannelTip": "Para compartir una unidad entre dos cuentas (p. ej. usar una cuenta Premium para subidas de 4 GB y otra normal para navegar), haz ambas cuentas administradoras del mismo canal y vincúlalo con Cambiar canal."
     }
   },
   "backup": {

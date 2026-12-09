@@ -59,74 +59,365 @@ async fn get_vault_state(app: tauri::AppHandle, lines: Option<usize>) -> Result<
     .map_err(|e| format!("get_vault_state task join error: {e}"))?
 }
 
-/// Saves the Telegram session string to a simple JSON file in the app data directory.
-/// This is reliable, fast, and survives dev-server restarts without Stronghold overhead.
+static SESSION_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_session() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    SESSION_LOCK
+        .lock()
+        .map_err(|_| "session lock poisoned".to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAccountRecord {
+    pub id: String,
+    pub phone: String,
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    #[serde(default)]
+    pub is_premium: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_hash: Option<String>,
+    #[serde(default)]
+    pub last_used_at: u64,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionStoreState {
+    #[serde(default)]
+    pub session: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub active_account_id: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<SavedAccountRecord>,
+}
+
+fn canonical_account_id(phone: &str, user_id: Option<&str>, fallback_id: Option<&str>) -> String {
+    let trimmed_phone = phone.trim();
+    if !trimmed_phone.is_empty() {
+        return trimmed_phone.to_string();
+    }
+    if let Some(uid) = user_id {
+        let trimmed_uid = uid.trim();
+        if !trimmed_uid.is_empty() {
+            return format!("uid:{trimmed_uid}");
+        }
+    }
+    if let Some(id) = fallback_id {
+        let trimmed_id = id.trim();
+        if !trimmed_id.is_empty() {
+            return trimmed_id.to_string();
+        }
+    }
+    "default".to_string()
+}
+
+fn current_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn read_session_store_at(path: &Path) -> Result<SessionStoreState, String> {
+    if !path.exists() {
+        return Ok(SessionStoreState::default());
+    }
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read session file: {e}"))?;
+    let mut state: SessionStoreState = serde_json::from_str(&contents)
+        .map_err(|e| format!("Failed to parse session file: {e}"))?;
+
+    // Auto-migrate legacy single-account { session, phone } installs into accounts[]
+    if state.accounts.is_empty() {
+        if let Some(ref sess) = state.session {
+            if !sess.trim().is_empty() {
+                let phone = state.phone.clone().unwrap_or_default();
+                let id = canonical_account_id(&phone, None, state.active_account_id.as_deref());
+                state.active_account_id = Some(id.clone());
+                state.accounts.push(SavedAccountRecord {
+                    id,
+                    phone,
+                    session: sess.clone(),
+                    display_name: None,
+                    username: None,
+                    user_id: None,
+                    is_premium: false,
+                    api_id: None,
+                    api_hash: None,
+                    last_used_at: current_epoch_ms(),
+                });
+            }
+        }
+    }
+
+    Ok(state)
+}
+
+fn write_session_store_at(path: &Path, state: &SessionStoreState) -> Result<(), String> {
+    let payload = serde_json::to_vec(state)
+        .map_err(|e| format!("Failed to encode session store: {e}"))?;
+    atomic_write(path, &payload)
+        .map_err(|e| format!("Failed to write session file: {e}"))
+}
+
+fn upsert_account_at(path: &Path, mut account: SavedAccountRecord) -> Result<SessionStoreState, String> {
+    let mut state = read_session_store_at(path)?;
+    let normalized_id = canonical_account_id(
+        &account.phone,
+        account.user_id.as_deref(),
+        Some(&account.id),
+    );
+    account.id = normalized_id.clone();
+    account.phone = account.phone.trim().to_string();
+    if account.last_used_at == 0 {
+        account.last_used_at = current_epoch_ms();
+    }
+
+    if let Some(existing) = state.accounts.iter_mut().find(|a| {
+        a.id == account.id
+            || (!account.phone.is_empty() && a.phone.trim() == account.phone)
+            || (account.user_id.is_some() && a.user_id == account.user_id)
+    }) {
+        // Preserve known profile details if the caller only passed session + phone
+        if account.display_name.is_none() {
+            account.display_name = existing.display_name.clone();
+        }
+        if account.username.is_none() {
+            account.username = existing.username.clone();
+        }
+        if account.user_id.is_none() {
+            account.user_id = existing.user_id.clone();
+        }
+        if account.api_id.is_none() {
+            account.api_id = existing.api_id;
+        }
+        if account.api_hash.is_none() {
+            account.api_hash = existing.api_hash.clone();
+        }
+        if !account.is_premium {
+            account.is_premium = existing.is_premium;
+        }
+        *existing = account.clone();
+    } else {
+        state.accounts.push(account.clone());
+    }
+
+    state.active_account_id = Some(account.id.clone());
+    state.session = Some(account.session.clone());
+    state.phone = if account.phone.is_empty() {
+        state.phone.clone()
+    } else {
+        Some(account.phone.clone())
+    };
+    write_session_store_at(path, &state)?;
+    Ok(state)
+}
+
+fn set_active_account_at(path: &Path, account_id: &str) -> Result<SavedAccountRecord, String> {
+    let mut state = read_session_store_at(path)?;
+    let trimmed = account_id.trim();
+    let idx = state
+        .accounts
+        .iter()
+        .position(|a| a.id == trimmed || (!trimmed.is_empty() && a.phone.trim() == trimmed))
+        .ok_or_else(|| format!("Saved account '{account_id}' not found"))?;
+
+    state.accounts[idx].last_used_at = current_epoch_ms();
+    let target = state.accounts[idx].clone();
+    state.active_account_id = Some(target.id.clone());
+    state.session = Some(target.session.clone());
+    state.phone = if target.phone.is_empty() {
+        None
+    } else {
+        Some(target.phone.clone())
+    };
+    write_session_store_at(path, &state)?;
+    Ok(target)
+}
+
+fn remove_account_at(path: &Path, account_id: &str) -> Result<SessionStoreState, String> {
+    let mut state = read_session_store_at(path)?;
+    let trimmed = account_id.trim();
+    let was_active = state.active_account_id.as_deref() == Some(trimmed)
+        || (state.active_account_id.is_none() && state.phone.as_deref() == Some(trimmed));
+
+    state
+        .accounts
+        .retain(|a| a.id != trimmed && a.phone.trim() != trimmed);
+
+    if was_active {
+        state.active_account_id = None;
+        state.session = None;
+    }
+
+    write_session_store_at(path, &state)?;
+    Ok(state)
+}
+
+/// Saves the active Telegram session token while preserving any other stored accounts.
 #[tauri::command]
 async fn save_session(app: tauri::AppHandle, session: String, phone: String) -> Result<(), String> {
     let session_path = get_session_path(&app)?;
-    let json = serde_json::json!({ "session": session, "phone": phone });
-    let payload = json.to_string().into_bytes();
     tauri::async_runtime::spawn_blocking(move || {
-        atomic_write(&session_path, &payload)
-            .map_err(|e| format!("Failed to write session file: {e}"))
+        let _guard = lock_session()?;
+        let id = canonical_account_id(&phone, None, None);
+        upsert_account_at(
+            &session_path,
+            SavedAccountRecord {
+                id,
+                phone: phone.trim().to_string(),
+                session,
+                display_name: None,
+                username: None,
+                user_id: None,
+                is_premium: false,
+                api_id: None,
+                api_hash: None,
+                last_used_at: current_epoch_ms(),
+            },
+        )?;
+        Ok(())
     })
     .await
     .map_err(|e| format!("save_session task join error: {e}"))?
 }
 
-/// Loads the Telegram session string from the app data directory.
-/// Returns null fields if no session file exists.
+/// Upserts a rich Telegram account entry into multi-account storage and marks it active.
+#[tauri::command]
+async fn save_account_session(
+    app: tauri::AppHandle,
+    account: SavedAccountRecord,
+) -> Result<SessionStoreState, String> {
+    let session_path = get_session_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_session()?;
+        upsert_account_at(&session_path, account)
+    })
+    .await
+    .map_err(|e| format!("save_account_session task join error: {e}"))?
+}
+
+/// Loads all saved accounts alongside the currently active account ID.
+#[tauri::command]
+async fn load_accounts(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let session_path = get_session_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_session()?;
+        let state = read_session_store_at(&session_path)?;
+        Ok(serde_json::json!({
+            "activeAccountId": state.active_account_id,
+            "accounts": state.accounts,
+        }))
+    })
+    .await
+    .map_err(|e| format!("load_accounts task join error: {e}"))?
+}
+
+/// Switches the active persisted session pointer to another saved account without logging out.
+#[tauri::command]
+async fn set_active_account(
+    app: tauri::AppHandle,
+    account_id: String,
+) -> Result<SavedAccountRecord, String> {
+    let session_path = get_session_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_session()?;
+        set_active_account_at(&session_path, &account_id)
+    })
+    .await
+    .map_err(|e| format!("set_active_account task join error: {e}"))?
+}
+
+/// Removes one saved account by id/phone, leaving all other accounts intact.
+#[tauri::command]
+async fn remove_account_session(
+    app: tauri::AppHandle,
+    account_id: String,
+) -> Result<serde_json::Value, String> {
+    let session_path = get_session_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock_session()?;
+        let state = remove_account_at(&session_path, &account_id)?;
+        Ok(serde_json::json!({
+            "activeAccountId": state.active_account_id,
+            "accounts": state.accounts,
+        }))
+    })
+    .await
+    .map_err(|e| format!("remove_account_session task join error: {e}"))?
+}
+
+/// Loads the active Telegram session string from the app data directory.
+/// Returns null fields if no active session exists.
 #[tauri::command]
 async fn load_session(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let session_path = get_session_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if !session_path.exists() {
-            return Ok(serde_json::json!({ "session": null, "phone": null }));
-        }
-        let contents = std::fs::read_to_string(&session_path)
-            .map_err(|e| format!("Failed to read session file: {e}"))?;
-        let parsed: serde_json::Value = serde_json::from_str(&contents)
-            .map_err(|e| format!("Failed to parse session file: {e}"))?;
-        Ok(parsed)
+        let _guard = lock_session()?;
+        let state = read_session_store_at(&session_path)?;
+        Ok(serde_json::json!({
+            "session": state.session,
+            "phone": state.phone,
+            "activeAccountId": state.active_account_id,
+        }))
     })
     .await
     .map_err(|e| format!("load_session task join error: {e}"))?
 }
 
-/// Clears the saved session file (used on logout).
+/// Clears the active session entry without erasing other saved accounts (removes all only if empty).
 #[tauri::command]
 async fn clear_session(app: tauri::AppHandle) -> Result<(), String> {
     let session_path = get_session_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if session_path.exists() {
-            std::fs::remove_file(&session_path)
-                .map_err(|e| format!("Failed to delete session file: {e}"))?;
+        let _guard = lock_session()?;
+        let mut state = read_session_store_at(&session_path)?;
+        if let Some(active_id) = state.active_account_id.clone() {
+            state.accounts.retain(|a| a.id != active_id);
+        } else if let Some(ref phone) = state.phone {
+            let trimmed = phone.trim().to_string();
+            state.accounts.retain(|a| a.phone.trim() != trimmed);
         }
-        Ok(())
+        state.active_account_id = None;
+        state.session = None;
+        if state.accounts.is_empty() {
+            state.phone = None;
+            if session_path.exists() {
+                std::fs::remove_file(&session_path)
+                    .map_err(|e| format!("Failed to delete session file: {e}"))?;
+            }
+            return Ok(());
+        }
+        write_session_store_at(&session_path, &state)
     })
     .await
     .map_err(|e| format!("clear_session task join error: {e}"))?
 }
 
-/// Clears ONLY the session token while preserving the phone number.
-/// Used during logout so the phone-keyed channel ID can still be found on next login.
+/// Clears ONLY the active session token while preserving the phone number and any other saved accounts.
 #[tauri::command]
 async fn clear_session_only(app: tauri::AppHandle) -> Result<(), String> {
     let session_path = get_session_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if !session_path.exists() {
-            return Ok(());
+        let _guard = lock_session()?;
+        let mut state = read_session_store_at(&session_path)?;
+        if let Some(active_id) = state.active_account_id.clone() {
+            state.accounts.retain(|a| a.id != active_id);
         }
-        let contents = std::fs::read_to_string(&session_path)
-            .map_err(|e| format!("Failed to read session file: {e}"))?;
-        let mut parsed: serde_json::Value = serde_json::from_str(&contents)
-            .map_err(|e| format!("Failed to parse session file: {e}"))?;
-        // Null out the session token but keep the phone number
-        if let Some(obj) = parsed.as_object_mut() {
-            obj.insert("session".to_string(), serde_json::Value::Null);
-        }
-        atomic_write(&session_path, parsed.to_string().as_bytes())
-            .map_err(|e| format!("Failed to write session file: {e}"))
+        state.active_account_id = None;
+        state.session = None;
+        write_session_store_at(&session_path, &state)
     })
     .await
     .map_err(|e| format!("clear_session_only task join error: {e}"))?
@@ -1736,6 +2027,10 @@ pub fn run() {
             log_vault_state,
             get_vault_state,
             save_session,
+            save_account_session,
+            load_accounts,
+            set_active_account,
+            remove_account_session,
             load_session,
             clear_session,
             clear_session_only,
@@ -2032,5 +2327,60 @@ mod tests {
             tauri::http::HeaderValue::from_static("Y29udGVudDovL2Rvd25sb2Fkcy8x"),
         );
         assert!(parse_raw_write_chunk_headers(&content_headers).is_err());
+    }
+
+    #[test]
+    fn multi_account_session_store_migrates_switches_and_removes_cleanly() {
+        let dir = temp_path("multi-accounts");
+        let path = dir.join("teledrive_session.json");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // 1. Legacy single-account JSON auto-migrates into accounts[]
+        std::fs::write(
+            &path,
+            br#"{"session":"sess-a","phone":"+911111111111"}"#,
+        )
+        .unwrap();
+        let migrated = read_session_store_at(&path).unwrap();
+        assert_eq!(migrated.accounts.len(), 1);
+        assert_eq!(migrated.active_account_id.as_deref(), Some("+911111111111"));
+
+        // 2. Adding second (Premium) account preserves first account
+        upsert_account_at(
+            &path,
+            SavedAccountRecord {
+                id: "+912222222222".to_string(),
+                phone: "+912222222222".to_string(),
+                session: "sess-b".to_string(),
+                display_name: Some("Alice".to_string()),
+                username: Some("alice".to_string()),
+                user_id: Some("999".to_string()),
+                is_premium: true,
+                api_id: None,
+                api_hash: None,
+                last_used_at: 200,
+            },
+        )
+        .unwrap();
+
+        let after_second = read_session_store_at(&path).unwrap();
+        assert_eq!(after_second.accounts.len(), 2);
+        assert_eq!(after_second.active_account_id.as_deref(), Some("+912222222222"));
+        assert_eq!(after_second.session.as_deref(), Some("sess-b"));
+
+        // 3. Switch back to first account without losing the second
+        let switched = set_active_account_at(&path, "+911111111111").unwrap();
+        assert_eq!(switched.session, "sess-a");
+        let after_switch = read_session_store_at(&path).unwrap();
+        assert_eq!(after_switch.active_account_id.as_deref(), Some("+911111111111"));
+        assert_eq!(after_switch.accounts.len(), 2);
+
+        // 4. Remove active account preserves inactive account
+        let after_remove = remove_account_at(&path, "+911111111111").unwrap();
+        assert_eq!(after_remove.accounts.len(), 1);
+        assert_eq!(after_remove.accounts[0].id, "+912222222222");
+        assert!(after_remove.session.is_none());
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

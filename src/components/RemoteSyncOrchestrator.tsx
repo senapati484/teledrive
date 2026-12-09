@@ -14,6 +14,7 @@
  * Plan checks have been removed — TeleDrive is a free application.
  */
 import { useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { logger } from "@/lib/logger";
 import { useAuthStore } from "@/stores/authStore";
 import { useFileStore } from "@/stores/fileStore";
@@ -35,6 +36,7 @@ import { watchBackupFolders } from "@/lib/backup/watch";
 import { getStorageChannelId } from "@/lib/telegram/channelManager";
 
 export default function RemoteSyncOrchestrator(): null {
+  const { pathname } = useLocation();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const phoneNumber = useAuthStore((s) => s.phoneNumber);
   const backupPaths = useLicenseStore((s) => s.backupFolders.paths);
@@ -88,7 +90,12 @@ export default function RemoteSyncOrchestrator(): null {
   // incomplete (independent reads would otherwise race an unknown base).
   // Multi-device sync is now available to ALL authenticated users.
   useEffect(() => {
-    if (!isAuthenticated || indexLoadState !== "ready" || !bootstrapComplete) {
+    if (
+      !isAuthenticated ||
+      pathname === "/auth" ||
+      indexLoadState !== "ready" ||
+      !bootstrapComplete
+    ) {
       stopRemoteSync();
       return;
     }
@@ -121,7 +128,7 @@ export default function RemoteSyncOrchestrator(): null {
       if (retryHandle) clearTimeout(retryHandle);
       stopRemoteSync();
     };
-  }, [isAuthenticated, indexLoadState, bootstrapComplete]);
+  }, [isAuthenticated, pathname, indexLoadState, bootstrapComplete]);
 
   // Effect 3b — resume uploads that were queued while discovery was still
   // loading or incomplete. processQueue leaves them pending by design.

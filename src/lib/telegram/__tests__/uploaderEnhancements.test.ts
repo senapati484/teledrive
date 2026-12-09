@@ -21,8 +21,11 @@ vi.mock("../client", () => ({
 }));
 
 import {
+  CLEAN_ACKS_FOR_CONCURRENCY_RECOVERY,
   DEFAULT_BIG_PART_CONCURRENCY,
   FREE_MAX_FILE_PARTS,
+  nextConcurrencyAfterCleanAck,
+  nextConcurrencyAfterFlood,
   PREMIUM_MAX_FILE_PARTS,
   resetCachedPremiumStatus,
   UPLOAD_CHUNK_SIZE,
@@ -181,6 +184,25 @@ describe("uploadFileToTelegram enhancements", () => {
     expect(sendFileMock.mock.calls[0][1].caption).toBe(
       'teledrive_file:{"folder":"/__Work__/**Drafts**"}'
     );
+  });
+
+  it("halves concurrency on flood wait and gradually recovers after sustained clean ACKs (#213)", () => {
+    expect(nextConcurrencyAfterFlood(4)).toBe(2);
+    expect(nextConcurrencyAfterFlood(2)).toBe(1);
+    expect(nextConcurrencyAfterFlood(1)).toBe(1);
+
+    let concurrency = 2;
+    let clean = 0;
+    for (let k = 0; k < CLEAN_ACKS_FOR_CONCURRENCY_RECOVERY - 1; k++) {
+      const next = nextConcurrencyAfterCleanAck(concurrency, 4, clean);
+      concurrency = next.concurrency;
+      clean = next.cleanAcksSinceDrop;
+    }
+    expect(concurrency).toBe(2);
+    expect(clean).toBe(CLEAN_ACKS_FOR_CONCURRENCY_RECOVERY - 1);
+
+    const recovered = nextConcurrencyAfterCleanAck(concurrency, 4, clean);
+    expect(recovered).toEqual({ concurrency: 3, cleanAcksSinceDrop: 0 });
   });
 });
 

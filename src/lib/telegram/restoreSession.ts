@@ -8,7 +8,14 @@ import {
 } from "../secure/vault";
 import { invoke } from "@tauri-apps/api/core";
 import { DEFAULT_API_ID, DEFAULT_API_HASH } from "./config";
-import { logVaultState } from "../runtime/bridge";
+import { logVaultState, isWebRuntime } from "../runtime/bridge";
+import {
+  canonicalAccountId,
+  listSavedAccounts,
+  removeSavedAccountRecord,
+  saveAccountRecord,
+  syncActiveAccountProfile,
+} from "./accounts";
 
 /**
  * Attempts to restore a previously saved Telegram session.
@@ -26,13 +33,32 @@ export async function restoreSession(): Promise<boolean> {
     // ── 1. Load the session token from the file-backed store ──────────────────
     let sessionString: string | null = null;
     let phoneNumber: string = "";
+    let activeAccountId: string | null = null;
+    let storedApiId: number | null = null;
+    let storedApiHash: string | null = null;
 
     try {
-      const stored = await invoke<{ session: string | null; phone: string | null }>(
-        "load_session"
-      );
-      sessionString = stored?.session ?? null;
-      phoneNumber   = stored?.phone   ?? "";
+      const accountState = await listSavedAccounts();
+      const activeAcc =
+        accountState.accounts.find((a) => a.id === accountState.activeAccountId) ??
+        accountState.accounts[0] ??
+        null;
+      if (activeAcc) {
+        sessionString = activeAcc.session;
+        phoneNumber = activeAcc.phone;
+        activeAccountId = activeAcc.id;
+        storedApiId = activeAcc.apiId ?? null;
+        storedApiHash = activeAcc.apiHash ?? null;
+      } else if (!isWebRuntime()) {
+        const stored = await invoke<{
+          session: string | null;
+          phone: string | null;
+          activeAccountId?: string | null;
+        }>("load_session");
+        sessionString = stored?.session ?? null;
+        phoneNumber = stored?.phone ?? "";
+        activeAccountId = stored?.activeAccountId ?? null;
+      }
       const maskedPhone = phoneNumber ? phoneNumber.slice(0, 4) + "****" + phoneNumber.slice(-4) : "empty";
       await logVaultState(
         `RESTORE_LAUNCH: hasSession=${!!sessionString} sessionLen=${sessionString?.length ?? 0} phone=${maskedPhone}`
@@ -50,17 +76,19 @@ export async function restoreSession(): Promise<boolean> {
       return false;
     }
 
-    // ── 2. Resolve API credentials (vault or built-in defaults) ───────────────
-    let apiId   = DEFAULT_API_ID;
-    let apiHash = DEFAULT_API_HASH;
+    // ── 2. Resolve API credentials (account -> vault -> built-in defaults) ─
+    let apiId   = storedApiId && storedApiId > 0 ? storedApiId : DEFAULT_API_ID;
+    let apiHash = storedApiHash?.trim() ? storedApiHash : DEFAULT_API_HASH;
     try {
-      const storedApiIdStr  = await getSecret(VAULT_KEY_API_ID);
-      const storedApiHash   = await getSecret(VAULT_KEY_API_HASH);
-      if (storedApiIdStr) {
-        const parsed = parseInt(storedApiIdStr, 10);
-        if (!isNaN(parsed)) apiId = parsed;
+      if (!storedApiId) {
+        const storedApiIdStr = await getSecret(VAULT_KEY_API_ID);
+        const parsed = storedApiIdStr ? parseInt(storedApiIdStr, 10) : NaN;
+        if (!isNaN(parsed) && parsed > 0) apiId = parsed;
       }
-      if (storedApiHash) apiHash = storedApiHash;
+      if (!storedApiHash) {
+        const storedApiHashVal = await getSecret(VAULT_KEY_API_HASH);
+        if (storedApiHashVal) apiHash = storedApiHashVal;
+      }
     } catch {
       // Vault unavailable — built-in defaults already set above
     }
@@ -76,12 +104,25 @@ export async function restoreSession(): Promise<boolean> {
     await logVaultState(`RESTORE_AUTH_CHECK: isAuthorized=${isAuthorized}`);
 
     if (isAuthorized) {
-      useAuthStore.getState().setSession(sessionString, phoneNumber);
+      const id = canonicalAccountId(phoneNumber, null, activeAccountId);
+      useAuthStore.getState().setSession(sessionString, phoneNumber, { accountId: id });
+      await saveAccountRecord({
+        id,
+        phone: phoneNumber,
+        session: sessionString,
+        apiId,
+        apiHash,
+      }).catch(() => {});
+      void syncActiveAccountProfile(phoneNumber);
       await logVaultState("RESTORE_SUCCESS: Session restored successfully.");
       return true;
     } else {
-      // Session is stale — clear it so the user is not stuck
-      await invoke("clear_session").catch(() => {});
+      // Stale session for this account — remove it cleanly and preserve any other saved accounts
+      if (activeAccountId) {
+        await removeSavedAccountRecord(activeAccountId).catch(() => {});
+      } else {
+        await invoke("clear_session").catch(() => {});
+      }
       useAuthStore.getState().logout();
       await logVaultState("RESTORE_FAIL: Session not authorized. Cleared.");
       return false;

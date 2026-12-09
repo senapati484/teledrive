@@ -58,7 +58,8 @@
       "description": "Wählen Sie einen anderen privaten Telegram-Kanal zur Verwendung für TeleDrive-Dateien aus.",
       "warning": "<strong>Warnung:</strong> Beim Wechseln der Speicherkanäle wird der lokale Cache zurückgesetzt. TeleDrive sucht im ausgewählten Kanal nach einem vorhandenen Manifest oder erstellt ein neues.",
       "cancel": "Stornieren",
-      "confirm": "Bestätigen"
+      "confirm": "Bestätigen",
+      "selectDescription": "Wähle einen deiner Admin-Kanäle oder gib eine Kanal-ID ein, um Dateien kontübergreifend zu teilen."
     },
     "toasts": {
       "channelIdCopied": "Kanal-ID in die Zwischenablage kopiert",
@@ -68,7 +69,22 @@
       "disconnected": "Telegram-Konto erfolgreich getrennt.",
       "disconnectFailed": "Konto konnte nicht getrennt werden.",
       "channelReset": "Speicherkanal zurückgesetzt. Starten Sie die App neu, um ihn neu zuzuordnen.",
-      "channelResetFailed": "Der Speicherkanal konnte nicht zurückgesetzt werden."
+      "channelResetFailed": "Der Speicherkanal konnte nicht zurückgesetzt werden.",
+      "transfersInProgress": "Warte, bis aktive Uploads, Downloads oder Backups abgeschlossen sind.",
+      "switchedAccount": "Gewechselt zu {{account}}",
+      "switchFailed": "Telegram-Konto konnte nicht gewechselt werden.",
+      "switchedAfterSignOut": "Abgemeldet und zu {{account}} gewechselt",
+      "removedAccount": "{{account}} entfernt"
+    },
+    "accounts": {
+      "title": "Angemeldete Konten",
+      "description": "Füge mehrere Telegram-Konten hinzu und wechsle mit einem Klick zwischen ihren Speichern.",
+      "add": "Konto hinzufügen",
+      "switch": "Wechseln",
+      "switching": "Wechsle…",
+      "remove": "Konto entfernen",
+      "removeShort": "Entfernen",
+      "sharedChannelTip": "Um einen Kanal gemeinsam zu nutzen (z. B. ein Premium-Konto für 4-GB-Uploads), mache beide Konten zu Administratoren desselben Kanals und verbinde ihn über Kanal wechseln."
     }
   },
   "backup": {

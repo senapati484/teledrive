@@ -454,10 +454,14 @@ export async function processQueue(): Promise<void> {
             }
           }
 
-          // Do not upload plaintext image/video thumbnails when E2EE mode is active.
+          // Do not upload plaintext image/video thumbnails when E2EE mode is active,
+          // and cap thumbnail generation at 3s so backgrounded WebView media decode never stalls upload start.
           const thumbBytes =
             !shouldEncrypt && !clonedZeroByte && fileSource instanceof File
-              ? await generateUploadThumbnail(fileSource, item.name, mimeType).catch(() => null)
+              ? await Promise.race([
+                  generateUploadThumbnail(fileSource, item.name, mimeType).catch(() => null),
+                  new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
+                ])
               : null;
 
           if (!clonedZeroByte) {
