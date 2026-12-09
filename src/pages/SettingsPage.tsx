@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe } from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
-import { isDesktopStartupSupported } from "@/lib/runtime/desktopStartup";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { Button } from "@/components/ui/button";
 import TelegramAccountSection from "@/components/settings/TelegramAccountSection";
@@ -51,16 +50,12 @@ export default function SettingsPage() {
       icon: Lock,
       component: SecuritySection,
     },
-    ...(isDesktopStartupSupported()
-      ? [
-          {
-            id: "general" as const,
-            label: t("nav.general", "General"),
-            icon: SlidersHorizontal,
-            component: GeneralSection,
-          },
-        ]
-      : []),
+    {
+      id: "general" as const,
+      label: t("nav.general", "General"),
+      icon: SlidersHorizontal,
+      component: GeneralSection,
+    },
     ...(isProxySupported()
       ? [
           {

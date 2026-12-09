@@ -83,6 +83,11 @@ import {
   requestAndroidBackupStoragePermission,
   subscribeAndroidStoragePermission,
 } from "@/lib/backup/androidStorage";
+import {
+  isAndroidIgnoringBatteryOptimizations,
+  requestAndroidIgnoreBatteryOptimizations,
+  subscribeAndroidBatteryOptimization,
+} from "@/lib/runtime/androidBackground";
 
 const INTERVAL_PRESETS: Array<{
   value: string;
@@ -187,10 +192,17 @@ export default function BackupSection() {
   const [androidStorageGranted, setAndroidStorageGranted] = useState<boolean>(() =>
     hasAndroidBackupStoragePermission(),
   );
+  const [androidBatteryUnrestricted, setAndroidBatteryUnrestricted] = useState<boolean>(() =>
+    isAndroidIgnoringBatteryOptimizations(),
+  );
   const pendingSyncAfterPermissionRef = useRef(false);
 
   useEffect(() => {
     if (!isAndroid) return;
+    setAndroidBatteryUnrestricted(isAndroidIgnoringBatteryOptimizations());
+    const unsubBattery = subscribeAndroidBatteryOptimization((ignoring) => {
+      setAndroidBatteryUnrestricted(ignoring);
+    });
     const handlePermissionUpdate = (granted: boolean) => {
       setAndroidStorageGranted(granted);
       if (granted && pendingSyncAfterPermissionRef.current) {
@@ -204,7 +216,11 @@ export default function BackupSection() {
       }
     };
     handlePermissionUpdate(hasAndroidBackupStoragePermission());
-    return subscribeAndroidStoragePermission(handlePermissionUpdate);
+    const unsubStorage = subscribeAndroidStoragePermission(handlePermissionUpdate);
+    return () => {
+      unsubStorage();
+      unsubBattery();
+    };
   }, [isAndroid, runRunnerNow]);
 
   const MOBILE_FOLDER_PRESETS = [
@@ -357,6 +373,40 @@ export default function BackupSection() {
             <Folder className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-3">
+            {isAndroid && !androidBatteryUnrestricted && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 text-xs"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      {t("general.android.batteryTitle", "Unrestricted background activity")}
+                    </p>
+                    <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                      {t(
+                        "general.android.batteryDescription",
+                        "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off."
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const outcome = requestAndroidIgnoreBatteryOptimizations();
+                    if (outcome === "granted") {
+                      setAndroidBatteryUnrestricted(true);
+                    }
+                  }}
+                  className="rounded-full text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white h-8 px-3.5 shrink-0 cursor-pointer"
+                >
+                  {t("general.android.allowUnrestricted", "Allow unrestricted")}
+                </Button>
+              </div>
+            )}
             <div className="flex items-center gap-2 flex-wrap">
               <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                 {t("backup.folders.title")}
@@ -427,6 +477,40 @@ export default function BackupSection() {
                 >
                   <Shield className="h-3.5 w-3.5 mr-1.5" />
                   {t("backup.androidPermission.grant")}
+                </Button>
+              </div>
+            )}
+            {isAndroid && !androidBatteryUnrestricted && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 text-xs"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      {t("general.android.batteryTitle", "Unrestricted background activity")}
+                    </p>
+                    <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                      {t(
+                        "general.android.batteryDescription",
+                        "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off."
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const outcome = requestAndroidIgnoreBatteryOptimizations();
+                    if (outcome === "granted") {
+                      setAndroidBatteryUnrestricted(true);
+                    }
+                  }}
+                  className="rounded-full text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white h-8 px-3.5 shrink-0 cursor-pointer"
+                >
+                  {t("general.android.allowUnrestricted", "Allow unrestricted")}
                 </Button>
               </div>
             )}
@@ -554,6 +638,40 @@ export default function BackupSection() {
             <FileX2 className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-3">
+            {isAndroid && !androidBatteryUnrestricted && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 text-xs"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      {t("general.android.batteryTitle", "Unrestricted background activity")}
+                    </p>
+                    <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                      {t(
+                        "general.android.batteryDescription",
+                        "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off."
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const outcome = requestAndroidIgnoreBatteryOptimizations();
+                    if (outcome === "granted") {
+                      setAndroidBatteryUnrestricted(true);
+                    }
+                  }}
+                  className="rounded-full text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white h-8 px-3.5 shrink-0 cursor-pointer"
+                >
+                  {t("general.android.allowUnrestricted", "Allow unrestricted")}
+                </Button>
+              </div>
+            )}
             <div className="flex items-center gap-2 flex-wrap">
               <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                 {t("backup.excludes.title")}
@@ -737,6 +855,40 @@ export default function BackupSection() {
             <Clock className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-2">
+            {isAndroid && !androidBatteryUnrestricted && (
+              <div
+                role="alert"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 text-xs"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-semibold text-amber-900 dark:text-amber-200">
+                      {t("general.android.batteryTitle", "Unrestricted background activity")}
+                    </p>
+                    <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                      {t(
+                        "general.android.batteryDescription",
+                        "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off."
+                      )}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    const outcome = requestAndroidIgnoreBatteryOptimizations();
+                    if (outcome === "granted") {
+                      setAndroidBatteryUnrestricted(true);
+                    }
+                  }}
+                  className="rounded-full text-xs font-medium bg-amber-600 hover:bg-amber-700 text-white h-8 px-3.5 shrink-0 cursor-pointer"
+                >
+                  {t("general.android.allowUnrestricted", "Allow unrestricted")}
+                </Button>
+              </div>
+            )}
             <div className="flex items-center gap-2 flex-wrap">
               <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
                 {t("backup.cadence.title")}

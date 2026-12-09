@@ -150,6 +150,8 @@
     "done": "ダウンロード完了",
     "cancelled": "キャンセル済み",
     "failedStatus": "失敗",
-    "retry": "再試行"
+    "retry": "再試行",
+    "androidBatteryHint": "バックグラウンド転送を維持するためバッテリー制限なしを許可してください",
+    "androidAllow": "許可"
   }
 }

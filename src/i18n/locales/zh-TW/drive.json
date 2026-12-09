@@ -150,6 +150,8 @@
     "done": "已下載",
     "cancelled": "已取消",
     "failedStatus": "失敗",
-    "retry": "重試下載"
+    "retry": "重試下載",
+    "androidBatteryHint": "允許無限制電池權限以在背景持續傳輸",
+    "androidAllow": "允許"
   }
 }

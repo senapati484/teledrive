@@ -191,23 +191,47 @@ export function resolveScrollableContainer<T extends ScrollableElementLike>(
 ): T | null {
   if (!startElement) return null;
   let current: T | null = startElement;
-  let firstMainOrOverflow: T | null = null;
+  let firstMain: T | null = null;
+  let firstOverflow: T | null = null;
+  let bestOverflow: T | null = null;
+  let bestOverflowAmount = 0;
+
   while (current) {
     const overflowY = getStyle(current)?.overflowY;
     const allowsScroll = overflowY === "auto" || overflowY === "scroll";
-    const hasOverflow = current.scrollHeight > current.clientHeight + 1;
+    const overflowAmount = current.scrollHeight - current.clientHeight;
+    const hasOverflow = overflowAmount > 1;
+
     if (allowsScroll && hasOverflow) {
-      return current;
+      // Return immediately if this is the inner container or <main> itself, or
+      // if an ancestor genuinely overflows beyond a small subpixel/shadow delta.
+      if (current === startElement || current.tagName === "MAIN") {
+        return current;
+      }
+      if (overflowAmount > bestOverflowAmount) {
+        bestOverflow = current;
+        bestOverflowAmount = overflowAmount;
+      }
     }
-    if (
-      !firstMainOrOverflow &&
-      (current.tagName === "MAIN" || (allowsScroll && current !== startElement))
-    ) {
-      firstMainOrOverflow = current;
+    if (!firstMain && current.tagName === "MAIN") {
+      firstMain = current;
+    }
+    if (!firstOverflow && allowsScroll && current !== startElement) {
+      firstOverflow = current;
     }
     current = current.parentElement as T | null;
   }
-  return firstMainOrOverflow ?? startElement;
+  return bestOverflow ?? firstMain ?? firstOverflow ?? startElement;
+}
+
+export function shouldAttachPaginationObservers(
+  renderLimit: number,
+  totalDisplayCount: number,
+  isLoading: boolean,
+  bootstrapComplete: boolean
+): boolean {
+  if (isLoading || !bootstrapComplete) return false;
+  return renderLimit < totalDisplayCount;
 }
 
 const nameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -874,23 +898,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     });
   }, []);
 
-  // Reset render limit on folder/mode change and pre-expand if restoring a deep scroll offset
-  useEffect(() => {
-    const saved = sessionStorage.getItem(`teledrive_scroll_${mode}_${folderPath}`);
-    const savedTop = saved ? Number(saved) : 0;
-    const minLimit = computeInitialRenderLimitForScroll(
-      savedTop,
-      INITIAL_RENDER_LIMIT,
-      totalDisplayCountRef.current > 0 ? totalDisplayCountRef.current : INITIAL_RENDER_LIMIT * 20
-    );
-    setRenderLimit(minLimit);
-    const target = resolveScrollableContainer(scrollContainerRef.current);
-    if (target) {
-      requestAnimationFrame(() => {
-        target.scrollTop = Number.isFinite(savedTop) && savedTop > 0 ? savedTop : 0;
-      });
-    }
-  }, [folderPath, mode]);
+  const prevLocationKeyRef = useRef<string | null>(null);
 
   const recordScrollPosition = useCallback(
     (scrollTop: number) => {
@@ -960,10 +968,33 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     [mode, sortBy],
   );
 
+  // Restore saved scroll offset on folder/mode entry; reset cleanly when filters/sort change
   useEffect(() => {
-    setRenderLimit(INITIAL_RENDER_LIMIT);
-    renderLimitRef.current = INITIAL_RENDER_LIMIT;
+    const locationKey = `${mode}:${folderPath}`;
+    const isLocationChange = prevLocationKeyRef.current !== locationKey;
+    prevLocationKeyRef.current = locationKey;
     isExpandingBatchRef.current = false;
+
+    const saved = isLocationChange
+      ? sessionStorage.getItem(`teledrive_scroll_${mode}_${folderPath}`)
+      : null;
+    const savedTop = saved ? Number(saved) : 0;
+    const minLimit = computeInitialRenderLimitForScroll(
+      savedTop,
+      INITIAL_RENDER_LIMIT,
+      totalDisplayCountRef.current > 0 ? totalDisplayCountRef.current : INITIAL_RENDER_LIMIT * 20
+    );
+    setRenderLimit(minLimit);
+    renderLimitRef.current = minLimit;
+
+    if (isLocationChange) {
+      const target = resolveScrollableContainer(scrollContainerRef.current);
+      if (target) {
+        requestAnimationFrame(() => {
+          target.scrollTop = Number.isFinite(savedTop) && savedTop > 0 ? savedTop : 0;
+        });
+      }
+    }
   }, [folderPath, mode, filterType, searchQuery, activeSortBy]);
 
   const activeFiles = useMemo(
@@ -1184,19 +1215,33 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   totalDisplayCountRef.current = totalDisplayCount;
 
   // DriveLayout's <main> owns page scrolling while FileBrowser grows with its content;
-  // observe both a bottom sentinel (IntersectionObserver) and the real scroll container
-  // so progressive batching always advances past the initial 72 items.
+  // observe both a bottom sentinel (IntersectionObserver) and the real scroll container(s)
+  // so progressive batching always advances past the initial 72 items even after cold boot.
   useEffect(() => {
-    if (renderLimit >= totalDisplayCount) return;
+    if (!shouldAttachPaginationObservers(renderLimit, totalDisplayCount, isLoading, bootstrapComplete)) {
+      return;
+    }
 
     const scrollParent = resolveScrollableContainer(scrollContainerRef.current);
+    const closestMain = scrollContainerRef.current?.closest("main") as HTMLElement | null;
+    const scrollTargets = Array.from(
+      new Set(
+        [scrollParent, closestMain].filter(
+          (el): el is HTMLElement => Boolean(el && el !== scrollContainerRef.current)
+        )
+      )
+    );
+
     const checkViewportAndExpand = () => {
       const sentinel = loadMoreSentinelRef.current;
       if (sentinel) {
         const rect = sentinel.getBoundingClientRect();
+        const activeScroller = scrollParent && scrollParent !== scrollContainerRef.current
+          ? scrollParent
+          : closestMain;
         const containerBottom =
-          scrollParent && scrollParent !== scrollContainerRef.current
-            ? Math.min(window.innerHeight, scrollParent.getBoundingClientRect().bottom || window.innerHeight)
+          activeScroller
+            ? Math.min(window.innerHeight, activeScroller.getBoundingClientRect().bottom || window.innerHeight)
             : window.innerHeight;
         if (
           shouldExpandRenderLimitForViewport(
@@ -1211,16 +1256,19 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           return;
         }
       }
-      if (
-        scrollParent &&
-        shouldExpandRenderLimitOnScroll(
-          scrollParent,
-          SCROLL_TRIGGER_LOOKAHEAD_PX,
-          renderLimitRef.current,
-          totalDisplayCountRef.current
-        )
-      ) {
-        expandRenderBatch();
+      for (const scroller of [scrollParent, closestMain]) {
+        if (
+          scroller &&
+          shouldExpandRenderLimitOnScroll(
+            scroller,
+            SCROLL_TRIGGER_LOOKAHEAD_PX,
+            renderLimitRef.current,
+            totalDisplayCountRef.current
+          )
+        ) {
+          expandRenderBatch();
+          return;
+        }
       }
     };
 
@@ -1242,11 +1290,20 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       observer.observe(loadMoreSentinelRef.current);
     }
 
-    const onAncestorScroll = () => {
-      if (!scrollParent) return;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && scrollContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        checkViewportAndExpand();
+      });
+      resizeObserver.observe(scrollContainerRef.current);
+    }
+
+    const onAncestorScroll = (e: Event) => {
+      const target = (e.currentTarget as HTMLElement | null) ?? scrollParent;
+      if (!target) return;
       if (
         shouldExpandRenderLimitOnScroll(
-          scrollParent,
+          target,
           SCROLL_TRIGGER_LOOKAHEAD_PX,
           renderLimitRef.current,
           totalDisplayCountRef.current
@@ -1254,21 +1311,22 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       ) {
         expandRenderBatch();
       }
-      recordScrollPosition(scrollParent.scrollTop);
+      recordScrollPosition(target.scrollTop);
     };
 
-    if (scrollParent && scrollParent !== scrollContainerRef.current) {
-      scrollParent.addEventListener("scroll", onAncestorScroll, { passive: true });
+    for (const target of scrollTargets) {
+      target.addEventListener("scroll", onAncestorScroll, { passive: true });
     }
 
     return () => {
       cancelAnimationFrame(rafId);
       observer?.disconnect();
-      if (scrollParent && scrollParent !== scrollContainerRef.current) {
-        scrollParent.removeEventListener("scroll", onAncestorScroll);
+      resizeObserver?.disconnect();
+      for (const target of scrollTargets) {
+        target.removeEventListener("scroll", onAncestorScroll);
       }
     };
-  }, [renderLimit, totalDisplayCount, viewMode, mode, folderPath, expandRenderBatch, recordScrollPosition]);
+  }, [renderLimit, totalDisplayCount, viewMode, mode, folderPath, isLoading, bootstrapComplete, expandRenderBatch, recordScrollPosition]);
 
   // Lazily resolve compact thumbnails for visible Grid cards without writing
   // ephemeral local/blob URLs back into the synced Telegram Schema v3 index.
@@ -1691,7 +1749,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   };
 
   return (
-    <div className={cn("flex flex-col h-full min-w-0 overflow-x-hidden px-3.5 pt-2.5 pb-3 md:p-5 space-y-3.5", isDraggingActive && "dragging-active")}>
+    <div className={cn("flex flex-col h-full min-w-0 overflow-x-clip px-3.5 pt-2.5 pb-3 md:p-5 space-y-3.5", isDraggingActive && "dragging-active")}>
       {/* File Browser Header Toolbar: Show on desktop OR when there are breadcrumbs on mobile */}
       {(!isMobile || breadcrumbs.length > 0) && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between shrink-0">

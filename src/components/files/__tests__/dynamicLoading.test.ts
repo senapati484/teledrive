@@ -9,6 +9,7 @@ import {
   shouldExpandRenderLimitForViewport,
   resolveScrollableContainer,
   computeInitialRenderLimitForScroll,
+  shouldAttachPaginationObservers,
 } from "../FileBrowser";
 
 describe("Dynamic Loading & High-Performance Helpers", () => {
@@ -162,6 +163,44 @@ describe("Dynamic Loading & High-Performance Helpers", () => {
       expect(computeInitialRenderLimitForScroll(0, 72, 306)).toBe(72);
       expect(computeInitialRenderLimitForScroll(6000, 72, 306)).toBeGreaterThan(72);
       expect(computeInitialRenderLimitForScroll(999999, 72, 306)).toBe(306);
+    });
+
+    it("ignores intermediate overflow-x:hidden wrappers with tiny subpixel deltas in favor of <main> (#211)", () => {
+      const outerMain = {
+        tagName: "MAIN",
+        clientHeight: 820,
+        scrollHeight: 4200,
+        parentElement: null,
+        overflowY: "auto",
+      };
+      const fileBrowserRoot = {
+        tagName: "DIV",
+        clientHeight: 4200,
+        scrollHeight: 4202,
+        parentElement: outerMain,
+        // CSS turns overflow-x:hidden + overflow-y:visible into computed overflow-y:auto
+        overflowY: "auto",
+      };
+      const innerContainer = {
+        tagName: "DIV",
+        clientHeight: 4200,
+        scrollHeight: 4200,
+        parentElement: fileBrowserRoot,
+        overflowY: "auto",
+      };
+
+      const resolved = resolveScrollableContainer(innerContainer as any, (el: any) => ({
+        overflowY: el.overflowY,
+      }));
+      expect(resolved).toBe(outerMain);
+    });
+
+    it("defers pagination observer attachment until loading and bootstrap complete (#211)", () => {
+      expect(shouldAttachPaginationObservers(72, 306, true, false)).toBe(false);
+      expect(shouldAttachPaginationObservers(72, 306, false, false)).toBe(false);
+      expect(shouldAttachPaginationObservers(72, 306, true, true)).toBe(false);
+      expect(shouldAttachPaginationObservers(72, 306, false, true)).toBe(true);
+      expect(shouldAttachPaginationObservers(306, 306, false, true)).toBe(false);
     });
   });
 });

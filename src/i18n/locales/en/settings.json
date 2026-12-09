@@ -460,6 +460,41 @@
       "startMinimizedEnabled": "TeleDrive will start minimized in the system tray.",
       "startMinimizedDisabled": "TeleDrive will open the main window on startup.",
       "startMinimizedFailed": "Could not update startup window setting."
+    },
+    "android": {
+      "description": "Keep uploads, downloads, and device backups running reliably in the background.",
+      "cardTitle": "Background Transfers & Battery",
+      "cardDescription": "Android may pause network transfers when switching apps or locking the screen unless unrestricted battery mode is enabled.",
+      "batteryTitle": "Unrestricted background activity",
+      "batteryDescription": "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off.",
+      "statusUnrestricted": "Unrestricted",
+      "statusOptimized": "Battery optimized",
+      "allowUnrestricted": "Allow unrestricted",
+      "notificationsTitle": "System transfer notifications",
+      "notificationsDescription": "Show live upload and download progress in the Android notification bar and keep background sync active.",
+      "enableNotifications": "Enable notifications",
+      "batteryGrantedToast": "Unrestricted background execution is already enabled.",
+      "batterySettingsOpened": "Allow TeleDrive to run in the background without battery restrictions.",
+      "callout": "<strong>Foreground Transfer Service:</strong> Active uploads, downloads, and backups run inside a native Android foreground service with Wi-Fi and CPU locks so transfers keep going even when you switch apps or lock your phone."
+    },
+    "notifications": {
+      "title": "System Notifications",
+      "sectionDescription": "Configure system notifications for transfers and device backups.",
+      "description": "Receive native OS notifications across Windows, macOS, Linux, Android, and iOS when transfers or backups finish.",
+      "statusAllowed": "Allowed",
+      "statusBlocked": "Blocked",
+      "statusUnsupported": "Unavailable",
+      "statusPrompt": "Permission needed",
+      "allowBtn": "Allow notifications",
+      "testBtn": "Test notification",
+      "enabledTitle": "Transfer & backup alerts",
+      "enabledDescription": "Send a native OS alert when uploads, downloads, or scheduled backups finish or encounter errors.",
+      "backgroundOnlyTitle": "Only notify when in background",
+      "backgroundOnlyDescription": "Skip system banners while TeleDrive is open and focused so in-app progress stays quiet.",
+      "testBody": "System notifications are active on this device.",
+      "testSent": "Test notification sent to your device.",
+      "testFailed": "Could not send test notification. Check system notification permissions.",
+      "permissionDeniedToast": "Notifications are blocked in your system settings."
     }
   },
   "network": {

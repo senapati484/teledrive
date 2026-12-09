@@ -150,6 +150,8 @@
     "done": "Descargado",
     "cancelled": "Cancelado",
     "failedStatus": "Fallido",
-    "retry": "Reintentar descarga"
+    "retry": "Reintentar descarga",
+    "androidBatteryHint": "Permite batería sin restricciones para transferir en segundo plano",
+    "androidAllow": "Permitir"
   }
 }

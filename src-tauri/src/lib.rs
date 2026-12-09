@@ -1716,7 +1716,8 @@ pub fn run() {
         )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_opener::init());
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init());
 
     // Desktop-only plugins: autostart, shell, and process are not available on Android/iOS
     #[cfg(not(mobile))]

@@ -423,6 +423,41 @@
       "startMinimizedEnabled": "TeleDrive startet ab sofort minimiert im Infobereich.",
       "startMinimizedDisabled": "TeleDrive öffnet beim Start wieder das Hauptfenster.",
       "startMinimizedFailed": "Startfenster-Einstellung konnte nicht aktualisiert werden."
+    },
+    "android": {
+      "description": "Halte Uploads, Downloads und Geräte-Backups zuverlässig im Hintergrund aktiv.",
+      "cardTitle": "Hintergrundtransfers & Akku",
+      "cardDescription": "Android pausiert Netzwerktransfers beim App-Wechsel oder Sperrbildschirm, sofern der Akkuverbrauch nicht uneingeschränkt erlaubt ist.",
+      "batteryTitle": "Uneingeschränkte Hintergrundaktivität",
+      "batteryDescription": "Nimmt TeleDrive von Android Doze aus, damit große Uploads, Downloads und Backups bei ausgeschaltetem Bildschirm weiterlaufen.",
+      "statusUnrestricted": "Uneingeschränkt",
+      "statusOptimized": "Akku-optimiert",
+      "allowUnrestricted": "Uneingeschränkt erlauben",
+      "notificationsTitle": "System-Transferbenachrichtigungen",
+      "notificationsDescription": "Zeigt Live-Fortschritt in der Android-Benachrichtigungsleiste und hält den Hintergrund-Sync aktiv.",
+      "enableNotifications": "Benachrichtigungen aktivieren",
+      "batteryGrantedToast": "Uneingeschränkte Hintergrundausführung ist bereits aktiv.",
+      "batterySettingsOpened": "Erlaube TeleDrive die Ausführung im Hintergrund ohne Akkubeschränkung.",
+      "callout": "<strong>Vordergrund-Transferdienst:</strong> Aktive Transfers und Backups nutzen einen nativen Android-Vordergrunddienst mit WLAN- und CPU-Sperren, damit alles beim App-Wechsel oder Sperren weiterläuft."
+    },
+    "notifications": {
+      "title": "Systembenachrichtigungen",
+      "sectionDescription": "Konfiguriere Systembenachrichtigungen für Transfers und Backups.",
+      "description": "Erhalte native Benachrichtigungen unter Windows, macOS, Linux, Android und iOS nach Abschluss von Transfers oder Backups.",
+      "statusAllowed": "Erlaubt",
+      "statusBlocked": "Blockiert",
+      "statusUnsupported": "Nicht verfügbar",
+      "statusPrompt": "Berechtigung nötig",
+      "allowBtn": "Benachrichtigungen erlauben",
+      "testBtn": "Testbenachrichtigung",
+      "enabledTitle": "Transfer- & Backup-Hinweise",
+      "enabledDescription": "Sendet eine Systemmeldung, wenn Uploads, Downloads oder geplante Backups abgeschlossen sind oder fehlschlagen.",
+      "backgroundOnlyTitle": "Nur im Hintergrund benachrichtigen",
+      "backgroundOnlyDescription": "Unterdrückt Systembanner, solange TeleDrive geöffnet und fokussiert ist.",
+      "testBody": "Systembenachrichtigungen sind auf diesem Gerät aktiv.",
+      "testSent": "Testbenachrichtigung an dein Gerät gesendet.",
+      "testFailed": "Testbenachrichtigung konnte nicht gesendet werden. Prüfe die Systemberechtigungen.",
+      "permissionDeniedToast": "Benachrichtigungen sind in den Systemeinstellungen blockiert."
     }
   },
   "network": {

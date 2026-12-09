@@ -91,7 +91,12 @@
   },
   "backup": {
     "scanning": "Verificando pastas…",
-    "phase": { "connecting": "Conectando ao Telegram…", "scanning": "Verificando pastas…", "comparing": "Comparando arquivos…", "saving": "Salvando o catálogo do backup…" },
+    "phase": {
+      "connecting": "Conectando ao Telegram…",
+      "scanning": "Verificando pastas…",
+      "comparing": "Comparando arquivos…",
+      "saving": "Salvando o catálogo do backup…"
+    },
     "comparingProgress": "{{processed}} de {{total}} arquivos verificados",
     "catalogRetry": "Telegram pediu uma pausa · próxima tentativa em {{remaining}}",
     "fileTransfer": "{{percent}}% do arquivo atual enviado",
@@ -152,6 +157,8 @@
     "done": "Baixado",
     "cancelled": "Cancelado",
     "failedStatus": "Falha",
-    "retry": "Tentar novamente"
+    "retry": "Tentar novamente",
+    "androidBatteryHint": "Ative bateria irrestrita para manter transferências em segundo plano",
+    "androidAllow": "Permitir"
   }
 }

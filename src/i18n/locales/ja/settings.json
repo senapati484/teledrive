@@ -423,6 +423,41 @@
       "startMinimizedEnabled": "次回からシステムトレイに最小化して起動します。",
       "startMinimizedDisabled": "次回から起動時にメインウィンドウを表示します。",
       "startMinimizedFailed": "起動ウィンドウ設定を更新できませんでした。"
+    },
+    "android": {
+      "description": "アップロード、ダウンロード、デバイスバックアップをバックグラウンドで安定して継続します。",
+      "cardTitle": "バックグラウンド転送とバッテリー",
+      "cardDescription": "バッテリーの制限なしが有効でない場合、アプリ切り替えや画面ロック時にAndroidが通信を停止することがあります。",
+      "batteryTitle": "バックグラウンド実行の制限なし",
+      "batteryDescription": "画面オフ時でも大容量アップロード・ダウンロード・バックアップが継続するようDozeから除外します。",
+      "statusUnrestricted": "制限なし",
+      "statusOptimized": "バッテリー最適化済み",
+      "allowUnrestricted": "制限なしを許可",
+      "notificationsTitle": "システム転送通知",
+      "notificationsDescription": "Android通知バーにリアルタイムの進捗を表示し、バックグラウンド同期を維持します。",
+      "enableNotifications": "通知を有効にする",
+      "batteryGrantedToast": "バックグラウンド制限なしはすでに有効です。",
+      "batterySettingsOpened": "バッテリー制限なしでTeleDriveのバックグラウンド実行を許可してください。",
+      "callout": "<strong>フォアグラウンド転送サービス：</strong> 実行中の転送とバックアップはWi-Fi・CPUロック付きのAndroidフォアグラウンドサービスで動作し、画面ロック中も継続します。"
+    },
+    "notifications": {
+      "title": "システム通知",
+      "sectionDescription": "転送とデバイスバックアップのシステム通知を設定します。",
+      "description": "Windows、macOS、Linux、Android、iOSで転送やバックアップの完了・エラーをOSネイティブ通知で受け取ります。",
+      "statusAllowed": "許可済み",
+      "statusBlocked": "ブロック済み",
+      "statusUnsupported": "利用不可",
+      "statusPrompt": "許可が必要",
+      "allowBtn": "通知を許可",
+      "testBtn": "テスト通知",
+      "enabledTitle": "転送とバックアップの通知",
+      "enabledDescription": "アップロード、ダウンロード、自動バックアップが完了または失敗したときにOS通知を送信します。",
+      "backgroundOnlyTitle": "バックグラウンド時のみ通知",
+      "backgroundOnlyDescription": "TeleDriveが開いてフォーカスされているときはシステムバナーをスキップします。",
+      "testBody": "このデバイスでシステム通知が有効です。",
+      "testSent": "テスト通知を送信しました。",
+      "testFailed": "テスト通知を送信できませんでした。OSの通知設定を確認してください。",
+      "permissionDeniedToast": "システム設定で通知がブロックされています。"
     }
   },
   "network": {

@@ -11,6 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -25,6 +28,7 @@ class MainActivity : TauriActivity() {
   }
 
   private var appWebView: WebView? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -37,11 +41,15 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     appWebView = webView
     webView.addJavascriptInterface(AndroidStorageBridge(), "TeleDriveAndroidStorage")
+    webView.addJavascriptInterface(AndroidTransferBridge(), "TeleDriveAndroidTransfers")
   }
 
   override fun onResume() {
+    TransferForegroundService.isAppForeground = true
     super.onResume()
+    TransferForegroundService.cancelCompletionNotification(this)
     dispatchStoragePermissionState()
+    dispatchBatteryOptimizationState()
   }
 
   override fun onRequestPermissionsResult(
@@ -52,6 +60,9 @@ class MainActivity : TauriActivity() {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     if (requestCode == STORAGE_PERMISSION_REQUEST_CODE) {
       dispatchStoragePermissionState()
+    } else if (requestCode == NOTIFICATION_PERMISSION_REQUEST_CODE) {
+      dispatchNotificationPermissionState()
+      dispatchBatteryOptimizationState()
     }
   }
 
@@ -74,6 +85,57 @@ class MainActivity : TauriActivity() {
         "window.dispatchEvent(new CustomEvent('teledrive:android-storage-permission',{detail:{granted:$granted}}))",
         null
       )
+    }
+  }
+
+  private fun isIgnoringBatteryOptimizationsInternal(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return true
+    }
+    val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return powerManager.isIgnoringBatteryOptimizations(packageName)
+  }
+
+  private fun hasNotificationPermissionInternal(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      return true
+    }
+    return ContextCompat.checkSelfPermission(
+      this,
+      Manifest.permission.POST_NOTIFICATIONS
+    ) == PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun dispatchNotificationPermissionState() {
+    val webView = appWebView ?: return
+    val granted = hasNotificationPermissionInternal()
+    webView.post {
+      webView.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('teledrive:android-notification-permission',{detail:{granted:$granted}}))",
+        null
+      )
+    }
+  }
+
+  private fun dispatchBatteryOptimizationState() {
+    val webView = appWebView ?: return
+    val ignoring = isIgnoringBatteryOptimizationsInternal()
+    webView.post {
+      webView.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('teledrive:android-battery-optimization',{detail:{ignoring:$ignoring}}))",
+        null
+      )
+    }
+  }
+
+  private fun keepWebViewAliveIfTransferring() {
+    if (!TransferForegroundService.isTransferActive) return
+    val webView = appWebView ?: return
+    mainHandler.post {
+      try {
+        webView.onResume()
+        webView.resumeTimers()
+      } catch (_: Exception) {}
     }
   }
 
@@ -116,6 +178,109 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private inner class AndroidTransferBridge {
+    @JavascriptInterface
+    fun updateTransferState(
+      active: Boolean,
+      title: String,
+      body: String,
+      progress: Int,
+      indeterminate: Boolean,
+      kind: String,
+      summaryTitle: String,
+      summaryBody: String
+    ) {
+      TransferForegroundService.isTransferActive = active
+      mainHandler.post {
+        try {
+          if (active) {
+            val intent = Intent(this@MainActivity, TransferForegroundService::class.java).apply {
+              action = TransferForegroundService.ACTION_UPDATE_STATE
+              putExtra(TransferForegroundService.EXTRA_TITLE, title)
+              putExtra(TransferForegroundService.EXTRA_BODY, body)
+              putExtra(TransferForegroundService.EXTRA_PROGRESS, progress.coerceIn(0, 100))
+              putExtra(TransferForegroundService.EXTRA_INDETERMINATE, indeterminate)
+              putExtra(TransferForegroundService.EXTRA_KIND, kind)
+            }
+            ContextCompat.startForegroundService(this@MainActivity, intent)
+          } else {
+            stopService(Intent(this@MainActivity, TransferForegroundService::class.java))
+            if (summaryTitle.isNotBlank()) {
+              TransferForegroundService.postCompletionNotification(
+                this@MainActivity,
+                summaryTitle,
+                summaryBody
+              )
+            }
+          }
+        } catch (_: Exception) {
+          // Do not crash on OS background-start edge cases; transfers continue best-effort.
+        }
+      }
+    }
+
+    @JavascriptInterface
+    fun isIgnoringBatteryOptimizations(): Boolean {
+      return isIgnoringBatteryOptimizationsInternal()
+    }
+
+    @JavascriptInterface
+    fun requestIgnoreBatteryOptimizations(): String {
+      if (isIgnoringBatteryOptimizationsInternal()) {
+        return "granted"
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        runOnUiThread {
+          try {
+            val intent = Intent(
+              Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+              Uri.fromParts("package", packageName, null)
+            )
+            startActivity(intent)
+          } catch (_: ActivityNotFoundException) {
+            try {
+              startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {}
+          } catch (_: Exception) {}
+        }
+        return "settings_opened"
+      }
+      return "granted"
+    }
+
+    @JavascriptInterface
+    fun hasNotificationPermission(): Boolean {
+      return hasNotificationPermissionInternal()
+    }
+
+    @JavascriptInterface
+    fun requestNotificationPermissionPrompt(): String {
+      if (hasNotificationPermissionInternal()) {
+        dispatchNotificationPermissionState()
+        return "granted"
+      }
+      runOnUiThread {
+        requestNotificationPermission()
+      }
+      return "prompted"
+    }
+
+    @JavascriptInterface
+    fun sendAlertNotification(title: String, body: String): Boolean {
+      if (title.isBlank()) return false
+      mainHandler.post {
+        try {
+          TransferForegroundService.postCompletionNotification(
+            this@MainActivity,
+            title,
+            body
+          )
+        } catch (_: Exception) {}
+      }
+      return true
+    }
+  }
+
   private fun setupNotificationChannels() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -151,10 +316,23 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onPause() {
+    TransferForegroundService.isAppForeground = false
     super.onPause()
-    // Resume timers so background tasks and long transfers continue processing
-    try {
-      android.webkit.WebView(this).resumeTimers()
-    } catch (_: Exception) {}
+    keepWebViewAliveIfTransferring()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    keepWebViewAliveIfTransferring()
+  }
+
+  override fun onDestroy() {
+    if (isFinishing) {
+      TransferForegroundService.isTransferActive = false
+      try {
+        stopService(Intent(this, TransferForegroundService::class.java))
+      } catch (_: Exception) {}
+    }
+    super.onDestroy()
   }
 }
