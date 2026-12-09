@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +30,7 @@ class MainActivity : TauriActivity() {
 
   private var appWebView: WebView? = null
   private val mainHandler = Handler(Looper.getMainLooper())
+  private val keepAliveRunnable = Runnable { assertWebViewAwake() }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -46,7 +48,15 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     TransferForegroundService.isAppForeground = true
+    mainHandler.removeCallbacks(keepAliveRunnable)
     super.onResume()
+    appWebView?.let { webView ->
+      try {
+        webView.dispatchWindowVisibilityChanged(View.VISIBLE)
+        webView.onResume()
+        webView.resumeTimers()
+      } catch (_: Exception) {}
+    }
     TransferForegroundService.cancelCompletionNotification(this)
     dispatchStoragePermissionState()
     dispatchBatteryOptimizationState()
@@ -128,15 +138,28 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun assertWebViewAwake() {
+    if (!TransferForegroundService.isTransferActive || TransferForegroundService.isAppForeground) {
+      return
+    }
+    val webView = appWebView ?: return
+    try {
+      // Re-assert View.VISIBLE so Chromium AwContents keeps sandboxed renderer
+      // priority and does not clamp JS timers or throttle WebSocket uploads.
+      webView.dispatchWindowVisibilityChanged(View.VISIBLE)
+      webView.onResume()
+      webView.resumeTimers()
+    } catch (_: Exception) {}
+  }
+
   private fun keepWebViewAliveIfTransferring() {
     if (!TransferForegroundService.isTransferActive) return
-    val webView = appWebView ?: return
-    mainHandler.post {
-      try {
-        webView.onResume()
-        webView.resumeTimers()
-      } catch (_: Exception) {}
-    }
+    mainHandler.removeCallbacks(keepAliveRunnable)
+    mainHandler.post(keepAliveRunnable)
+    // WindowManagerGlobal.setStoppedState(true) dispatches View.GONE shortly after onStop();
+    // re-assert visibility once window stop transition settles.
+    mainHandler.postDelayed(keepAliveRunnable, 120L)
+    mainHandler.postDelayed(keepAliveRunnable, 400L)
   }
 
   private inner class AndroidStorageBridge {
@@ -203,7 +226,11 @@ class MainActivity : TauriActivity() {
               putExtra(TransferForegroundService.EXTRA_KIND, kind)
             }
             ContextCompat.startForegroundService(this@MainActivity, intent)
+            if (!TransferForegroundService.isAppForeground) {
+              assertWebViewAwake()
+            }
           } else {
+            mainHandler.removeCallbacks(keepAliveRunnable)
             stopService(Intent(this@MainActivity, TransferForegroundService::class.java))
             if (summaryTitle.isNotBlank()) {
               TransferForegroundService.postCompletionNotification(
@@ -211,6 +238,14 @@ class MainActivity : TauriActivity() {
                 summaryTitle,
                 summaryBody
               )
+            }
+            if (!TransferForegroundService.isAppForeground) {
+              appWebView?.let { webView ->
+                try {
+                  webView.dispatchWindowVisibilityChanged(View.GONE)
+                  webView.onPause()
+                } catch (_: Exception) {}
+              }
             }
           }
         } catch (_: Exception) {
@@ -315,6 +350,13 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (!hasFocus && TransferForegroundService.isTransferActive && !TransferForegroundService.isAppForeground) {
+      keepWebViewAliveIfTransferring()
+    }
+  }
+
   override fun onPause() {
     TransferForegroundService.isAppForeground = false
     super.onPause()
@@ -327,6 +369,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    mainHandler.removeCallbacks(keepAliveRunnable)
     if (isFinishing) {
       TransferForegroundService.isTransferActive = false
       try {
