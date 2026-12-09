@@ -428,6 +428,41 @@
       "startMinimizedEnabled": "O TeleDrive iniciará minimizado na bandeja do sistema.",
       "startMinimizedDisabled": "O TeleDrive abrirá a janela principal ao iniciar.",
       "startMinimizedFailed": "Não foi possível atualizar a preferência de janela inicial."
+    },
+    "android": {
+      "description": "Mantenha envios, downloads e backups funcionando de forma confiável em segundo plano.",
+      "cardTitle": "Transferências em segundo plano e bateria",
+      "cardDescription": "O Android pode pausar transferências ao trocar de app ou bloquear a tela, a menos que o modo de bateria irrestrita esteja ativado.",
+      "batteryTitle": "Atividade irrestrita em segundo plano",
+      "batteryDescription": "Isente o TeleDrive do modo Doze para continuar envios, downloads e backups com a tela desligada.",
+      "statusUnrestricted": "Irrestrito",
+      "statusOptimized": "Bateria otimizada",
+      "allowUnrestricted": "Permitir irrestrito",
+      "notificationsTitle": "Notificações do sistema",
+      "notificationsDescription": "Exibe o progresso em tempo real na barra de notificações do Android.",
+      "enableNotifications": "Ativar notificações",
+      "batteryGrantedToast": "A execução irrestrita em segundo plano já está ativada.",
+      "batterySettingsOpened": "Permita que o TeleDrive funcione em segundo plano sem restrições de bateria.",
+      "callout": "<strong>Serviço em primeiro plano:</strong> Transferências e backups ativos usam um serviço nativo do Android com bloqueio de Wi-Fi e CPU mesmo ao trocar de app."
+    },
+    "notifications": {
+      "title": "Notificações do sistema",
+      "sectionDescription": "Configure notificações do sistema para transferências e backups.",
+      "description": "Receba notificações nativas no Windows, macOS, Linux, Android e iOS quando transferências ou backups terminarem.",
+      "statusAllowed": "Permitidas",
+      "statusBlocked": "Bloqueadas",
+      "statusUnsupported": "Indisponível",
+      "statusPrompt": "Permissão necessária",
+      "allowBtn": "Permitir notificações",
+      "testBtn": "Testar notificação",
+      "enabledTitle": "Alertas de transferência e backup",
+      "enabledDescription": "Envia um alerta nativo quando envios, downloads ou backups agendados terminarem ou falharem.",
+      "backgroundOnlyTitle": "Notificar apenas em segundo plano",
+      "backgroundOnlyDescription": "Evita banners do sistema enquanto o TeleDrive estiver aberto e em foco.",
+      "testBody": "As notificações do sistema estão ativas neste dispositivo.",
+      "testSent": "Notificação de teste enviada ao dispositivo.",
+      "testFailed": "Não foi possível enviar a notificação de teste. Verifique as permissões do sistema.",
+      "permissionDeniedToast": "As notificações estão bloqueadas nas configurações do sistema."
     }
   },
   "network": {

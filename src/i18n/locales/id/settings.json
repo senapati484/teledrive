@@ -468,6 +468,41 @@
       "startMinimizedEnabled": "TeleDrive akan dimulai tersembunyi di system tray.",
       "startMinimizedDisabled": "TeleDrive akan membuka jendela utama saat dijalankan.",
       "startMinimizedFailed": "Tidak dapat memperbarui pengaturan jendela startup."
+    },
+    "android": {
+      "description": "Jaga unggahan, unduhan, dan cadangan perangkat tetap berjalan andal di latar belakang.",
+      "cardTitle": "Transfer Latar Belakang & Baterai",
+      "cardDescription": "Android dapat menjeda transfer jaringan saat berpindah aplikasi atau layar terkunci kecuali mode baterai tanpa batas diaktifkan.",
+      "batteryTitle": "Aktivitas latar belakang tanpa batas",
+      "batteryDescription": "Kecualikan TeleDrive dari Android Doze agar transfer besar dan pencadangan tetap berjalan saat layar mati.",
+      "statusUnrestricted": "Tanpa batas",
+      "statusOptimized": "Dioptimalkan",
+      "allowUnrestricted": "Izinkan tanpa batas",
+      "notificationsTitle": "Notifikasi transfer sistem",
+      "notificationsDescription": "Tampilkan progres langsung di bilah notifikasi Android dan jaga sinkronisasi latar belakang tetap aktif.",
+      "enableNotifications": "Aktifkan notifikasi",
+      "batteryGrantedToast": "Eksekusi latar belakang tanpa batas sudah diaktifkan.",
+      "batterySettingsOpened": "Izinkan TeleDrive berjalan di latar belakang tanpa pembatasan baterai.",
+      "callout": "<strong>Layanan Transfer Latar Depan:</strong> Transfer dan cadangan aktif berjalan melalui layanan latar depan Android dengan kunci Wi-Fi dan CPU agar tidak terhenti saat layar terkunci."
+    },
+    "notifications": {
+      "title": "Notifikasi Sistem",
+      "sectionDescription": "Atur notifikasi sistem untuk transfer dan cadangan perangkat.",
+      "description": "Terima notifikasi OS native di Windows, macOS, Linux, Android, dan iOS saat transfer atau cadangan selesai.",
+      "statusAllowed": "Diizinkan",
+      "statusBlocked": "Diblokir",
+      "statusUnsupported": "Tidak tersedia",
+      "statusPrompt": "Izin diperlukan",
+      "allowBtn": "Izinkan notifikasi",
+      "testBtn": "Uji notifikasi",
+      "enabledTitle": "Peringatan transfer & cadangan",
+      "enabledDescription": "Kirim peringatan sistem saat unggahan, unduhan, atau cadangan terjadwal selesai atau gagal.",
+      "backgroundOnlyTitle": "Hanya beri tahu di latar belakang",
+      "backgroundOnlyDescription": "Lewati spanduk sistem saat TeleDrive sedang dibuka dan aktif.",
+      "testBody": "Notifikasi sistem aktif di perangkat ini.",
+      "testSent": "Notifikasi uji terkirim ke perangkat Anda.",
+      "testFailed": "Gagal mengirim notifikasi uji. Periksa izin notifikasi sistem.",
+      "permissionDeniedToast": "Notifikasi diblokir di pengaturan sistem Anda."
     }
   },
   "network": {

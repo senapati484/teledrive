@@ -423,6 +423,41 @@
       "startMinimizedEnabled": "TeleDrive 将在启动时直接最小化到系统托盘。",
       "startMinimizedDisabled": "TeleDrive 将在启动时正常打开主窗口。",
       "startMinimizedFailed": "无法更新启动窗口设置。"
+    },
+    "android": {
+      "description": "在后台稳定保持上传、下载和设备备份持续运行。",
+      "cardTitle": "后台传输与电池",
+      "cardDescription": "除非启用无限制电池模式，否则切换应用或锁屏时 Android 可能会暂停网络传输。",
+      "batteryTitle": "无限制后台活动",
+      "batteryDescription": "将 TeleDrive 排除在 Android Doze 之外，以便息屏时继续大文件传输与备份。",
+      "statusUnrestricted": "无限制",
+      "statusOptimized": "已优化电池",
+      "allowUnrestricted": "允许无限制",
+      "notificationsTitle": "系统传输通知",
+      "notificationsDescription": "在 Android 通知栏显示实时上传和下载进度并保持后台同步。",
+      "enableNotifications": "开启通知",
+      "batteryGrantedToast": "无限制后台运行已开启。",
+      "batterySettingsOpened": "请允许 TeleDrive 在不受电池限制的情况下后台运行。",
+      "callout": "<strong>前台传输服务：</strong> 进行中的上传、下载与备份通过带有 Wi-Fi 与 CPU 唤醒锁的 Android 原生前台服务运行，切出应用或锁屏后仍会继续。"
+    },
+    "notifications": {
+      "title": "系统通知",
+      "sectionDescription": "配置传输和设备备份的系统通知。",
+      "description": "当传输或备份完成时，在 Windows、macOS、Linux、Android 和 iOS 上接收系统原生通知。",
+      "statusAllowed": "已允许",
+      "statusBlocked": "已拦截",
+      "statusUnsupported": "不可用",
+      "statusPrompt": "需要权限",
+      "allowBtn": "允许通知",
+      "testBtn": "测试通知",
+      "enabledTitle": "传输与备份提醒",
+      "enabledDescription": "上传、下载或定时备份完成或出错时发送系统原生通知。",
+      "backgroundOnlyTitle": "仅在后台时通知",
+      "backgroundOnlyDescription": "TeleDrive 处于前台且获得焦点时跳过系统横幅，保持界面安静。",
+      "testBody": "此设备上的系统通知已激活。",
+      "testSent": "已向您的设备发送测试通知。",
+      "testFailed": "无法发送测试通知，请检查系统通知权限。",
+      "permissionDeniedToast": "系统设置中已屏蔽通知权限。"
     }
   },
   "network": {

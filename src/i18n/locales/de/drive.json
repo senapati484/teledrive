@@ -150,6 +150,8 @@
     "done": "Heruntergeladen",
     "cancelled": "Abgebrochen",
     "failedStatus": "Fehlgeschlagen",
-    "retry": "Download wiederholen"
+    "retry": "Download wiederholen",
+    "androidBatteryHint": "Uneingeschränkten Akku aktivieren für Hintergrund-Transfers",
+    "androidAllow": "Erlauben"
   }
 }

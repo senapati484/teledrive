@@ -20,11 +20,17 @@ import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import { retryUploadItem } from "@/lib/upload/uploadManager";
 import {
-  pauseDownload,
-  resumeDownload,
   cancelDownload,
   downloadFileFromTelegram,
+  pauseDownload,
+  resumeDownload,
 } from "@/lib/telegram/downloader";
+import { getPlatform } from "@/lib/platform";
+import {
+  isAndroidIgnoringBatteryOptimizations,
+  requestAndroidIgnoreBatteryOptimizations,
+  subscribeAndroidBatteryOptimization,
+} from "@/lib/runtime/androidBackground";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${Math.max(0, bytes)} B`;
@@ -79,9 +85,21 @@ export function UploadProgressPanel() {
   const clearFinishedDownloads = useTransferStore(
     (state) => state.clearFinishedDownloads
   );
-  const [isMinimized, setIsMinimized] = useState(false);
+  const isAndroid = getPlatform() === "android";
+  const [isMinimized, setIsMinimized] = useState(() => isAndroid);
   const [isVisible, setIsVisible] = useState(false);
+  const [androidBatteryUnrestricted, setAndroidBatteryUnrestricted] = useState(() =>
+    isAndroidIgnoringBatteryOptimizations()
+  );
   const { t } = useTranslation("drive");
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    setAndroidBatteryUnrestricted(isAndroidIgnoringBatteryOptimizations());
+    return subscribeAndroidBatteryOptimization((ignoring) => {
+      setAndroidBatteryUnrestricted(ignoring);
+    });
+  }, [isAndroid]);
 
   useEffect(() => {
     if (uploadQueue.length > 0 || downloads.length > 0) {
@@ -209,6 +227,23 @@ export function UploadProgressPanel() {
 
       {!isMinimized && (
         <div className="flex flex-col flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.03] bg-white dark:bg-[#111214]">
+          {isAndroid && !androidBatteryUnrestricted && activeCount > 0 && (
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-amber-50/90 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200">
+              <span className="truncate">
+                {t("transfers.androidBatteryHint", "Enable unrestricted battery so transfers keep running when minimized")}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = requestAndroidIgnoreBatteryOptimizations();
+                  if (res === "granted") setAndroidBatteryUnrestricted(true);
+                }}
+                className="shrink-0 font-semibold underline cursor-pointer bg-transparent border-0 text-amber-800 dark:text-amber-100"
+              >
+                {t("transfers.androidAllow", "Allow")}
+              </button>
+            </div>
+          )}
           {downloads.length > 0 && (
             <div className="px-3.5 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
               {t("transfers.downloads")}

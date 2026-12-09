@@ -423,6 +423,41 @@
       "startMinimizedEnabled": "TeleDrive 將在啟動時直接最小化至系統匣。",
       "startMinimizedDisabled": "TeleDrive 將在啟動時正常開啟主視窗。",
       "startMinimizedFailed": "無法更新啟動視窗設定。"
+    },
+    "android": {
+      "description": "在背景穩定保持上傳、下載與裝置備份持續運作。",
+      "cardTitle": "背景傳輸與電池",
+      "cardDescription": "除非啟用無限制電池模式，否則切換應用程式或鎖定螢幕時 Android 可能會暫停網路傳輸。",
+      "batteryTitle": "無限制背景活動",
+      "batteryDescription": "將 TeleDrive 排除在 Android Doze 之外，讓螢幕關閉時仍可繼續大檔案傳輸與備份。",
+      "statusUnrestricted": "無限制",
+      "statusOptimized": "已最佳化電池",
+      "allowUnrestricted": "允許無限制",
+      "notificationsTitle": "系統傳輸通知",
+      "notificationsDescription": "在 Android 通知列顯示即時上傳與下載進度並維持背景同步。",
+      "enableNotifications": "啟用通知",
+      "batteryGrantedToast": "無限制背景執行已啟用。",
+      "batterySettingsOpened": "請允許 TeleDrive 在不受電池限制的情況下於背景執行。",
+      "callout": "<strong>前景傳輸服務：</strong> 進行中的上傳、下載與備份透過帶有 Wi-Fi 與 CPU 喚醒鎖的 Android 原生前景服務運作，切換應用程式或鎖定螢幕後仍會繼續。"
+    },
+    "notifications": {
+      "title": "系統通知",
+      "sectionDescription": "設定傳輸與裝置備份的系統通知。",
+      "description": "當傳輸或備份完成時，在 Windows、macOS、Linux、Android 與 iOS 上接收原生系統通知。",
+      "statusAllowed": "已允許",
+      "statusBlocked": "已封鎖",
+      "statusUnsupported": "無法使用",
+      "statusPrompt": "需要權限",
+      "allowBtn": "允許通知",
+      "testBtn": "測試通知",
+      "enabledTitle": "傳輸與備份警示",
+      "enabledDescription": "上傳、下載或排程備份完成或發生錯誤時發送系統通知。",
+      "backgroundOnlyTitle": "僅在背景時通知",
+      "backgroundOnlyDescription": "當 TeleDrive 開啟並處於焦點時略過系統橫幅通知。",
+      "testBody": "此裝置上的系統通知已啟用。",
+      "testSent": "已發送測試通知到您的裝置。",
+      "testFailed": "無法發送測試通知，請檢查系統通知權限。",
+      "permissionDeniedToast": "系統設定中已封鎖通知。"
     }
   },
   "network": {

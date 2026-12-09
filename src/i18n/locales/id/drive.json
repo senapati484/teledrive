@@ -150,6 +150,8 @@
     "done": "Diunduh",
     "cancelled": "Dibatalkan",
     "failedStatus": "Gagal",
-    "retry": "Ulangi unduhan"
+    "retry": "Ulangi unduhan",
+    "androidBatteryHint": "Aktifkan baterai tanpa batas agar transfer tetap berjalan di latar belakang",
+    "androidAllow": "Izinkan"
   }
 }

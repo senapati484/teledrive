@@ -468,6 +468,41 @@
       "startMinimizedEnabled": "TeleDrive démarrera réduit dans la zone de notification.",
       "startMinimizedDisabled": "TeleDrive affichera la fenêtre principale au démarrage.",
       "startMinimizedFailed": "Impossible de mettre à jour l'option de fenêtre au démarrage."
+    },
+    "android": {
+      "description": "Gardez les envois, téléchargements et sauvegardes actifs de manière fiable en arrière-plan.",
+      "cardTitle": "Transferts en arrière-plan et batterie",
+      "cardDescription": "Android peut interrompre les transferts lors du changement d’application ou du verrouillage d’écran sans mode batterie sans restriction.",
+      "batteryTitle": "Activité en arrière-plan sans restriction",
+      "batteryDescription": "Exclut TeleDrive du mode Doze d’Android afin que les transferts et sauvegardes continuent écran éteint.",
+      "statusUnrestricted": "Sans restriction",
+      "statusOptimized": "Batterie optimisée",
+      "allowUnrestricted": "Autoriser sans restriction",
+      "notificationsTitle": "Notifications système des transferts",
+      "notificationsDescription": "Affiche la progression en direct dans la barre de notifications Android et maintient la synchronisation active.",
+      "enableNotifications": "Activer les notifications",
+      "batteryGrantedToast": "L’exécution en arrière-plan sans restriction est déjà activée.",
+      "batterySettingsOpened": "Autorisez TeleDrive à fonctionner en arrière-plan sans restriction de batterie.",
+      "callout": "<strong>Service de transfert au premier plan :</strong> Les transferts et sauvegardes actifs utilisent un service natif Android avec verrous Wi-Fi et CPU pour continuer même écran verrouillé."
+    },
+    "notifications": {
+      "title": "Notifications système",
+      "sectionDescription": "Configurez les notifications système pour les transferts et sauvegardes.",
+      "description": "Recevez des notifications natives sous Windows, macOS, Linux, Android et iOS à la fin des transferts ou sauvegardes.",
+      "statusAllowed": "Autorisées",
+      "statusBlocked": "Bloquées",
+      "statusUnsupported": "Indisponible",
+      "statusPrompt": "Autorisation requise",
+      "allowBtn": "Autoriser les notifications",
+      "testBtn": "Tester la notification",
+      "enabledTitle": "Alertes de transfert et sauvegarde",
+      "enabledDescription": "Envoie une alerte système lorsque les envois, téléchargements ou sauvegardes se terminent ou échouent.",
+      "backgroundOnlyTitle": "Notifier uniquement en arrière-plan",
+      "backgroundOnlyDescription": "Ignore les bannières système lorsque TeleDrive est ouvert et au premier plan.",
+      "testBody": "Les notifications système sont actives sur cet appareil.",
+      "testSent": "Notification de test envoyée sur votre appareil.",
+      "testFailed": "Impossible d’envoyer la notification de test. Vérifiez les permissions système.",
+      "permissionDeniedToast": "Les notifications sont bloquées dans les réglages système."
     }
   },
   "network": {

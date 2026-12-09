@@ -447,6 +447,41 @@
       "startMinimizedEnabled": "TeleDrive se iniciará minimizado en la bandeja del sistema.",
       "startMinimizedDisabled": "TeleDrive abrirá la ventana principal al iniciarse.",
       "startMinimizedFailed": "No se pudo actualizar la preferencia de ventana inicial."
+    },
+    "android": {
+      "description": "Mantén las subidas, descargas y copias de seguridad activas de forma fiable en segundo plano.",
+      "cardTitle": "Transferencias en segundo plano y batería",
+      "cardDescription": "Android puede pausar las transferencias al cambiar de app o bloquear la pantalla salvo que actives el modo de batería sin restricciones.",
+      "batteryTitle": "Actividad en segundo plano sin restricciones",
+      "batteryDescription": "Exime a TeleDrive del ahorro de energía (Doze) para que subidas, descargas y copias sigan con la pantalla apagada.",
+      "statusUnrestricted": "Sin restricciones",
+      "statusOptimized": "Optimizada",
+      "allowUnrestricted": "Permitir sin restricciones",
+      "notificationsTitle": "Notificaciones de transferencia del sistema",
+      "notificationsDescription": "Muestra el progreso de subidas y descargas en la barra de notificaciones de Android y mantiene la sincronización activa.",
+      "enableNotifications": "Activar notificaciones",
+      "batteryGrantedToast": "La ejecución en segundo plano sin restricciones ya está activada.",
+      "batterySettingsOpened": "Permite que TeleDrive funcione en segundo plano sin restricciones de batería.",
+      "callout": "<strong>Servicio en primer plano:</strong> Las subidas, descargas y copias activas se ejecutan en un servicio nativo de Android con bloqueo de Wi-Fi y CPU para continuar incluso al cambiar de app o apagar la pantalla."
+    },
+    "notifications": {
+      "title": "Notificaciones del sistema",
+      "sectionDescription": "Configura las notificaciones del sistema para transferencias y copias de seguridad.",
+      "description": "Recibe notificaciones nativas en Windows, macOS, Linux, Android e iOS al terminar transferencias o copias.",
+      "statusAllowed": "Permitidas",
+      "statusBlocked": "Bloqueadas",
+      "statusUnsupported": "No disponible",
+      "statusPrompt": "Permiso necesario",
+      "allowBtn": "Permitir notificaciones",
+      "testBtn": "Probar notificación",
+      "enabledTitle": "Alertas de transferencias y copias",
+      "enabledDescription": "Envía una alerta del sistema cuando terminen o fallen subidas, descargas o copias automáticas.",
+      "backgroundOnlyTitle": "Solo notificar en segundo plano",
+      "backgroundOnlyDescription": "Omite avisos del sistema mientras TeleDrive está abierto y en primer plano.",
+      "testBody": "Las notificaciones del sistema están activas en este dispositivo.",
+      "testSent": "Notificación de prueba enviada a tu dispositivo.",
+      "testFailed": "No se pudo enviar la notificación. Revisa los permisos del sistema.",
+      "permissionDeniedToast": "Las notificaciones están bloqueadas en los ajustes del sistema."
     }
   },
   "network": {

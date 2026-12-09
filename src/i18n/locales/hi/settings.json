@@ -468,6 +468,41 @@
       "startMinimizedEnabled": "TeleDrive अब सिस्टम ट्रे में मिनिमाइज़ होकर शुरू होगा।",
       "startMinimizedDisabled": "TeleDrive अब स्टार्टअप पर मुख्य विंडो खोलेगा।",
       "startMinimizedFailed": "स्टार्टअप विंडो सेटिंग अपडेट नहीं की जा सकी।"
+    },
+    "android": {
+      "description": "अपलोड, डाउनलोड और डिवाइस बैकअप को बैकग्राउंड में विश्वसनीय रूप से चालू रखें।",
+      "cardTitle": "बैकग्राउंड ट्रांसफ़र और बैटरी",
+      "cardDescription": "अनरिस्ट्रिक्टेड बैटरी मोड चालू न होने पर ऐप बदलने या स्क्रीन लॉक करने पर Android ट्रांसफ़र रोक सकता है।",
+      "batteryTitle": "अनरिस्ट्रिक्टेड बैकग्राउंड गतिविधि",
+      "batteryDescription": "TeleDrive को Android Doze से छूट दें ताकि स्क्रीन बंद होने पर भी बड़े अपलोड, डाउनलोड और बैकअप जारी रहें।",
+      "statusUnrestricted": "अनरिस्ट्रिक्टेड",
+      "statusOptimized": "बैटरी ऑप्टिमाइज़्ड",
+      "allowUnrestricted": "अनरिस्ट्रिक्टेड अनुमति दें",
+      "notificationsTitle": "सिस्टम ट्रांसफ़र सूचनाएँ",
+      "notificationsDescription": "Android नोटिफ़िकेशन बार में लाइव अपलोड और डाउनलोड प्रगति दिखाएँ।",
+      "enableNotifications": "सूचनाएँ सक्षम करें",
+      "batteryGrantedToast": "अनरिस्ट्रिक्टेड बैकग्राउंड निष्पादन पहले से सक्षम है।",
+      "batterySettingsOpened": "बैटरी प्रतिबंधों के बिना बैकग्राउंड में चलने की अनुमति दें।",
+      "callout": "<strong>फ़ोरग्राउंड ट्रांसफ़र सेवा:</strong> सक्रिय ट्रांसफ़र और बैकअप Wi-Fi और CPU लॉक के साथ नेटिव Android फ़ोरग्राउंड सेवा में चलते हैं।"
+    },
+    "notifications": {
+      "title": "सिस्टम सूचनाएँ",
+      "sectionDescription": "ट्रांसफ़र और डिवाइस बैकअप के लिए सिस्टम सूचनाएँ कॉन्फ़िगर करें।",
+      "description": "Windows, macOS, Linux, Android और iOS पर ट्रांसफ़र या बैकअप पूरा होने पर नेटिव सूचनाएँ प्राप्त करें।",
+      "statusAllowed": "अनुमत",
+      "statusBlocked": "अवरुद्ध",
+      "statusUnsupported": "अनुपलब्ध",
+      "statusPrompt": "अनुमति आवश्यक",
+      "allowBtn": "सूचनाओं की अनुमति दें",
+      "testBtn": "परीक्षण सूचना भेजें",
+      "enabledTitle": "ट्रांसफ़र और बैकअप अलर्ट",
+      "enabledDescription": "अपलोड, डाउनलोड या शेड्यूल बैकअप पूरा होने या त्रुटि आने पर सिस्टम सूचना भेजें।",
+      "backgroundOnlyTitle": "केवल बैकग्राउंड में सूचित करें",
+      "backgroundOnlyDescription": "जब TeleDrive खुला और सक्रिय हो तो अतिरिक्त सिस्टम बैनर न दिखाएँ।",
+      "testBody": "इस डिवाइस पर सिस्टम सूचनाएँ सक्रिय हैं।",
+      "testSent": "आपके डिवाइस पर परीक्षण सूचना भेजी गई।",
+      "testFailed": "परीक्षण सूचना नहीं भेजी जा सकी। सिस्टम अनुमतियाँ जांचें।",
+      "permissionDeniedToast": "सिस्टम सेटिंग्स में सूचनाएँ अवरुद्ध हैं।"
     }
   },
   "network": {
