@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS App & IPA
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
@@ -58,14 +58,16 @@ jobs:
           
           # Make sure node, npm, cargo, and rustc are in standard paths for Xcode script phases
           sudo mkdir -p /usr/local/bin
-          sudo ln -sf $(which node) /usr/local/bin/node || true
-          sudo ln -sf $(which npm) /usr/local/bin/npm || true
-          sudo ln -sf $(which cargo) /usr/local/bin/cargo || true
-          sudo ln -sf $(which rustc) /usr/local/bin/rustc || true
-          sudo ln -sf $(which xcodegen) /usr/local/bin/xcodegen || true
-          
+          for bin in node npm cargo rustc xcodegen; do
+            BIN_PATH="$(which "$bin" 2>/dev/null || true)"
+            if [ -n "$BIN_PATH" ] && [ "$BIN_PATH" != "/usr/local/bin/$bin" ]; then
+              sudo ln -sf "$BIN_PATH" "/usr/local/bin/$bin" || true
+            fi
+          done
+
           # Ensure subshells inherit Homebrew and Cargo bin paths
           echo "/opt/homebrew/bin" | sudo tee -a /etc/paths >/dev/null || true
+          echo "/usr/local/bin" | sudo tee -a /etc/paths >/dev/null || true
           echo "$HOME/.cargo/bin" | sudo tee -a /etc/paths >/dev/null || true
 
       - name: Initialize and regenerate iOS project

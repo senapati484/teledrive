@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build-mac:
     name: Build macOS Universal DMG
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
