@@ -4,7 +4,9 @@ import { TeleFile, UploadItem } from "../lib/types";
 import { normalizeFolderPath } from "../lib/utils";
 import { filterDeletedMessages } from "../lib/storage/tombstones";
 import {
+  getActiveCacheChannelId,
   saveCachedFilesSnapshot,
+  setActiveCacheChannelId,
   syncSmallCacheFallback,
 } from "../lib/storage/localIndexCache";
 
@@ -115,6 +117,8 @@ interface FileState {
     remoteFiles: TeleFile[],
     expectedFiles?: TeleFile[],
   ) => Promise<void>;
+  /** Reset all files, selection, and bootstrap state cleanly when switching accounts. */
+  resetForAccountSwitch: () => void;
   /** Update the high-water mark for the multi-device sync cursor. */
   setLastIndexMsgId: (msgId: number) => void;
   /** Record the timestamp of a backup snapshot. */
@@ -124,7 +128,9 @@ interface FileState {
 const getInitialFiles = (): TeleFile[] => {
   if (typeof localStorage === "undefined") return [];
   try {
-    const cached = localStorage.getItem("teledrive_cached_files");
+    const scope = getActiveCacheChannelId();
+    const key = scope ? `teledrive_cached_files:${scope}` : "teledrive_cached_files";
+    const cached = localStorage.getItem(key);
     if (!cached) return [];
     const parsed = JSON.parse(cached);
     if (!Array.isArray(parsed)) return [];
@@ -167,11 +173,12 @@ const debouncedCacheFiles = (files: TeleFile[], hasActiveTransfers = false) => {
   }
   clearScheduledCacheWrite();
   const delayMs = hasActiveTransfers ? 1000 : 300;
+  const targetChannelId = getActiveCacheChannelId();
   cacheTimeout = setTimeout(() => {
     cacheTimeout = null;
     const write = () => {
       idleCallbackId = null;
-      void saveCachedFilesSnapshot(files);
+      void saveCachedFilesSnapshot(files, targetChannelId);
     };
     const rIC = (globalThis as IdleCallbackHost).requestIdleCallback;
     if (typeof rIC === "function") {
@@ -305,8 +312,36 @@ export const useFileStore = create<FileState>((set, get) => ({
   flushFileCacheNow: () => {
     clearScheduledCacheWrite();
     const current = get().files;
-    syncSmallCacheFallback(current);
-    void saveCachedFilesSnapshot(current);
+    const targetChannelId = getActiveCacheChannelId();
+    syncSmallCacheFallback(current, targetChannelId);
+    void saveCachedFilesSnapshot(current, targetChannelId);
+  },
+  resetForAccountSwitch: () => {
+    clearScheduledCacheWrite();
+    setActiveCacheChannelId(null);
+    if (typeof sessionStorage !== "undefined") {
+      try {
+        sessionStorage.removeItem("teledrive_bootstrap_done");
+      } catch {
+        // ignore
+      }
+    }
+    set({
+      files: [],
+      selectedIds: [],
+      selectedIdsSet: new Set<string>(),
+      draggedItemIds: [],
+      currentFolder: "/",
+      snapshots: [],
+      isLoading: false,
+      isSyncing: false,
+      isOperating: false,
+      bootstrapComplete: false,
+      indexLoadState: "loading",
+      indexLoadError: null,
+      lastIndexMsgId: 0,
+      lastRemoteSyncAt: null,
+    });
   },
   hydrateCachedFiles: (rawFiles) => {
     if (rawFiles.length === 0) return;

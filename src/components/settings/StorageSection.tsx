@@ -5,21 +5,15 @@ import { Trans, useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore, type SyncIntervalMs } from "@/stores/uiStore";
 import { loadIndexOutcome } from "@/lib/storage/metadataStore";
-import { clearCachedFilesSnapshot } from "@/lib/storage/localIndexCache";
 import { runSyncTickOnce } from "@/lib/sync/remoteSync";
-import {
-  bootstrapTeleDrive,
-  retryIndexDiscovery,
-  stopIndexRetries,
-} from "@/lib/telegram/bootstrap";
+import { retryIndexDiscovery } from "@/lib/telegram/bootstrap";
+import { useRecoveryStore } from "@/stores/recoveryStore";
 import {
   getStorageChannelId,
   listEligibleStorageChannels,
-  setCustomStorageChannel,
   type EligibleChannel,
 } from "@/lib/telegram/channelManager";
-import { useEncryptionStore } from "@/lib/secure/e2ee";
-import { useRecoveryStore } from "@/stores/recoveryStore";
+import { switchActiveChannel } from "@/lib/telegram/accounts";
 import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/utils";
@@ -168,24 +162,9 @@ export default function StorageSection() {
       if (!trimmed) return;
       setSwitchingChannel(true);
       try {
-        stopIndexRetries();
-        void clearCachedFilesSnapshot();
-        useEncryptionStore.getState().resetSessionOnLogout();
-        useFileStore.setState({
-          files: [],
-          selectedIds: [],
-          selectedIdsSet: new Set(),
-          currentFolder: "/",
-          lastIndexMsgId: 0,
-          bootstrapComplete: false,
-          indexLoadState: "loading",
-          indexLoadError: null,
-        });
-
-        const boundId = await setCustomStorageChannel(phoneNumber ?? "", trimmed);
+        const boundId = await switchActiveChannel(trimmed, phoneNumber);
         setActiveChannelId(boundId);
         setCustomChannelInput("");
-        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
         setShowChannelSwitcher(false);
         toast.success(
           t("storage.channel.switchedToast", "Switched storage channel and synced files.")

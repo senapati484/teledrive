@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { logger } from "@/lib/logger";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -35,7 +35,19 @@ import {
   VAULT_KEY_API_ID,
   VAULT_KEY_API_HASH,
 } from "@/lib/secure/vault";
-import { bootstrapTeleDrive } from "@/lib/telegram/bootstrap";
+import { bootstrapTeleDrive, stopIndexRetries } from "@/lib/telegram/bootstrap";
+import { stopRemoteSync } from "@/lib/sync/remoteSync";
+import { flushAllQueues } from "@/lib/storage/indexQueue";
+import {
+  canonicalAccountId,
+  extractAccountProfile,
+  reconnectActiveAccountIfNeeded,
+  saveAccountRecord,
+} from "@/lib/telegram/accounts";
+import { resetCachedPremiumStatus } from "@/lib/telegram/uploader";
+import { clearThumbnailMemoryCache } from "@/lib/files/thumbnails";
+import { useEncryptionStore } from "@/lib/secure/e2ee";
+import { useFileStore } from "@/stores/fileStore";
 import { APP_VERSION, DEFAULT_API_ID, DEFAULT_API_HASH } from "@/lib/telegram/config";
 import { safeComputeCheck, toBuffer } from "@/lib/telegram/srp-helper";
 import { startQrLogin } from "@/lib/telegram/qr-helper";
@@ -465,7 +477,11 @@ function BackButton({
 export default function AuthPage() {
   const { t, i18n } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();
+  const location = useLocation();
+  const isAddAccountMode =
+    new URLSearchParams(location.search).get("addAccount") === "1";
   const setSession = useAuthStore((state) => state.setSession);
+  const isCurrentlyAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
   const [configApiId, setConfigApiId] = useState<number | null>(null);
   const [configApiHash, setConfigApiHash] = useState<string | null>(null);
@@ -649,6 +665,26 @@ export default function AuthPage() {
     [persistPending, phone, t]
   );
 
+  useEffect(() => {
+    if (!isAddAccountMode) return;
+    stopRemoteSync();
+    stopIndexRetries();
+    useFileStore.getState().flushFileCacheNow();
+    void flushAllQueues().catch(() => {});
+  }, [isAddAccountMode]);
+
+  const handleCancelAddAccount = useCallback(async () => {
+    setLoading(true);
+    try {
+      await reconnectActiveAccountIfNeeded();
+    } catch (err) {
+      logger.warn("[AuthPage] Failed to reconnect active account on cancel:", err);
+    } finally {
+      setLoading(false);
+      navigate("/settings");
+    }
+  }, [navigate]);
+
   const completeAuthentication = useCallback(
     async (client: TelegramClient, authorization?: any) => {
       if (authorization?.futureAuthToken) {
@@ -661,25 +697,51 @@ export default function AuthPage() {
 
       // auth.Authorization already carries the user, so QR/2FA logins usually
       // avoid an extra getMe round-trip.
-      const userPhone = authorization?.user?.phone;
+      let profileUser: any = authorization?.user ?? null;
+      const userPhone = profileUser?.phone;
       if (!authPhone && typeof userPhone === "string" && userPhone.trim()) {
         const trimmed = userPhone.trim();
         authPhone = trimmed.startsWith("+") ? trimmed : `+${trimmed}`;
       }
 
-      if (!authPhone) {
+      if (!authPhone || !profileUser) {
         try {
           const me: any = await client.getMe();
-          if (me?.phone) authPhone = `+${me.phone}`;
+          if (me) profileUser = me;
+          if (!authPhone && me?.phone) authPhone = `+${me.phone}`;
         } catch (meErr) {
           logger.warn("Could not retrieve profile phone:", meErr);
         }
       }
 
+      const extracted = extractAccountProfile(profileUser, authPhone);
+      authPhone = extracted.phone || authPhone;
+      const accountId = canonicalAccountId(authPhone, extracted.userId);
+
+      // If adding/switching from another signed-in account, cleanly tear down prior in-memory file/cache state first
+      if (isCurrentlyAuthenticated) {
+        stopRemoteSync();
+        stopIndexRetries();
+        resetCachedPremiumStatus();
+        clearThumbnailMemoryCache();
+        useEncryptionStore.getState().resetSessionOnLogout();
+        useFileStore.getState().resetForAccountSwitch();
+      }
+
       try {
-        await invoke("save_session", { session: sessionString, phone: authPhone });
+        await saveAccountRecord({
+          id: accountId,
+          phone: authPhone,
+          session: sessionString,
+          displayName: extracted.displayName,
+          username: extracted.username,
+          userId: extracted.userId,
+          isPremium: extracted.isPremium,
+          apiId: configApiId ?? undefined,
+          apiHash: configApiHash ?? undefined,
+        });
       } catch (saveErr) {
-        logger.error("save_session (Rust) failed:", saveErr);
+        logger.error("saveAccountRecord failed:", saveErr);
       }
 
       try {
@@ -699,14 +761,19 @@ export default function AuthPage() {
           authPhone
         );
         toast.success(t("toasts.ready"));
-        setSession(sessionString, authPhone);
+        setSession(sessionString, authPhone, {
+          accountId,
+          displayName: extracted.displayName ?? null,
+          username: extracted.username ?? null,
+          isPremium: extracted.isPremium,
+        });
         navigate("/drive/my-drive");
       } catch (err: unknown) {
         logger.error("Bootstrap failed:", err);
         setBootstrapError(getErrorMessage(err, t("errors.bootstrapFailed")));
       }
     },
-    [applyPending, navigate, phone, setSession, t]
+    [applyPending, configApiHash, configApiId, isCurrentlyAuthenticated, navigate, phone, setSession, t]
   );
 
   const handleLoadChannels = useCallback(async () => {
@@ -742,9 +809,29 @@ export default function AuthPage() {
           (status) => setBootstrapStatus(status),
           authPhone
         );
-        toast.success(t("toasts.ready"));
         const sessionString = client.session.save() as unknown as string;
-        setSession(sessionString, authPhone);
+        const me: any = await client.getMe().catch(() => null);
+        const extracted = extractAccountProfile(me, authPhone);
+        const finalPhone = extracted.phone || authPhone;
+        const accountId = canonicalAccountId(finalPhone, extracted.userId);
+        await saveAccountRecord({
+          id: accountId,
+          phone: finalPhone,
+          session: sessionString,
+          displayName: extracted.displayName,
+          username: extracted.username,
+          userId: extracted.userId,
+          isPremium: extracted.isPremium,
+          apiId: configApiId ?? undefined,
+          apiHash: configApiHash ?? undefined,
+        }).catch(() => {});
+        toast.success(t("toasts.ready"));
+        setSession(sessionString, finalPhone, {
+          accountId,
+          displayName: extracted.displayName ?? null,
+          username: extracted.username ?? null,
+          isPremium: extracted.isPremium,
+        });
         navigate("/drive/my-drive");
       } catch (err: unknown) {
         logger.error("Failed to link custom channel:", err);
@@ -753,7 +840,7 @@ export default function AuthPage() {
         setLinkingChannel(false);
       }
     },
-    [navigate, phone, setSession, t]
+    [configApiHash, configApiId, navigate, phone, setSession, t]
   );
 
   useEffect(() => {
@@ -1557,7 +1644,21 @@ export default function AuthPage() {
 
   return (
     <div className="min-h-[100dvh] w-full overflow-y-auto overscroll-contain bg-background select-none flex flex-col items-center pt-[max(0.75rem,var(--safe-area-top,0px))] pb-[max(0.75rem,var(--safe-area-bottom,0px))] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] sm:py-6">
-      <div className="w-full max-w-5xl z-30 flex items-center justify-end gap-2 shrink-0 pb-2 [@media(max-height:540px)]:pb-1">
+      <div className={cn("w-full max-w-5xl z-30 flex items-center gap-2 shrink-0 pb-2 [@media(max-height:540px)]:pb-1", isAddAccountMode ? "justify-between" : "justify-end")}>
+        {isAddAccountMode && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={loading}
+            onClick={() => void handleCancelAddAccount()}
+            className="h-10 sm:h-8.5 px-3 sm:px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/50 transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{t("addAccountBack", "Back to Settings")}</span>
+          </Button>
+        )}
+        <div className="flex items-center gap-2">
         {proxySupported && (
           <Button
             type="button"
@@ -1623,6 +1724,7 @@ export default function AuthPage() {
             })}
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
       </div>
 
       <div className="flex-1 w-full flex flex-col items-center justify-center py-2 z-10">

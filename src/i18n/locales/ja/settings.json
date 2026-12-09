@@ -58,7 +58,8 @@
       "description": "TeleDrive ファイルに使用する別のプライベート Telegram チャネルを選択します。",
       "warning": "<strong>警告:</strong> ストレージ チャネルを切り替えると、ローカル キャッシュがリセットされます。 TeleDrive は、選択したチャネルで既存のマニフェストを検索するか、新しいマニフェストを作成します。",
       "cancel": "キャンセル",
-      "confirm": "確認する"
+      "confirm": "確認する",
+      "selectDescription": "管理者権限のあるTelegramチャンネルを選ぶか、共有用のチャンネルIDを入力してください。"
     },
     "toasts": {
       "channelIdCopied": "チャンネル ID がクリップボードにコピーされました",
@@ -68,7 +69,22 @@
       "disconnected": "Telegram アカウントが正常に切断されました。",
       "disconnectFailed": "アカウントの切断に失敗しました。",
       "channelReset": "ストレージチャンネルがリセットされました。アプリを再起動して再マッピングします。",
-      "channelResetFailed": "ストレージチャネルのリセットに失敗しました。"
+      "channelResetFailed": "ストレージチャネルのリセットに失敗しました。",
+      "transfersInProgress": "進行中のアップロード・ダウンロード・バックアップが完了してから切り替えてください。",
+      "switchedAccount": "{{account}} に切り替えました",
+      "switchFailed": "Telegramアカウントの切り替えに失敗しました。",
+      "switchedAfterSignOut": "サインアウトして {{account}} に切り替えました",
+      "removedAccount": "{{account}} を削除しました"
+    },
+    "accounts": {
+      "title": "ログイン済みアカウント",
+      "description": "複数のTelegramアカウントを追加し、ワンクリックでアカウントとドライブを切り替えます。",
+      "add": "アカウント追加",
+      "switch": "切り替え",
+      "switching": "切り替え中…",
+      "remove": "アカウントを削除",
+      "removeShort": "削除",
+      "sharedChannelTip": "2つのアカウントで同じチャンネルを共有する場合（例：4 GBアップロード用のPremiumアカウントと通常アカウント）、両方を同じチャンネルの管理者にしてチャンネルをリンクしてください。"
     }
   },
   "backup": {

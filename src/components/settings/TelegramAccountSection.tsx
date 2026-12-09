@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { logger } from "@/lib/logger";
 import { Trans, useTranslation } from "react-i18next";
 import {
@@ -11,16 +11,35 @@ import {
   ShieldCheck,
   Cloud,
   LogOut,
+  Plus,
+  ArrowLeftRight,
+  Crown,
+  Loader2,
+  Trash2,
+  Users,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import {
-  deleteSecret,
   getSecret,
-  VAULT_KEY_SESSION,
   VAULT_KEY_CHANNEL_ID,
   channelIdKey,
 } from "@/lib/secure/vault";
+import {
+  listEligibleStorageChannels,
+  type EligibleChannel,
+} from "@/lib/telegram/channelManager";
+import {
+  formatAccountInitials,
+  formatAccountLabel,
+  hasActiveTransfersInFlight,
+  listSavedAccounts,
+  signOutAccount,
+  switchActiveChannel,
+  switchToAccount,
+  type SavedTelegramAccount,
+} from "@/lib/telegram/accounts";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -31,20 +50,65 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
-import { invoke } from "@tauri-apps/api/core";
-import { cn } from "@/lib/utils";
+import { cn, getErrorMessage } from "@/lib/utils";
 
 export default function TelegramAccountSection() {
   const { t } = useTranslation("settings");
   const navigate = useNavigate();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const phoneNumber = useAuthStore((state) => state.phoneNumber);
-  const logout = useAuthStore((state) => state.logout);
+  const activeAccountId = useAuthStore((state) => state.activeAccountId);
+  const displayName = useAuthStore((state) => state.displayName);
+  const username = useAuthStore((state) => state.username);
+  const isPremium = useAuthStore((state) => state.isPremium);
+  const sessionString = useAuthStore((state) => state.sessionString);
+
+  const [savedAccounts, setSavedAccounts] = useState<SavedTelegramAccount[]>([]);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
+  const [removingAccountId, setRemovingAccountId] = useState<string | null>(null);
 
   const [channelId, setChannelId] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [eligibleChannels, setEligibleChannels] = useState<EligibleChannel[]>([]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+  const [customChannelInput, setCustomChannelInput] = useState("");
+  const [switchingChannel, setSwitchingChannel] = useState(false);
+
   const [isSyncing, setIsSyncing] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+
+  const refreshAccounts = useCallback(async () => {
+    const snap = await listSavedAccounts();
+    setSavedAccounts(snap.accounts);
+  }, []);
+
+  const refreshActiveChannel = useCallback(async () => {
+    if (!phoneNumber) {
+      setChannelId(null);
+      return;
+    }
+    const phoneKey = channelIdKey(phoneNumber);
+    let savedChannel = await getSecret(phoneKey);
+    if (!savedChannel) {
+      savedChannel = await getSecret(VAULT_KEY_CHANNEL_ID);
+    }
+    setChannelId(savedChannel ?? null);
+  }, [phoneNumber]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void refreshAccounts();
+    void refreshActiveChannel();
+  }, [
+    isAuthenticated,
+    phoneNumber,
+    activeAccountId,
+    displayName,
+    username,
+    isPremium,
+    refreshAccounts,
+    refreshActiveChannel,
+  ]);
 
   const handleCopyChannelId = () => {
     if (!channelId) return;
@@ -72,63 +136,148 @@ export default function TelegramAccountSection() {
     }
   };
 
-  useEffect(() => {
-    async function loadChannel() {
-      if (!phoneNumber) return;
-      const phoneKey = channelIdKey(phoneNumber);
-      let savedChannel = await getSecret(phoneKey);
-      if (!savedChannel) {
-        savedChannel = await getSecret(VAULT_KEY_CHANNEL_ID);
-      }
-      if (savedChannel) {
-        setChannelId(savedChannel);
-      }
-    }
-    if (isAuthenticated && phoneNumber) {
-      loadChannel();
-    }
-  }, [isAuthenticated, phoneNumber]);
-
-  const handleDisconnect = async () => {
-    try {
-      // Push any queued index state before the client is destroyed.
-      const { flushAllQueues } = await import("@/lib/storage/indexQueue");
-      const flushResults = await flushAllQueues();
-      const flushFailed = flushResults.filter((r) => r.status === "failed");
-      if (flushFailed.length > 0) {
-        logger.error("Index flush failed on logout:", flushFailed);
-      }
-
-      const { logoutTelegram } = await import("@/lib/telegram/logout");
-      await logoutTelegram();
-
-      await invoke("clear_session_only").catch((e: any) =>
-        logger.warn("clear_session_only failed:", e)
+  const handleAddAccount = () => {
+    if (hasActiveTransfersInFlight()) {
+      toast.warning(
+        t(
+          "account.toasts.transfersInProgress",
+          "Wait for active uploads, downloads, or backups to finish before adding or switching accounts."
+        )
       );
+      return;
+    }
+    navigate("/auth?addAccount=1");
+  };
 
-      await deleteSecret(VAULT_KEY_SESSION).catch(() => {});
+  const handleSwitchAccount = async (target: SavedTelegramAccount) => {
+    if (switchingAccountId || removingAccountId) return;
+    if (hasActiveTransfersInFlight()) {
+      toast.warning(
+        t(
+          "account.toasts.transfersInProgress",
+          "Wait for active uploads, downloads, or backups to finish before switching accounts."
+        )
+      );
+      return;
+    }
 
-      logout({ preserveCache: flushFailed.length > 0 });
-      const { stopIndexRetries } = await import("@/lib/telegram/bootstrap");
-      stopIndexRetries();
-      const { useFileStore } = await import("@/stores/fileStore");
-      useFileStore.setState({
-        files: [],
-        selectedIds: [],
-        selectedIdsSet: new Set(),
-        currentFolder: "/",
-        bootstrapComplete: false,
-        indexLoadState: "loading",
-        indexLoadError: null,
-      });
-
-      toast.success(t("account.toasts.disconnected"));
-      navigate("/auth");
+    setSwitchingAccountId(target.id);
+    try {
+      const switched = await switchToAccount(target.id);
+      await refreshAccounts();
+      const nextChannel = await getSecret(channelIdKey(switched.phone));
+      setChannelId(nextChannel ?? null);
+      toast.success(
+        t("account.toasts.switchedAccount", "Switched to {{account}}", {
+          account: formatAccountLabel(switched),
+        })
+      );
     } catch (err) {
-      logger.error("Failed to disconnect:", err);
-      toast.error(t("account.toasts.disconnectFailed"));
+      logger.error("[TelegramAccountSection] Switch failed:", err);
+      toast.error(
+        getErrorMessage(
+          err,
+          t("account.toasts.switchFailed", "Could not switch Telegram account.")
+        )
+      );
+      await refreshAccounts();
+    } finally {
+      setSwitchingAccountId(null);
     }
   };
+
+  const handleSignOutAccount = async (targetId: string, label?: string) => {
+    if (switchingAccountId || removingAccountId) return;
+    setRemovingAccountId(targetId);
+    try {
+      const result = await signOutAccount(targetId);
+      await refreshAccounts();
+      if (result.remainingCount === 0) {
+        toast.success(t("account.toasts.disconnected"));
+        navigate("/auth");
+        return;
+      }
+      if (result.switchedTo) {
+        toast.success(
+          t(
+            "account.toasts.switchedAfterSignOut",
+            "Signed out and switched to {{account}}",
+            { account: formatAccountLabel(result.switchedTo) }
+          )
+        );
+      } else {
+        toast.success(
+          t("account.toasts.removedAccount", "Removed {{account}}", {
+            account: label || targetId,
+          })
+        );
+      }
+    } catch (err: any) {
+      logger.error("Failed to sign out account:", err);
+      toast.error(err?.message || t("account.toasts.disconnectFailed"));
+    } finally {
+      setRemovingAccountId(null);
+    }
+  };
+
+  const openChannelDialog = async () => {
+    setIsDialogOpen(true);
+    setCustomChannelInput("");
+    setLoadingChannels(true);
+    try {
+      const list = await listEligibleStorageChannels();
+      setEligibleChannels(list);
+    } catch (err) {
+      logger.warn("[TelegramAccountSection] Failed to list eligible channels:", err);
+    } finally {
+      setLoadingChannels(false);
+    }
+  };
+
+  const handleBindChannel = async (targetChannelInput: string) => {
+    const trimmed = targetChannelInput.trim();
+    if (!trimmed || switchingChannel) return;
+    setSwitchingChannel(true);
+    try {
+      const boundId = await switchActiveChannel(trimmed, phoneNumber);
+      setChannelId(boundId);
+      setIsDialogOpen(false);
+      toast.success(
+        t(
+          "storage.channel.switchedToast",
+          "Switched storage channel and synced files."
+        )
+      );
+    } catch (err) {
+      logger.error("[TelegramAccountSection] Failed to switch channel:", err);
+      toast.error(
+        getErrorMessage(
+          err,
+          t("storage.channel.switchFailed", "Could not switch storage channel.")
+        )
+      );
+    } finally {
+      setSwitchingChannel(false);
+    }
+  };
+
+  const currentAccountKey = activeAccountId ?? phoneNumber ?? "";
+  const displayedAccounts: SavedTelegramAccount[] =
+    savedAccounts.length > 0
+      ? savedAccounts
+      : phoneNumber && sessionString
+        ? [
+            {
+              id: currentAccountKey || phoneNumber,
+              phone: phoneNumber,
+              session: sessionString,
+              displayName: displayName ?? undefined,
+              username: username ?? undefined,
+              isPremium,
+              lastUsedAt: Date.now(),
+            },
+          ]
+        : [];
 
   return (
     <div className="space-y-6 select-none">
@@ -161,96 +310,200 @@ export default function TelegramAccountSection() {
         </div>
       ) : (
         <div className="space-y-4 animate-fade-in">
-          {/* Card 1: User Profile & Session */}
-          <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="h-11 w-11 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
-                <Smartphone className="h-5 w-5" />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] text-sm tracking-tight">
-                    {phoneNumber}
-                  </span>
-                  <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[11px] px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-                    <ShieldCheck className="h-3 w-3" />
-                    {t("account.activeSession")}
-                  </span>
+          {/* Card 1: Saved Telegram Accounts & 1-Click Switcher */}
+          <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
+                  <Users className="h-4.5 w-4.5" />
                 </div>
-                <p className="text-xs text-[#444746] dark:text-[#C4C7C5]">
-                  {t("account.connectedVia")}
-                </p>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                    {t("account.accounts.title", "Signed-In Accounts")}
+                  </h4>
+                  <p className="text-xs text-[#444746] dark:text-[#C4C7C5] mt-0.5">
+                    {t(
+                      "account.accounts.description",
+                      "Add multiple Telegram accounts and switch between their storage channels with one click."
+                    )}
+                  </p>
+                </div>
               </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleAddAccount}
+                disabled={switchingAccountId !== null || removingAccountId !== null}
+                className="rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white dark:bg-[#1a73e8] dark:hover:bg-[#1558b0] text-xs font-medium h-9 px-4 shrink-0 cursor-pointer border-0 gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t("account.accounts.add", "Add Account")}
+              </Button>
             </div>
 
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-full text-xs font-medium border border-slate-200 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0 w-full sm:w-auto cursor-pointer h-9 px-4 gap-1.5"
-              onClick={handleDisconnect}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              {t("account.disconnect")}
-            </Button>
+            <div className="divide-y divide-slate-100 dark:divide-white/[0.06] pt-1 border-t border-slate-100 dark:border-white/[0.06]">
+              {displayedAccounts.map((acc) => {
+                const isActive =
+                  acc.id === currentAccountKey ||
+                  (phoneNumber && acc.phone === phoneNumber);
+                const isSwitchingThis = switchingAccountId === acc.id;
+                const isRemovingThis = removingAccountId === acc.id;
+                const busy =
+                  switchingAccountId !== null || removingAccountId !== null;
+                const primaryLabel = formatAccountLabel(acc);
+                const secondaryParts = [
+                  acc.displayName && acc.username ? `@${acc.username}` : null,
+                  acc.phone && acc.phone !== primaryLabel ? acc.phone : null,
+                ].filter(Boolean);
+
+                return (
+                  <div
+                    key={acc.id}
+                    className="py-3 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={cn(
+                          "h-10 w-10 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border",
+                          isActive
+                            ? "bg-[#C2E7FF]/70 dark:bg-[#004A77]/50 border-[#0B57D0]/30 text-[#0B57D0] dark:text-[#8ab4f8]"
+                            : "bg-slate-100 dark:bg-white/[0.06] border-slate-200/70 dark:border-white/[0.06] text-slate-600 dark:text-slate-300"
+                        )}
+                      >
+                        {formatAccountInitials(acc)}
+                      </div>
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] text-sm truncate">
+                            {primaryLabel}
+                          </span>
+                          {acc.isPremium && (
+                            <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium text-[10px] px-2 py-0.5 rounded-full">
+                              <Crown className="h-2.5 w-2.5" />
+                              Premium
+                            </span>
+                          )}
+                          {isActive && (
+                            <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/20">
+                              <ShieldCheck className="h-2.5 w-2.5" />
+                              {t("account.activeSession")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#444746] dark:text-[#C4C7C5] truncate">
+                          {secondaryParts.length > 0
+                            ? secondaryParts.join(" · ")
+                            : t("account.connectedVia")}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {!isActive && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void handleSwitchAccount(acc)}
+                          className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#EDF2FC] dark:hover:bg-white/[0.06] text-[#0B57D0] dark:text-[#8ab4f8] cursor-pointer h-8.5 px-3.5 gap-1.5"
+                        >
+                          {isSwitchingThis ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ArrowLeftRight className="h-3.5 w-3.5" />
+                          )}
+                          {isSwitchingThis
+                            ? t("account.accounts.switching", "Switching…")
+                            : t("account.accounts.switch", "Switch")}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void handleSignOutAccount(acc.id, primaryLabel)}
+                        className="rounded-full text-xs font-medium border border-slate-200 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer h-8.5 px-3 gap-1.5"
+                        title={
+                          isActive
+                            ? t("account.disconnect")
+                            : t("account.accounts.remove", "Remove account")
+                        }
+                      >
+                        {isRemovingThis ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : isActive ? (
+                          <LogOut className="h-3.5 w-3.5" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        {isActive
+                          ? t("account.disconnect")
+                          : t("account.accounts.removeShort", "Remove")}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {/* Card 2: Active Storage Channel */}
           <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
-            <div className="flex items-start gap-3.5">
-              <div className="h-11 w-11 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
-                <Database className="h-5 w-5" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
+                <Database className="h-4.5 w-4.5" />
               </div>
-              <div className="space-y-2 flex-1 min-w-0">
-                <div>
-                  <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                    {t("account.channel.title")}
-                  </h4>
-                  <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed mt-0.5">
-                    {t("account.channel.description")}
-                  </p>
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  {t("account.channel.title")}
+                </h4>
+                <p className="text-xs text-[#444746] dark:text-[#C4C7C5] mt-0.5">
+                  {t("account.channel.description")}
+                </p>
+              </div>
+            </div>
+
+            {/* Structured Channel Details — flush with card edges & action buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
+                <span className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6] block">
+                  {t("account.channel.name")}
+                </span>
+                <div className="flex items-center gap-1.5 font-medium text-xs text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <Cloud className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0" />
+                  <span>TeleDrive Storage</span>
                 </div>
+              </div>
 
-                {/* Structured Channel Details */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                  <div className="p-3 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
-                    <span className="text-[11px] font-medium text-[#747775] dark:text-[#8E918F] block">
-                      {t("account.channel.name")}
-                    </span>
-                    <div className="flex items-center gap-1.5 font-medium text-xs text-[#1F1F1F] dark:text-[#E3E3E3]">
-                      <Cloud className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
-                      <span>TeleDrive Storage</span>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
-                    <span className="text-[11px] font-medium text-[#747775] dark:text-[#8E918F] block">
-                      {t("account.channel.id")}
-                    </span>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
-                        {channelId || t("account.channel.loading")}
-                      </span>
-                      {channelId && (
-                        <button
-                          type="button"
-                          onClick={handleCopyChannelId}
-                          className="h-6 w-6 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer"
-                          title={t("account.channel.copyId")}
-                        >
-                          {copiedId ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                        </button>
+              <div className="p-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
+                <span className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6] block">
+                  {t("account.channel.id")}
+                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+                    {channelId || t("account.channel.loading")}
+                  </span>
+                  {channelId && (
+                    <button
+                      type="button"
+                      onClick={handleCopyChannelId}
+                      className="h-6 w-6 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0"
+                      title={t("account.channel.copyId")}
+                    >
+                      {copiedId ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
                       )}
-                    </div>
-                  </div>
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2.5 pt-1 border-t border-slate-100 dark:border-white/[0.06]">
+            <div className="flex flex-wrap gap-2.5 pt-3 border-t border-slate-100 dark:border-white/[0.06]">
               <Button
                 variant="outline"
                 size="sm"
@@ -265,28 +518,36 @@ export default function TelegramAccountSection() {
                 variant="outline"
                 size="sm"
                 className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-4"
-                onClick={() => setIsDialogOpen(true)}
+                onClick={() => void openChannelDialog()}
               >
                 {t("account.switchChannel")}
               </Button>
             </div>
           </div>
 
-          {/* Architecture Callout */}
+          {/* Architecture & Shared Channel Tip */}
           <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] flex items-start gap-3 text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
             <Info className="h-4.5 w-4.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
-            <div>
-              <Trans
-                t={t}
-                i18nKey="account.architecture"
-                components={{ strong: <strong className="text-[#1F1F1F] dark:text-[#E3E3E3]" /> }}
-              />
+            <div className="space-y-1.5">
+              <p>
+                <Trans
+                  t={t}
+                  i18nKey="account.architecture"
+                  components={{ strong: <strong className="text-[#1F1F1F] dark:text-[#E3E3E3]" /> }}
+                />
+              </p>
+              <p>
+                {t(
+                  "account.accounts.sharedChannelTip",
+                  "To share one drive across two accounts (e.g. using a Premium account for 4 GB uploads and another account for browsing), make both accounts administrators of the same Telegram channel and bind it via Switch Channel."
+                )}
+              </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Change storage channel dialog */}
+      {/* Select / Bind Storage Channel Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="w-[calc(100%-2rem)] sm:w-full max-w-md bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] p-6 rounded-2xl sm:rounded-3xl shadow-2xl">
           <DialogHeader>
@@ -294,38 +555,89 @@ export default function TelegramAccountSection() {
               {t("account.switchDialog.title")}
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-              {t("account.switchDialog.description")}
+              {t(
+                "account.switchDialog.selectDescription",
+                "Pick one of your Telegram admin channels or enter a channel ID to share files across accounts."
+              )}
             </DialogDescription>
           </DialogHeader>
-          <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-amber-800 dark:text-amber-300 leading-relaxed font-medium">
-            ⚠️ <Trans t={t} i18nKey="account.switchDialog.warning" components={{ strong: <strong /> }} />
+
+          <div className="space-y-3 pt-1">
+            <div className="flex gap-2">
+              <Input
+                value={customChannelInput}
+                onChange={(e) => setCustomChannelInput(e.target.value)}
+                placeholder={t(
+                  "storage.channel.placeholder",
+                  "-1001234567890, @username, or t.me/c/..."
+                )}
+                className="text-xs rounded-xl"
+                disabled={switchingChannel}
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={!customChannelInput.trim() || switchingChannel}
+                onClick={() => void handleBindChannel(customChannelInput)}
+                className="rounded-xl text-xs h-9 px-3.5 shrink-0 cursor-pointer bg-[#0B57D0] hover:bg-[#0842A0] text-white"
+              >
+                {switchingChannel ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  t("storage.channel.connectButton", "Connect")
+                )}
+              </Button>
+            </div>
+
+            {loadingChannels ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t("storage.channel.loadingList", "Loading your Telegram channels…")}
+              </div>
+            ) : eligibleChannels.length > 0 ? (
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                {eligibleChannels.map((ch) => {
+                  const isCurrent = channelId === ch.id;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      disabled={switchingChannel || isCurrent}
+                      onClick={() => void handleBindChannel(ch.id)}
+                      className={cn(
+                        "w-full text-left text-xs px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer",
+                        isCurrent
+                          ? "bg-[#C2E7FF]/40 dark:bg-[#004A77]/40 border-[#0B57D0]/30 text-foreground"
+                          : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/70 dark:border-white/[0.06] hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
+                      )}
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium truncate block">{ch.title}</span>
+                        <span className="text-[11px] text-muted-foreground font-mono">
+                          {ch.id}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium shrink-0 text-muted-foreground">
+                        {isCurrent
+                          ? t("storage.channel.activeBadge", "Active")
+                          : ch.isCreator
+                            ? t("storage.channel.ownerBadge", "Owner")
+                            : t("storage.channel.adminBadge", "Admin")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
-          <DialogFooter className="gap-2 sm:gap-2 mt-4">
+
+          <DialogFooter className="gap-2 sm:gap-2 mt-2">
             <Button
               variant="outline"
               className="rounded-xl text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06]"
               onClick={() => setIsDialogOpen(false)}
             >
               {t("account.switchDialog.cancel")}
-            </Button>
-            <Button
-              className="rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] text-white dark:bg-blue-600 dark:hover:bg-blue-500 font-medium text-xs cursor-pointer border-0 shadow-sm"
-              onClick={async () => {
-                setIsDialogOpen(false);
-                try {
-                  if (phoneNumber) {
-                    await deleteSecret(channelIdKey(phoneNumber)).catch(() => {});
-                  }
-                  await deleteSecret(VAULT_KEY_CHANNEL_ID).catch(() => {});
-                  setChannelId(null);
-                  toast.success(t("account.toasts.channelReset"));
-                } catch (err) {
-                  logger.error("Failed to reset storage channel:", err);
-                  toast.error(t("account.toasts.channelResetFailed"));
-                }
-              }}
-            >
-              {t("account.switchDialog.confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>

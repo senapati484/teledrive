@@ -58,7 +58,8 @@
       "description": "选择用于 TeleDrive 文件的不同私人 Telegram 频道。",
       "warning": "<strong>警告：</strong>切换存储通道会重置本地缓存。 TeleDrive 将在所选渠道中查找现有清单或创建新清单。",
       "cancel": "取消",
-      "confirm": "确认"
+      "confirm": "确认",
+      "selectDescription": "选择一个您有管理权限的频道或输入频道 ID 以在多账号间共享文件。"
     },
     "toasts": {
       "channelIdCopied": "通道 ID 已复制到剪贴板",
@@ -68,7 +69,22 @@
       "disconnected": "已成功断开 Telegram 帐户。",
       "disconnectFailed": "无法断开帐户。",
       "channelReset": "存储通道重置。重新启动应用程序以重新映射它。",
-      "channelResetFailed": "重置存储通道失败。"
+      "channelResetFailed": "重置存储通道失败。",
+      "transfersInProgress": "请等待当前上传、下载或备份完成后再切换账号。",
+      "switchedAccount": "已切换至 {{account}}",
+      "switchFailed": "无法切换 Telegram 账号。",
+      "switchedAfterSignOut": "已退出并切换至 {{account}}",
+      "removedAccount": "已移除 {{account}}"
+    },
+    "accounts": {
+      "title": "已登录账号",
+      "description": "在同一应用中登录多个 Telegram 账号，一键切换账号及其云盘数据。",
+      "add": "添加账号",
+      "switch": "切换",
+      "switching": "切换中…",
+      "remove": "移除账号",
+      "removeShort": "移除",
+      "sharedChannelTip": "若要在两个账号之间共享同一个云盘频道（例如 Premium 账号上传 4 GB 大文件，普通账号浏览下载），请将两个账号设为同一私密频道的管理员并在此绑定该频道。"
     }
   },
   "backup": {

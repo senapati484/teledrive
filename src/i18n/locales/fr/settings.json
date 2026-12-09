@@ -58,7 +58,8 @@
       "description": "Sélectionnez un autre canal privé Telegram à utiliser pour les fichiers TeleDrive.",
       "warning": "<strong>Attention :</strong> Le changement de canal réinitialise le cache local. TeleDrive recherchera un manifeste existant ou en créera un nouveau.",
       "cancel": "Annuler",
-      "confirm": "Confirmer"
+      "confirm": "Confirmer",
+      "selectDescription": "Sélectionnez un canal dont vous êtes administrateur ou saisissez un ID de canal partagé."
     },
     "toasts": {
       "channelIdCopied": "Identifiant du canal copié dans le presse-papiers",
@@ -68,7 +69,22 @@
       "disconnected": "Compte Telegram déconnecté avec succès.",
       "disconnectFailed": "Échec de la déconnexion du compte.",
       "channelReset": "Canal de stockage réinitialisé. Redémarrez l'application.",
-      "channelResetFailed": "Échec de la réinitialisation du canal de stockage."
+      "channelResetFailed": "Échec de la réinitialisation du canal de stockage.",
+      "transfersInProgress": "Attendez la fin des transferts ou sauvegardes en cours avant de changer de compte.",
+      "switchedAccount": "Basculé vers {{account}}",
+      "switchFailed": "Impossible de changer de compte Telegram.",
+      "switchedAfterSignOut": "Déconnecté et basculé vers {{account}}",
+      "removedAccount": "{{account}} retiré"
+    },
+    "accounts": {
+      "title": "Comptes connectés",
+      "description": "Ajoutez plusieurs comptes Telegram et basculez entre leurs espaces en un clic.",
+      "add": "Ajouter un compte",
+      "switch": "Basculer",
+      "switching": "Changement…",
+      "remove": "Retirer le compte",
+      "removeShort": "Retirer",
+      "sharedChannelTip": "Pour partager un canal entre deux comptes (ex. un compte Premium pour les envois 4 Go), nommez les deux comptes administrateurs du même canal puis liez-le via Changer de canal."
     }
   },
   "backup": {

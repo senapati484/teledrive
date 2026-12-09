@@ -58,7 +58,8 @@
       "description": "Pilih saluran Telegram pribadi yang berbeda untuk digunakan pada berkas TeleDrive.",
       "warning": "<strong>Peringatan:</strong> Mengganti saluran penyimpanan akan mengatur ulang cache lokal. TeleDrive akan mencari manifes yang ada atau membuat yang baru.",
       "cancel": "Batal",
-      "confirm": "Konfirmasi"
+      "confirm": "Konfirmasi",
+      "selectDescription": "Pilih salah satu saluran admin Anda atau masukkan ID saluran untuk berbagi file antar akun."
     },
     "toasts": {
       "channelIdCopied": "ID Saluran disalin ke papan klip",
@@ -68,7 +69,22 @@
       "disconnected": "Berhasil memutuskan sambungan akun Telegram.",
       "disconnectFailed": "Gagal memutuskan sambungan akun.",
       "channelReset": "Saluran penyimpanan diatur ulang. Mulai ulang aplikasi.",
-      "channelResetFailed": "Gagal mengatur ulang saluran penyimpanan."
+      "channelResetFailed": "Gagal mengatur ulang saluran penyimpanan.",
+      "transfersInProgress": "Tunggu hingga unggahan, unduhan, atau cadangan selesai sebelum beralih akun.",
+      "switchedAccount": "Beralih ke {{account}}",
+      "switchFailed": "Gagal beralih akun Telegram.",
+      "switchedAfterSignOut": "Keluar dan beralih ke {{account}}",
+      "removedAccount": "{{account}} dihapus"
+    },
+    "accounts": {
+      "title": "Akun Masuk",
+      "description": "Tambahkan beberapa akun Telegram dan beralih di antara saluran penyimpanannya dengan satu klik.",
+      "add": "Tambah Akun",
+      "switch": "Beralih",
+      "switching": "Beralih…",
+      "remove": "Hapus akun",
+      "removeShort": "Hapus",
+      "sharedChannelTip": "Untuk berbagi satu drive di dua akun (mis. akun Premium untuk unggahan 4 GB), jadikan kedua akun admin saluran yang sama lalu hubungkan lewat Ganti Saluran."
     }
   },
   "backup": {

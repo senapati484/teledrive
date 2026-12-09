@@ -58,7 +58,8 @@
       "description": "TeleDrive फ़ाइलों के लिए उपयोग करने के लिए एक अलग निजी Telegram चैनल चुनें।",
       "warning": "<strong>चेतावनी:</strong> स्टोरेज चैनल बदलने से स्थानीय कैश रीसेट हो जाता है।",
       "cancel": "रद्द करें",
-      "confirm": "पुष्टि करें"
+      "confirm": "पुष्टि करें",
+      "selectDescription": "अपना कोई एडमिन चैनल चुनें या खातों के बीच फ़ाइलें साझा करने के लिए चैनल ID दर्ज करें।"
     },
     "toasts": {
       "channelIdCopied": "चैनल आईडी क्लिपबोर्ड पर कॉपी हो गई",
@@ -68,7 +69,22 @@
       "disconnected": "Telegram खाता सफलतापूर्वक डिस्कनेक्ट हो गया।",
       "disconnectFailed": "खाता डिस्कनेक्ट करने में विफल।",
       "channelReset": "स्टोरेज चैनल रीसेट हो गया। ऐप पुनः प्रारंभ करें।",
-      "channelResetFailed": "स्टोरेज चैनल रीसेट करने में विफल।"
+      "channelResetFailed": "स्टोरेज चैनल रीसेट करने में विफल।",
+      "transfersInProgress": "खाता बदलने से पहले चल रहे अपलोड, डाउनलोड या बैकअप पूरे होने दें।",
+      "switchedAccount": "{{account}} पर स्विच किया गया",
+      "switchFailed": "Telegram खाता स्विच नहीं किया जा सका।",
+      "switchedAfterSignOut": "साइन आउट हुआ और {{account}} पर स्विच किया गया",
+      "removedAccount": "{{account}} हटाया गया"
+    },
+    "accounts": {
+      "title": "साइन-इन किए गए खाते",
+      "description": "एक साथ कई Telegram खाते जोड़ें और एक क्लिक में उनके स्टोरेज चैनल के बीच स्विच करें।",
+      "add": "खाता जोड़ें",
+      "switch": "स्विच करें",
+      "switching": "स्विच हो रहा है…",
+      "remove": "खाता हटाएँ",
+      "removeShort": "हटाएँ",
+      "sharedChannelTip": "दो खातों के बीच एक ही चैनल साझा करने के लिए (जैसे 4 GB अपलोड के लिए Premium खाता), दोनों खातों को उसी चैनल का एडमिन बनाएँ और Switch Channel से लिंक करें।"
     }
   },
   "backup": {

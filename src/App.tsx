@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from "react";
 import { logger } from "@/lib/logger";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "./stores/authStore";
 import { useFileStore } from "./stores/fileStore";
 import { Loader2 } from "lucide-react";
@@ -37,7 +37,10 @@ import { useAppLockStore } from "./stores/appLockStore";
 import {
   hasCachedFilesHint,
   loadCachedFilesSnapshot,
+  setActiveCacheChannelId,
 } from "./lib/storage/localIndexCache";
+import { listSavedAccounts } from "./lib/telegram/accounts";
+import { getStorageChannelId } from "./lib/telegram/channelManager";
 
 // Full-screen spinner fallback
 function LoadingFallback() {
@@ -99,10 +102,16 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return isAuthenticated ? <>{children}</> : <Navigate to="/auth" replace />;
 }
 
-// Guest/Auth Route Guard
+// Guest/Auth Route Guard (allows /auth?addAccount=1 while signed in to add another account)
 function GuestRoute({ children }: { children: React.ReactNode }) {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  return !isAuthenticated ? <>{children}</> : <Navigate to="/drive/my-drive" replace />;
+  const location = useLocation();
+  const isAddAccount = new URLSearchParams(location.search).get("addAccount") === "1";
+  return !isAuthenticated || isAddAccount ? (
+    <>{children}</>
+  ) : (
+    <Navigate to="/drive/my-drive" replace />
+  );
 }
 
 import { useTheme } from "./hooks/useTheme";
@@ -124,25 +133,44 @@ function App() {
     async function initSession() {
       try {
         setSplashProgress(25);
-        // Fast local check first:
-        const stored = await invoke<{ session: string | null; phone: string | null }>(
-          "load_session"
-        );
-        const sessionString = stored?.session ?? null;
-        const phoneNumber   = stored?.phone   ?? "";
+        // Fast local check across saved accounts (desktop, mobile, and web):
+        const savedAccounts = await listSavedAccounts();
+        const activeAccount =
+          savedAccounts.accounts.find((a) => a.id === savedAccounts.activeAccountId) ??
+          savedAccounts.accounts[0] ??
+          null;
+        let sessionString: string | null = activeAccount?.session ?? null;
+        let phoneNumber: string = activeAccount?.phone ?? "";
+
+        if (!sessionString) {
+          const stored = await invoke<{ session: string | null; phone: string | null }>(
+            "load_session"
+          ).catch(() => ({ session: null, phone: null }));
+          sessionString = stored?.session ?? null;
+          phoneNumber = stored?.phone ?? "";
+        }
 
         if (sessionString && active) {
           // Pre-authenticate the user immediately so route guards resolve and layouts mount
-          useAuthStore.getState().setSession(sessionString, phoneNumber);
+          useAuthStore.getState().setSession(sessionString, phoneNumber, {
+            accountId: activeAccount?.id ?? (phoneNumber.trim() || null),
+            displayName: activeAccount?.displayName ?? null,
+            username: activeAccount?.username ?? null,
+            isPremium: Boolean(activeAccount?.isPremium),
+          });
           setSplashProgress(45);
           setStatus(t("splash.restoringSession", "Restoring session..."));
 
-          const hasCacheHint = hasCachedFilesHint();
+          const storedChannelId = await getStorageChannelId(phoneNumber);
+          if (storedChannelId) {
+            setActiveCacheChannelId(storedChannelId);
+          }
+          const hasCacheHint = hasCachedFilesHint(storedChannelId);
 
           // Hydrate large-drive IndexedDB snapshot before revealing DriveLayout
           // (~2-5ms local read) so there is zero empty-folder flash on restart.
           if (hasCacheHint && useFileStore.getState().files.length === 0) {
-            const cachedSnapshot = await loadCachedFilesSnapshot().catch(() => []);
+            const cachedSnapshot = await loadCachedFilesSnapshot(storedChannelId).catch(() => []);
             if (active && cachedSnapshot.length > 0) {
               setSplashProgress(65);
               useFileStore.getState().hydrateCachedFiles(cachedSnapshot);

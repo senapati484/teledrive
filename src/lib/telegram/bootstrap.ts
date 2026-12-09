@@ -14,6 +14,7 @@ import {
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
 import { useEncryptionStore } from "../secure/e2ee";
+import { setActiveCacheChannelId } from "../storage/localIndexCache";
 import { getIndexQueue } from "../storage/indexQueue";
 import { isIndexReady } from "./indexReadiness";
 import { TeleFile } from "../types";
@@ -107,6 +108,7 @@ async function bootstrapTeleDriveInner(
 
   onStatusChange?.(i18n.t("messages:bootstrap.status.verifyingChannel"));
   const channelId = await ensureStorageChannel(phone);
+  setActiveCacheChannelId(channelId);
 
   onStatusChange?.(i18n.t("messages:bootstrap.status.loadingIndex"));
   let outcome = await loadIndexOutcome(channelId);

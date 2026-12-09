@@ -4,10 +4,66 @@ import { normalizeFolderPath } from "../utils";
 
 export const LEGACY_CACHE_KEY = "teledrive_cached_files";
 export const CACHE_HINT_KEY = "teledrive_has_cached_index";
+export const ACTIVE_CACHE_CHANNEL_KEY = "teledrive_active_cache_channel";
 const IDB_NAME = "teledrive_cache_v1";
 const IDB_STORE = "snapshots";
 const IDB_KEY = "files_snapshot";
 const SMALL_SYNC_CAP = 1500;
+
+let activeCacheChannelId: string | null = null;
+
+function normalizeChannelScope(channelId?: string | null): string | null {
+  const trimmed = typeof channelId === "string" ? channelId.trim() : "";
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function getActiveCacheChannelId(): string | null {
+  if (activeCacheChannelId) return activeCacheChannelId;
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const saved = localStorage.getItem(ACTIVE_CACHE_CHANNEL_KEY);
+    return normalizeChannelScope(saved);
+  } catch {
+    return null;
+  }
+}
+
+export function setActiveCacheChannelId(channelId: string | null): void {
+  activeCacheChannelId = normalizeChannelScope(channelId);
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (activeCacheChannelId) {
+      localStorage.setItem(ACTIVE_CACHE_CHANNEL_KEY, activeCacheChannelId);
+    } else {
+      localStorage.removeItem(ACTIVE_CACHE_CHANNEL_KEY);
+    }
+  } catch {
+    // Ignore localStorage restrictions
+  }
+}
+
+function cacheKeysFor(channelId?: string | null): {
+  idbKey: string;
+  hintKey: string;
+  legacyKey: string;
+} {
+  const scope =
+    channelId === undefined
+      ? activeCacheChannelId
+      : normalizeChannelScope(channelId);
+  if (!scope) {
+    return {
+      idbKey: IDB_KEY,
+      hintKey: CACHE_HINT_KEY,
+      legacyKey: LEGACY_CACHE_KEY,
+    };
+  }
+  return {
+    idbKey: `${IDB_KEY}:${scope}`,
+    hintKey: `${CACHE_HINT_KEY}:${scope}`,
+    legacyKey: `${LEGACY_CACHE_KEY}:${scope}`,
+  };
+}
 
 function hasIndexedDb(): boolean {
   return (
@@ -16,13 +72,13 @@ function hasIndexedDb(): boolean {
   );
 }
 
-function setHintSafe(hasFiles: boolean): void {
+function setHintSafe(hasFiles: boolean, hintKey: string): void {
   if (typeof localStorage === "undefined") return;
   try {
     if (hasFiles) {
-      localStorage.setItem(CACHE_HINT_KEY, "1");
+      localStorage.setItem(hintKey, "1");
     } else {
-      localStorage.removeItem(CACHE_HINT_KEY);
+      localStorage.removeItem(hintKey);
     }
   } catch {
     // Ignore restricted/full localStorage when writing the 1-byte hint.
@@ -37,10 +93,10 @@ function normalizeEntries(entries: unknown): TeleFile[] {
   }));
 }
 
-function readLegacyLocalStorage(): TeleFile[] | null {
+function readLegacyLocalStorage(legacyKey: string): TeleFile[] | null {
   if (typeof localStorage === "undefined") return null;
   try {
-    const raw = localStorage.getItem(LEGACY_CACHE_KEY);
+    const raw = localStorage.getItem(legacyKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? normalizeEntries(parsed) : null;
@@ -101,11 +157,12 @@ async function withIdbStore<T>(
  * Synchronous startup hint indicating whether a non-empty local snapshot is
  * expected on disk (IndexedDB or legacy localStorage).
  */
-export function hasCachedFilesHint(): boolean {
+export function hasCachedFilesHint(channelId?: string | null): boolean {
   if (typeof localStorage === "undefined") return false;
+  const { hintKey, legacyKey } = cacheKeysFor(channelId);
   try {
-    if (localStorage.getItem(CACHE_HINT_KEY) === "1") return true;
-    const legacy = readLegacyLocalStorage();
+    if (localStorage.getItem(hintKey) === "1") return true;
+    const legacy = readLegacyLocalStorage(legacyKey);
     return Boolean(legacy && legacy.length > 0);
   } catch {
     return false;
@@ -117,13 +174,17 @@ export function hasCachedFilesHint(): boolean {
  * crash-pending-marker recovery when quota allows; drops stale large mirrors
  * cleanly if quota is exceeded so IndexedDB remains authoritative.
  */
-export function syncSmallCacheFallback(files: TeleFile[]): void {
+export function syncSmallCacheFallback(
+  files: TeleFile[],
+  channelId?: string | null
+): void {
   if (typeof localStorage === "undefined") return;
-  setHintSafe(files.length > 0);
+  const { hintKey, legacyKey } = cacheKeysFor(channelId);
+  setHintSafe(files.length > 0, hintKey);
 
   if (hasIndexedDb() && files.length > SMALL_SYNC_CAP) {
     try {
-      localStorage.removeItem(LEGACY_CACHE_KEY);
+      localStorage.removeItem(legacyKey);
     } catch {
       // Ignore cleanup errors
     }
@@ -131,31 +192,38 @@ export function syncSmallCacheFallback(files: TeleFile[]): void {
   }
 
   try {
-    localStorage.setItem(LEGACY_CACHE_KEY, JSON.stringify(files));
+    localStorage.setItem(legacyKey, JSON.stringify(files));
   } catch {
     try {
-      localStorage.removeItem(LEGACY_CACHE_KEY);
+      localStorage.removeItem(legacyKey);
     } catch {
       // Ignore cleanup errors
     }
   }
 }
 
-export async function saveCachedFilesSnapshot(files: TeleFile[]): Promise<void> {
-  syncSmallCacheFallback(files);
+export async function saveCachedFilesSnapshot(
+  files: TeleFile[],
+  channelId?: string | null
+): Promise<void> {
+  const { idbKey } = cacheKeysFor(channelId);
+  syncSmallCacheFallback(files, channelId);
   if (!hasIndexedDb()) return;
   try {
-    await withIdbStore("readwrite", (store) => store.put(files, IDB_KEY));
+    await withIdbStore("readwrite", (store) => store.put(files, idbKey));
   } catch (err) {
     logger.warn("[localIndexCache] Failed to save snapshot to IndexedDB:", err);
   }
 }
 
-export async function loadCachedFilesSnapshot(): Promise<TeleFile[]> {
+export async function loadCachedFilesSnapshot(
+  channelId?: string | null
+): Promise<TeleFile[]> {
+  const { idbKey, hintKey, legacyKey } = cacheKeysFor(channelId);
   if (hasIndexedDb()) {
     try {
       const stored = await withIdbStore<unknown>("readonly", (store) =>
-        store.get(IDB_KEY)
+        store.get(idbKey)
       );
       if (Array.isArray(stored)) {
         return normalizeEntries(stored);
@@ -168,15 +236,15 @@ export async function loadCachedFilesSnapshot(): Promise<TeleFile[]> {
     }
   }
 
-  const legacy = readLegacyLocalStorage();
+  const legacy = readLegacyLocalStorage(legacyKey);
   if (!legacy) return [];
 
   if (hasIndexedDb()) {
     try {
-      await withIdbStore("readwrite", (store) => store.put(legacy, IDB_KEY));
-      setHintSafe(legacy.length > 0);
+      await withIdbStore("readwrite", (store) => store.put(legacy, idbKey));
+      setHintSafe(legacy.length > 0, hintKey);
       if (typeof localStorage !== "undefined") {
-        localStorage.removeItem(LEGACY_CACHE_KEY);
+        localStorage.removeItem(legacyKey);
       }
     } catch {
       // Keep legacy copy intact if migration write fails.
@@ -185,18 +253,21 @@ export async function loadCachedFilesSnapshot(): Promise<TeleFile[]> {
   return legacy;
 }
 
-export async function clearCachedFilesSnapshot(): Promise<void> {
+export async function clearCachedFilesSnapshot(
+  channelId?: string | null
+): Promise<void> {
+  const { idbKey, hintKey, legacyKey } = cacheKeysFor(channelId);
   if (typeof localStorage !== "undefined") {
     try {
-      localStorage.removeItem(CACHE_HINT_KEY);
-      localStorage.removeItem(LEGACY_CACHE_KEY);
+      localStorage.removeItem(hintKey);
+      localStorage.removeItem(legacyKey);
     } catch {
       // Ignore localStorage cleanup errors
     }
   }
   if (!hasIndexedDb()) return;
   try {
-    await withIdbStore("readwrite", (store) => store.delete(IDB_KEY));
+    await withIdbStore("readwrite", (store) => store.delete(idbKey));
   } catch (err) {
     logger.warn(
       "[localIndexCache] Failed to clear snapshot from IndexedDB:",

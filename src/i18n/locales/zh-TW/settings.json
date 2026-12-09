@@ -58,7 +58,8 @@
       "description": "選擇用於 TeleDrive 檔案的不同私人 Telegram 頻道。",
       "warning": "<strong>警告：</strong>切換儲存通道會重置本地快取。 TeleDrive 將在所選渠道中查詢現有清單或建立新清單。",
       "cancel": "取消",
-      "confirm": "確認"
+      "confirm": "確認",
+      "selectDescription": "選擇一個具備管理權限的頻道，或輸入共用頻道的 ID。"
     },
     "toasts": {
       "channelIdCopied": "通道 ID 已複製到剪貼簿",
@@ -68,7 +69,22 @@
       "disconnected": "已成功斷開 Telegram 帳戶。",
       "disconnectFailed": "無法斷開帳戶。",
       "channelReset": "儲存通道重置。重新啟動應用程式以重新對映它。",
-      "channelResetFailed": "重置儲存通道失敗。"
+      "channelResetFailed": "重置儲存通道失敗。",
+      "transfersInProgress": "請等待進行中的上傳、下載或備份完成後再切換帳號。",
+      "switchedAccount": "已切換至 {{account}}",
+      "switchFailed": "無法切換 Telegram 帳號。",
+      "switchedAfterSignOut": "已登出並切換至 {{account}}",
+      "removedAccount": "已移除 {{account}}"
+    },
+    "accounts": {
+      "title": "已登入帳號",
+      "description": "在同一應用程式中加入多個 Telegram 帳號，一鍵切換帳號與其雲端資料。",
+      "add": "新增帳號",
+      "switch": "切換",
+      "switching": "切換中…",
+      "remove": "移除帳號",
+      "removeShort": "移除",
+      "sharedChannelTip": "若要在兩個帳號之間共用同一個雲端頻道（例如以 Premium 帳號上傳 4 GB 大檔案、普通帳號瀏覽），請將兩個帳號設為同一私人頻道的管理員並在此綁定。"
     }
   },
   "backup": {
