@@ -107,7 +107,8 @@
         "subtitle": "Envie arquivos ou crie pastas neste diretório."
       },
       "uploadFiles": "Enviar arquivos",
-      "newFolder": "Nova pasta"
+      "newFolder": "Nova pasta",
+      "uploadFolder": "Enviar pasta"
     },
     "emptyTrashButton": "Esvaziar lixeira",
     "switchToListView": "Mudar para visualização em lista",

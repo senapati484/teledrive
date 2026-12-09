@@ -100,7 +100,8 @@
         "subtitle": "Sube archivos o crea carpetas en este directorio."
       },
       "uploadFiles": "Subir archivos",
-      "newFolder": "Nueva carpeta"
+      "newFolder": "Nueva carpeta",
+      "uploadFolder": "Subir carpeta"
     },
     "emptyTrashButton": "Vaciar papelera",
     "switchToListView": "Cambiar a vista de lista",

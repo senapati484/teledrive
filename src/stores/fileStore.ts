@@ -79,6 +79,7 @@ interface FileState {
   setDraggedItemIds: (ids: string[]) => void;
   clearDraggedItemIds: () => void;
   addToQueue: (item: UploadItem) => void;
+  addManyToQueue: (items: UploadItem[]) => void;
   updateQueueItem: (id: string, patch: Partial<UploadItem>) => void;
   removeFromQueue: (id: string) => void;
   clearQueue: () => void;
@@ -269,6 +270,12 @@ export const useFileStore = create<FileState>((set, get) => ({
   clearDraggedItemIds: () => set({ draggedItemIds: [] }),
   addToQueue: (item) =>
     set((state) => ({ uploadQueue: [...state.uploadQueue, item] })),
+  addManyToQueue: (items) =>
+    set((state) =>
+      items.length === 0
+        ? state
+        : { uploadQueue: [...state.uploadQueue, ...items] }
+    ),
   updateQueueItem: (id, patch) =>
     set((state) => ({
       uploadQueue: state.uploadQueue.map((item) =>

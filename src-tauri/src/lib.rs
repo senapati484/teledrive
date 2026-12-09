@@ -1295,6 +1295,283 @@ async fn read_dir_recursive(
     Ok(output)
 }
 
+/// Converts a local path to a Windows extended-length verbatim path (`\\?\...`)
+/// so deep nested folder trees (> 260 chars) can be traversed and read on Windows.
+fn to_long_fs_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.as_os_str().to_string_lossy();
+        if raw.starts_with(r"\\?\") {
+            return path.to_path_buf();
+        }
+        if raw.len() >= 240 {
+            if let Some(rest) = raw.strip_prefix(r"\\") {
+                return PathBuf::from(format!(r"\\?\UNC\{}", rest.replace('/', "\\")));
+            }
+            if path.is_absolute() {
+                return PathBuf::from(format!(r"\\?\{}", raw.replace('/', "\\")));
+            }
+        }
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            return canon;
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Strips Windows `\\?\` verbatim prefixes so paths displayed or cached in JS stay clean.
+fn display_path_string(path: &Path) -> String {
+    let raw = path.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            return rest.to_string();
+        }
+    }
+    raw
+}
+
+#[derive(Serialize)]
+struct CollectedUploadFile {
+    abs_path: String,
+    name: String,
+    size: u64,
+    relative_path: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CollectedUploadResult {
+    files: Vec<CollectedUploadFile>,
+    empty_folder_paths: Vec<String>,
+    skipped_errors: Vec<WalkError>,
+    truncated: bool,
+}
+
+fn push_walk_error(out: &mut CollectedUploadResult, path: &Path, err: &std::io::Error) {
+    let code = if err.kind() == std::io::ErrorKind::NotFound {
+        "not_found"
+    } else if err.kind() == std::io::ErrorKind::PermissionDenied {
+        "permission_denied"
+    } else {
+        "io_error"
+    };
+    out.skipped_errors.push(WalkError {
+        path: display_path_string(path),
+        code: code.to_string(),
+    });
+}
+
+fn walk_upload_dir(
+    fs_current: &Path,
+    rel_dir: &str,
+    visited_dirs: &mut HashSet<PathBuf>,
+    total_seen: &mut usize,
+    out: &mut CollectedUploadResult,
+) {
+    if out.truncated {
+        return;
+    }
+    let long_current = to_long_fs_path(fs_current);
+    if let Ok(canon) = std::fs::canonicalize(&long_current) {
+        if !visited_dirs.insert(canon) {
+            return;
+        }
+    }
+
+    let entries_iter = match std::fs::read_dir(&long_current) {
+        Ok(it) => it,
+        Err(err) => {
+            push_walk_error(out, fs_current, &err);
+            return;
+        }
+    };
+
+    let mut children: Vec<(PathBuf, String, std::fs::FileType)> = Vec::new();
+    for entry_res in entries_iter {
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(err) => {
+                push_walk_error(out, fs_current, &err);
+                continue;
+            }
+        };
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(err) => {
+                push_walk_error(out, &entry.path(), &err);
+                continue;
+            }
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.is_empty() {
+            continue;
+        }
+        children.push((entry.path(), name, file_type));
+    }
+
+    children.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let mut has_valid_child = false;
+    for (child_path, name, file_type) in children {
+        if out.truncated {
+            return;
+        }
+        let rel = format!("{rel_dir}/{name}");
+        if file_type.is_dir() {
+            has_valid_child = true;
+            walk_upload_dir(&child_path, &rel, visited_dirs, total_seen, out);
+        } else if file_type.is_file() {
+            let meta = match std::fs::metadata(to_long_fs_path(&child_path)) {
+                Ok(m) => m,
+                Err(err) => {
+                    push_walk_error(out, &child_path, &err);
+                    continue;
+                }
+            };
+            if *total_seen >= WALK_ENTRY_CAP {
+                out.truncated = true;
+                return;
+            }
+            *total_seen += 1;
+            has_valid_child = true;
+            out.files.push(CollectedUploadFile {
+                abs_path: display_path_string(&child_path),
+                name,
+                size: meta.len(),
+                relative_path: Some(rel),
+            });
+        }
+    }
+
+    if !has_valid_child {
+        out.empty_folder_paths.push(format!("/{rel_dir}"));
+    }
+}
+
+fn collect_upload_paths_sync(raw_paths: &[String]) -> CollectedUploadResult {
+    let mut out = CollectedUploadResult {
+        files: Vec::new(),
+        empty_folder_paths: Vec::new(),
+        skipped_errors: Vec::new(),
+        truncated: false,
+    };
+    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
+    let mut seen_roots: HashSet<PathBuf> = HashSet::new();
+    let mut total_seen: usize = 0;
+
+    for raw in raw_paths {
+        if out.truncated {
+            break;
+        }
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed = match normalize_local_file_path(trimmed) {
+            Ok(p) => p,
+            Err(_) => {
+                out.skipped_errors.push(WalkError {
+                    path: trimmed.to_string(),
+                    code: "invalid_path".to_string(),
+                });
+                continue;
+            }
+        };
+        let long_path = to_long_fs_path(&parsed);
+        let dedupe_key = std::fs::canonicalize(&long_path).unwrap_or_else(|_| parsed.clone());
+        if !seen_roots.insert(dedupe_key) {
+            continue;
+        }
+
+        let meta = match std::fs::metadata(&long_path) {
+            Ok(m) => m,
+            Err(err) => {
+                push_walk_error(&mut out, &parsed, &err);
+                continue;
+            }
+        };
+
+        if meta.is_file() {
+            if total_seen >= WALK_ENTRY_CAP {
+                out.truncated = true;
+                break;
+            }
+            total_seen += 1;
+            let name = parsed
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| display_path_string(&parsed));
+            out.files.push(CollectedUploadFile {
+                abs_path: display_path_string(&parsed),
+                name,
+                size: meta.len(),
+                relative_path: None,
+            });
+        } else if meta.is_dir() {
+            let root_name = parsed
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Folder".to_string());
+            walk_upload_dir(&parsed, &root_name, &mut visited_dirs, &mut total_seen, &mut out);
+        }
+    }
+
+    out
+}
+
+/// Collects dropped or dialog-selected local file & folder paths recursively,
+/// preserving nested Unicode folder hierarchies and empty subdirectories.
+#[tauri::command]
+async fn collect_upload_paths(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<CollectedUploadResult, String> {
+    #[cfg(target_os = "ios")]
+    {
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+        for raw in &paths {
+            let requested = normalize_local_file_path(raw)?;
+            if !requested.starts_with(&data_dir) {
+                return Err(format!(
+                    "iOS: file access is restricted to the app data directory. Requested: {raw}"
+                ));
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+        for raw in &paths {
+            let requested = normalize_local_file_path(raw)?;
+            if !is_allowed_android_storage_path(&requested, &data_dir) {
+                return Err(format!(
+                    "Android: file access is restricted to app data and shared storage. Requested: {raw}"
+                ));
+            }
+        }
+    }
+    #[cfg(not(mobile))]
+    let _ = &app;
+
+    tauri::async_runtime::spawn_blocking(move || collect_upload_paths_sync(&paths))
+        .await
+        .map_err(|e| format!("collect_upload_paths join failed: {e}"))
+}
+
 #[tauri::command]
 fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
     app.path()
@@ -1327,7 +1604,8 @@ async fn read_file_chunk(
         // from a compromised or buggy webview.
         const MAX_CHUNK: u64 = 8 * 1024 * 1024;
         let length = length.min(MAX_CHUNK);
-        let mut file = std::fs::File::open(&path_owned)
+        let open_path = to_long_fs_path(Path::new(&path_owned));
+        let mut file = std::fs::File::open(&open_path)
             .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
         let file_len = file
             .metadata()
@@ -1356,7 +1634,8 @@ fn hash_file_sync(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
 
-    let mut file = std::fs::File::open(path)
+    let open_path = to_long_fs_path(path);
+    let mut file = std::fs::File::open(&open_path)
         .map_err(|e| format!("open({}) failed: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 512 * 1024];
@@ -2048,6 +2327,7 @@ pub fn run() {
             start_backup_scheduler,
             stop_backup_scheduler,
             read_dir_recursive,
+            collect_upload_paths,
             cancel_backup_walk,
             get_app_data_dir,
             read_file_chunk,
@@ -2382,5 +2662,59 @@ mod tests {
         assert!(after_remove.session.is_none());
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn collect_upload_paths_preserves_nested_cjk_folders_and_empty_dirs() {
+        let root = temp_path("collect-upload-cjk");
+        let folder = root.join("日本語フォルダ");
+        let sub_cn = folder.join("中文目录").join("DeepSub");
+        let empty_jp = folder.join("空フォルダ");
+        let loose_file = root.join("単体ファイル.txt");
+        let empty_root = root.join("EmptyRoot");
+
+        std::fs::create_dir_all(&sub_cn).unwrap();
+        std::fs::create_dir_all(&empty_jp).unwrap();
+        std::fs::create_dir_all(&empty_root).unwrap();
+
+        let nested_file = sub_cn.join("テスト報告.md");
+        std::fs::write(&nested_file, b"hello cjk").unwrap();
+        std::fs::write(&loose_file, b"single").unwrap();
+
+        let res = collect_upload_paths_sync(&[
+            folder.to_string_lossy().into_owned(),
+            loose_file.to_string_lossy().into_owned(),
+            empty_root.to_string_lossy().into_owned(),
+        ]);
+
+        assert!(res.skipped_errors.is_empty());
+        assert!(!res.truncated);
+        assert_eq!(res.files.len(), 2);
+
+        let nested_entry = res
+            .files
+            .iter()
+            .find(|f| f.name == "テスト報告.md")
+            .expect("nested CJK file collected");
+        assert_eq!(
+            nested_entry.relative_path.as_deref(),
+            Some("日本語フォルダ/中文目录/DeepSub/テスト報告.md")
+        );
+        assert_eq!(nested_entry.size, 9);
+
+        let loose_entry = res
+            .files
+            .iter()
+            .find(|f| f.name == "単体ファイル.txt")
+            .expect("loose CJK file collected");
+        assert_eq!(loose_entry.relative_path, None);
+        assert_eq!(loose_entry.size, 6);
+
+        assert!(res
+            .empty_folder_paths
+            .contains(&"/日本語フォルダ/空フォルダ".to_string()));
+        assert!(res.empty_folder_paths.contains(&"/EmptyRoot".to_string()));
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

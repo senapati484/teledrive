@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "ファイルをドロップしてマイドライブにアップロードします",
-    "description": "リリースしてすぐにアップロードを開始します"
+    "description": "リリースしてすぐにアップロードを開始します",
+    "titleWithFolders": "ファイルやフォルダーをドロップしてアップロード"
   },
   "offlineBanner": "現在オフラインです。一部の機能が利用できない場合があります。",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "キューに入れられました",
     "uploading": "アップロード中...",
     "retry": "アップロードを再試行",
-    "remove": "削除"
+    "remove": "削除",
+    "retryAllFailed": "失敗分を再試行 ({{count}})"
   },
   "backup": {
     "scanning": "フォルダーをスキャン中…",
@@ -152,6 +154,9 @@
     "failedStatus": "失敗",
     "retry": "再試行",
     "androidBatteryHint": "バックグラウンド転送を維持するためバッテリー制限なしを許可してください",
-    "androidAllow": "許可"
+    "androidAllow": "許可",
+    "batchActive": "アップロード中 {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "アップロード ({{done}}/{{total}})",
+    "moreItems": "他に +{{count}} 件が待機中"
   }
 }

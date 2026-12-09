@@ -2,7 +2,7 @@
  * CodeEditor.tsx
  * Full CodeMirror 6 editor — lazy-loaded, fully theme-aware.
  *
- * Dark  → One Dark Pro (@codemirror/theme-one-dark)
+ * Dark  → TeleDrive AMOLED Black with One Dark Pro syntax palette
  * Light → GitHub Light (inline custom theme, no extra package)
  *
  * Uses a Compartment to hot-swap the theme without destroying the editor.
@@ -32,7 +32,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { indentOnInput, syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentUnit } from "@codemirror/language";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 
 interface CursorPosition { line: number; col: number; }
 
@@ -51,16 +51,22 @@ function buildLightTheme(EditorView: any) {
       height: "100%",
       fontSize: "13px",
       fontFamily: "'Geist Mono','Fira Code','JetBrains Mono','Cascadia Code',monospace",
-      background: "#ffffff",
+      backgroundColor: "#ffffff",
       color: "#24292f",
     },
-    ".cm-content": { caretColor: "#0969da", padding: "1rem 0 1rem 0.75rem", lineHeight: "21px" },
-    ".cm-cursor": { borderLeftColor: "#0969da", borderLeftWidth: "2px" },
+    ".cm-content": {
+      caretColor: "#0b57d0",
+      padding: "16px 0 16px 12px",
+      lineHeight: "21px",
+    },
+    ".cm-line": {
+      lineHeight: "21px",
+    },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#0b57d0", borderLeftWidth: "2px" },
     ".cm-gutters": {
-      background: "#f6f8fa",
+      backgroundColor: "#f8fafd",
       borderRight: "1px solid #e2e8f0",
-      color: "#8b949e",
-      paddingTop: "1rem",
+      color: "#64748b",
     },
     ".cm-lineNumbers .cm-gutterElement": {
       boxSizing: "border-box",
@@ -68,40 +74,54 @@ function buildLightTheme(EditorView: any) {
       paddingRight: "1rem",
       paddingLeft: "0.75rem",
       fontSize: "12px",
+      lineHeight: "21px",
     },
-    ".cm-activeLineGutter": { background: "rgba(0,0,0,0.04)", color: "#24292f" },
-    ".cm-activeLine": { background: "rgba(0,0,0,0.03)" },
-    ".cm-selectionBackground, ::selection": { background: "#b6d7ff !important" },
-    ".cm-focused .cm-selectionBackground": { background: "#b6d7ff" },
-    ".cm-matchingBracket": { background: "#c8e1ff", outline: "1px solid #79b8ff" },
+    ".cm-activeLineGutter": { backgroundColor: "rgba(15, 23, 42, 0.05)", color: "#1e293b" },
+    ".cm-activeLine": { backgroundColor: "rgba(15, 23, 42, 0.03)" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+      backgroundColor: "#b6d7ff !important",
+    },
+    ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": {
+      backgroundColor: "#c8e1ff",
+      outline: "1px solid #79b8ff",
+    },
     ".cm-scroller": {
       overflow: "auto",
       fontFamily: "inherit",
       scrollbarWidth: "thin",
       scrollbarColor: "#cbd5e1 transparent",
     },
-    ".cm-tooltip": { background: "#f6f8fa", border: "1px solid #e2e8f0", borderRadius: "6px", color: "#24292f" },
-    ".cm-tooltip-autocomplete ul li[aria-selected]": { background: "#dbeafe" },
+    ".cm-panels": { backgroundColor: "#f8fafd", color: "#1f1f1f", borderColor: "#e2e8f0" },
+    ".cm-tooltip": { backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", color: "#24292f" },
+    ".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: "#dbeafe", color: "#1e293b" },
     "&.cm-focused": { outline: "none" },
   }, { dark: false });
 }
 
-function buildDarkTheme(EditorView: any, oneDark: any) {
-  // Start with One Dark base, then override font/size
+function buildDarkTheme(EditorView: any) {
   return [
-    oneDark,
+    syntaxHighlighting(oneDarkHighlightStyle),
     EditorView.theme({
       "&": {
         height: "100%",
         fontSize: "13px",
         fontFamily: "'Geist Mono','Fira Code','JetBrains Mono','Cascadia Code',monospace",
-        background: "#0d1117",
+        backgroundColor: "#000000",
+        color: "#d4d8e0",
       },
-      ".cm-content": { padding: "1rem 0 1rem 0.75rem", lineHeight: "21px" },
+      ".cm-content": {
+        caretColor: "#8ab4f8",
+        padding: "16px 0 16px 12px",
+        lineHeight: "21px",
+      },
+      ".cm-line": {
+        lineHeight: "21px",
+      },
+      ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#8ab4f8", borderLeftWidth: "2px" },
       ".cm-gutters": {
-        background: "#0d1117",
-        borderRight: "1px solid #1e293b",
-        paddingTop: "1rem",
+        backgroundColor: "#060709",
+        borderRight: "1px solid rgba(255, 255, 255, 0.06)",
+        color: "#6b7280",
       },
       ".cm-lineNumbers .cm-gutterElement": {
         boxSizing: "border-box",
@@ -109,14 +129,46 @@ function buildDarkTheme(EditorView: any, oneDark: any) {
         paddingRight: "1rem",
         paddingLeft: "0.75rem",
         fontSize: "12px",
+        lineHeight: "21px",
       },
-      ".cm-activeLineGutter": { background: "rgba(255,255,255,0.04)" },
-      ".cm-activeLine": { background: "rgba(255,255,255,0.03)" },
+      ".cm-activeLineGutter": {
+        backgroundColor: "rgba(255, 255, 255, 0.05)",
+        color: "#e3e3e3",
+      },
+      ".cm-activeLine": { backgroundColor: "rgba(255, 255, 255, 0.035)" },
+      "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+        backgroundColor: "rgba(11, 87, 208, 0.36) !important",
+      },
+      ".cm-selectionMatch": { backgroundColor: "rgba(138, 180, 248, 0.14)" },
+      ".cm-searchMatch": {
+        backgroundColor: "rgba(138, 180, 248, 0.24)",
+        outline: "1px solid rgba(138, 180, 248, 0.55)",
+      },
+      ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": {
+        backgroundColor: "rgba(138, 180, 248, 0.18)",
+        outline: "1px solid rgba(138, 180, 248, 0.45)",
+      },
       ".cm-scroller": {
         overflow: "auto",
         fontFamily: "inherit",
+        backgroundColor: "#000000",
         scrollbarWidth: "thin",
-        scrollbarColor: "#334155 transparent",
+        scrollbarColor: "#26282e transparent",
+      },
+      ".cm-panels": {
+        backgroundColor: "#0a0a0a",
+        color: "#e3e3e3",
+        borderColor: "rgba(255, 255, 255, 0.06)",
+      },
+      ".cm-tooltip": {
+        backgroundColor: "#0e1015",
+        border: "1px solid rgba(255, 255, 255, 0.08)",
+        borderRadius: "8px",
+        color: "#e3e3e3",
+      },
+      ".cm-tooltip-autocomplete ul li[aria-selected]": {
+        backgroundColor: "#004a77",
+        color: "#c2e7ff",
       },
       "&.cm-focused": { outline: "none" },
     }, { dark: true }),
@@ -158,7 +210,7 @@ export function CodeEditor({ value, onChange, fileName, onCursorChange, classNam
 
       const isDarkNow = document.documentElement.classList.contains("dark");
       const themeExt = themeCompartment.of(
-        isDarkNow ? buildDarkTheme(EditorView, oneDark) : buildLightTheme(EditorView)
+        isDarkNow ? buildDarkTheme(EditorView) : buildLightTheme(EditorView)
       );
 
       const updateListener = EditorView.updateListener.of((update) => {
@@ -227,7 +279,7 @@ export function CodeEditor({ value, onChange, fileName, onCursorChange, classNam
     if (!compartment || !viewRef.current) return;
     viewRef.current.dispatch({
       effects: compartment.reconfigure(
-        isDark ? buildDarkTheme(EditorView, oneDark) : buildLightTheme(EditorView)
+        isDark ? buildDarkTheme(EditorView) : buildLightTheme(EditorView)
       ),
     });
   }, [isDark]);
@@ -243,7 +295,7 @@ export function CodeEditor({ value, onChange, fileName, onCursorChange, classNam
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  const bg = isDark ? "#0d1117" : "#ffffff";
+  const bg = isDark ? "#000000" : "#ffffff";
 
   return (
     <div

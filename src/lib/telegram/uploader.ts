@@ -655,7 +655,7 @@ export async function uploadFileToTelegram(
             md5Checksum: "",
           });
 
-      const caption =
+      const rawCaption =
         i === 0
           ? `teledrive_file:${JSON.stringify({
               folder: folderPath,
@@ -667,6 +667,9 @@ export async function uploadFileToTelegram(
               seg: i,
               totalSegs,
             })}`;
+      // Telegram caps document captions at 1024 chars; extremely deep nested paths still
+      // preserve their full hierarchy in TeleDrive's encrypted/chunked index manifest.
+      const caption = rawCaption.length <= 1024 ? rawCaption : undefined;
 
       const finalizeLabel = "client.sendFile";
       const thumbFile =

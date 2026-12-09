@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Solte os arquivos para enviá-los ao Meu Drive",
-    "description": "Solte para começar o envio imediatamente"
+    "description": "Solte para começar o envio imediatamente",
+    "titleWithFolders": "Solte arquivos ou pastas para enviar"
   },
   "offlineBanner": "Você está off-line. Alguns recursos podem estar indisponíveis.",
   "shortcuts": {
@@ -87,7 +88,8 @@
     "complete_zero": "{{count}} envios concluídos",
     "uploadingItems_zero": "Enviando {{count}} itens ({{percent}}%)",
     "retry": "Tentar upload novamente",
-    "remove": "Remover"
+    "remove": "Remover",
+    "retryAllFailed": "Tentar falhos novamente ({{count}})"
   },
   "backup": {
     "scanning": "Verificando pastas…",
@@ -159,6 +161,9 @@
     "failedStatus": "Falha",
     "retry": "Tentar novamente",
     "androidBatteryHint": "Ative bateria irrestrita para manter transferências em segundo plano",
-    "androidAllow": "Permitir"
+    "androidAllow": "Permitir",
+    "batchActive": "Enviando {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Envios ({{done}}/{{total}})",
+    "moreItems": "+{{count}} mais itens na fila"
   }
 }

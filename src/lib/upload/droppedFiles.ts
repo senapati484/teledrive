@@ -162,7 +162,7 @@ export async function collectDroppedFilesAndFolders(
     const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
     result.files.push({
       file,
-      relativePath: rel && rel.includes("/") ? rel : undefined,
+      relativePath: rel && (rel.includes("/") || rel.includes("\\")) ? rel : undefined,
     });
   }
   return result;

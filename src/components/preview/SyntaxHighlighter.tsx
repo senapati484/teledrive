@@ -87,11 +87,11 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
   }, [code, langInfo.hljsLang, isTooLarge]);
 
   // ── Theme-derived values ─────────────────────────────────────────────────
-  const bg         = isDark ? "#0d1117" : "#ffffff";
-  const gutterBg   = isDark ? "#0d1117" : "#f6f8fa";
-  const gutterText = isDark ? "#4b5563" : "#8b949e";
-  const gutterBdr  = isDark ? "#1e293b" : "#e2e8f0";
-  const codeColor  = isDark ? "#abb2bf" : "#24292f";
+  const bg         = isDark ? "#000000" : "#ffffff";
+  const gutterBg   = isDark ? "#060709" : "#f8fafd";
+  const gutterText = isDark ? "#6b7280" : "#64748b";
+  const gutterBdr  = isDark ? "rgba(255, 255, 255, 0.06)" : "#e2e8f0";
+  const codeColor  = isDark ? "#d4d8e0" : "#24292f";
 
   return (
     <div

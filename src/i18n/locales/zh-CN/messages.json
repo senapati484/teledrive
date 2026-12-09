@@ -33,7 +33,13 @@
     "emptyFile": "“{{name}}”为空。 Telegram 不支持空文件（0 字节）。",
     "exceedsFreeLimit": "“{{name}}”超过了标准 Telegram 账号约 2 GB 的单文件上传上限（Telegram Premium 最高支持约 4 GB）。",
     "exceedsPremiumLimit": "“{{name}}”超过了 Telegram 约 4 GB 的单文件上传上限。",
-    "duplicateSkipped": "此文件夹中已存在相同内容的“{{name}}”。"
+    "duplicateSkipped": "此文件夹中已存在相同内容的“{{name}}”。",
+    "scanningFolders": "正在扫描文件夹…",
+    "scanFailed": "无法读取拖放的文件或文件夹。",
+    "nothingToUpload": "未找到可上传的文件或文件夹。",
+    "skippedUnreadable": "已跳过 {{count}} 个无法读取的项目。",
+    "folderTruncated": "大型文件夹达到扫描上限，部分条目已跳过。",
+    "emptyFilesSkipped": "已跳过 {{count}} 个空文件（0 字节，Telegram 不支持上传 0 字节文件）。"
   },
   "download": {
     "cancelled": "下载已取消。",

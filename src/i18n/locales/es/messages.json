@@ -33,7 +33,13 @@
     "emptyFile": "\"{{name}}\" está vacío. Telegram no admite archivos vacíos (0 bytes).",
     "exceedsFreeLimit": "\"{{name}}\" supera el límite de ~2 GB de Telegram para cuentas estándar (Telegram Premium admite hasta ~4 GB).",
     "exceedsPremiumLimit": "\"{{name}}\" supera el límite de ~4 GB por archivo en Telegram.",
-    "duplicateSkipped": "\"{{name}}\" ya existe en esta carpeta con contenido idéntico."
+    "duplicateSkipped": "\"{{name}}\" ya existe en esta carpeta con contenido idéntico.",
+    "scanningFolders": "Escaneando carpetas…",
+    "scanFailed": "No se pudieron leer los archivos o carpetas soltados.",
+    "nothingToUpload": "No se encontraron archivos ni carpetas para subir.",
+    "skippedUnreadable": "Se omitieron {{count}} elementos ilegibles.",
+    "folderTruncated": "La carpeta grande alcanzó el límite de escaneo; se omitieron algunas entradas.",
+    "emptyFilesSkipped": "Se omitieron {{count}} archivos vacíos (0 bytes) (Telegram no admite archivos de 0 bytes)."
   },
   "download": {
     "cancelled": "Descarga cancelada.",

@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Tarik dan lepas berkas untuk diunggah ke Drive Saya",
-    "description": "Lepaskan untuk langsung memulai pengunggahan"
+    "description": "Lepaskan untuk langsung memulai pengunggahan",
+    "titleWithFolders": "Seret file atau folder ke sini untuk mengunggah"
   },
   "offlineBanner": "Anda sedang offline. Beberapa fitur mungkin tidak tersedia.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "Dalam antrean",
     "uploading": "Mengunggah...",
     "retry": "Coba lagi unggah",
-    "remove": "Hapus"
+    "remove": "Hapus",
+    "retryAllFailed": "Coba lagi yang gagal ({{count}})"
   },
   "backup": {
     "scanning": "Memindai folder…",
@@ -152,6 +154,9 @@
     "failedStatus": "Gagal",
     "retry": "Ulangi unduhan",
     "androidBatteryHint": "Aktifkan baterai tanpa batas agar transfer tetap berjalan di latar belakang",
-    "androidAllow": "Izinkan"
+    "androidAllow": "Izinkan",
+    "batchActive": "Mengunggah {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Unggahan ({{done}}/{{total}})",
+    "moreItems": "+{{count}} item lagi dalam antrean"
   }
 }

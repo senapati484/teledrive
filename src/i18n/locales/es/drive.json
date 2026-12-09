@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Suelta archivos para subir a Mi Unidad",
-    "description": "Suelta para comenzar la subida de inmediato"
+    "description": "Suelta para comenzar la subida de inmediato",
+    "titleWithFolders": "Suelta archivos o carpetas para subirlos"
   },
   "offlineBanner": "Actualmente no tienes conexión. Algunas funciones pueden no estar disponibles.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "En cola",
     "uploading": "Subiendo...",
     "retry": "Reintentar subida",
-    "remove": "Quitar"
+    "remove": "Quitar",
+    "retryAllFailed": "Reintentar fallidos ({{count}})"
   },
   "backup": {
     "scanning": "Escaneando carpetas…",
@@ -152,6 +154,9 @@
     "failedStatus": "Fallido",
     "retry": "Reintentar descarga",
     "androidBatteryHint": "Permite batería sin restricciones para transferir en segundo plano",
-    "androidAllow": "Permitir"
+    "androidAllow": "Permitir",
+    "batchActive": "Subiendo {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Subidas ({{done}}/{{total}})",
+    "moreItems": "+{{count}} elementos más en cola"
   }
 }

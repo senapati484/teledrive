@@ -104,17 +104,26 @@ describe("collectDroppedFilesAndFolders", () => {
     expect(collected.emptyFolderPaths).toEqual(["/Project/EmptySub"]);
   });
 
-  it("falls back cleanly to dataTransfer.files when webkitGetAsEntry is unavailable", async () => {
+  it("falls back cleanly to dataTransfer.files with slash or Windows backslash relative paths", async () => {
     const f = new File(["hi"], "note.md", { type: "text/markdown" });
     Object.defineProperty(f, "webkitRelativePath", { value: "Notes/note.md" });
 
+    const cjkWin = new File(["cn"], "报告.pdf", { type: "application/pdf" });
+    Object.defineProperty(cjkWin, "webkitRelativePath", { value: "中文目录\\日本語\\报告.pdf" });
+
     const collected = await collectDroppedFilesAndFolders({
       items: [] as unknown as DataTransferItemList,
-      files: [f] as unknown as FileList,
+      files: [f, cjkWin] as unknown as FileList,
     });
 
-    expect(collected.files).toEqual([{ file: f, relativePath: "Notes/note.md" }]);
+    expect(collected.files).toEqual([
+      { file: f, relativePath: "Notes/note.md" },
+      { file: cjkWin, relativePath: "中文目录\\日本語\\报告.pdf" },
+    ]);
     expect(collected.emptyFolderPaths).toEqual([]);
+    expect(resolveRelativeUploadFolder("/Archive", cjkWin.webkitRelativePath)).toBe(
+      "/Archive/中文目录/日本語"
+    );
   });
 });
 

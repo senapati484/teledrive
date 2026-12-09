@@ -100,7 +100,8 @@
         "subtitle": "Unggah berkas atau buat folder di direktori ini."
       },
       "uploadFiles": "Unggah File",
-      "newFolder": "Folder Baru"
+      "newFolder": "Folder Baru",
+      "uploadFolder": "Unggah Folder"
     },
     "trashBanner": {
       "title": "Item di tempat sampah akan disimpan sampai Anda menghapusnya secara permanen.",

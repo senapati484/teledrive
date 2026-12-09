@@ -34,7 +34,8 @@
   },
   "dropOverlay": {
     "title": "Перетащите файлы для загрузки на Мой диск",
-    "description": "Отпустите, чтобы начать загрузку"
+    "description": "Отпустите, чтобы начать загрузку",
+    "titleWithFolders": "Перетащите файлы или папки для загрузки"
   },
   "offlineBanner": "Вы находитесь в автономном режиме. Некоторые функции могут быть недоступны.",
   "shortcuts": {
@@ -84,7 +85,8 @@
     "queued": "В очереди",
     "uploading": "Загрузка...",
     "retry": "Повторить загрузку",
-    "remove": "Удалить"
+    "remove": "Удалить",
+    "retryAllFailed": "Повторить ошибки ({{count}})"
   },
   "backup": {
     "scanning": "Сканирование папок…",
@@ -152,6 +154,9 @@
     "failedStatus": "Ошибка",
     "retry": "Повторить загрузку",
     "androidBatteryHint": "Разрешите работу без ограничений батареи для фоновых передач",
-    "androidAllow": "Разрешить"
+    "androidAllow": "Разрешить",
+    "batchActive": "Загрузка {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "Загрузки ({{done}}/{{total}})",
+    "moreItems": "Ещё +{{count}} в очереди"
   }
 }
