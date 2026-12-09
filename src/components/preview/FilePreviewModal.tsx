@@ -3135,7 +3135,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             ))}
           </div>
           {isEditMode && (
-            <span className="text-[10px] sm:text-[11px] font-mono whitespace-nowrap pl-2 hidden xs:inline" style={{ color: isDark ? "#4b5563" : "#94a3b8" }}>
+            <span className="text-[10px] sm:text-[11px] font-mono whitespace-nowrap pl-2 hidden xs:inline" style={{ color: isDark ? "#8e918f" : "#64748b" }}>
               {t("status.editorInfo")}
             </span>
           )}
