@@ -73,7 +73,7 @@ body:
     attributes:
       label: TeleDrive Version
       description: What version of TeleDrive is running? (Check Settings → About)
-      placeholder: v0.1.6
+      placeholder: v0.1.7
     validations:
       required: true
   - type: dropdown
