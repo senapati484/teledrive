@@ -126,6 +126,9 @@ describe("Responsive UI & Display-Size Invariants", () => {
     expect(fileBrowserSrc).not.toContain("2xl:px-10");
     expect(fileBrowserSrc).not.toContain("-m-0.5");
     expect(fileBrowserSrc).toContain("overflow-y-auto overflow-x-hidden min-h-0");
+    expect(fileBrowserSrc).toContain("md:flex-wrap");
+    expect(fileBrowserSrc).toContain("md:overflow-x-visible");
+    expect(fileBrowserSrc).toContain("no-scrollbar");
     expect(fileBrowserSrc).toContain("grid-cols-1 min-[360px]:grid-cols-2");
     expect(uploadPanelSrc).not.toContain("sm:right-6");
     expect(sonnerSrc).toContain("top-center");
@@ -138,6 +141,8 @@ describe("Responsive UI & Display-Size Invariants", () => {
     expect(html).not.toContain("user-scalable=no");
     expect(html).not.toContain("maximum-scale=1.0");
     expect(css).not.toMatch(/min-width:\s*320px\s*!important/);
+    expect(css).toContain("@utility no-scrollbar");
+    expect(css).toContain("scrollbar-width: none");
     expect(css).not.toContain("'Geist Mono'");
     expect(css).not.toMatch(/--border:\s*rgba\(255,\s*255,\s*255,\s*0\.04\)/);
   });

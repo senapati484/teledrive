@@ -1764,7 +1764,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               {headerTitle}
             </h1>
             {(mode === "drive" || mode === "backups") && breadcrumbs.length > 0 && (
-              <div className="flex items-center gap-1.5 text-xs text-[#444746] dark:text-[#c4c7c5] overflow-x-auto whitespace-nowrap py-0.5">
+              <div className="flex items-center gap-1.5 text-xs text-[#444746] dark:text-[#c4c7c5] overflow-x-auto no-scrollbar whitespace-nowrap py-0.5">
                 {mode === "drive" ? (
                   <Link
                     to="/drive/my-drive"
@@ -1875,9 +1875,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       )}
 
       {/* Filters and Sorting: Google Drive filter chips & sort */}
-      <div className="flex items-center justify-between gap-2 py-0.5 shrink-0 select-none">
-        {/* Category Filter Chips */}
-        <div className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth py-0.5">
+      <div className="flex items-start justify-between gap-2 py-0.5 shrink-0 select-none">
+        {/* Category Filter Chips: swipeable on phones, wrapped cleanly on tablet/desktop */}
+        <div className="flex-1 min-w-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5">
           {[
             { value: "All", labelKey: "browser.filters.all" },
             { value: "Documents", labelKey: "browser.filters.documents" },
@@ -2013,7 +2013,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         </div>
 
         {/* Sort Dropdown & Mobile Controls */}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 pt-0.5">
           {/* Mobile Empty Trash button */}
           {isMobile && mode === "trash" && displayFiles.length > 0 && (
             <Button
