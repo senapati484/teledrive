@@ -4,6 +4,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getDocumentStyleNonce } from "../CodeEditor";
 
+function findRepoRoot(startDir: string): string {
+  for (const seed of [startDir, process.cwd()]) {
+    let dir = path.resolve(seed);
+    while (dir) {
+      if (fs.existsSync(path.join(dir, "src", "index.css"))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return process.cwd();
+}
+
+const ROOT_DIR = findRepoRoot(fileURLToPath(new URL(".", import.meta.url)));
+
 function createFakeDocument({
   metaNonce,
   styleEntries = [],
@@ -48,8 +65,7 @@ describe("CodeEditor CSP nonce & structural CSS", () => {
   });
 
   it("includes static horizontal .cm-scroller and .cm-gutters rules in src/index.css without gutter padding-top distortion", () => {
-    const cssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../index.css");
-    const css = fs.readFileSync(cssPath, "utf8");
+    const css = fs.readFileSync(path.join(ROOT_DIR, "src", "index.css"), "utf8");
     expect(css).toContain(".cm-editor .cm-scroller");
     expect(css).toContain("display: flex !important;");
     expect(css).toContain(".cm-editor .cm-gutters");
