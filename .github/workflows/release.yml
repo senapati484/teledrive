@@ -295,10 +295,15 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
+      - name: Detect Xcode version
+        run: echo "XCODE_VERSION=$(xcodebuild -version | xargs | tr ' ' '-')" >> "$GITHUB_ENV"
+
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          prefix-key: v1-rust-ios
+          key: ${{ env.XCODE_VERSION }}
 
       - name: Install npm dependencies
         run: npm ci
