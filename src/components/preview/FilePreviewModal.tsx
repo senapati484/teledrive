@@ -1384,24 +1384,6 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     setSaveStatus("idle");
   }, []);
 
-  // Escape key handler: exit edit mode or close preview modal
-  useEffect(() => {
-    if (!currentFile) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (isEditMode) {
-          handleCancelEdit();
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentFile, isEditMode, handleCancelEdit, onClose]);
-
   const handleSave = useCallback(async () => {
     if (!currentFile || isSaving) return;
     setIsSaving(true); setSaveStatus("saving");
@@ -1509,6 +1491,30 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       setIsSaving(false);
     }
   }, [currentFile, editContent, isSaving, t, onFileUpdate]);
+
+  // Keyboard shortcuts inside preview & edit modes (Escape, Cmd/Ctrl+S)
+  useEffect(() => {
+    if (!currentFile) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && isEditMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleSave();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isEditMode) {
+          handleCancelEdit();
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [currentFile, isEditMode, handleCancelEdit, handleSave, onClose]);
 
   // ── O2 Code Editor integration ──────────────────────────────────────────
   const handleOpenInO2 = useCallback(async () => {
@@ -1704,6 +1710,31 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         <div className="flex items-center gap-1 shrink-0">
           {isEditMode ? (
             <>
+              <button
+                type="button"
+                onClick={() => setWrapLines(!wrapLines)}
+                title={wrapLines ? t("topbar.disableWrap") : t("topbar.enableWrap")}
+                className={`hidden sm:flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors ${
+                  wrapLines ? "text-blue-600 bg-blue-500/10 dark:text-blue-400 dark:bg-blue-500/20" : ""
+                }`}
+                style={{ color: wrapLines ? undefined : colors.muted }}
+                onMouseEnter={e => { if (!wrapLines) e.currentTarget.style.background = colors.hover; }}
+                onMouseLeave={e => { if (!wrapLines) e.currentTarget.style.background = "transparent"; }}
+              >
+                <WrapText className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={cycleFontSize}
+                title={t("topbar.fontSizeTitle", { size: codeFontSize })}
+                className="hidden sm:flex items-center gap-0.5 h-7 px-2 rounded-lg cursor-pointer transition-colors text-[11px] font-mono font-medium"
+                style={{ color: colors.muted }}
+                onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
+                onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
+              >
+                <Type className="h-3 w-3" />
+                <span>{codeFontSize}</span>
+              </button>
               <button
                 onClick={handleCancelEdit}
                 disabled={isSaving}
@@ -2980,6 +3011,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 value={editContent}
                 onChange={setEditContent}
                 fileName={file.name}
+                wrapLines={wrapLines}
+                fontSize={codeFontSize}
                 onCursorChange={setCursorPos}
                 className="absolute inset-0"
               />

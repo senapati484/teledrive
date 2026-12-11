@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS App & IPA
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
@@ -54,7 +54,7 @@ jobs:
           echo "=== Xcode version ==="
           xcodebuild -version
           
-          which xcodegen || brew install xcodegen
+          which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           
           # Make sure node, npm, cargo, and rustc are in standard paths for Xcode script phases
           sudo mkdir -p /usr/local/bin
