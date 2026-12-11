@@ -277,9 +277,8 @@ jobs:
   build-ios:
     name: Build iOS IPA
     needs: [build-desktop]
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 45
-    continue-on-error: true
 
     steps:
       - name: Checkout repository
@@ -309,7 +308,7 @@ jobs:
 
       - name: Ensure Xcode build environment
         run: |
-          which xcodegen || brew install xcodegen
+          which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           sudo mkdir -p /usr/local/bin
           for bin in node npm cargo rustc xcodegen; do
             BIN_PATH="$(which "$bin" 2>/dev/null || true)"
@@ -330,7 +329,6 @@ jobs:
 
       - name: Build iOS App (Device - aarch64)
         id: build_device
-        continue-on-error: true
         run: |
           echo "Building iOS physical device application..."
           npx tauri ios build --target aarch64 --no-sign --debug --ci
@@ -342,7 +340,6 @@ jobs:
           npx tauri ios build --target aarch64-sim --debug --ci
 
       - name: Standardize and stage iOS deliverables (.IPA)
-        continue-on-error: true
         run: |
           if matrix_os=$(uname -m); then echo "Runner arch: $matrix_os"; fi
           mkdir -p staging
