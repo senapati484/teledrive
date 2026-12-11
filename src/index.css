@@ -834,6 +834,92 @@ img, svg {
   text-decoration: underline !important;
 }
 
+/* ─── Static CodeMirror 6 Structural & AMOLED Surface Guard ──────────────────
+ * Ensures horizontal gutter + editor alignment, sticky gutter background, and
+ * monospace typography even before runtime style modules mount.
+ */
+.cm-editor {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-family: 'Fira Code', 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.cm-editor .cm-scroller {
+  display: flex !important;
+  align-items: flex-start !important;
+  flex-grow: 1;
+  height: 100%;
+  overflow: auto;
+  position: relative;
+  font-family: inherit;
+}
+
+.cm-editor .cm-gutters {
+  display: flex;
+  flex-shrink: 0;
+  height: 100%;
+  box-sizing: border-box;
+  position: sticky;
+  left: 0;
+  z-index: 200;
+  background-color: #f8fafd;
+  border-right: 1px solid #e2e8f0;
+  color: #64748b;
+  user-select: none;
+}
+
+.cm-editor .cm-gutter {
+  display: flex !important;
+  flex-direction: column;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+.cm-editor .cm-lineNumbers .cm-gutterElement {
+  box-sizing: border-box;
+  min-width: 3.5rem;
+  padding: 0 1rem 0 0.75rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cm-editor .cm-content {
+  flex-grow: 2;
+  flex-shrink: 0;
+  min-height: 100%;
+  padding: 16px 0 16px 12px;
+  outline: none;
+  white-space: pre;
+}
+
+.cm-editor .cm-lineWrapping {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.cm-editor .cm-line {
+  display: block;
+}
+
+:is(.dark) .cm-editor {
+  background-color: #000000;
+  color: #d4d8e0;
+}
+
+:is(.dark) .cm-editor .cm-scroller {
+  background-color: #000000;
+}
+
+:is(.dark) .cm-editor .cm-gutters {
+  background-color: #060709;
+  border-right-color: rgba(255, 255, 255, 0.06);
+  color: #6b7280;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
