@@ -4,6 +4,8 @@ import { isTauriRuntime } from "@/lib/runtime/bridge";
 import {
   ANDROID_NOTIFICATION_PERMISSION_EVENT,
   hasAndroidNotificationPermission,
+  hasAndroidTransferBridge,
+  isAndroidAppInForeground,
   requestAndroidNotificationPermission,
   sendAndroidAlertNotification,
 } from "@/lib/runtime/androidBackground";
@@ -91,6 +93,9 @@ export function subscribeNotificationPreferences(
 
 export function isAppInBackground(): boolean {
   if (typeof document === "undefined") return false;
+  if (getPlatform() === "android" && hasAndroidTransferBridge()) {
+    return !isAndroidAppInForeground();
+  }
   if (document.visibilityState !== "visible") return true;
   if (
     getPlatform() !== "android" &&
@@ -147,7 +152,7 @@ export async function requestOsNotificationPermission(): Promise<OsNotificationP
   if (getPlatform() === "android") {
     const outcome = requestAndroidNotificationPermission();
     if (outcome === "granted") return "granted";
-    if (outcome === "prompted") {
+    if (outcome === "prompted" || outcome === "settings_opened") {
       return hasAndroidNotificationPermission() ? "granted" : "prompt";
     }
     // Fall through to Tauri plugin if custom bridge isn't attached
@@ -190,6 +195,33 @@ export interface SendOsNotificationInput {
   isBackgrounded?: boolean;
 }
 
+const LINUX_NOTIFICATION_ICON_RESOURCE = "icons/notification-logo.png";
+let cachedLinuxIconPathPromise: Promise<string | undefined> | null = null;
+
+function isLinuxDesktop(): boolean {
+  if (getPlatform() !== "desktop") return false;
+  if (typeof navigator === "undefined") return false;
+  const ua = `${navigator.userAgent ?? ""} ${(navigator as { platform?: string }).platform ?? ""}`.toLowerCase();
+  return /linux|x11/.test(ua) && !/android/.test(ua);
+}
+
+async function getLinuxNotificationIconPath(): Promise<string | undefined> {
+  if (!cachedLinuxIconPathPromise) {
+    cachedLinuxIconPathPromise = (async () => {
+      try {
+        const { resolveResource } = await import("@tauri-apps/api/path");
+        const resolved = await resolveResource(LINUX_NOTIFICATION_ICON_RESOURCE);
+        return typeof resolved === "string" && resolved.trim().length > 0
+          ? resolved
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+  }
+  return cachedLinuxIconPathPromise;
+}
+
 /**
  * Dispatches an OS-level notification across Windows, macOS, Linux, Android, iOS, and Web.
  */
@@ -210,10 +242,8 @@ export async function sendOsNotification(
     return false;
   }
 
-  if (getPlatform() === "android") {
-    if (sendAndroidAlertNotification(title, body)) {
-      return true;
-    }
+  if (getPlatform() === "android" && hasAndroidTransferBridge()) {
+    return sendAndroidAlertNotification(title, body);
   }
 
   if (isTauriRuntime()) {
@@ -225,12 +255,20 @@ export async function sendOsNotification(
         granted = res === "granted";
       }
       if (!granted) return false;
+      const platform = getPlatform();
+      const linuxIcon =
+        isLinuxDesktop() ? await getLinuxNotificationIconPath() : undefined;
       mod.sendNotification({
         title,
         ...(body ? { body } : {}),
-        ...(getPlatform() === "android"
-          ? { channelId: "teledrive_alerts" }
+        ...(platform === "android"
+          ? {
+              channelId: "teledrive_alerts",
+              icon: "ic_stat_teledrive",
+              largeIcon: "ic_notification_logo",
+            }
           : {}),
+        ...(linuxIcon ? { icon: linuxIcon } : {}),
       });
       return true;
     } catch (err) {

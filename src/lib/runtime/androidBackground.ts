@@ -11,6 +11,7 @@ export type AndroidBatteryRequestOutcome =
 export type AndroidNotificationRequestOutcome =
   | "granted"
   | "prompted"
+  | "settings_opened"
   | "unsupported";
 
 export type AndroidTransferKind = "upload" | "download" | "backup" | "sync";
@@ -31,6 +32,7 @@ export interface AndroidTransferBridge {
   requestIgnoreBatteryOptimizations?: () => string;
   hasNotificationPermission?: () => boolean;
   requestNotificationPermissionPrompt?: () => string;
+  isAppInForeground?: () => boolean;
 }
 
 declare global {
@@ -114,6 +116,25 @@ export function hasAndroidNotificationPermission(): boolean {
   }
 }
 
+export function hasAndroidTransferBridge(): boolean {
+  return getTransferBridge() !== null;
+}
+
+export function isAndroidAppInForeground(): boolean {
+  const bridge = getTransferBridge();
+  if (bridge && typeof bridge.isAppInForeground === "function") {
+    try {
+      return Boolean(bridge.isAppInForeground());
+    } catch {
+      // fall through to document visibility fallback
+    }
+  }
+  if (typeof document !== "undefined") {
+    return document.visibilityState === "visible";
+  }
+  return true;
+}
+
 export function requestAndroidNotificationPermission(): AndroidNotificationRequestOutcome {
   const bridge = getTransferBridge();
   if (!bridge || typeof bridge.requestNotificationPermissionPrompt !== "function") {
@@ -121,7 +142,7 @@ export function requestAndroidNotificationPermission(): AndroidNotificationReque
   }
   try {
     const res = bridge.requestNotificationPermissionPrompt();
-    if (res === "granted" || res === "prompted") {
+    if (res === "granted" || res === "prompted" || res === "settings_opened") {
       return res;
     }
     return "unsupported";

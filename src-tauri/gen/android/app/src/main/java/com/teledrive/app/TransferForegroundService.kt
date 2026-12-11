@@ -52,12 +52,12 @@ class TransferForegroundService : Service() {
       if (title.isBlank()) return
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
       val largeIcon = try {
-        BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+        BitmapFactory.decodeResource(context.resources, R.drawable.ic_notification_logo)
       } catch (_: Exception) {
         null
       }
       val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-        .setSmallIcon(android.R.drawable.stat_sys_download_done)
+        .setSmallIcon(R.drawable.ic_stat_teledrive)
         .apply {
           if (largeIcon != null) setLargeIcon(largeIcon)
         }
@@ -183,7 +183,7 @@ class TransferForegroundService : Service() {
       else -> android.R.drawable.stat_notify_sync
     }
     val largeIcon = try {
-      BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+      BitmapFactory.decodeResource(resources, R.drawable.ic_notification_logo)
     } catch (_: Exception) {
       null
     }

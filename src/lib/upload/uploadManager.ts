@@ -18,6 +18,7 @@ import {
 } from "../storage/metadataStore";
 import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
 import { getClient } from "../telegram/client";
+import { shouldThrottleOnRetry } from "../telegram/rateLimit";
 import {
   isHashedUploadResult,
   uploadFileToTelegram,
@@ -194,8 +195,10 @@ async function commitUploadedFileToStore(channelId: string, newFile: TeleFile): 
 }
 
 export const SMALL_UPLOAD_BATCH_MAX_BYTES = 2 * 1024 * 1024;
+export const BIG_UPLOAD_SERIAL_BYTES = 10 * 1024 * 1024;
 export const MAX_CONCURRENT_SMALL_UPLOADS = 4;
 export const MAX_CONCURRENT_LARGE_UPLOADS = 2;
+export const MAX_CONCURRENT_BIG_UPLOADS = 1;
 
 let isProcessing = false;
 let queueRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -203,8 +206,11 @@ let floodBackoffUntilMs = 0;
 
 /**
  * Resolves the safe active upload slot ceiling based on item sizes and recent
- * Telegram rate-limit backoff: small-file batches (< 2 MiB) can overlap 4 RPC
- * pipelines, whereas large multi-part files stay capped at 2 to avoid FLOOD_WAIT.
+ * Telegram rate-limit / congestion backoff:
+ * - Very large files (>= 10 MiB, SaveBigFilePart) serialize at 1 so per-file
+ *   4-part pipelining doesn't saturate the single MTProto socket with 8 chunks.
+ * - Medium files (2-10 MiB) or backoff windows cap at 2.
+ * - Small-file batches (< 2 MiB) overlap up to 4 uploads.
  */
 export function resolveMaxConcurrentUploads(
   uploadingItems: Pick<UploadItem, "size">[],
@@ -212,6 +218,13 @@ export function resolveMaxConcurrentUploads(
   backoffUntilMs: number,
   nowMs = Date.now()
 ): number {
+  const nextPending = pendingItems[0];
+  const hasBigActive = uploadingItems.some(
+    (item) => (item.size || 0) >= BIG_UPLOAD_SERIAL_BYTES
+  );
+  if (hasBigActive || (nextPending && (nextPending.size || 0) >= BIG_UPLOAD_SERIAL_BYTES)) {
+    return MAX_CONCURRENT_BIG_UPLOADS;
+  }
   if (nowMs < backoffUntilMs) {
     return MAX_CONCURRENT_LARGE_UPLOADS;
   }
@@ -221,7 +234,6 @@ export function resolveMaxConcurrentUploads(
   if (hasLargeActive) {
     return MAX_CONCURRENT_LARGE_UPLOADS;
   }
-  const nextPending = pendingItems[0];
   if (nextPending && (nextPending.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES) {
     return MAX_CONCURRENT_LARGE_UPLOADS;
   }
@@ -316,9 +328,11 @@ export async function processQueue(): Promise<void> {
     const rawCandidates = pendingItems.slice(0, openSlots);
     const itemsToStart: typeof pendingItems = [];
     for (const candidate of rawCandidates) {
+      const candidateSize = candidate.size || 0;
+      const inFlightCount = uploadingItems.length + itemsToStart.length;
       if (
-        (candidate.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES &&
-        uploadingItems.length + itemsToStart.length >= MAX_CONCURRENT_LARGE_UPLOADS
+        (candidateSize >= BIG_UPLOAD_SERIAL_BYTES && inFlightCount >= MAX_CONCURRENT_BIG_UPLOADS) ||
+        (candidateSize >= SMALL_UPLOAD_BATCH_MAX_BYTES && inFlightCount >= MAX_CONCURRENT_LARGE_UPLOADS)
       ) {
         break;
       }
@@ -525,7 +539,7 @@ export async function processQueue(): Promise<void> {
                 }
               },
               (retryEvent) => {
-                if (retryEvent.floodSeconds) {
+                if (shouldThrottleOnRetry(retryEvent)) {
                   floodBackoffUntilMs = Math.max(
                     floodBackoffUntilMs,
                     Date.now() + Math.max(retryEvent.waitMs, 30_000)

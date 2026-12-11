@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  BIG_UPLOAD_SERIAL_BYTES,
+  MAX_CONCURRENT_BIG_UPLOADS,
   MAX_CONCURRENT_LARGE_UPLOADS,
   MAX_CONCURRENT_SMALL_UPLOADS,
   resolveMaxConcurrentUploads,
@@ -44,5 +46,18 @@ describe("resolveMaxConcurrentUploads", () => {
 
     expect(resolveMaxConcurrentUploads(smallActive, smallPending, 50_000, 30_000)).toBe(2);
     expect(resolveMaxConcurrentUploads(smallActive, smallPending, 50_000, 50_000)).toBe(4);
+  });
+
+  it("serializes big files (>= 10 MiB) to 1 concurrent upload to prevent MTProto socket congestion", () => {
+    expect(BIG_UPLOAD_SERIAL_BYTES).toBe(10 * 1024 * 1024);
+    expect(MAX_CONCURRENT_BIG_UPLOADS).toBe(1);
+
+    const largeZipA = { size: 196 * 1024 * 1024 };
+    const largeZipB = { size: 196 * 1024 * 1024 };
+
+    expect(resolveMaxConcurrentUploads([], [largeZipA, largeZipB], 0, 10_000)).toBe(1);
+    expect(resolveMaxConcurrentUploads([largeZipA], [largeZipB], 0, 10_000)).toBe(1);
+    expect(resolveMaxConcurrentUploads([largeZipA], [{ size: 64 * 1024 }], 0, 10_000)).toBe(1);
+    expect(resolveMaxConcurrentUploads([{ size: 5 * 1024 * 1024 }], [largeZipA], 0, 10_000)).toBe(1);
   });
 });

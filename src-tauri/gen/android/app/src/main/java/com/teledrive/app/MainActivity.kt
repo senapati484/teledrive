@@ -26,6 +26,8 @@ class MainActivity : TauriActivity() {
   companion object {
     private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
     private const val STORAGE_PERMISSION_REQUEST_CODE = 1002
+    private const val PREFS_NAME = "teledrive_native_prefs"
+    private const val PREF_KEY_NOTIF_REQUESTED = "notification_permission_requested"
   }
 
   private var appWebView: WebView? = null
@@ -58,6 +60,7 @@ class MainActivity : TauriActivity() {
       } catch (_: Exception) {}
     }
     TransferForegroundService.cancelCompletionNotification(this)
+    dispatchNotificationPermissionState()
     dispatchStoragePermissionState()
     dispatchBatteryOptimizationState()
   }
@@ -289,10 +292,43 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun isAppInForeground(): Boolean {
+      return TransferForegroundService.isAppForeground
+    }
+
+    @JavascriptInterface
     fun requestNotificationPermissionPrompt(): String {
       if (hasNotificationPermissionInternal()) {
         dispatchNotificationPermissionState()
         return "granted"
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val alreadyRequested = prefs.getBoolean(PREF_KEY_NOTIF_REQUESTED, false)
+        val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+          this@MainActivity,
+          Manifest.permission.POST_NOTIFICATIONS
+        )
+        if (alreadyRequested && !canShowRationale) {
+          runOnUiThread {
+            try {
+              val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+              }
+              startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+              try {
+                startActivity(
+                  Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", packageName, null)
+                  )
+                )
+              } catch (_: Exception) {}
+            } catch (_: Exception) {}
+          }
+          return "settings_opened"
+        }
       }
       runOnUiThread {
         requestNotificationPermission()
@@ -302,7 +338,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun sendAlertNotification(title: String, body: String): Boolean {
-      if (title.isBlank()) return false
+      if (title.isBlank() || !hasNotificationPermissionInternal()) return false
       mainHandler.post {
         try {
           TransferForegroundService.postCompletionNotification(
@@ -341,6 +377,10 @@ class MainActivity : TauriActivity() {
   private fun requestNotificationPermission() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          .edit()
+          .putBoolean(PREF_KEY_NOTIF_REQUESTED, true)
+          .apply()
         ActivityCompat.requestPermissions(
           this,
           arrayOf(Manifest.permission.POST_NOTIFICATIONS),
