@@ -823,7 +823,7 @@ export default function DriveLayout() {
                         <img
                           src="/teledrive.png"
                           alt={t("logoAlt")}
-                          className="h-8 w-8 object-contain rounded-xl shadow-xs"
+                          className="h-8 w-8 object-contain shrink-0"
                         />
                         <span className="text-xl font-bold tracking-tight text-foreground">
                           TeleDrive
@@ -896,7 +896,7 @@ export default function DriveLayout() {
               <img
                 src="/teledrive.png"
                 alt={t("logoAlt")}
-                className="h-8 w-8 object-contain rounded-lg shadow-xs shrink-0 transition-transform duration-200 group-hover:scale-105"
+                className="h-8 w-8 object-contain shrink-0 transition-transform duration-200 group-hover:scale-105"
               />
               <span className="hidden sm:inline-block text-xl font-semibold tracking-tight text-foreground">
                 TeleDrive

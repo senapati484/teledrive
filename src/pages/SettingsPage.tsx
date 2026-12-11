@@ -155,7 +155,7 @@ export default function SettingsPage() {
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="flex items-center gap-2.5">
-          <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain rounded-lg" />
+          <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain shrink-0" />
           <h2 className="text-lg font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
             {isMobile && mobileShowContent
               ? sections.find((s) => s.id === activeSection)?.label ?? t("page.title")

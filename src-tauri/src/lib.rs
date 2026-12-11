@@ -2236,9 +2236,8 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
+    let tray_icon = tauri::include_image!("./icons/tray-icon.png");
+    tray = tray.icon(tray_icon);
     tray.build(app)?;
 
     if let Some(window) = app.get_webview_window("TeleDrive") {

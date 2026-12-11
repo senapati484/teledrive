@@ -128,7 +128,7 @@ export default function AboutSection() {
           <img
             src="/teledrive.png"
             alt={t("about.logoAlt")}
-            className="h-12 w-12 object-contain rounded-2xl shrink-0 border border-slate-200/80 dark:border-white/[0.06] p-0.5 bg-white dark:bg-[#060709]"
+            className="h-12 w-12 object-contain rounded-2xl shrink-0 border border-slate-200/80 dark:border-white/[0.06] p-1.5 bg-white dark:bg-[#060709]"
           />
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">

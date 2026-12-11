@@ -218,6 +218,15 @@ export default function GeneralSection() {
         setNotifPermission("granted");
         return;
       }
+      if (outcome === "settings_opened") {
+        toast.info(
+          t(
+            "general.notifications.settingsOpenedToast",
+            "Open system settings to enable notifications for TeleDrive.",
+          ),
+        );
+        return;
+      }
     }
     const res = await requestOsNotificationPermission();
     setNotifPermission(res);

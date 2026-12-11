@@ -141,6 +141,25 @@ export function computeRetryDelay(attempt: number, err: any): number {
 }
 
 /**
+ * Returns true when an error looks like transport congestion or a dropped/timed-out
+ * socket rather than an application-level failure.
+ */
+export function isTransportRetryError(err: any): boolean {
+  const msg = String(err?.message || err || "");
+  return /disconnect|socket|network|fetch|timeout|timed out|reset|econn/i.test(msg);
+}
+
+/**
+ * Returns true when a retry event indicates the Telegram socket or server is
+ * congested and pipelined chunk concurrency should immediately step down.
+ */
+export function shouldThrottleOnRetry(
+  event: Pick<TelegramRetryEvent, "floodSeconds" | "error">
+): boolean {
+  return event.floodSeconds !== null || isTransportRetryError(event.error);
+}
+
+/**
  * Callback signature for retry events. Fired once per attempt that
  * will be retried (i.e. not on the final attempt or on success). Used
  * by the uploader to surface "Retrying 3/5 (FLOOD_WAIT 30s)" to the
@@ -208,7 +227,7 @@ export async function withTelegramRetry<T>(
         floodSeconds: parseFloodWaitSeconds(err),
         error: err,
       });
-      if (/disconnect|socket|network|fetch|timeout|reset/i.test(err?.message || String(err))) {
+      if (isTransportRetryError(err)) {
         try {
           const { ensureConnected } = await import("./client");
           await ensureConnected();

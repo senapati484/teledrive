@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getNotificationPreferences,
   getOsNotificationPermission,
+  isAppInBackground,
   requestOsNotificationPermission,
   sendOsNotification,
   setNotificationPreferences,
@@ -9,11 +10,16 @@ import {
 } from "../osNotifications";
 
 const h = vi.hoisted(() => ({
-  platform: "macos" as "macos" | "windows" | "linux" | "android" | "ios" | "web",
+  platform: "desktop" as "desktop" | "android" | "ios",
   isTauri: true,
   isPermissionGranted: vi.fn(async () => true),
   requestPermission: vi.fn(async () => "granted" as const),
   sendNotification: vi.fn(),
+  resolveResource: vi.fn(async (p: string) => `/app/resources/${p}`),
+}));
+
+vi.mock("@tauri-apps/api/path", () => ({
+  resolveResource: h.resolveResource,
 }));
 
 vi.mock("@/lib/platform", async (importOriginal) => ({
@@ -34,14 +40,17 @@ vi.mock("@tauri-apps/plugin-notification", () => ({
 function stubBrowserEnv({
   visibilityState = "hidden",
   hasFocus = false,
+  userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
   androidBridge,
   webNotification,
 }: {
   visibilityState?: string;
   hasFocus?: boolean;
+  userAgent?: string;
   androidBridge?: Window["TeleDriveAndroidTransfers"];
   webNotification?: unknown;
 } = {}) {
+  vi.stubGlobal("navigator", { userAgent });
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => storage.get(k) ?? null,
@@ -71,7 +80,7 @@ function stubBrowserEnv({
 
 describe("osNotifications", () => {
   beforeEach(() => {
-    h.platform = "macos";
+    h.platform = "desktop";
     h.isTauri = true;
     h.isPermissionGranted.mockReset().mockResolvedValue(true);
     h.requestPermission.mockReset().mockResolvedValue("granted");
@@ -130,9 +139,33 @@ describe("osNotifications", () => {
   });
 
   it("uses @tauri-apps/plugin-notification on Windows, macOS, Linux, and iOS", async () => {
-    for (const os of ["windows", "macos", "linux", "ios"] as const) {
-      h.platform = os;
+    const targets = [
+      {
+        platform: "desktop" as const,
+        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        expectedIcon: undefined,
+      },
+      {
+        platform: "desktop" as const,
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        expectedIcon: undefined,
+      },
+      {
+        platform: "desktop" as const,
+        userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+        expectedIcon: "/app/resources/icons/notification-logo.png",
+      },
+      {
+        platform: "ios" as const,
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+        expectedIcon: undefined,
+      },
+    ];
+
+    for (const target of targets) {
+      h.platform = target.platform;
       h.sendNotification.mockClear();
+      stubBrowserEnv({ userAgent: target.userAgent });
 
       expect(await getOsNotificationPermission()).toBe("granted");
       const sent = await sendOsNotification({
@@ -140,11 +173,37 @@ describe("osNotifications", () => {
         body: "report.pdf",
       });
       expect(sent).toBe(true);
-      expect(h.sendNotification).toHaveBeenCalledWith({
-        title: "Upload complete",
-        body: "report.pdf",
-      });
+      expect(h.sendNotification).toHaveBeenCalledWith(
+        target.expectedIcon
+          ? {
+              title: "Upload complete",
+              body: "report.pdf",
+              icon: target.expectedIcon,
+            }
+          : {
+              title: "Upload complete",
+              body: "report.pdf",
+            },
+      );
     }
+  });
+
+  it("uses Android custom notification icons on @tauri-apps/plugin-notification fallback", async () => {
+    h.platform = "android";
+    stubBrowserEnv({ androidBridge: undefined });
+
+    const sent = await sendOsNotification({
+      title: "Backup complete",
+      body: "4 files backed up",
+    });
+    expect(sent).toBe(true);
+    expect(h.sendNotification).toHaveBeenCalledWith({
+      title: "Backup complete",
+      body: "4 files backed up",
+      channelId: "teledrive_alerts",
+      icon: "ic_stat_teledrive",
+      largeIcon: "ic_notification_logo",
+    });
   });
 
   it("uses TeleDriveAndroidTransfers native alert channel on Android", async () => {
@@ -172,8 +231,29 @@ describe("osNotifications", () => {
     expect(h.sendNotification).not.toHaveBeenCalled();
   });
 
+  it("detects Android background state from native Activity lifecycle even when WebView visibility stays visible", async () => {
+    h.platform = "android";
+    stubBrowserEnv({
+      visibilityState: "visible",
+      hasFocus: true,
+      androidBridge: {
+        isAppInForeground: () => false,
+        hasNotificationPermission: () => false,
+        requestNotificationPermissionPrompt: () => "settings_opened",
+        sendAlertNotification: () => false,
+      },
+    });
+
+    expect(isAppInBackground()).toBe(true);
+    expect(await requestOsNotificationPermission()).toBe("prompt");
+    expect(
+      await sendOsNotification({ title: "Upload complete", body: "video.mp4", force: true }),
+    ).toBe(false);
+    expect(h.sendNotification).not.toHaveBeenCalled();
+  });
+
   it("falls back to Web Notification API when running outside Tauri", async () => {
-    h.platform = "web";
+    h.platform = "desktop";
     h.isTauri = false;
     const MockNotification = vi.fn() as unknown as {
       new (title: string, opts?: NotificationOptions): Notification;

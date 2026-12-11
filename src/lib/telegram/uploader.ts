@@ -12,7 +12,7 @@ import bigInt from "big-integer";
 import { Buffer } from "buffer";
 import { invoke } from "@tauri-apps/api/core";
 import { withTimeout } from "../storage/metadataStore";
-import { withTelegramRetry } from "./rateLimit";
+import { shouldThrottleOnRetry, withTelegramRetry } from "./rateLimit";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import i18n from "@/i18n";
@@ -95,7 +95,7 @@ export function planFileSegments(
 }
 
 const CHUNK_SIZE = UPLOAD_CHUNK_SIZE;
-const CHUNK_TIMEOUT_MS = 20_000;
+export const CHUNK_TIMEOUT_MS = 60_000;
 const SENDFILE_TIMEOUT_MS = 90_000;
 const PREMIUM_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -514,7 +514,7 @@ export async function uploadFileToTelegram(
             5,
             (e) => {
               retriedThisPart = true;
-              if (e.floodSeconds !== null && partConcurrency > 1) {
+              if (shouldThrottleOnRetry(e) && partConcurrency > 1) {
                 partConcurrency = nextConcurrencyAfterFlood(partConcurrency);
                 cleanAcksSinceDrop = 0;
               }

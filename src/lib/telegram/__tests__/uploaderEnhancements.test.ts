@@ -21,6 +21,7 @@ vi.mock("../client", () => ({
 }));
 
 import {
+  CHUNK_TIMEOUT_MS,
   CLEAN_ACKS_FOR_CONCURRENCY_RECOVERY,
   DEFAULT_BIG_PART_CONCURRENCY,
   FREE_MAX_FILE_PARTS,
@@ -32,6 +33,7 @@ import {
   uploadFileToTelegram,
   validateUploadSizeForAccount,
 } from "../uploader";
+import { shouldThrottleOnRetry } from "../rateLimit";
 
 beforeEach(() => {
   resetCachedPremiumStatus();
@@ -204,5 +206,70 @@ describe("uploadFileToTelegram enhancements", () => {
     const recovered = nextConcurrencyAfterCleanAck(concurrency, 4, clean);
     expect(recovered).toEqual({ concurrency: 3, cleanAcksSinceDrop: 0 });
   });
+
+  it("throttles part concurrency on chunk timeout errors and allows 60s per chunk window", async () => {
+    expect(CHUNK_TIMEOUT_MS).toBe(60_000);
+    expect(
+      shouldThrottleOnRetry({
+        floodSeconds: null,
+        error: new Error("Timeout of 60000ms exceeded for SaveBigFilePart(4/351)"),
+      })
+    ).toBe(true);
+    expect(
+      shouldThrottleOnRetry({
+        floodSeconds: 12,
+        error: new Error("FLOOD_WAIT_12"),
+      })
+    ).toBe(true);
+    expect(
+      shouldThrottleOnRetry({
+        floodSeconds: null,
+        error: new Error("CHAT_WRITE_FORBIDDEN"),
+      })
+    ).toBe(false);
+
+    // Simulate part 4 timing out once inside a 21-part big file (> 10 MiB)
+    const size = 10 * 1024 * 1024 + 512 * 1024;
+    const payload = new Uint8Array(size);
+    const fakeFile = new File([payload], "archive.zip", { type: "application/zip" });
+
+    let failedPart4Once = false;
+    let inFlight = 0;
+    let postTimeoutDispatchedConcurrency = 0;
+    const uploadedParts = new Set<number>();
+
+    invokeMock.mockImplementation(async (req: any) => {
+      if (req.filePart === 4 && !failedPart4Once) {
+        failedPart4Once = true;
+        throw new Error("Timeout of 60000ms exceeded for SaveBigFilePart(4/21)");
+      }
+      inFlight++;
+      if (failedPart4Once && req.filePart > 6) {
+        postTimeoutDispatchedConcurrency = Math.max(postTimeoutDispatchedConcurrency, inFlight);
+      }
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      uploadedParts.add(req.filePart);
+      return true;
+    });
+
+    const retryEvents: number[] = [];
+    await uploadFileToTelegram(
+      "-100123",
+      "archive.zip",
+      size,
+      fakeFile,
+      "/",
+      undefined,
+      (ev) => retryEvents.push(ev.attempt),
+      true
+    );
+
+    expect(failedPart4Once).toBe(true);
+    expect(retryEvents).toEqual([1]);
+    expect(uploadedParts.size).toBe(21);
+    // Dropping from 4 -> 2 guarantees subsequent dispatches never exceed 2 concurrent chunks
+    expect(postTimeoutDispatchedConcurrency).toBeLessThanOrEqual(2);
+  }, 15_000);
 });
 
