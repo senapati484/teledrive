@@ -1189,4 +1189,60 @@ describe("WebDAV handler", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(state.deleted).toEqual(expect.arrayContaining([1001, 1002]));
   });
+
+  it("encrypts PUT uploads and decrypts GET reads when encryption is enabled and unlocked", async () => {
+    const { deps, state } = makeDeps(baseFiles());
+    const fakeKey = { type: "secret" } as CryptoKey;
+    let seenUploadKey: CryptoKey | null = null;
+    let seenAnonName: string | undefined;
+    let seenDownloadKey: CryptoKey | null = null;
+
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: fakeKey,
+      saltB64: "salt-123",
+    });
+    deps.uploadFile = async (args) => {
+      seenUploadKey = args.encryptionKey;
+      seenAnonName = args.anonymizedFileName;
+      return {
+        message: { id: 888 },
+        hash: "enc-hash",
+        enc: { v: 1, s: "salt-123", plainSize: args.size },
+      };
+    };
+    deps.downloadRange = async (_channelId, _file, start, end, _target, encryptionKey) => {
+      seenDownloadKey = encryptionKey;
+      return end - start + 1;
+    };
+
+    const handler = createWebdavHandler(deps);
+    const putResp = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/private.txt",
+        bodyPath: "C:/tmp/private.txt",
+        contentLength: 42,
+      })
+    );
+    expect(putResp.status).toBe(201);
+    expect(seenUploadKey).toBe(fakeKey);
+    expect(seenAnonName).toMatch(/\.tde$/);
+
+    const saved = state.files.find((f) => f.name === "private.txt");
+    expect(saved?.enc).toEqual({ v: 1, s: "salt-123", plainSize: 42 });
+
+    const getResp = await handler.handle(
+      request({
+        id: 2,
+        method: "GET",
+        path: "/Docs/private.txt",
+        outputPath: "C:/tmp/out.txt",
+      })
+    );
+    expect(getResp.status).toBe(200);
+    expect(seenDownloadKey).toBe(fakeKey);
+  });
 });

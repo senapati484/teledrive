@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { RemoteVaultMetadata } from "../types";
+import type { RemoteVaultMetadata, WrappedMasterKey } from "../types";
 import { deleteSecret, getSecret, saveSecret } from "./vault";
 
 export const E2EE_MAGIC = [0x54, 0x44, 0x45, 0x31] as const; // "TDE1"
@@ -43,6 +43,7 @@ export interface StoredEncryptionConfig {
   canaryIvB64: string;
   canaryCtB64: string;
   mode?: "auto" | "passphrase";
+  wrappedMasterKey?: WrappedMasterKey;
   encryptNewUploads: boolean;
   rememberKey: boolean;
   updatedAt?: number;
@@ -157,6 +158,52 @@ async function verifyCanary(
     return new TextDecoder().decode(pt) === CANARY_PLAINTEXT;
   } catch {
     return false;
+  }
+}
+
+async function wrapMasterKeyWithPassphrase(
+  masterKey: CryptoKey,
+  passphrase: string
+): Promise<WrappedMasterKey> {
+  const subtle = getSubtle();
+  const wrapSalt = randomBytes(16);
+  const iv = randomBytes(12);
+  const wrappingKey = await deriveMasterKeyFromPassphrase(passphrase, wrapSalt);
+  const rawMaster = new Uint8Array(await subtle.exportKey("raw", masterKey));
+  const ct = await subtle.encrypt(
+    { name: "AES-GCM", iv },
+    wrappingKey,
+    toStrictBytes(rawMaster)
+  );
+  return {
+    saltB64: bytesToBase64(wrapSalt),
+    ivB64: bytesToBase64(iv),
+    ctB64: bytesToBase64(new Uint8Array(ct)),
+  };
+}
+
+async function unwrapMasterKeyWithPassphrase(
+  wrapped: WrappedMasterKey,
+  passphrase: string
+): Promise<CryptoKey | null> {
+  try {
+    const subtle = getSubtle();
+    const wrapSalt = base64ToBytes(wrapped.saltB64);
+    const iv = toStrictBytes(base64ToBytes(wrapped.ivB64));
+    const ct = toStrictBytes(base64ToBytes(wrapped.ctB64));
+    const wrappingKey = await deriveMasterKeyFromPassphrase(passphrase, wrapSalt);
+    const rawMaster = await subtle.decrypt({ name: "AES-GCM", iv }, wrappingKey, ct);
+    const rawBytes = new Uint8Array(rawMaster);
+    if (rawBytes.length !== 32) return null;
+    return await subtle.importKey(
+      "raw",
+      toStrictBytes(rawBytes),
+      { name: "AES-GCM", length: 256 },
+      true,
+      ["encrypt", "decrypt"]
+    );
+  } catch {
+    return null;
   }
 }
 
@@ -625,6 +672,9 @@ function buildRemoteFromConfig(
     canaryCtB64: cfg.canaryCtB64,
     mode,
     ...(mode === "auto" && accountKeyB64 ? { accountKeyB64 } : {}),
+    ...(mode === "passphrase" && cfg.wrappedMasterKey
+      ? { wrappedMasterKey: cfg.wrappedMasterKey }
+      : {}),
     encryptNewUploads: false,
     updatedAt: cfg.updatedAt ?? Date.now(),
   };
@@ -659,6 +709,11 @@ interface EncryptionState {
     passphrase: string,
     opts?: { encryptNewUploads?: boolean; rememberKey?: boolean }
   ) => Promise<void>;
+  protectWithPassphrase: (
+    passphrase: string,
+    opts?: { encryptNewUploads?: boolean; rememberKey?: boolean }
+  ) => Promise<void>;
+  changePassphrase: (oldPassphrase: string, newPassphrase: string) => Promise<boolean>;
   unlockWithPassphrase: (passphrase: string, rememberKey?: boolean) => Promise<boolean>;
   lock: () => Promise<void>;
   setEncryptNewUploads: (enabled: boolean) => Promise<void>;
@@ -753,6 +808,39 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     }
 
     if (remote) {
+      if (
+        localCfg &&
+        localCfg.vaultId === remote.vaultId &&
+        localCfg.mode === "passphrase" &&
+        (localCfg.updatedAt ?? 0) > (remote.updatedAt ?? 0)
+      ) {
+        const restoredKey =
+          localCfg.rememberKey && localRawB64
+            ? await importAndVerifyRawKey(
+                localRawB64,
+                localCfg.canaryIvB64,
+                localCfg.canaryCtB64
+              )
+            : (nextKeysBySalt[localCfg.saltB64] ?? null);
+        if (restoredKey) {
+          nextKeysBySalt[localCfg.saltB64] = restoredKey;
+        }
+        const promoted = buildRemoteFromConfig(localCfg, "passphrase");
+        set({
+          initialized: true,
+          configured: true,
+          unlocked: Boolean(restoredKey),
+          encryptNewUploads: localCfg.encryptNewUploads,
+          rememberKey: localCfg.rememberKey,
+          activeChannelId: channelId,
+          needsRemotePublish: true,
+          config: localCfg,
+          masterKey: restoredKey,
+          keysBySalt: nextKeysBySalt,
+        });
+        return { vaultMetadata: promoted, needsPublish: true };
+      }
+
       let restoredKey: CryptoKey | null = null;
 
       if (remote.mode === "auto" && remote.accountKeyB64) {
@@ -777,6 +865,13 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
 
       const rememberKey =
         remote.mode === "auto" ? true : (localCfg?.rememberKey ?? true);
+      const localEncryptNewUploads =
+        localCfg && localCfg.vaultId === remote.vaultId
+          ? localCfg.encryptNewUploads
+          : (remote.encryptNewUploads ?? false);
+      const wrappedMasterKey =
+        remote.wrappedMasterKey ??
+        (localCfg && localCfg.vaultId === remote.vaultId ? localCfg.wrappedMasterKey : undefined);
       const nextCfg: StoredEncryptionConfig = {
         v: remote.v,
         vaultId: remote.vaultId,
@@ -784,7 +879,8 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         canaryIvB64: remote.canaryIvB64,
         canaryCtB64: remote.canaryCtB64,
         mode: remote.mode,
-        encryptNewUploads: false,
+        ...(wrappedMasterKey ? { wrappedMasterKey } : {}),
+        encryptNewUploads: localEncryptNewUploads,
         rememberKey,
         updatedAt: remote.updatedAt,
       };
@@ -796,7 +892,11 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         localCfg.canaryIvB64 !== nextCfg.canaryIvB64 ||
         localCfg.canaryCtB64 !== nextCfg.canaryCtB64 ||
         localCfg.mode !== nextCfg.mode ||
-        localCfg.rememberKey !== nextCfg.rememberKey;
+        localCfg.rememberKey !== nextCfg.rememberKey ||
+        localCfg.wrappedMasterKey?.ctB64 !== nextCfg.wrappedMasterKey?.ctB64 ||
+        localCfg.wrappedMasterKey?.saltB64 !== nextCfg.wrappedMasterKey?.saltB64 ||
+        localCfg.wrappedMasterKey?.ivB64 !== nextCfg.wrappedMasterKey?.ivB64 ||
+        (localCfg.updatedAt ?? 0) !== (nextCfg.updatedAt ?? 0);
 
       if (cfgChanged) {
         await persistConfig(nextCfg, channelId);
@@ -818,7 +918,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         initialized: true,
         configured: true,
         unlocked: Boolean(restoredKey),
-        encryptNewUploads: false,
+        encryptNewUploads: localEncryptNewUploads,
         rememberKey,
         activeChannelId: channelId,
         needsRemotePublish: false,
@@ -838,7 +938,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         ...localCfg,
         vaultId,
         mode: "passphrase",
-        encryptNewUploads: false,
+        encryptNewUploads: localCfg.encryptNewUploads,
         updatedAt,
       };
       if (localCfg.vaultId !== vaultId || localCfg.mode !== "passphrase") {
@@ -860,7 +960,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         initialized: true,
         configured: true,
         unlocked: Boolean(restoredKey),
-        encryptNewUploads: false,
+        encryptNewUploads: normalizedCfg.encryptNewUploads,
         rememberKey: normalizedCfg.rememberKey,
         activeChannelId: channelId,
         needsRemotePublish: true,
@@ -888,7 +988,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
           initialized: true,
           configured: true,
           unlocked: true,
-          encryptNewUploads: false,
+          encryptNewUploads: localCfg.encryptNewUploads,
           rememberKey: true,
           activeChannelId: channelId,
           needsRemotePublish: true,
@@ -1036,6 +1136,113 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     for (const w of waiters) w.resolve(key);
   },
 
+  protectWithPassphrase: async (passphrase, opts) => {
+    const state = get();
+    const channelId = state.activeChannelId;
+    if (!state.config) {
+      await state.setupPassphrase(passphrase, opts);
+      return;
+    }
+    if (!state.masterKey) {
+      throw new EncryptionError(
+        "locked",
+        "Unlock the existing encryption vault before setting a passphrase."
+      );
+    }
+
+    const rememberKey = opts?.rememberKey ?? state.rememberKey;
+    const encryptNewUploads = opts?.encryptNewUploads ?? true;
+    const wrappedMasterKey = await wrapMasterKeyWithPassphrase(
+      state.masterKey,
+      passphrase
+    );
+    const nextCfg: StoredEncryptionConfig = {
+      ...state.config,
+      v: 1,
+      mode: "passphrase",
+      wrappedMasterKey,
+      encryptNewUploads,
+      rememberKey,
+      updatedAt: Date.now(),
+    };
+
+    await persistConfig(nextCfg, channelId);
+    if (rememberKey) {
+      await exportAndSaveKeyToVault(state.masterKey, channelId).catch(() => {});
+    } else {
+      await deleteRawKeyFromVault(channelId);
+    }
+
+    set({
+      initialized: true,
+      configured: true,
+      unlocked: true,
+      encryptNewUploads,
+      rememberKey,
+      needsRemotePublish: true,
+      config: nextCfg,
+      keysBySalt: { ...state.keysBySalt, [nextCfg.saltB64]: state.masterKey },
+    });
+  },
+
+  changePassphrase: async (oldPassphrase, newPassphrase) => {
+    if (!newPassphrase) {
+      throw new EncryptionError("invalid_passphrase", "New passphrase cannot be empty.");
+    }
+    const channelId = get().activeChannelId;
+    const cfg = get().config ?? (await loadStoredConfig(channelId));
+    if (!cfg) {
+      throw new EncryptionError("not_configured", "Encryption is not configured.");
+    }
+
+    let currentKey: CryptoKey | null = null;
+    if (cfg.wrappedMasterKey) {
+      currentKey = await unwrapMasterKeyWithPassphrase(
+        cfg.wrappedMasterKey,
+        oldPassphrase
+      );
+    } else {
+      currentKey = await deriveMasterKeyFromPassphrase(
+        oldPassphrase,
+        base64ToBytes(cfg.saltB64)
+      );
+    }
+    if (!currentKey) {
+      return false;
+    }
+    const valid = await verifyCanary(currentKey, cfg.canaryIvB64, cfg.canaryCtB64);
+    if (!valid) {
+      return false;
+    }
+
+    const wrappedMasterKey = await wrapMasterKeyWithPassphrase(
+      currentKey,
+      newPassphrase
+    );
+    const nextCfg: StoredEncryptionConfig = {
+      ...cfg,
+      v: 1,
+      mode: "passphrase",
+      wrappedMasterKey,
+      updatedAt: Date.now(),
+    };
+
+    await persistConfig(nextCfg, channelId);
+    if (nextCfg.rememberKey) {
+      await exportAndSaveKeyToVault(currentKey, channelId).catch(() => {});
+    }
+
+    set({
+      configured: true,
+      unlocked: true,
+      needsRemotePublish: true,
+      config: nextCfg,
+      masterKey: currentKey,
+      keysBySalt: { ...get().keysBySalt, [nextCfg.saltB64]: currentKey },
+    });
+    return true;
+  },
+
   unlockWithPassphrase: async (passphrase, rememberKeyOverride) => {
     const channelId = get().activeChannelId;
     let cfg = get().config ?? (await loadStoredConfig(channelId));
@@ -1065,10 +1272,12 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     }
 
     const activeSalt = cfg.saltB64;
-    const candidate = await deriveMasterKeyFromPassphrase(
-      passphrase,
-      base64ToBytes(activeSalt)
-    );
+    const candidate = cfg.wrappedMasterKey
+      ? await unwrapMasterKeyWithPassphrase(cfg.wrappedMasterKey, passphrase)
+      : await deriveMasterKeyFromPassphrase(passphrase, base64ToBytes(activeSalt));
+    if (!candidate) {
+      return false;
+    }
     const valid = await verifyCanary(candidate, cfg.canaryIvB64, cfg.canaryCtB64);
     if (!valid) {
       return false;

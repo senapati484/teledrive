@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Cloud } from "lucide-react";
+import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Cloud, ShieldCheck } from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { isWebdavSupported } from "@/lib/webdav/settings";
@@ -17,10 +17,11 @@ import LanguageSection from "@/components/settings/LanguageSection";
 import StorageSection from "@/components/settings/StorageSection";
 import BackupSection from "@/components/settings/BackupSection";
 import SecuritySection from "@/components/settings/SecuritySection";
+import EncryptionSection from "@/components/settings/EncryptionSection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 
-type SectionType = "account" | "backup" | "security" | "general" | "network" | "webdav" | "appearance" | "language" | "storage" | "about";
+type SectionType = "account" | "backup" | "security" | "encryption" | "general" | "network" | "webdav" | "appearance" | "language" | "storage" | "about";
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
@@ -52,6 +53,12 @@ export default function SettingsPage() {
       label: t("nav.security", "Security & App Lock"),
       icon: Lock,
       component: SecuritySection,
+    },
+    {
+      id: "encryption" as const,
+      label: t("nav.encryption", "Encryption"),
+      icon: ShieldCheck,
+      component: EncryptionSection,
     },
     {
       id: "general" as const,

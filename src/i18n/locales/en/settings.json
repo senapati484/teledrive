@@ -364,6 +364,18 @@
       "title": "Disable Local Encryption Vault?",
       "description": "Existing encrypted files in Telegram remain encrypted and will ask for your original passphrase whenever opened."
     },
+    "changePassword": {
+      "title": "Change Encryption Password",
+      "description": "Re-wrap your master key with a new password. Existing encrypted files remain accessible with the new password.",
+      "button": "Change Password",
+      "oldPlaceholder": "Current encryption password",
+      "newPlaceholder": "New password (min. 6 characters)",
+      "confirmPlaceholder": "Confirm new password",
+      "saveButton": "Update Password",
+      "wrongOld": "Current password is incorrect.",
+      "updated": "Encryption password updated. All existing encrypted files remain accessible."
+    },
+    "recoveryWarning": "If you forget your password, encrypted files cannot be recovered.",
     "errors": {
       "tooShort": "Passphrase must be at least 6 characters long.",
       "mismatch": "Passphrases do not match.",

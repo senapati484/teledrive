@@ -12,6 +12,15 @@ export interface TeleFileEncryption {
   plainSize?: number;
 }
 
+export interface WrappedMasterKey {
+  /** Base64 PBKDF2 salt for wrapping key derivation */
+  saltB64: string;
+  /** Base64 AES-256-GCM 12-byte IV */
+  ivB64: string;
+  /** Base64 AES-256-GCM ciphertext + tag wrapping the raw 256-bit master key */
+  ctB64: string;
+}
+
 export interface RemoteVaultMetadata {
   /** Vault metadata schema version: 1 = legacy passphrase vault, 2 = auto-generated synced account key */
   v: 1 | 2;
@@ -27,6 +36,8 @@ export interface RemoteVaultMetadata {
   mode: "auto" | "passphrase";
   /** Base64 auto-generated 256-bit key (present only when mode === "auto" for multi-device sync) */
   accountKeyB64?: string;
+  /** Optional passphrase-wrapped master key so password changes preserve access to older files */
+  wrappedMasterKey?: WrappedMasterKey;
   /** Whether new uploads should be encrypted automatically (false by default) */
   encryptNewUploads?: boolean;
   /** Epoch timestamp (ms) when this vault metadata was created or updated */

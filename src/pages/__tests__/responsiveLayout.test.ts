@@ -46,6 +46,7 @@ vi.mock("@/components/settings/LanguageSection", () => ({ default: () => null })
 vi.mock("@/components/settings/StorageSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/BackupSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/SecuritySection", () => ({ default: () => null }));
+vi.mock("@/components/settings/EncryptionSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/AboutSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/RecoveryDialog", () => ({ default: () => null }));
 
