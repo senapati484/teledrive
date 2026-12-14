@@ -10,15 +10,16 @@ export interface WebdavErrorOptions {
   retryAfterSeconds?: number;
   /**
    * Set when a catalog commit exceeded the server-side deadline but is still
-   * queued. `true` means committed, `false` means it failed later.
+   * queued. `true` means committed, `false` means hard failure, `"deferred"`
+   * means retries exhausted and the queue kept the optimistic state.
    */
-  commitOutcome?: Promise<boolean>;
+  commitOutcome?: Promise<boolean | "deferred">;
 }
 
 export class WebdavError extends Error {
   readonly status: number;
   readonly retryAfterSeconds?: number;
-  readonly commitOutcome?: Promise<boolean>;
+  readonly commitOutcome?: Promise<boolean | "deferred">;
 
   constructor(status: number, message: string, options: WebdavErrorOptions = {}) {
     super(message);

@@ -313,7 +313,11 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
   ): boolean => {
     if (!(err instanceof WebdavError) || !err.commitOutcome) return false;
     void err.commitOutcome
-      .then((committed) => (committed ? onCommitted() : onFailed()))
+      .then((outcome) => {
+        if (outcome === true) return onCommitted();
+        if (outcome === false) return onFailed();
+        return undefined;
+      })
       .catch(() => {});
     return true;
   };
@@ -363,7 +367,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
   const commitFiles = async (
     channelId: string,
     build: (current: TeleFile[]) => TeleFile[]
-  ): Promise<TeleFile[]> => {
+  ): Promise<{ files: TeleFile[]; deferred: boolean }> => {
     const { previous, applied, next } = await applyCatalogMutation(channelId, build);
     const deadlineAt = Date.now() + deps.metadataCommitDeadlineMs;
     const commitPromise = deps.saveIndex(channelId, next);
@@ -384,8 +388,8 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         // the route schedule cleanup based on the eventual outcome.
         commitPromise.catch(() => {});
         const outcome = commitPromise.then(
-          () => true,
-          () => false
+          () => true as const,
+          (err) => (deps.isDeferredError(err) ? ("deferred" as const) : (false as const))
         );
         throw new WebdavError(
           503,
@@ -393,6 +397,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
           { retryAfterSeconds: 3, commitOutcome: outcome }
         );
       }
+      return { files: next, deferred: false };
     } catch (err) {
       if (err instanceof WebdavError && err.commitOutcome) throw err;
       // Transient index failures keep the optimistic state and retry in the
@@ -401,10 +406,10 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         if (deps.getFiles() === applied) deps.setFiles(previous);
         throw err;
       }
+      return { files: next, deferred: true };
     } finally {
       if (timer) clearTimeout(timer);
     }
-    return next;
   };
 
   /**
@@ -639,8 +644,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     };
 
     let replaced: TeleFile[] = [];
+    let commitDeferred = false;
     try {
-      await commitFiles(channelId, (current) => {
+      const committed = await commitFiles(channelId, (current) => {
         const currentNode = nodeForPath(current, target);
         if (currentNode?.isFolder) {
           throw new WebdavError(409, "Cannot overwrite a collection with a file");
@@ -652,6 +658,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         const base = current.filter((entry) => !removedIds.has(entry.id));
         return deps.reconstructMissingFolders([...base, newFile], channelId).healedFiles;
       });
+      commitDeferred = committed.deferred;
     } catch (err) {
       // Bytes are on Telegram but the catalog rejected them: delete them so a
       // failed PUT does not leave an orphaned document behind. A commit that
@@ -668,7 +675,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       throw err;
     }
 
-    if (replaced.length > 0) {
+    if (replaced.length > 0 && !commitDeferred) {
       await deps.deleteMessages(channelId, messageIds(replaced)).catch(() => {});
     }
 
@@ -760,6 +767,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     if (isWithinPath(destination, source)) {
       throw new WebdavError(409, "Cannot move a collection into itself");
     }
+    if (isWithinPath(source, destination)) {
+      throw new WebdavError(409, "Destination is an ancestor of source");
+    }
     if (!folderExists(deps.getFiles(), dirname(destination))) {
       throw new WebdavError(409, "Destination parent does not exist");
     }
@@ -832,6 +842,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     if (isWithinPath(destination, source)) {
       throw new WebdavError(409, "Cannot copy a collection into itself");
     }
+    if (isWithinPath(source, destination)) {
+      throw new WebdavError(409, "Destination is an ancestor of source");
+    }
     const files = deps.getFiles();
     const sourceNode = nodeForPath(files, source);
     if (!sourceNode) throw new WebdavError(404, "Source not found");
@@ -853,14 +866,17 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     const created: TeleFile[] = [];
     try {
       for (const entry of copyFiles) {
-        const destinationFolder = rebaseFolderPath(entry.folderPath, source, destination);
-        const cloned = await deps.cloneFile(channelId, entry, destinationFolder, entry.name);
+        const destinationFolder = sourceNode.isFolder
+          ? rebaseFolderPath(entry.folderPath, source, destination)
+          : dirname(destination);
+        const targetName = sourceNode.isFolder ? entry.name : basename(destination);
+        const cloned = await deps.cloneFile(channelId, entry, destinationFolder, targetName);
         const messageId = Number(cloned.message?.id ?? 0);
         if (!messageId) throw new WebdavError(502, "Telegram did not return a message id");
         created.push({
           ...entry,
           id: deps.newId(),
-          name: sourceNode.isFolder ? entry.name : basename(destination),
+          name: targetName,
           folderPath: destinationFolder,
           messageId,
           uploadedAt: deps.now(),

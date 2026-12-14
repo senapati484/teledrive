@@ -846,4 +846,152 @@ describe("WebDAV handler", () => {
     expect(response.status).toBe(207);
     expect(response.body).toContain("HTTP/1.1 403 Forbidden");
   });
+
+  it("rejects MOVE and COPY onto an ancestor path without deleting or cloning (M1)", async () => {
+    const { deps, state } = makeDeps([
+      folderEntry("A", "/"),
+      folderEntry("B", "/A"),
+      fileEntry("f.txt", "/A/B", { messageId: 42 }),
+    ]);
+    const handler = createWebdavHandler(deps);
+
+    const moveFileToAncestor = await handler.handle(
+      request({ id: 1, method: "MOVE", path: "/A/B/f.txt", destination: "/A" })
+    );
+    expect(moveFileToAncestor.status).toBe(409);
+
+    const moveFolderToAncestor = await handler.handle(
+      request({ id: 2, method: "MOVE", path: "/A/B", destination: "/A" })
+    );
+    expect(moveFolderToAncestor.status).toBe(409);
+
+    const copyToAncestor = await handler.handle(
+      request({ id: 3, method: "COPY", path: "/A/B/f.txt", destination: "/A" })
+    );
+    expect(copyToAncestor.status).toBe(409);
+
+    expect(state.deleted).toEqual([]);
+    expect(state.cloned).toEqual([]);
+    expect(state.files.map((f) => `${f.folderPath}|${f.name}`)).toEqual([
+      "/|A",
+      "/A|B",
+      "/A/B|f.txt",
+    ]);
+  });
+
+  it("copies a single file into a different folder with the destination folder and name (M2)", async () => {
+    const { deps, state } = makeDeps([
+      ...baseFiles(),
+      folderEntry("Other", "/"),
+    ]);
+    const cloneCalls: Array<{ folder: string; name: string }> = [];
+    const origClone = deps.cloneFile;
+    deps.cloneFile = async (channelId, existing, destinationFolder, fileName) => {
+      cloneCalls.push({ folder: destinationFolder, name: fileName });
+      return origClone(channelId, existing, destinationFolder, fileName);
+    };
+    const handler = createWebdavHandler(deps);
+
+    const response = await handler.handle(
+      request({ id: 1, method: "COPY", path: "/Docs/a.txt", destination: "/Other/copied.txt" })
+    );
+    expect(response.status).toBe(201);
+    expect(cloneCalls).toEqual([{ folder: "/Other", name: "copied.txt" }]);
+    const copied = state.files.find((entry) => entry.name === "copied.txt");
+    expect(copied?.folderPath).toBe("/Other");
+    expect(
+      state.files.some((entry) => entry.folderPath === "/Docs" && entry.name === "copied.txt")
+    ).toBe(false);
+    expect(state.files.some((entry) => entry.folderPath === "/Docs" && entry.name === "a.txt")).toBe(
+      true
+    );
+  });
+
+  it("keeps optimistic state on deferred-commit PUT for a new file (M3/m16)", async () => {
+    const { deps, state } = makeDeps(baseFiles());
+    const deferredErr = Object.assign(new Error("IndexRetryExhaustedError"), {
+      name: "IndexRetryExhaustedError",
+    });
+    deps.isDeferredError = (err) => err === deferredErr;
+    state.saveError = deferredErr;
+    const handler = createWebdavHandler(deps);
+
+    const response = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/deferred.txt",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 10,
+      })
+    );
+    expect(response.status).toBe(201);
+    expect(state.deleted).toEqual([]);
+    expect(
+      state.files.some((entry) => entry.folderPath === "/Docs" && entry.name === "deferred.txt")
+    ).toBe(true);
+  });
+
+  it("does not delete old Telegram messages on PUT replace when commit is deferred (M3/m16)", async () => {
+    const { deps, state } = makeDeps([
+      folderEntry("Docs", "/"),
+      fileEntry("target.txt", "/Docs", { messageId: 42 }),
+    ]);
+    const deferredErr = Object.assign(new Error("IndexRetryExhaustedError"), {
+      name: "IndexRetryExhaustedError",
+    });
+    deps.isDeferredError = (err) => err === deferredErr;
+    state.saveError = deferredErr;
+    const handler = createWebdavHandler(deps);
+
+    const response = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/target.txt",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 10,
+      })
+    );
+    expect(response.status).toBe(204);
+    expect(state.deleted).toEqual([]);
+    const current = state.files.find(
+      (entry) => entry.folderPath === "/Docs" && entry.name === "target.txt"
+    );
+    expect(current?.messageId).toBe(99);
+  });
+
+  it("keeps both old and new messages if a deadline-exceeded PUT later parks as deferred (M3)", async () => {
+    const { deps, state } = makeDeps([
+      folderEntry("Docs", "/"),
+      fileEntry("target.txt", "/Docs", { messageId: 42 }),
+    ]);
+    const deferredErr = Object.assign(new Error("IndexRetryExhaustedError"), {
+      name: "IndexRetryExhaustedError",
+    });
+    deps.isDeferredError = (err) => err === deferredErr;
+    let rejectSave!: (err: unknown) => void;
+    const promise = new Promise<void>((_resolve, reject) => {
+      rejectSave = reject;
+    });
+    state.saveDeferred = { promise, resolve: () => {}, reject: rejectSave };
+    const handler = createWebdavHandler(deps);
+
+    const response = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/target.txt",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 10,
+      })
+    );
+    expect(response.status).toBe(503);
+
+    rejectSave(deferredErr);
+    await promise.catch(() => {});
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(state.deleted).toEqual([]);
+  });
 });
