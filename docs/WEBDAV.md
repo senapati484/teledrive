@@ -5,6 +5,9 @@ Finder, Windows Explorer-compatible clients (RaiDrive, NetDrive), or `rclone
 mount` can use it as a drive letter. The feature is **opt-in** and disabled by
 default.
 
+**New in v0.1.7:** Native Windows automount via WinFsp — mount TeleDrive as a
+Windows drive letter (e.g., `Z:`) without external tools like RaiDrive or rclone.
+
 ```
 ┌──────────────────┐   HTTP/1.1 (127.0.0.1)   ┌─────────────────────────────┐
 │ RaiDrive / rclone│ ───────────────────────► │ Rust WebDAV socket (webdav) │
@@ -55,7 +58,45 @@ on Unix). The password is stored there so the server can verify Basic auth.
 
 ## Mount it
 
-### Windows — RaiDrive / NetDrive
+### Windows — Native WinFsp Automount (v0.1.7)
+
+**Recommended for Windows users.** TeleDrive now includes native WinFsp integration
+that mounts your Telegram drive as a Windows drive letter without external tools.
+
+1. **Install WinFsp** (if not already installed):
+   - Download from [winfsp.dev](https://winfsp.dev/rel/)
+   - Or TeleDrive will detect if WinFsp is missing and show installation instructions
+
+2. **Open Settings → Network Drive (WebDAV)**:
+   - Enable the WebDAV server
+   - Configure your **Drive letter** (default: `Z:`)
+   - Toggle **Auto-mount on startup** if you want the drive to mount automatically
+
+3. **Mount the drive**:
+   - Click **Mount Drive** to manually mount, or
+   - Restart TeleDrive if auto-mount is enabled
+   - The drive appears in File Explorer as `Z:` (or your chosen letter)
+
+4. **Manage the mount**:
+   - **Unmount Drive** button to disconnect
+   - Mount status badge shows current state (mounted/unmounted/error)
+   - Drive letter can be changed at any time
+
+**Features:**
+- Native WinFsp filesystem bridge (no rclone or RaiDrive needed)
+- Configurable drive letter (default `Z:`)
+- Auto-mount on TeleDrive startup
+- WinFsp installation detection with helpful warnings
+- Manual mount/unmount controls
+- Real-time mount status updates
+
+**Troubleshooting:**
+- If mount fails, check that WinFsp is installed
+- Verify the WebDAV server is enabled and running
+- Check the mount status badge for error messages
+- Try unmounting and remounting the drive
+
+### Windows — RaiDrive / NetDrive (Alternative)
 
 1. Install RaiDrive (free) or NetDrive.
 2. Add a new drive → **WebDAV**.

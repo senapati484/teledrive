@@ -62,7 +62,7 @@ Zero server costs. Zero subscriptions. Direct MTProto encryption straight to Tel
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.5 is officially live!** Introducing native hardware biometric authentication (Touch ID, Windows Hello, Android Biometrics), customizable 4–6 digit dynamic PIN security, OS window switcher privacy shielding, live in-app update checks, and meticulous UI/UX craft refinements across all 11 supported languages. Read the full [**v0.1.5 Release Notes**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) or download verified native installers below.
+> 🚀 **TeleDrive v0.1.7 is officially live!** Introducing native Windows automounting via WinFsp, file splitting for >2GB files, optional AES-256 end-to-end encryption, index-only move/rename operations, and optional disk cache for faster access. Read the full [**v0.1.7 Release Notes**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) or download verified native installers below.
 
 ---
 
@@ -137,6 +137,11 @@ shasum -a 256 <filename>
 
 - **Hardware Biometrics & App Lock (v0.1.5)**: Protect your drive with Touch ID, Windows Hello, and Android Biometrics, customizable 4–6 digit dynamic PIN security, background window privacy shields in OS app switchers, and auto-lock inactivity timers.
 - **Live In-App Update Checker (v0.1.5)**: Automated background and on-demand semantic version checks against official releases with in-app release alerts and direct SourceForge installer access.
+- **Windows Automount via WinFsp (v0.1.7)**: Native Windows drive mounting with configurable drive letter (default `Z:`), auto-mount on startup, WinFsp installation detection, and manual mount/unmount controls. See [`docs/WEBDAV.md`](docs/WEBDAV.md).
+- **File Splitting for >2GB Files (v0.1.7)**: Disk-backed WinFsp streaming with multi-segment WebDAV support for files larger than Telegram's 2GB limit. Files are split into 1.9GB parts and seamlessly reassembled on download.
+- **Optional AES-256 End-to-End Encryption (v0.1.7)**: Client-side encryption with wrapped-key password rotation, vault protection, and passphrase-based key management. Encrypt files before upload to Telegram.
+- **Index-Only Move/Rename Operations (v0.1.7)**: Instant file operations that update the catalog index without re-uploading to Telegram. Reference-safe message deletion ensures shared messages are never deleted.
+- **Optional Disk Cache (v0.1.7)**: LRU disk cache with configurable size limits, 1MB preview cache for thumbnails (head/tail), ETag/size freshness verification, and cache statistics UI.
 - **Unlimited Cloud**: Uses your private Telegram channel as the backing store with `0` recurring fees, SHA-256 duplicate detection (`<= 2 GiB` zero-upload message cloning), and resumable upload checkpoints.
 - **Bypass Single-File Caps (`> 2/4 GB`)**: Automatically splits oversized files into deterministic ordered segments and seamlessly streams them back together on download.
 - **Optional Zero-Knowledge E2EE (`TDE1`)**: Client-side PBKDF2-SHA256 + 512 KiB chunked AES-256-GCM encryption with random-access block seeking.
