@@ -30,6 +30,7 @@ import {
   type UploadCheckpoint,
 } from "../upload/uploadCheckpoints";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
+import { uploadPartSemaphore } from "./uploadSemaphore";
 import type { TeleFileEncryption, TeleFileSegment } from "../types";
 
 export const UPLOAD_CHUNK_SIZE = 512 * 1024; // 512 KiB recommended chunk size for Telegram
@@ -223,6 +224,18 @@ export interface HashedUploadResult {
   enc?: TeleFileEncryption;
 }
 
+/** Aborts a web request instead of holding it through a long Telegram cooldown. */
+export class FloodWaitAbortError extends Error {
+  readonly code = "FLOOD_WAIT_ABORT";
+  readonly floodWaitSeconds: number;
+
+  constructor(floodWaitSeconds: number) {
+    super(`Telegram FLOOD_WAIT_${floodWaitSeconds}s exceeds the WebDAV abort threshold`);
+    this.name = "FloodWaitAbortError";
+    this.floodWaitSeconds = floodWaitSeconds;
+  }
+}
+
 export interface UploadAdvancedOptions {
   /** Stable fingerprint key enabling part-level & segment-level checkpoint resume. */
   checkpointKey?: string;
@@ -236,6 +249,12 @@ export interface UploadAdvancedOptions {
   encryptionSaltB64?: string | null;
   /** Optional anonymized Telegram document filename when encrypting (e.g., `<id>.tde`). */
   anonymizedFileName?: string;
+  /**
+   * WebDAV: abort with `FloodWaitAbortError` when Telegram asks to wait longer
+   * than this, so the HTTP client gets `503 + Retry-After` instead of hanging
+   * for the full cooldown. Short cooldowns are still waited out normally.
+   */
+  floodWaitAbortSeconds?: number;
 }
 
 /**
@@ -490,29 +509,38 @@ export async function uploadFileToTelegram(
         task = (async () => {
           await withTelegramRetry(
             () =>
-              withTimeout(
-                isBigSeg
-                  ? client.invoke(
-                      new Api.upload.SaveBigFilePart({
-                        fileId: segFileId,
-                        filePart: partIndex,
-                        fileTotalParts: segTotalParts,
-                        bytes: Buffer.from(wireBytes),
-                      })
-                    )
-                  : client.invoke(
-                      new Api.upload.SaveFilePart({
-                        fileId: segFileId,
-                        filePart: partIndex,
-                        bytes: Buffer.from(wireBytes),
-                      })
-                    ),
-                CHUNK_TIMEOUT_MS,
-                chunkLabel
+              uploadPartSemaphore.run(() =>
+                withTimeout(
+                  isBigSeg
+                    ? client.invoke(
+                        new Api.upload.SaveBigFilePart({
+                          fileId: segFileId,
+                          filePart: partIndex,
+                          fileTotalParts: segTotalParts,
+                          bytes: Buffer.from(wireBytes),
+                        })
+                      )
+                    : client.invoke(
+                        new Api.upload.SaveFilePart({
+                          fileId: segFileId,
+                          filePart: partIndex,
+                          bytes: Buffer.from(wireBytes),
+                        })
+                      ),
+                  CHUNK_TIMEOUT_MS,
+                  chunkLabel
+                )
               ),
             chunkLabel,
             5,
             (e) => {
+              if (
+                e.floodSeconds !== null &&
+                advanced?.floodWaitAbortSeconds !== undefined &&
+                e.floodSeconds > advanced.floodWaitAbortSeconds
+              ) {
+                throw new FloodWaitAbortError(e.floodSeconds);
+              }
               retriedThisPart = true;
               if (shouldThrottleOnRetry(e) && partConcurrency > 1) {
                 partConcurrency = nextConcurrencyAfterFlood(partConcurrency);
