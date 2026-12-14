@@ -13,7 +13,8 @@
     "encryption": "Enkripsi",
     "security": "Security & App Lock",
     "general": "Umum",
-    "network": "Jaringan & Proxy"
+    "network": "Jaringan & Proxy",
+    "webdav": "Drive Jaringan (WebDAV)"
   },
   "language": {
     "title": "Bahasa",
@@ -96,7 +97,26 @@
       "description": "Folder dicerminkan di bawah root cadangan perangkat Anda dan tetap disinkronkan secara otomatis.",
       "empty": "Belum ada folder yang ditambahkan. Klik \"Tambah folder\" di bawah.",
       "add": "Tambah folder",
-      "pickerTitle": "Pilih folder untuk dicadangkan"
+      "enterManually": "Masukkan jalur secara manual",
+      "pickerTitle": "Pilih folder untuk dicadangkan",
+      "dialog": {
+        "title": "Pilih Folder Sumber",
+        "description": "Pilih folder bawaan di perangkat Anda atau masukkan jalur folder absolut secara manual.",
+        "presets": "Folder Perangkat Umum",
+        "camera": "Kamera (DCIM)",
+        "downloads": "Unduhan",
+        "pictures": "Gambar",
+        "documents": "Dokumen",
+        "music": "Musik",
+        "movies": "Video",
+        "whatsapp": "Media WhatsApp",
+        "telegram": "Unduhan Telegram",
+        "customPath": "Jalur Folder",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "Tambah Folder",
+        "cancel": "Batal",
+        "invalidPath": "Harap berikan jalur folder yang valid"
+      }
     },
     "excludes": {
       "title": "Pola pengecualian",
@@ -111,44 +131,13 @@
       "active": "Aktif",
       "description": "Seberapa sering TeleDrive harus memindai ulang folder sumber Anda. Hanya berkas yang berubah yang diunggah ulang.",
       "off": "Nonaktif",
+      "onChange": "Saat file berubah",
       "every6h": "Setiap 6 jam",
       "every12h": "Setiap 12 jam",
-      "every24h": "Setiap 24 jam",
-      "onChange": "Saat file berubah"
+      "every24h": "Setiap 24 jam"
     },
     "lastBackup": "Pencadangan terakhir:",
     "lastBackupAgo": "{{time}} yang lalu",
-    "never": "Tidak pernah",
-    "runNow": "Cadangkan Sekarang",
-    "running": "Sedang mencadangkan…",
-    "toasts": {
-      "folderAdded": "Folder sumber ditambahkan",
-      "folderRemoved": "Folder sumber dihapus",
-      "patternAdded": "Pola pengecualian ditambahkan",
-      "patternRemoved": "Pola pengecualian dihapus",
-      "patternEmpty": "Harap masukkan pola yang tidak kosong.",
-      "cadenceUpdated": "Frekuensi pencadangan diperbarui",
-      "maxFolders_one": "Maksimal {{count}} folder sumber.",
-      "maxFolders_other": "Maksimal {{count}} folder sumber.",
-      "maxExcludes_one": "Maksimal {{count}} pola pengecualian.",
-      "maxExcludes_other": "Maksimal {{count}} pola pengecualian.",
-      "pickerFailed": "Tidak dapat membuka pemilih folder",
-      "noFolders": "Pilih setidaknya satu folder sumber terlebih dahulu"
-    },
-    "lastResult": {
-      "uploaded_one": "{{count}} terunggah, ",
-      "uploaded_other": "{{count}} terunggah, ",
-      "unchanged_one": "{{count}} tidak berubah, ",
-      "unchanged_other": "{{count}} tidak berubah, ",
-      "failed_one": "{{count}} gagal",
-      "failed_other": "{{count}} gagal",
-      "deleted_one": "{{count}} dihapus dari disk",
-      "deleted_other": "{{count}} dihapus dari disk"
-    },
-    "progressHint": "Lihat panel progres di sudut kanan bawah.",
-    "cancel": "Batal",
-    "howItWorks": "<strong>Cara kerja pencadangan:</strong> TeleDrive memindai folder yang Anda pilih, membandingkannya dengan manifes lokal, dan hanya mengunggah file baru atau yang diubah.",
-    "viewBackups": "Lihat Cadangan",
     "lastAttempt": "Upaya terakhir:",
     "lastAttemptAgo": "{{time}} yang lalu",
     "runStatus": {
@@ -160,6 +149,18 @@
     "missingRoots_one": "{{count}} folder sumber tidak tersedia. Folder lain berhasil dicadangkan.",
     "missingRoots_other": "{{count}} folder sumber tidak tersedia. Folder lain berhasil dicadangkan.",
     "editFolders": "Edit folder",
+    "never": "Tidak pernah",
+    "lastResult": {
+      "uploaded_one": "{{count}} terunggah, ",
+      "uploaded_other": "{{count}} terunggah, ",
+      "unchanged_one": "{{count}} tidak berubah, ",
+      "unchanged_other": "{{count}} tidak berubah, ",
+      "failed_one": "{{count}} gagal",
+      "failed_other": "{{count}} gagal",
+      "deleted_one": "{{count}} dihapus dari disk",
+      "deleted_other": "{{count}} dihapus dari disk"
+    },
+    "progressHint": "Lihat panel progres di sudut kanan bawah.",
     "autoDelete": {
       "title": "Hapus dari disk setelah dicadangkan",
       "description": "Setelah setiap pencadangan, file dari folder cadangan Anda yang sudah aman di Telegram dihapus dari komputer ini. Hanya file di folder yang tercantum di atas yang terpengaruh, dan file yang diubah setelah diunggah tetap disimpan hingga dicadangkan lagi.",
@@ -179,21 +180,31 @@
       "degraded_one": "{{count}} folder tidak dipantau (hilang atau tidak dapat diakses). Dicoba lagi setiap 5 menit.",
       "degraded_other": "{{count}} folder tidak dipantau (hilang atau tidak dapat diakses). Dicoba lagi setiap 5 menit.",
       "nextRetry": "Beberapa file gagal. Percobaan otomatis berikutnya pukul {{time}}."
+    },
+    "cancel": "Batal",
+    "running": "Sedang mencadangkan…",
+    "runNow": "Cadangkan Sekarang",
+    "howItWorks": "<strong>Cara kerja pencadangan:</strong> TeleDrive memindai folder yang Anda pilih, membandingkannya dengan manifes lokal, dan hanya mengunggah file baru atau yang diubah.",
+    "viewBackups": "Lihat Cadangan",
+    "toasts": {
+      "maxFolders_one": "Maksimal {{count}} folder sumber.",
+      "maxFolders_other": "Maksimal {{count}} folder sumber.",
+      "maxExcludes_one": "Maksimal {{count}} pola pengecualian.",
+      "maxExcludes_other": "Maksimal {{count}} pola pengecualian.",
+      "pickerFailed": "Tidak dapat membuka pemilih folder",
+      "noFolders": "Pilih setidaknya satu folder sumber terlebih dahulu"
+    },
+    "androidPermission": {
+      "title": "Izin penyimpanan Android diperlukan",
+      "description": "Izinkan TeleDrive membaca folder perangkat bersama (Foto, Unduhan, Dokumen) sebelum menjalankan sinkronisasi cadangan.",
+      "grant": "Berikan akses penyimpanan",
+      "settingsOpened": "Aktifkan 'Akses semua file' untuk TeleDrive, lalu kembali untuk memulai sinkronisasi.",
+      "prompted": "Izinkan akses penyimpanan saat diminta untuk mulai menyinkronkan folder Anda."
     }
   },
   "appearance": {
     "title": "Tampilan",
     "description": "Sesuaikan tampilan visual TeleDrive di perangkat Anda.",
-    "theme": {
-      "title": "Tema Antarmuka",
-      "description": "Pilih antara mode terang dan gelap, atau sesuaikan dengan sistem operasi Anda.",
-      "light": "Terang",
-      "lightDesc": "Antarmuka yang bersih dan cerah",
-      "dark": "Gelap",
-      "darkDesc": "Nyaman di mata saat gelap",
-      "system": "Sistem",
-      "systemDesc": "Mengikuti pengaturan sistem Anda"
-    },
     "themeMode": {
       "title": "Mode Tema",
       "description": "Pilih apakah TeleDrive menggunakan tampilan terang, gelap, atau adaptif sistem."
@@ -217,32 +228,6 @@
   "storage": {
     "title": "Penyimpanan & Cache",
     "description": "Kelola penggunaan disk lokal dan data offline.",
-    "cloud": {
-      "title": "Kapasitas Cloud",
-      "unlimited": "Tanpa Batas",
-      "description": "Didukung oleh saluran pribadi Telegram Anda tanpa batas kuota.",
-      "stored": "Tersimpan di Telegram"
-    },
-    "local": {
-      "title": "Penyimpanan Lokal",
-      "description": "Lokasi cache lokal dan database di komputer ini.",
-      "path": "Jalur Data Aplikasi",
-      "openFolder": "Buka Folder",
-      "clearCache": "Hapus Cache Lokal",
-      "clearing": "Sedang membersihkan…",
-      "confirmClearTitle": "Hapus Cache Lokal?",
-      "confirmClearDesc": "Semua pratinjau lokal dan berkas sementara akan dihapus. Berkas Anda di Telegram tidak akan terpengaruh.",
-      "cancel": "Batal",
-      "confirm": "Hapus Cache"
-    },
-    "toasts": {
-      "cacheCleared": "Cache lokal berhasil dibersihkan.",
-      "cacheClearFailed": "Gagal membersihkan cache lokal.",
-      "channelNotInitialised": "Saluran penyimpanan belum diinisialisasi.",
-      "refreshed": "Penyimpanan diperbarui dari Telegram.",
-      "refreshFailed": "Gagal memperbarui data penyimpanan.",
-      "indexIncomplete": "Tidak dapat memverifikasi indeks lengkap. File cache tetap ditampilkan; perubahan dijeda."
-    },
     "totalUsed": "Total Penyimpanan Digunakan",
     "calculating": "Menghitung…",
     "ofUnlimited": "dari Tak Terbatas",
@@ -255,13 +240,19 @@
     },
     "recalculating": "Menghitung ulang…",
     "recalculate": "Hitung Ulang Penyimpanan",
+    "indexSave": {
+      "saving": "Menyimpan daftar file yang diperbarui ke Telegram…",
+      "retrying": "Telegram membatasi laju penyimpanan. Mencoba lagi otomatis dalam {{seconds}} dtk. File Anda aman."
+    },
     "info": {
       "noLimit": "Telegram tidak membatasi volume kumulatif data yang disimpan di saluran pribadi.",
       "fileLimits": "Batas file individu: hingga <strong>2 GB</strong> per file untuk akun standar, dan hingga <strong>4 GB</strong> untuk pelanggan Telegram Premium."
     },
-    "indexSave": {
-      "saving": "Menyimpan daftar file yang diperbarui ke Telegram…",
-      "retrying": "Telegram membatasi laju penyimpanan. Mencoba lagi otomatis dalam {{seconds}} dtk. File Anda aman."
+    "toasts": {
+      "channelNotInitialised": "Saluran penyimpanan belum diinisialisasi.",
+      "refreshed": "Penyimpanan diperbarui dari Telegram.",
+      "refreshFailed": "Gagal memperbarui data penyimpanan.",
+      "indexIncomplete": "Tidak dapat memverifikasi indeks lengkap. File cache tetap ditampilkan; perubahan dijeda."
     },
     "recovery": {
       "button": "Pulihkan file yang hilang",
@@ -307,35 +298,37 @@
   "about": {
     "title": "Tentang TeleDrive",
     "description": "Informasi aplikasi, lisensi, dan kontributor.",
-    "appTitle": "TeleDrive Desktop",
+    "logoAlt": "Logo TeleDrive",
     "tagline": "Penyimpanan cloud pribadi tanpa batas didukung oleh saluran Telegram pribadi Anda sendiri.",
-    "version": "Versi {{version}}",
+    "summary": "TeleDrive adalah klien drive cloud lintas platform sumber terbuka yang didukung oleh Telegram. Ini memetakan penyimpanan file Anda ke saluran Telegram pribadi dan mengatur file Anda ke dalam drive virtual dengan pencarian cepat, pratinjau, dan sinkronisasi waktu nyata.",
     "starOnGithub": "Beri bintang di GitHub",
     "githubRepository": "Repositori GitHub",
     "reportIssue": "Laporkan Masalah",
     "watchDemo": "Tonton Demo",
     "joinBeta": "Bergabung Beta Testing",
     "website": "Situs Web Resmi",
-    "github": "Repositori GitHub",
-    "license": "Lisensi GPL-3.0",
-    "checkForUpdates": "Periksa Pembaruan",
-    "checking": "Memeriksa…",
-    "upToDate": "Anda menggunakan versi terbaru.",
-    "newVersionAvailable": "Versi baru tersedia: {{version}}",
-    "downloadUpdate": "Unduh Pembaruan",
+    "architecture": "Arsitektur penyimpanan cloud berbasis saluran",
+    "checkingUpdates": "Memeriksa pembaruan...",
+    "checkUpdates": "Periksa Pembaruan",
     "disclaimer": {
       "title": "Penafian",
       "body": "TeleDrive adalah aplikasi klien sumber terbuka independen dan tidak berafiliasi, diotorisasi, dikelola, disponsori, atau didukung oleh Telegram FZ-LLC atau afiliasinya."
     },
-    "logoAlt": "Logo TeleDrive",
-    "summary": "TeleDrive adalah klien drive cloud lintas platform sumber terbuka yang didukung oleh Telegram. Ini memetakan penyimpanan file Anda ke saluran Telegram pribadi dan mengatur file Anda ke dalam drive virtual dengan pencarian cepat, pratinjau, dan sinkronisasi waktu nyata.",
-    "architecture": "Arsitektur penyimpanan cloud berbasis saluran",
-    "checkingUpdates": "Memeriksa pembaruan...",
-    "checkUpdates": "Periksa Pembaruan",
+    "updateDialog": {
+      "readyBadge": "Pembaruan Tersedia",
+      "releaseNotesTitle": "Yang baru di versi ini",
+      "description": "Versi terbaru TeleDrive siap untuk diunduh.",
+      "later": "Ingatkan saya nanti",
+      "downloadPlatform": "Unduh {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "Gagal membuka tautan.",
       "upToDate": "Aplikasi sudah versi terbaru!",
-      "latestVersion": "TeleDrive v{{version}} adalah versi terbaru."
+      "latestVersion": "TeleDrive v{{version}} adalah versi terbaru.",
+      "updateAvailable": "Pembaruan Tersedia!",
+      "updateAvailableDesc": "TeleDrive v{{version}} tersedia untuk diunduh.",
+      "checkFailed": "Tidak dapat memeriksa pembaruan.",
+      "checkFailedDesc": "Periksa koneksi Anda atau kunjungi rilis GitHub."
     }
   },
   "encryption": {
@@ -565,6 +558,44 @@
       "invalidFields": "Periksa host, port, dan secret.",
       "saveFailed": "Gagal menerapkan pengaturan proxy.",
       "clearFailed": "Gagal menonaktifkan proxy."
+    }
+  },
+  "webdav": {
+    "title": "Drive Jaringan (WebDAV)",
+    "description": "Ekspos TeleDrive Anda sebagai endpoint WebDAV lokal dan mount sebagai huruf drive.",
+    "enable": {
+      "title": "Aktifkan server WebDAV lokal",
+      "description": "Hanya berjalan saat TeleDrive terbuka. Mengikat ke 127.0.0.1 dan memerlukan autentikasi HTTP Basic."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Nama pengguna",
+      "password": "Kata sandi",
+      "togglePassword": "Tampilkan atau sembunyikan kata sandi",
+      "regenerate": "Buat kata sandi baru",
+      "passwordHint": "Kata sandi kosong diganti dengan kata sandi acak 24 karakter saat pertama kali server dimulai."
+    },
+    "actions": {
+      "apply": "Terapkan",
+      "copyUrl": "Salin URL"
+    },
+    "status": {
+      "running": "Berjalan",
+      "stopped": "Dihentikan"
+    },
+    "mountUrl": "URL Mount",
+    "mountHint": "Gunakan URL ini dengan RaiDrive atau NetDrive di Windows, atau rclone mount dengan WinFsp. Lihat docs/WEBDAV.md untuk langkah detailnya.",
+    "security": {
+      "title": "Catatan keamanan",
+      "body": "Server hanya mendengarkan di 127.0.0.1 dan menolak permintaan yang berasal dari browser. Lalu lintas antara klien mount dan TeleDrive berupa HTTP biasa pada antarmuka loopback; jangan meneruskan port atau mengikatnya ke alamat LAN."
+    },
+    "toasts": {
+      "invalidPort": "Port harus antara 1 dan 65535.",
+      "started": "Server WebDAV berjalan di {{url}}",
+      "stopped": "Server WebDAV dihentikan.",
+      "saveFailed": "Tidak dapat memperbarui server WebDAV.",
+      "passwordRegenerated": "Kata sandi WebDAV baru dibuat.",
+      "passwordFailed": "Tidak dapat membuat kata sandi baru."
     }
   }
 }

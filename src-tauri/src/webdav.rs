@@ -132,19 +132,29 @@ fn normalize_settings(mut settings: WebdavSettings) -> WebdavSettings {
 }
 
 fn generate_password() -> String {
-    // 24 characters from an unambiguous alphabet (~143 bits of entropy).
+    // 24 characters from an unambiguous 57-char alphabet (~140 bits of entropy),
+    // using rejection sampling (< 228 = 57 * 4) to avoid modulo bias.
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-    let mut bytes = [0u8; 24];
-    if getrandom::fill(&mut bytes).is_err() {
-        // getrandom failing is catastrophic for security; never fall back to
-        // a predictable password. Callers surface the empty password and the
-        // UI asks the user to set one.
-        return String::new();
+    const LIMIT: u8 = 228; // 57 * 4
+    let mut out = String::with_capacity(24);
+    let mut buf = [0u8; 32];
+    while out.len() < 24 {
+        if getrandom::fill(&mut buf).is_err() {
+            // getrandom failing is catastrophic for security; never fall back to
+            // a predictable password. Callers surface the empty password and the
+            // UI asks the user to set one.
+            return String::new();
+        }
+        for &b in &buf {
+            if b < LIMIT {
+                out.push(ALPHABET[(b as usize) % ALPHABET.len()] as char);
+                if out.len() == 24 {
+                    break;
+                }
+            }
+        }
     }
-    bytes
-        .iter()
-        .map(|b| ALPHABET[(*b as usize) % ALPHABET.len()] as char)
-        .collect()
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -990,9 +1000,23 @@ fn handle_connection(
         }
     };
 
-    let destination = headers
-        .get("destination")
-        .and_then(|value| decode_virtual_path(value).ok());
+    let destination = match headers.get("destination") {
+        Some(value) => match decode_virtual_path(value) {
+            Ok(dest) => Some(dest),
+            Err(()) => {
+                let _ = write_simple_response(
+                    stream,
+                    400,
+                    "Bad Request",
+                    &[],
+                    b"Invalid Destination header",
+                    false,
+                );
+                return;
+            }
+        },
+        None => None,
+    };
 
     let is_put = method == "PUT";
     let _put_permit = if is_put {
@@ -1418,11 +1442,12 @@ fn authorized(headers: &HashMap<String, String>, config: &ServerConfig) -> bool 
     let Some(value) = headers.get("authorization") else {
         return false;
     };
-    let Some(encoded) = value.trim().strip_prefix("Basic ").or_else(|| {
-        value
-            .trim()
-            .strip_prefix("basic ")
-    }) else {
+    let trimmed = value.trim();
+    let Some(encoded) = trimmed
+        .get(..6)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("basic "))
+        .map(|_| &trimmed[6..])
+    else {
         return false;
     };
     let Some(raw) = base64_decode(encoded.trim()) else {
@@ -1434,8 +1459,9 @@ fn authorized(headers: &HashMap<String, String>, config: &ServerConfig) -> bool 
     let Some((user, pass)) = text.split_once(':') else {
         return false;
     };
-    constant_time_eq(user.as_bytes(), config.username.as_bytes())
-        && constant_time_eq(pass.as_bytes(), config.password.as_bytes())
+    let user_ok = constant_time_eq(user.as_bytes(), config.username.as_bytes());
+    let pass_ok = constant_time_eq(pass.as_bytes(), config.password.as_bytes());
+    user_ok & pass_ok
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -1507,13 +1533,23 @@ pub fn decode_virtual_path(target: &str) -> Result<String, ()> {
     }
     let mut path_part = raw;
     if let Some(rest) = raw
-        .strip_prefix("http://")
-        .or_else(|| raw.strip_prefix("https://"))
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("http://"))
+        .map(|_| &raw[7..])
+        .or_else(|| {
+            raw.get(..8)
+                .filter(|p| p.eq_ignore_ascii_case("https://"))
+                .map(|_| &raw[8..])
+        })
     {
-        match rest.find('/') {
-            Some(index) => path_part = &rest[index..],
-            None => path_part = "/",
+        let (authority, path_suffix) = match rest.find('/') {
+            Some(index) => (&rest[..index], &rest[index..]),
+            None => (rest, "/"),
+        };
+        if !is_loopback_host(authority) {
+            return Err(());
         }
+        path_part = path_suffix;
     }
     if let Some(hash) = path_part.find('#') {
         path_part = &path_part[..hash];
@@ -1634,9 +1670,10 @@ impl HttpResponse {
             Body::Empty
         };
 
-        if !headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        if !matches!(body, Body::Empty)
+            && !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         {
             let default_type = match &body {
                 Body::Bytes(_) => "application/xml; charset=utf-8",
@@ -1838,6 +1875,7 @@ fn status_text(status: u16) -> &'static str {
         412 => "Precondition Failed",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
         423 => "Locked",
         424 => "Failed Dependency",
         431 => "Request Header Fields Too Large",
@@ -2560,6 +2598,77 @@ mod tests {
         assert_eq!(status, 504);
         let body_path = captured_body_path.lock().unwrap().clone().unwrap();
         assert!(body_path.exists(), "504 timeout must leave body_path intact for TS");
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn handles_basic_scheme_case_416_status_text_empty_content_type_and_destination_nits() {
+        // n2: 416 status text
+        assert_eq!(status_text(416), "Range Not Satisfiable");
+
+        // n4: case-insensitive Basic scheme
+        let config = ServerConfig {
+            port: 0,
+            username: "teledrive".to_string(),
+            password: "secret".to_string(),
+        };
+        let headers = HashMap::from([(
+            "authorization".to_string(),
+            "BASIC dGVsZWRyaXZlOnNlY3JldA==".to_string(),
+        )]);
+        assert!(authorized(&headers, &config));
+
+        // n6: empty bridge response must not emit Content-Type: application/octet-stream
+        let dir = temp_dir("nits");
+        let empty = HttpResponse::from_bridge(
+            BridgeResponse {
+                status: 201,
+                ..BridgeResponse::default()
+            },
+            &dir,
+            "MKCOL",
+        );
+        assert!(empty
+            .headers
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case("content-type")));
+
+        // n11: foreign Destination host and malformed Destination are rejected with 400
+        assert!(decode_virtual_path("http://evil.example/foo").is_err());
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(|_req: &BridgeRequest| BridgeResponse {
+            status: 201,
+            ..BridgeResponse::default()
+        });
+        let server = start_test_server(bridge, dir.clone());
+        let auth = auth_header();
+
+        let (status, _, body) = request(
+            server.port,
+            "MOVE",
+            "/a.txt",
+            &[
+                ("Authorization", auth.as_str()),
+                ("Destination", "http://evil.example/b.txt"),
+            ],
+            b"",
+        );
+        assert_eq!(status, 400);
+        assert!(String::from_utf8_lossy(&body).contains("Invalid Destination"));
+
+        let (status, _, body) = request(
+            server.port,
+            "MOVE",
+            "/a.txt",
+            &[
+                ("Authorization", auth.as_str()),
+                ("Destination", "/bad%zz"),
+            ],
+            b"",
+        );
+        assert_eq!(status, 400);
+        assert!(String::from_utf8_lossy(&body).contains("Invalid Destination"));
 
         server.stop();
         let _ = std::fs::remove_dir_all(dir);

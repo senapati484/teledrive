@@ -213,7 +213,7 @@ impl WebdavBridge for Harness {
     fn handle(&self, request: &BridgeRequest) -> BridgeResponse {
         let mut catalog = self.catalog.lock().unwrap();
         let path = request.path.clone();
-        match request.method.as_str() {
+        let mut response = match request.method.as_str() {
             "PROPFIND" => {
                 let depth = request.depth.clone().unwrap_or_else(|| "1".to_string());
                 propfind(&catalog, &path, &depth)
@@ -286,10 +286,15 @@ impl WebdavBridge for Harness {
                         ..BridgeResponse::default()
                     };
                 }
-                catalog.response_counter += 1;
-                let out = self
-                    .temp_dir
-                    .join(format!("response-{}.bin", catalog.response_counter));
+                let out = request
+                    .output_path
+                    .as_deref()
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| {
+                        catalog.response_counter += 1;
+                        self.temp_dir
+                            .join(format!("response-{}.bin", catalog.response_counter))
+                    });
                 if std::fs::write(&out, slice).is_err() {
                     return BridgeResponse {
                         status: 500,
@@ -416,10 +421,76 @@ impl WebdavBridge for Harness {
                     ..BridgeResponse::default()
                 }
             }
-            "COPY" => BridgeResponse {
-                status: 501,
-                ..BridgeResponse::default()
-            },
+            "COPY" => {
+                let Some(destination) = request.destination.clone() else {
+                    return BridgeResponse {
+                        status: 400,
+                        ..BridgeResponse::default()
+                    };
+                };
+                if path == "/" {
+                    return BridgeResponse {
+                        status: 403,
+                        ..BridgeResponse::default()
+                    };
+                }
+                if !catalog.exists(&path) {
+                    return BridgeResponse {
+                        status: 404,
+                        ..BridgeResponse::default()
+                    };
+                }
+                if !catalog.is_folder(&parent_of(&destination)) {
+                    return BridgeResponse {
+                        status: 409,
+                        ..BridgeResponse::default()
+                    };
+                }
+                if path == destination {
+                    return BridgeResponse {
+                        status: 409,
+                        ..BridgeResponse::default()
+                    };
+                }
+                let existed = catalog.exists(&destination);
+                let overwrite = request
+                    .overwrite
+                    .as_deref()
+                    .map(|v| !v.trim().eq_ignore_ascii_case("F"))
+                    .unwrap_or(true);
+                if existed && !overwrite {
+                    return BridgeResponse {
+                        status: 412,
+                        ..BridgeResponse::default()
+                    };
+                }
+                let prefix = format!("{path}/");
+                let copied_files: Vec<(String, Vec<u8>)> = catalog
+                    .files
+                    .iter()
+                    .filter(|(key, _)| key.as_str() == path || key.starts_with(&prefix))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let copied_folders: Vec<String> = catalog
+                    .folders
+                    .iter()
+                    .filter(|key| key.as_str() == path || key.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                catalog.remove_subtree(&destination);
+                for (key, value) in copied_files {
+                    let suffix = key.strip_prefix(&path).unwrap_or("");
+                    catalog.files.insert(format!("{destination}{suffix}"), value);
+                }
+                for key in copied_folders {
+                    let suffix = key.strip_prefix(&path).unwrap_or("");
+                    catalog.folders.insert(format!("{destination}{suffix}"));
+                }
+                BridgeResponse {
+                    status: if existed { 204 } else { 201 },
+                    ..BridgeResponse::default()
+                }
+            }
             "LOCK" => {
                 let token = "opaquelocktoken:harness-lock";
                 let xml = format!(
@@ -444,7 +515,22 @@ impl WebdavBridge for Harness {
                 status: 405,
                 ..BridgeResponse::default()
             },
+        };
+        if request.debug_timing {
+            response
+                .headers
+                .entry("Server-Timing".to_string())
+                .or_insert_with(|| "total;dur=0".to_string());
         }
+        response
+    }
+}
+
+struct TempDirCleanup(std::path::PathBuf);
+
+impl Drop for TempDirCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -462,12 +548,15 @@ fn main() {
         .as_nanos();
     let temp_dir = std::env::temp_dir().join(format!("teledrive-webdav-harness-{nanos}"));
     std::fs::create_dir_all(&temp_dir).unwrap();
+    let _temp_cleanup = TempDirCleanup(temp_dir.clone());
 
     let put_delay_ms: u64 = std::env::var("WEBDAV_HARNESS_PUT_DELAY_MS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
 
+    // Intentionally seeded fixtures for smoke checks (e.g. Range GET on
+    // /hello.txt; note that PUT /hello.txt replaces it and therefore returns 204).
     let catalog = Catalog {
         files: HashMap::from([
             ("/hello.txt".to_string(), b"hello webdav".to_vec()),

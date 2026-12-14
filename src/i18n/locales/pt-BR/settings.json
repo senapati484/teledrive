@@ -13,7 +13,8 @@
     "encryption": "Criptografia",
     "security": "Security & App Lock",
     "general": "Geral",
-    "network": "Rede e Proxy"
+    "network": "Rede e Proxy",
+    "webdav": "Unidade de rede (WebDAV)"
   },
   "language": {
     "title": "Idioma",
@@ -96,7 +97,26 @@
       "description": "As pastas são espelhadas na raiz de backup do dispositivo e mantidas em sincronia. As alterações são salvas automaticamente.",
       "empty": "Nenhuma pasta adicionada ainda. Clique em “Adicionar pasta” abaixo.",
       "add": "Adicionar pasta",
-      "pickerTitle": "Escolha uma pasta para fazer backup"
+      "enterManually": "Inserir caminho manualmente",
+      "pickerTitle": "Escolha uma pasta para fazer backup",
+      "dialog": {
+        "title": "Selecionar pasta de origem",
+        "description": "Escolha uma pasta predefinida no seu dispositivo ou insira manualmente um caminho absoluto.",
+        "presets": "Pastas comuns do dispositivo",
+        "camera": "Câmera (DCIM)",
+        "downloads": "Downloads",
+        "pictures": "Imagens",
+        "documents": "Documentos",
+        "music": "Música",
+        "movies": "Vídeos",
+        "whatsapp": "Mídia do WhatsApp",
+        "telegram": "Downloads do Telegram",
+        "customPath": "Caminho da pasta",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "Adicionar pasta",
+        "cancel": "Cancelar",
+        "invalidPath": "Informe um caminho de pasta válido"
+      }
     },
     "excludes": {
       "title": "Padrões de exclusão",
@@ -118,6 +138,17 @@
     },
     "lastBackup": "Último backup:",
     "lastBackupAgo": "há {{time}}",
+    "lastAttempt": "Última tentativa:",
+    "lastAttemptAgo": "há {{time}}",
+    "runStatus": {
+      "success": "Concluído com sucesso",
+      "partial": "Concluído com avisos",
+      "failed": "Falhou",
+      "cancelled": "Cancelado — continuará na próxima execução"
+    },
+    "missingRoots_one": "{{count}} pasta de origem indisponível. As outras pastas foram armazenadas em backup.",
+    "missingRoots_other": "{{count}} pastas de origem indisponíveis. As outras pastas foram armazenadas em backup.",
+    "editFolders": "Editar pastas",
     "never": "Nunca",
     "lastResult": {
       "uploaded_one": "{{count}} enviado, ",
@@ -127,10 +158,7 @@
       "failed_one": "{{count}} com falha",
       "failed_other": "{{count}} com falha",
       "deleted_one": "{{count}} removido do disco",
-      "deleted_other": "{{count}} removidos do disco",
-      "uploaded_zero": "{{count}} enviados, ",
-      "unchanged_zero": "{{count}} sem alteração, ",
-      "failed_zero": "{{count}} com falha"
+      "deleted_other": "{{count}} removidos do disco"
     },
     "progressHint": "Acompanhe o progresso no painel do canto inferior direito.",
     "autoDelete": {
@@ -164,21 +192,15 @@
       "maxExcludes_one": "No máximo {{count}} padrão de exclusão.",
       "maxExcludes_other": "No máximo {{count}} padrões de exclusão.",
       "pickerFailed": "Não foi possível abrir o seletor de pastas",
-      "noFolders": "Escolha pelo menos uma pasta de origem primeiro",
-      "maxFolders_zero": "No máximo {{count}} pastas de origem.",
-      "maxExcludes_zero": "No máximo {{count}} padrões de exclusão."
+      "noFolders": "Escolha pelo menos uma pasta de origem primeiro"
     },
-    "lastAttempt": "Última tentativa:",
-    "lastAttemptAgo": "há {{time}}",
-    "runStatus": {
-      "success": "Concluído com sucesso",
-      "partial": "Concluído com avisos",
-      "failed": "Falhou",
-      "cancelled": "Cancelado — continuará na próxima execução"
-    },
-    "missingRoots_one": "{{count}} pasta de origem indisponível. As outras pastas foram armazenadas em backup.",
-    "missingRoots_other": "{{count}} pastas de origem indisponíveis. As outras pastas foram armazenadas em backup.",
-    "editFolders": "Editar pastas"
+    "androidPermission": {
+      "title": "Acesso ao armazenamento do Android necessário",
+      "description": "Permita que o TeleDrive leia pastas compartilhadas do dispositivo (Fotos, Downloads, Documentos) antes de iniciar a sincronização de backup.",
+      "grant": "Conceder acesso ao armazenamento",
+      "settingsOpened": "Ative 'Acesso a todos os arquivos' para o TeleDrive e volte para iniciar a sincronização.",
+      "prompted": "Permita o acesso ao armazenamento quando solicitado para iniciar a sincronização das suas pastas."
+    }
   },
   "appearance": {
     "title": "Aparência",
@@ -218,6 +240,10 @@
     },
     "recalculating": "Recalculando…",
     "recalculate": "Recalcular armazenamento",
+    "indexSave": {
+      "saving": "Salvando a lista de arquivos atualizada no Telegram…",
+      "retrying": "O Telegram está limitando a taxa de salvamento. Tentando novamente em {{seconds}}s. Seus arquivos estão seguros."
+    },
     "info": {
       "noLimit": "O Telegram não impõe limite ao volume total de dados armazenados em canais privados.",
       "fileLimits": "Limite por arquivo: até <strong>2 GB</strong> por arquivo em contas comuns e até <strong>4 GB</strong> para assinantes do Telegram Premium."
@@ -227,10 +253,6 @@
       "refreshed": "Armazenamento atualizado a partir do Telegram.",
       "refreshFailed": "Não foi possível atualizar os dados de armazenamento.",
       "indexIncomplete": "Não foi possível verificar um índice completo. Os arquivos em cache ainda são exibidos; alterações continuam pausadas."
-    },
-    "indexSave": {
-      "saving": "Salvando a lista de arquivos atualizada no Telegram…",
-      "retrying": "O Telegram está limitando a taxa de salvamento. Tentando novamente em {{seconds}}s. Seus arquivos estão seguros."
     },
     "recovery": {
       "button": "Restaurar arquivos ausentes",
@@ -292,10 +314,21 @@
       "title": "Aviso legal",
       "body": "O TeleDrive é um aplicativo cliente independente e de código aberto, e não é afiliado, autorizado, mantido, patrocinado nem endossado pela Telegram FZ-LLC ou por qualquer uma de suas afiliadas."
     },
+    "updateDialog": {
+      "readyBadge": "Atualização disponível",
+      "releaseNotesTitle": "Novidades desta versão",
+      "description": "Uma versão mais recente do TeleDrive está pronta para download.",
+      "later": "Lembrar mais tarde",
+      "downloadPlatform": "Baixar {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "Não foi possível abrir o link.",
       "upToDate": "Você está com a versão mais recente!",
-      "latestVersion": "O TeleDrive v{{version}} é a versão mais recente."
+      "latestVersion": "O TeleDrive v{{version}} é a versão mais recente.",
+      "updateAvailable": "Atualização disponível!",
+      "updateAvailableDesc": "TeleDrive v{{version}} está disponível para download.",
+      "checkFailed": "Não foi possível verificar atualizações.",
+      "checkFailedDesc": "Verifique sua conexão ou acesse os lançamentos no GitHub."
     }
   },
   "encryption": {
@@ -525,6 +558,44 @@
       "invalidFields": "Verifique servidor, porta e segredo.",
       "saveFailed": "Não foi possível aplicar o proxy.",
       "clearFailed": "Não foi possível desativar o proxy."
+    }
+  },
+  "webdav": {
+    "title": "Unidade de rede (WebDAV)",
+    "description": "Exponha seu TeleDrive como um endpoint WebDAV local e monte-o como uma letra de unidade.",
+    "enable": {
+      "title": "Ativar servidor WebDAV local",
+      "description": "Executa somente enquanto o TeleDrive estiver aberto. Vincula-se a 127.0.0.1 e exige autenticação HTTP Basic."
+    },
+    "fields": {
+      "port": "Porta",
+      "username": "Usuário",
+      "password": "Senha",
+      "togglePassword": "Mostrar ou ocultar senha",
+      "regenerate": "Gerar uma nova senha",
+      "passwordHint": "Uma senha vazia é substituída por uma senha aleatória de 24 caracteres na primeira vez em que o servidor iniciar."
+    },
+    "actions": {
+      "apply": "Aplicar",
+      "copyUrl": "Copiar URL"
+    },
+    "status": {
+      "running": "Em execução",
+      "stopped": "Parado"
+    },
+    "mountUrl": "URL de montagem",
+    "mountHint": "Use esta URL com RaiDrive ou NetDrive no Windows, ou rclone mount com WinFsp. Consulte docs/WEBDAV.md para as instruções exatas.",
+    "security": {
+      "title": "Notas de segurança",
+      "body": "O servidor escuta apenas em 127.0.0.1 e rejeita solicitações originadas de navegadores. O tráfego entre o cliente de montagem e o TeleDrive usa HTTP simples na interface de loopback; não encaminhe a porta nem a vincule a um endereço de rede local."
+    },
+    "toasts": {
+      "invalidPort": "A porta deve estar entre 1 e 65535.",
+      "started": "O servidor WebDAV está em execução em {{url}}",
+      "stopped": "Servidor WebDAV interrompido.",
+      "saveFailed": "Não foi possível atualizar o servidor WebDAV.",
+      "passwordRegenerated": "Nova senha WebDAV gerada.",
+      "passwordFailed": "Não foi possível gerar uma nova senha."
     }
   }
 }

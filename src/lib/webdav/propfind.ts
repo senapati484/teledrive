@@ -1,5 +1,11 @@
 import type { TeleFile } from "../types";
-import { etagForFile, etagForFolder, escapeXml, formatHttpDate } from "./protocol";
+import {
+  encodeHref,
+  escapeXml,
+  etagForFile,
+  etagForFolder,
+  formatHttpDate,
+} from "./protocol";
 import type { WebdavLock } from "./locks";
 
 /** Builds the RFC 4918 multistatus documents served by PROPFIND. */
@@ -79,12 +85,12 @@ export function buildPropfindXml(entries: PropfindEntry[]): string {
 }
 
 /** PROPPATCH is not supported; every property is reported as forbidden. */
-export function buildProppatchForbiddenXml(): string {
+export function buildProppatchForbiddenXml(href = "/"): string {
   return (
     '<?xml version="1.0" encoding="utf-8"?>' +
     '<D:multistatus xmlns:D="DAV:">' +
     "<D:response>" +
-    "<D:href>/</D:href>" +
+    `<D:href>${escapeXml(href)}</D:href>` +
     "<D:propstat>" +
     "<D:prop/>" +
     "<D:status>HTTP/1.1 403 Forbidden</D:status>" +
@@ -96,6 +102,7 @@ export function buildProppatchForbiddenXml(): string {
 
 export function buildLockDiscoveryXml(lock: WebdavLock): string {
   const owner = lock.owner ? `<D:owner>${escapeXml(lock.owner)}</D:owner>` : "";
+  const lockrootHref = encodeHref(lock.path, false);
   return (
     '<?xml version="1.0" encoding="utf-8"?>' +
     '<D:prop xmlns:D="DAV:">' +
@@ -107,7 +114,7 @@ export function buildLockDiscoveryXml(lock: WebdavLock): string {
     owner +
     `<D:timeout>Second-${lock.timeoutSeconds}</D:timeout>` +
     `<D:locktoken><D:href>${escapeXml(lock.token)}</D:href></D:locktoken>` +
-    `<D:lockroot><D:href>${escapeXml(lock.path)}</D:href></D:lockroot>` +
+    `<D:lockroot><D:href>${escapeXml(lockrootHref)}</D:href></D:lockroot>` +
     "</D:activelock>" +
     "</D:lockdiscovery>" +
     "</D:prop>"

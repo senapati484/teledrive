@@ -845,6 +845,7 @@ describe("WebDAV handler", () => {
     );
     expect(response.status).toBe(207);
     expect(response.body).toContain("HTTP/1.1 403 Forbidden");
+    expect(response.body).toContain("<D:href>/Docs/a.txt</D:href>");
   });
 
   it("rejects MOVE and COPY onto an ancestor path without deleting or cloning (M1)", async () => {

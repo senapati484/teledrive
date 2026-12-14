@@ -13,7 +13,8 @@
     "encryption": "Verschlüsselung",
     "security": "Security & App Lock",
     "general": "Allgemein",
-    "network": "Netzwerk & Proxy"
+    "network": "Netzwerk & Proxy",
+    "webdav": "Netzlaufwerk (WebDAV)"
   },
   "language": {
     "title": "Sprache",
@@ -96,7 +97,26 @@
       "description": "Ordner werden im Backup-Root Ihres Geräts gespiegelt und synchron gehalten. Speichert automatisch.",
       "empty": "Noch keine Ordner hinzugefügt. Klicken Sie unten auf „Ordner hinzufügen“.",
       "add": "Ordner hinzufügen",
-      "pickerTitle": "Wählen Sie einen Ordner zum Sichern aus"
+      "enterManually": "Pfad manuell eingeben",
+      "pickerTitle": "Wählen Sie einen Ordner zum Sichern aus",
+      "dialog": {
+        "title": "Quellordner auswählen",
+        "description": "Wählen Sie einen voreingestellten Ordner auf Ihrem Gerät oder geben Sie einen absoluten Ordnerpfad manuell ein.",
+        "presets": "Häufige Geräteordner",
+        "camera": "Kamera (DCIM)",
+        "downloads": "Downloads",
+        "pictures": "Bilder",
+        "documents": "Dokumente",
+        "music": "Musik",
+        "movies": "Videos",
+        "whatsapp": "WhatsApp-Medien",
+        "telegram": "Telegram-Downloads",
+        "customPath": "Ordnerpfad",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "Ordner hinzufügen",
+        "cancel": "Abbrechen",
+        "invalidPath": "Bitte geben Sie einen gültigen Ordnerpfad an"
+      }
     },
     "excludes": {
       "title": "Muster ausschließen",
@@ -111,13 +131,24 @@
       "active": "Aktiv",
       "description": "Wie oft TeleDrive Ihre Quellordner erneut scannen soll. Nur geänderte Dateien werden erneut hochgeladen.",
       "off": "Off",
+      "onChange": "Bei Dateiänderungen",
       "every6h": "Alle 6 Stunden",
       "every12h": "Alle 12 Stunden",
-      "every24h": "Alle 24 Stunden",
-      "onChange": "Bei Dateiänderungen"
+      "every24h": "Alle 24 Stunden"
     },
     "lastBackup": "Letzte Sicherung:",
     "lastBackupAgo": "vor {{time}}",
+    "lastAttempt": "Letzter Versuch:",
+    "lastAttemptAgo": "vor {{time}}",
+    "runStatus": {
+      "success": "Erfolgreich",
+      "partial": "Mit Warnungen abgeschlossen",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen — wird beim nächsten Durchlauf fortgesetzt"
+    },
+    "missingRoots_one": "{{count}} Quellordner ist nicht verfügbar. Andere Ordner wurden gesichert.",
+    "missingRoots_other": "{{count}} Quellordner sind nicht verfügbar. Andere Ordner wurden gesichert.",
+    "editFolders": "Ordner bearbeiten",
     "never": "Nie",
     "lastResult": {
       "uploaded_one": "{{count}} hochgeladen, ",
@@ -130,30 +161,6 @@
       "deleted_other": "{{count}} von der Festplatte entfernt"
     },
     "progressHint": "Siehe Fortschrittsanzeige in der rechten unteren Ecke.",
-    "cancel": "Abbrechen",
-    "running": "Sicherung läuft…",
-    "runNow": "Jetzt sichern",
-    "howItWorks": "<strong>So funktioniert das Backup:</strong> TeleDrive durchsucht die ausgewählten Ordner, gleicht sie mit einem lokalen Manifest ab und lädt nur neue oder geänderte Dateien hoch.",
-    "viewBackups": "Backups anzeigen",
-    "toasts": {
-      "maxFolders_one": "Maximal {{count}} Quellordner.",
-      "maxFolders_other": "Maximal {{count}} Quellordner.",
-      "maxExcludes_one": "Maximal {{count}} Ausschlussmuster.",
-      "maxExcludes_other": "Maximal {{count}} Ausschlussmuster.",
-      "pickerFailed": "Ordnerauswahl konnte nicht geöffnet werden",
-      "noFolders": "Wählen Sie zuerst mindestens einen Quellordner aus"
-    },
-    "lastAttempt": "Letzter Versuch:",
-    "lastAttemptAgo": "vor {{time}}",
-    "runStatus": {
-      "success": "Erfolgreich",
-      "partial": "Mit Warnungen abgeschlossen",
-      "failed": "Fehlgeschlagen",
-      "cancelled": "Abgebrochen — wird beim nächsten Durchlauf fortgesetzt"
-    },
-    "missingRoots_one": "{{count}} Quellordner ist nicht verfügbar. Andere Ordner wurden gesichert.",
-    "missingRoots_other": "{{count}} Quellordner sind nicht verfügbar. Andere Ordner wurden gesichert.",
-    "editFolders": "Ordner bearbeiten",
     "autoDelete": {
       "title": "Nach dem Backup von der Festplatte löschen",
       "description": "Nach jedem Backup werden Dateien aus deinen Backup-Ordnern, die sicher in Telegram liegen, von diesem Computer gelöscht. Betroffen sind nur Dateien in den oben aufgeführten Ordnern; eine nach dem Upload bearbeitete Datei bleibt erhalten, bis sie erneut gesichert wurde.",
@@ -173,6 +180,26 @@
       "degraded_one": "{{count}} Ordner wird nicht überwacht (fehlt oder ist nicht zugänglich). Neuer Versuch alle 5 Minuten.",
       "degraded_other": "{{count}} Ordner werden nicht überwacht (fehlen oder sind nicht zugänglich). Neuer Versuch alle 5 Minuten.",
       "nextRetry": "Einige Dateien sind fehlgeschlagen. Nächster automatischer Versuch um {{time}}."
+    },
+    "cancel": "Abbrechen",
+    "running": "Sicherung läuft…",
+    "runNow": "Jetzt sichern",
+    "howItWorks": "<strong>So funktioniert das Backup:</strong> TeleDrive durchsucht die ausgewählten Ordner, gleicht sie mit einem lokalen Manifest ab und lädt nur neue oder geänderte Dateien hoch.",
+    "viewBackups": "Backups anzeigen",
+    "toasts": {
+      "maxFolders_one": "Maximal {{count}} Quellordner.",
+      "maxFolders_other": "Maximal {{count}} Quellordner.",
+      "maxExcludes_one": "Maximal {{count}} Ausschlussmuster.",
+      "maxExcludes_other": "Maximal {{count}} Ausschlussmuster.",
+      "pickerFailed": "Ordnerauswahl konnte nicht geöffnet werden",
+      "noFolders": "Wählen Sie zuerst mindestens einen Quellordner aus"
+    },
+    "androidPermission": {
+      "title": "Android-Speicherzugriff erforderlich",
+      "description": "Erlauben Sie TeleDrive den Zugriff auf freigegebene Geräteordner (Fotos, Downloads, Dokumente), bevor Sie die Sicherungssynchronisierung starten.",
+      "grant": "Speicherzugriff gewähren",
+      "settingsOpened": "Aktivieren Sie 'Zugriff auf alle Dateien' für TeleDrive und kehren Sie zurück, um die Synchronisierung zu starten.",
+      "prompted": "Erlauben Sie bei Aufforderung den Speicherzugriff, um die Synchronisierung Ihrer Ordner zu starten."
     }
   },
   "appearance": {
@@ -213,6 +240,10 @@
     },
     "recalculating": "Neuberechnung…",
     "recalculate": "Speicher neu berechnen",
+    "indexSave": {
+      "saving": "Aktualisierte Dateiliste wird auf Telegram gespeichert…",
+      "retrying": "Telegram begrenzt die Speicherungsrate. Automatische Wiederholung in {{seconds}}s. Ihre Dateien sind sicher."
+    },
     "info": {
       "noLimit": "Telegram begrenzt das kumulierte Datenvolumen in privaten Kanälen nicht.",
       "fileLimits": "Einzeldateilimits: bis zu <strong>2 GB</strong> pro Datei für Standardkonten und bis zu <strong>4 GB</strong> für Telegram Premium-Abonnenten."
@@ -222,10 +253,6 @@
       "refreshed": "Speicherdaten von Telegram aktualisiert.",
       "refreshFailed": "Speicherdaten konnten nicht aktualisiert werden.",
       "indexIncomplete": "Ein vollständiger Index konnte nicht überprüft werden. Gecachte Dateien werden weiterhin angezeigt; Änderungen bleiben pausiert."
-    },
-    "indexSave": {
-      "saving": "Aktualisierte Dateiliste wird auf Telegram gespeichert…",
-      "retrying": "Telegram begrenzt die Speicherungsrate. Automatische Wiederholung in {{seconds}}s. Ihre Dateien sind sicher."
     },
     "recovery": {
       "button": "Fehlende Dateien wiederherstellen",
@@ -287,10 +314,21 @@
       "title": "Haftungsausschluss",
       "body": "TeleDrive ist eine unabhängige Open-Source-Client-Anwendung und steht in keiner Verbindung zu Telegram FZ-LLC oder verbundenen Unternehmen und wird von diesen weder unterstützt noch betrieben."
     },
+    "updateDialog": {
+      "readyBadge": "Update verfügbar",
+      "releaseNotesTitle": "Neuerungen in dieser Version",
+      "description": "Eine neuere Version von TeleDrive steht zum Download bereit.",
+      "later": "Später erinnern",
+      "downloadPlatform": "{{platform}} herunterladen"
+    },
     "toasts": {
       "openLinkFailed": "Link konnte nicht geöffnet werden.",
       "upToDate": "TeleDrive ist auf dem neuesten Stand!",
-      "latestVersion": "TeleDrive v{{version}} ist die neueste Version."
+      "latestVersion": "TeleDrive v{{version}} ist die neueste Version.",
+      "updateAvailable": "Update verfügbar!",
+      "updateAvailableDesc": "TeleDrive v{{version}} steht zum Download bereit.",
+      "checkFailed": "Suche nach Updates fehlgeschlagen.",
+      "checkFailedDesc": "Bitte überprüfen Sie Ihre Verbindung oder besuchen Sie die GitHub-Releases."
     }
   },
   "encryption": {
@@ -520,6 +558,44 @@
       "invalidFields": "Server, Port und Secret prüfen.",
       "saveFailed": "Proxy konnte nicht gespeichert werden.",
       "clearFailed": "Proxy konnte nicht deaktiviert werden."
+    }
+  },
+  "webdav": {
+    "title": "Netzlaufwerk (WebDAV)",
+    "description": "Stellen Sie Ihr TeleDrive als lokalen WebDAV-Endpunkt bereit und binden Sie es als Laufwerksbuchstaben ein.",
+    "enable": {
+      "title": "Lokalen WebDAV-Server aktivieren",
+      "description": "Läuft nur, solange TeleDrive geöffnet ist. Bindet an 127.0.0.1 und erfordert HTTP-Basic-Authentifizierung."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Benutzername",
+      "password": "Passwort",
+      "togglePassword": "Passwort anzeigen oder verbergen",
+      "regenerate": "Neues Passwort generieren",
+      "passwordHint": "Ein leeres Passwort wird beim ersten Serverstart automatisch durch ein zufälliges 24-stelliges Passwort ersetzt."
+    },
+    "actions": {
+      "apply": "Anwenden",
+      "copyUrl": "URL kopieren"
+    },
+    "status": {
+      "running": "Läuft",
+      "stopped": "Gestoppt"
+    },
+    "mountUrl": "Mount-URL",
+    "mountHint": "Verwenden Sie diese URL mit RaiDrive oder NetDrive unter Windows oder mit rclone mount und WinFsp. Genaue Schritte finden Sie in docs/WEBDAV.md.",
+    "security": {
+      "title": "Sicherheitshinweise",
+      "body": "Der Server lauscht ausschließlich auf 127.0.0.1 und lehnt Anfragen aus Browsern ab. Der Datenverkehr zwischen dem Mount-Client und TeleDrive erfolgt als unverschlüsseltes HTTP über die Loopback-Schnittstelle; leiten Sie den Port nicht weiter und binden Sie ihn nicht an eine LAN-Adresse."
+    },
+    "toasts": {
+      "invalidPort": "Der Port muss zwischen 1 und 65535 liegen.",
+      "started": "WebDAV-Server läuft unter {{url}}",
+      "stopped": "WebDAV-Server gestoppt.",
+      "saveFailed": "Der WebDAV-Server konnte nicht aktualisiert werden.",
+      "passwordRegenerated": "Neues WebDAV-Passwort generiert.",
+      "passwordFailed": "Es konnte kein neues Passwort generiert werden."
     }
   }
 }

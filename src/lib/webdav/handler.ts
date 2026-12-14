@@ -1046,9 +1046,12 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     switch (request.method) {
       case "PROPFIND":
         return handlePropfind(request);
-      case "PROPPATCH":
+      case "PROPPATCH": {
         await requireChannel();
-        return xmlResponse(buildProppatchForbiddenXml());
+        const node = nodeForPath(deps.getFiles(), request.path);
+        const href = encodeHref(request.path, node?.isFolder ?? false);
+        return xmlResponse(buildProppatchForbiddenXml(href));
+      }
       case "GET":
       case "HEAD":
         return handleGetOrHead(request);
@@ -1066,15 +1069,8 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         return handleLock(request);
       case "UNLOCK":
         return handleUnlock(request);
-      case "OPTIONS":
-        return {
-          status: 200,
-          headers: {
-            DAV: "1, 2",
-            Allow:
-              "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, PROPFIND, PROPPATCH, LOCK, UNLOCK",
-          },
-        };
+      // OPTIONS is handled directly in Rust (src-tauri/src/webdav.rs) so the
+      // Allow list has a single source of truth.
       default:
         throw new WebdavError(405, `Method ${request.method} is not supported`);
     }

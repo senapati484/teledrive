@@ -22,9 +22,9 @@ default.
                                                   └─────────────────────────┘
 ```
 
-The Rust side owns the socket, HTTP parsing, Basic auth, locks and temp files.
+The Rust side owns the socket, HTTP parsing, Basic auth, and temp files.
 It never speaks MTProto and never starts a second Telegram client: each request
-is emitted to the TypeScript handler, which performs catalog, download, upload
+is emitted to the TypeScript handler, which performs catalog, lock, download, upload
 and E2EE work through the same modules the UI uses. Request bodies are streamed
 to `<app data>/webdav_tmp`, and `GET`/`Range` bytes are materialised there by the
 existing pipelined downloader — no base64 payloads cross the IPC boundary.
@@ -186,8 +186,10 @@ sudo mount -t davfs http://127.0.0.1:8747/ /mnt/teledrive
   (2 concurrent uploads). While the index is cooling down it returns
   `503 + Retry-After` capped at 10 s (never Telegram's 261–300 s flood value),
   so mount clients retry quickly without orphaned uploads.
-- **Methods.** `OPTIONS`, `PROPFIND` (Depth 0/1/infinity), `GET`, `HEAD`
-  (with `Range` → `206`/`416`), `PUT`, `MKCOL`, `DELETE` (recursive),
+- **Methods.** `OPTIONS`, `PROPFIND` (Depth 0/1/infinity; a missing `Depth`
+  header defaults to `1` rather than RFC 4918's `infinity` because `rclone` and
+  RaiDrive always send `Depth` and unbounded listings are capped anyway), `GET`,
+  `HEAD` (with `Range` → `206`/`416`), `PUT`, `MKCOL`, `DELETE` (recursive),
   `MOVE`, `COPY`, `LOCK`, `UNLOCK`; `PROPPATCH` responds `207` with a `403`
   propstat. `DAV: 1, 2` is advertised.
 - **Locks** are in-memory, exclusive, `Depth: 0|infinity`, and expire after the
@@ -220,6 +222,16 @@ sudo mount -t davfs http://127.0.0.1:8747/ /mnt/teledrive
   and single-segment encrypted files fetch only the requested wire range.
 - No quotas, versions, property storage, or multi-user accounts.
 - HTTP is plain on loopback; never bind or forward the port.
+
+### Known limitations
+
+- **GET cancellation (m14):** Request cancellation is not implemented on `GET`;
+  if a client drops a `GET` connection early, the in-flight Telegram download
+  still runs to completion.
+- **Plaintext credentials on disk (m15):** The WebDAV password is stored in
+  plaintext in `webdav_settings.json` (`0600` on Unix; relies on the user
+  profile ACL on Windows) so the local HTTP server can verify Basic auth without
+  an external vault unlock.
 
 ## Troubleshooting
 

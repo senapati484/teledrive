@@ -13,7 +13,8 @@
     "encryption": "端對端加密",
     "security": "Security & App Lock",
     "general": "一般",
-    "network": "網路與代理"
+    "network": "網路與代理",
+    "webdav": "網路磁碟機 (WebDAV)"
   },
   "language": {
     "title": "語言",
@@ -96,7 +97,26 @@
       "description": "資料夾映象在您的裝置備份根目錄下並保持同步。自動儲存。",
       "empty": "尚未新增資料夾。點選下面的“新增資料夾”。",
       "add": "新增資料夾",
-      "pickerTitle": "選擇要備份的資料夾"
+      "enterManually": "手動輸入路徑",
+      "pickerTitle": "選擇要備份的資料夾",
+      "dialog": {
+        "title": "選擇來源資料夾",
+        "description": "選擇裝置上的預設資料夾，或手動輸入絕對資料夾路徑。",
+        "presets": "常用裝置資料夾",
+        "camera": "相機 (DCIM)",
+        "downloads": "下載",
+        "pictures": "圖片",
+        "documents": "文件",
+        "music": "音樂",
+        "movies": "影片",
+        "whatsapp": "WhatsApp 媒體",
+        "telegram": "Telegram 下載",
+        "customPath": "資料夾路徑",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "新增資料夾",
+        "cancel": "取消",
+        "invalidPath": "請提供有效的資料夾路徑"
+      }
     },
     "excludes": {
       "title": "排除模式",
@@ -111,13 +131,24 @@
       "active": "積極的",
       "description": "TeleDrive 應多久重新掃描一次原始檔夾。僅重新上傳更改的檔案。",
       "off": "離開",
+      "onChange": "檔案變更時",
       "every6h": "每 6 小時",
       "every12h": "每12小時一次",
-      "every24h": "每24小時一次",
-      "onChange": "檔案變更時"
+      "every24h": "每24小時一次"
     },
     "lastBackup": "最後備份：",
     "lastBackupAgo": "{{時間}}前",
+    "lastAttempt": "上次嘗試：",
+    "lastAttemptAgo": "{{time}} 前",
+    "runStatus": {
+      "success": "成功",
+      "partial": "完成（有警告）",
+      "failed": "失敗",
+      "cancelled": "已取消 — 將在下次執行時恢復"
+    },
+    "missingRoots_one": "{{count}} 個來源資料夾無法使用。其他資料夾已完成備份。",
+    "missingRoots_other": "{{count}} 個來源資料夾無法使用。其他資料夾已完成備份。",
+    "editFolders": "編輯資料夾",
     "never": "絕不",
     "lastResult": {
       "uploaded_one": "已上傳 {{count}} 個，",
@@ -130,30 +161,6 @@
       "deleted_other": "已從磁碟刪除 {{count}} 個"
     },
     "progressHint": "檢視右下角的進度面板。",
-    "cancel": "取消",
-    "running": "正在備份...",
-    "runNow": "立即執行備份",
-    "howItWorks": "<strong>備份的工作原理</strong>：TeleDrive 會遍歷您選擇的資料夾，與本地清單進行比較，並僅上傳新的或更改的檔案。",
-    "viewBackups": "檢視備份",
-    "toasts": {
-      "maxFolders_one": "最多 {{count}} 個原始檔夾。",
-      "maxFolders_other": "最多 {{count}} 個原始檔夾。",
-      "maxExcludes_one": "最多排除 {{count}} 個模式。",
-      "maxExcludes_other": "最多排除 {{count}} 個模式。",
-      "pickerFailed": "無法開啟資料夾選擇器",
-      "noFolders": "首先至少選擇一個原始檔夾"
-    },
-    "lastAttempt": "上次嘗試：",
-    "lastAttemptAgo": "{{time}} 前",
-    "runStatus": {
-      "success": "成功",
-      "partial": "完成（有警告）",
-      "failed": "失敗",
-      "cancelled": "已取消 — 將在下次執行時恢復"
-    },
-    "missingRoots_one": "{{count}} 個來源資料夾無法使用。其他資料夾已完成備份。",
-    "missingRoots_other": "{{count}} 個來源資料夾無法使用。其他資料夾已完成備份。",
-    "editFolders": "編輯資料夾",
     "autoDelete": {
       "title": "備份後從磁碟刪除",
       "description": "每次備份後，備份資料夾中已安全存放在 Telegram 的檔案會從這台電腦刪除。只影響上方列出的資料夾中的檔案；上傳後又被編輯的檔案會保留，直到再次備份。",
@@ -173,6 +180,26 @@
       "degraded_one": "{{count}} 個資料夾未受監控（不存在或無法存取）。每 5 分鐘重試一次。",
       "degraded_other": "{{count}} 個資料夾未受監控（不存在或無法存取）。每 5 分鐘重試一次。",
       "nextRetry": "部分檔案失敗。下次自動重試時間：{{time}}。"
+    },
+    "cancel": "取消",
+    "running": "正在備份...",
+    "runNow": "立即執行備份",
+    "howItWorks": "<strong>備份的工作原理</strong>：TeleDrive 會遍歷您選擇的資料夾，與本地清單進行比較，並僅上傳新的或更改的檔案。",
+    "viewBackups": "檢視備份",
+    "toasts": {
+      "maxFolders_one": "最多 {{count}} 個原始檔夾。",
+      "maxFolders_other": "最多 {{count}} 個原始檔夾。",
+      "maxExcludes_one": "最多排除 {{count}} 個模式。",
+      "maxExcludes_other": "最多排除 {{count}} 個模式。",
+      "pickerFailed": "無法開啟資料夾選擇器",
+      "noFolders": "首先至少選擇一個原始檔夾"
+    },
+    "androidPermission": {
+      "title": "需要 Android 儲存空間存取權限",
+      "description": "在執行備份同步之前，請允許 TeleDrive 讀取裝置共用資料夾（相片、下載、文件）。",
+      "grant": "授予儲存權限",
+      "settingsOpened": "請為 TeleDrive 開啟「所有檔案存取權限」，然後返回以開始同步。",
+      "prompted": "請在系統提示時允許儲存存取權限以開始同步資料夾。"
     }
   },
   "appearance": {
@@ -213,6 +240,10 @@
     },
     "recalculating": "正在重新計算...",
     "recalculate": "重新計算儲存空間",
+    "indexSave": {
+      "saving": "正在將更新的檔案清單儲存至 Telegram…",
+      "retrying": "Telegram 正在限制儲存速率。將在 {{seconds}} 秒後自動重試。您的檔案安全無虞。"
+    },
     "info": {
       "noLimit": "Telegram 對私人頻道中儲存的累計資料量沒有任何限制。",
       "fileLimits": "單個檔案限制：標準賬戶每個檔案最多<strong>2 GB</strong>，Telegram Premium 訂閱者最多<strong>4 GB</strong>。"
@@ -222,10 +253,6 @@
       "refreshed": "從 Telegram 重新整理儲存。",
       "refreshFailed": "重新整理儲存資料失敗。",
       "indexIncomplete": "無法驗證完整索引。仍會顯示快取檔案；變更操作保持暫停。"
-    },
-    "indexSave": {
-      "saving": "正在將更新的檔案清單儲存至 Telegram…",
-      "retrying": "Telegram 正在限制儲存速率。將在 {{seconds}} 秒後自動重試。您的檔案安全無虞。"
     },
     "recovery": {
       "button": "還原缺失檔案",
@@ -287,10 +314,21 @@
       "title": "免責宣告",
       "body": "TeleDrive 是一款獨立的開源客戶端應用程式，不隸屬於 Telegram FZ-LLC 或其任何附屬公司，也不受其授權、維護、贊助或認可。"
     },
+    "updateDialog": {
+      "readyBadge": "有可用更新",
+      "releaseNotesTitle": "此版本更新內容",
+      "description": "新版本的 TeleDrive 已準備好可供下載。",
+      "later": "稍後提醒",
+      "downloadPlatform": "下載 {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "無法開啟連結。",
       "upToDate": "你是最新的！",
-      "latestVersion": "TeleDrive v{{version}} 是最新版本。"
+      "latestVersion": "TeleDrive v{{version}} 是最新版本。",
+      "updateAvailable": "有可用更新！",
+      "updateAvailableDesc": "TeleDrive v{{version}} 可供下載。",
+      "checkFailed": "無法檢查更新。",
+      "checkFailedDesc": "請檢查您的網路連線或造訪 GitHub Releases。"
     }
   },
   "encryption": {
@@ -520,6 +558,44 @@
       "invalidFields": "請檢查主機、連接埠與金鑰。",
       "saveFailed": "無法套用代理設定。",
       "clearFailed": "無法停用代理。"
+    }
+  },
+  "webdav": {
+    "title": "網路磁碟機 (WebDAV)",
+    "description": "將您的 TeleDrive 公開為本機 WebDAV 端點並掛載為磁碟機代號。",
+    "enable": {
+      "title": "啟用本機 WebDAV 伺服器",
+      "description": "僅在 TeleDrive 開啟時執行。繫結至 127.0.0.1 並需要 HTTP Basic 驗證。"
+    },
+    "fields": {
+      "port": "連接埠",
+      "username": "使用者名稱",
+      "password": "密碼",
+      "togglePassword": "顯示或隱藏密碼",
+      "regenerate": "產生新密碼",
+      "passwordHint": "若密碼為空，首次啟動伺服器時將自動替換為隨機產生的 24 字元密碼。"
+    },
+    "actions": {
+      "apply": "套用",
+      "copyUrl": "複製 URL"
+    },
+    "status": {
+      "running": "執行中",
+      "stopped": "已停止"
+    },
+    "mountUrl": "掛載 URL",
+    "mountHint": "在 Windows 上可搭配 RaiDrive 或 NetDrive 使用此 URL，或搭配 WinFsp 使用 rclone mount。詳細步驟請參閱 docs/WEBDAV.md。",
+    "security": {
+      "title": "安全性說明",
+      "body": "伺服器僅監聽 127.0.0.1 並拒絕來自瀏覽器的請求。掛載用戶端與 TeleDrive 之間透過迴環介面以明文 HTTP 通訊；請勿轉發此連接埠或將其繫結至區域網路位址。"
+    },
+    "toasts": {
+      "invalidPort": "連接埠必須介於 1 到 65535 之間。",
+      "started": "WebDAV 伺服器正在 {{url}} 上執行",
+      "stopped": "WebDAV 伺服器已停止。",
+      "saveFailed": "無法更新 WebDAV 伺服器。",
+      "passwordRegenerated": "已產生新的 WebDAV 密碼。",
+      "passwordFailed": "無法產生新密碼。"
     }
   }
 }

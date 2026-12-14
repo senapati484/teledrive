@@ -45,6 +45,15 @@ export class UploadPartSemaphore {
     this.active = Math.max(0, this.active - 1);
   }
 
+  /**
+   * Caveat (n12): `uploader.ts` wraps `client.invoke` in `withTimeout` inside
+   * `run(...)`, so a timed-out chunk releases its permit while GramJS may still
+   * hold the underlying RPC promise in flight (briefly allowing >6 concurrent
+   * RPCs during timeouts). We intentionally do not hold the permit until the
+   * GramJS promise settles because a half-open/silently dropped MTProto socket
+   * never rejects `client.invoke`, which would permanently leak permits and
+   * deadlock all uploads after 6 timeouts.
+   */
   async run<T>(task: () => Promise<T>): Promise<T> {
     await this.acquire();
     try {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TeleFile } from "../../types";
-import { buildLockDiscoveryXml, buildPropfindXml, type PropfindEntry } from "../propfind";
+import {
+  buildLockDiscoveryXml,
+  buildPropfindXml,
+  buildProppatchForbiddenXml,
+  type PropfindEntry,
+} from "../propfind";
 import type { WebdavLock } from "../locks";
 
 const file: TeleFile = {
@@ -73,5 +78,18 @@ describe("buildLockDiscoveryXml", () => {
       "<D:locktoken><D:href>opaquelocktoken:1234</D:href></D:locktoken>"
     );
     expect(xml).toContain("<D:owner>rclone &lt;me&gt;</D:owner>");
+  });
+
+  it("percent-encodes lockroot hrefs and targets PROPPATCH href (n8)", () => {
+    const encodedLock = buildLockDiscoveryXml({
+      ...lock,
+      path: "/My Docs/a b.txt",
+    });
+    expect(encodedLock).toContain(
+      "<D:lockroot><D:href>/My%20Docs/a%20b.txt</D:href></D:lockroot>"
+    );
+
+    const proppatch = buildProppatchForbiddenXml("/My%20Docs/a%20b.txt");
+    expect(proppatch).toContain("<D:href>/My%20Docs/a%20b.txt</D:href>");
   });
 });

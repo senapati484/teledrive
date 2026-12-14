@@ -13,7 +13,8 @@
     "encryption": "Chiffrement",
     "security": "Security & App Lock",
     "general": "Général",
-    "network": "Réseau et proxy"
+    "network": "Réseau et proxy",
+    "webdav": "Lecteur réseau (WebDAV)"
   },
   "language": {
     "title": "Langue",
@@ -96,7 +97,26 @@
       "description": "Les dossiers sont répliqués sous la racine de sauvegarde et synchronisés automatiquement.",
       "empty": "Aucun dossier ajouté pour le moment. Cliquez sur « Ajouter un dossier » ci-dessous.",
       "add": "Ajouter un dossier",
-      "pickerTitle": "Choisir un dossier à sauvegarder"
+      "enterManually": "Saisir le chemin manuellement",
+      "pickerTitle": "Choisir un dossier à sauvegarder",
+      "dialog": {
+        "title": "Sélectionner le dossier source",
+        "description": "Choisissez un dossier prédéfini sur votre appareil ou saisissez manuellement un chemin absolu.",
+        "presets": "Dossiers courants de l'appareil",
+        "camera": "Appareil photo (DCIM)",
+        "downloads": "Téléchargements",
+        "pictures": "Images",
+        "documents": "Documents",
+        "music": "Musique",
+        "movies": "Vidéos",
+        "whatsapp": "Médias WhatsApp",
+        "telegram": "Téléchargements Telegram",
+        "customPath": "Chemin du dossier",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "Ajouter le dossier",
+        "cancel": "Annuler",
+        "invalidPath": "Veuillez fournir un chemin de dossier valide"
+      }
     },
     "excludes": {
       "title": "Modèles d'exclusion",
@@ -111,44 +131,13 @@
       "active": "Active",
       "description": "Fréquence à laquelle TeleDrive analyse vos dossiers sources. Seuls les fichiers modifiés sont renvoyés.",
       "off": "Désactivé",
+      "onChange": "Quand des fichiers changent",
       "every6h": "Toutes les 6 heures",
       "every12h": "Toutes les 12 heures",
-      "every24h": "Toutes les 24 heures",
-      "onChange": "Quand des fichiers changent"
+      "every24h": "Toutes les 24 heures"
     },
     "lastBackup": "Dernière sauvegarde :",
     "lastBackupAgo": "Il y a {{time}}",
-    "never": "Jamais",
-    "runNow": "Sauvegarder maintenant",
-    "running": "Sauvegarde en cours…",
-    "toasts": {
-      "folderAdded": "Dossier source ajouté",
-      "folderRemoved": "Dossier source retiré",
-      "patternAdded": "Modèle d'exclusion ajouté",
-      "patternRemoved": "Modèle d'exclusion retiré",
-      "patternEmpty": "Veuillez saisir un modèle non vide.",
-      "cadenceUpdated": "Fréquence de sauvegarde mise à jour",
-      "maxFolders_one": "Au maximum {{count}} dossier source.",
-      "maxFolders_other": "Au maximum {{count}} dossiers sources.",
-      "maxExcludes_one": "Au maximum {{count}} motif d'exclusion.",
-      "maxExcludes_other": "Au maximum {{count}} motifs d'exclusion.",
-      "pickerFailed": "Impossible d'ouvrir le sélecteur de dossier",
-      "noFolders": "Sélectionnez d'abord au moins un dossier source"
-    },
-    "lastResult": {
-      "uploaded_one": "{{count}} téléversé, ",
-      "uploaded_other": "{{count}} téléversés, ",
-      "unchanged_one": "{{count}} inchangé, ",
-      "unchanged_other": "{{count}} inchangés, ",
-      "failed_one": "{{count}} a échoué",
-      "failed_other": "{{count}} ont échoué",
-      "deleted_one": "{{count}} supprimé du disque",
-      "deleted_other": "{{count}} supprimés du disque"
-    },
-    "progressHint": "Consultez le panneau de progression dans le coin inférieur droit.",
-    "cancel": "Annuler",
-    "howItWorks": "<strong>Fonctionnement de la sauvegarde :</strong> TeleDrive analyse les dossiers sélectionnés, compare avec le manifeste local et ne téléverse que les fichiers nouveaux ou modifiés.",
-    "viewBackups": "Voir les sauvegardes",
     "lastAttempt": "Dernière tentative :",
     "lastAttemptAgo": "il y a {{time}}",
     "runStatus": {
@@ -160,6 +149,18 @@
     "missingRoots_one": "{{count}} dossier source n'est pas disponible. Les autres dossiers ont été sauvegardés.",
     "missingRoots_other": "{{count}} dossiers sources ne sont pas disponibles. Les autres dossiers ont été sauvegardés.",
     "editFolders": "Modifier les dossiers",
+    "never": "Jamais",
+    "lastResult": {
+      "uploaded_one": "{{count}} téléversé, ",
+      "uploaded_other": "{{count}} téléversés, ",
+      "unchanged_one": "{{count}} inchangé, ",
+      "unchanged_other": "{{count}} inchangés, ",
+      "failed_one": "{{count}} a échoué",
+      "failed_other": "{{count}} ont échoué",
+      "deleted_one": "{{count}} supprimé du disque",
+      "deleted_other": "{{count}} supprimés du disque"
+    },
+    "progressHint": "Consultez le panneau de progression dans le coin inférieur droit.",
     "autoDelete": {
       "title": "Supprimer du disque après la sauvegarde",
       "description": "Après chaque sauvegarde, les fichiers de vos dossiers de sauvegarde déjà en sécurité dans Telegram sont supprimés de cet ordinateur. Seuls les fichiers des dossiers listés ci-dessus sont concernés, et un fichier modifié après son envoi est conservé jusqu'à sa prochaine sauvegarde.",
@@ -179,21 +180,31 @@
       "degraded_one": "{{count}} dossier n'est pas surveillé (absent ou inaccessible). Nouvel essai toutes les 5 minutes.",
       "degraded_other": "{{count}} dossiers ne sont pas surveillés (absents ou inaccessibles). Nouvel essai toutes les 5 minutes.",
       "nextRetry": "Certains fichiers ont échoué. Prochain essai automatique à {{time}}."
+    },
+    "cancel": "Annuler",
+    "running": "Sauvegarde en cours…",
+    "runNow": "Sauvegarder maintenant",
+    "howItWorks": "<strong>Fonctionnement de la sauvegarde :</strong> TeleDrive analyse les dossiers sélectionnés, compare avec le manifeste local et ne téléverse que les fichiers nouveaux ou modifiés.",
+    "viewBackups": "Voir les sauvegardes",
+    "toasts": {
+      "maxFolders_one": "Au maximum {{count}} dossier source.",
+      "maxFolders_other": "Au maximum {{count}} dossiers sources.",
+      "maxExcludes_one": "Au maximum {{count}} motif d'exclusion.",
+      "maxExcludes_other": "Au maximum {{count}} motifs d'exclusion.",
+      "pickerFailed": "Impossible d'ouvrir le sélecteur de dossier",
+      "noFolders": "Sélectionnez d'abord au moins un dossier source"
+    },
+    "androidPermission": {
+      "title": "Accès au stockage Android requis",
+      "description": "Autorisez TeleDrive à lire les dossiers partagés de l'appareil (Photos, Téléchargements, Documents) avant de lancer la synchronisation de sauvegarde.",
+      "grant": "Accorder l'accès au stockage",
+      "settingsOpened": "Activez « Accès à tous les fichiers » pour TeleDrive, puis revenez démarrer la synchronisation.",
+      "prompted": "Autorisez l'accès au stockage lorsqu'il vous est demandé pour commencer la synchronisation de vos dossiers."
     }
   },
   "appearance": {
     "title": "Apparence",
     "description": "Personnalisez l'aspect visuel de TeleDrive sur votre appareil.",
-    "theme": {
-      "title": "Thème de l'interface",
-      "description": "Choisissez entre les modes clair et sombre, ou synchronisez avec votre système d'exploitation.",
-      "light": "Clair",
-      "lightDesc": "Interface épurée et lumineuse",
-      "dark": "Sombre",
-      "darkDesc": "Repose les yeux dans l'obscurité",
-      "system": "Système",
-      "systemDesc": "Suit les réglages de votre système"
-    },
     "themeMode": {
       "title": "Mode de thème",
       "description": "Choisissez si TeleDrive utilise une apparence claire, sombre ou adaptée au système."
@@ -217,32 +228,6 @@
   "storage": {
     "title": "Stockage et Cache",
     "description": "Gérez l'utilisation du disque local et les données hors ligne.",
-    "cloud": {
-      "title": "Capacité Cloud",
-      "unlimited": "Illimité",
-      "description": "Propulsé par votre canal privé Telegram sans limitation de quota.",
-      "stored": "Stocké sur Telegram"
-    },
-    "local": {
-      "title": "Stockage local",
-      "description": "Emplacement du cache local et de la base de données sur cet ordinateur.",
-      "path": "Chemin des données de l'application",
-      "openFolder": "Ouvrir le dossier",
-      "clearCache": "Vider le cache local",
-      "clearing": "Nettoyage en cours…",
-      "confirmClearTitle": "Vider le cache local ?",
-      "confirmClearDesc": "Tous les aperçus et fichiers temporaires seront supprimés. Vos fichiers sur Telegram ne seront pas affectés.",
-      "cancel": "Annuler",
-      "confirm": "Vider le cache"
-    },
-    "toasts": {
-      "cacheCleared": "Cache local vidé avec succès.",
-      "cacheClearFailed": "Échec du vidage du cache local.",
-      "channelNotInitialised": "Canal de stockage pas encore initialisé.",
-      "refreshed": "Stockage actualisé depuis Telegram.",
-      "refreshFailed": "Échec de l'actualisation des données de stockage.",
-      "indexIncomplete": "Impossible de vérifier un index complet. Les fichiers en cache sont toujours affichés ; les modifications restent en pause."
-    },
     "totalUsed": "Espace total utilisé",
     "calculating": "Calcul en cours…",
     "ofUnlimited": "sur illimité",
@@ -255,13 +240,19 @@
     },
     "recalculating": "Recalcul…",
     "recalculate": "Recalculer le stockage",
+    "indexSave": {
+      "saving": "Enregistrement de la liste de fichiers mise à jour sur Telegram…",
+      "retrying": "Telegram limite le débit d'enregistrement. Nouvel essai automatique dans {{seconds}}s. Vos fichiers sont en sécurité."
+    },
     "info": {
       "noLimit": "Telegram n'impose aucune limite sur le volume cumulé de données stockées dans les canaux privés.",
       "fileLimits": "Limites par fichier : jusqu'à <strong>2 Go</strong> par fichier pour les comptes standard, et jusqu'à <strong>4 Go</strong> pour les abonnés Telegram Premium."
     },
-    "indexSave": {
-      "saving": "Enregistrement de la liste de fichiers mise à jour sur Telegram…",
-      "retrying": "Telegram limite le débit d'enregistrement. Nouvel essai automatique dans {{seconds}}s. Vos fichiers sont en sécurité."
+    "toasts": {
+      "channelNotInitialised": "Canal de stockage pas encore initialisé.",
+      "refreshed": "Stockage actualisé depuis Telegram.",
+      "refreshFailed": "Échec de l'actualisation des données de stockage.",
+      "indexIncomplete": "Impossible de vérifier un index complet. Les fichiers en cache sont toujours affichés ; les modifications restent en pause."
     },
     "recovery": {
       "button": "Restaurer les fichiers manquants",
@@ -307,35 +298,37 @@
   "about": {
     "title": "À propos de TeleDrive",
     "description": "Informations sur l'application, licences et contributeurs.",
-    "appTitle": "TeleDrive Desktop",
+    "logoAlt": "Logo TeleDrive",
     "tagline": "Stockage cloud illimité propulsé par votre propre canal privé Telegram.",
-    "version": "Version {{version}}",
+    "summary": "TeleDrive est un client de disque cloud multiplateforme et open-source alimenté par Telegram. Il associe votre stockage à un canal Telegram privé et organise vos fichiers dans un disque hiérarchique virtuel avec recherche rapide, prévisualisation et synchronisation en temps réel.",
     "starOnGithub": "Étoiler sur GitHub",
     "githubRepository": "Dépôt GitHub",
     "reportIssue": "Signaler un problème",
     "watchDemo": "Regarder la démo",
     "joinBeta": "Rejoindre les bêta-testeurs",
     "website": "Site officiel",
-    "github": "Dépôt GitHub",
-    "license": "Licence GPL-3.0",
-    "checkForUpdates": "Vérifier les mises à jour",
-    "checking": "Vérification…",
-    "upToDate": "Vous disposez de la version la plus récente.",
-    "newVersionAvailable": "Une nouvelle version est disponible : {{version}}",
-    "downloadUpdate": "Télécharger la mise à jour",
+    "architecture": "Architecture de stockage cloud basée sur les canaux",
+    "checkingUpdates": "Vérification des mises à jour...",
+    "checkUpdates": "Rechercher des mises à jour",
     "disclaimer": {
       "title": "Avertissement",
       "body": "TeleDrive est une application cliente open-source indépendante et n'est pas affiliée, autorisée, maintenue, sponsorisée ou approuvée par Telegram FZ-LLC ou l'une de ses filiales."
     },
-    "logoAlt": "Logo TeleDrive",
-    "summary": "TeleDrive est un client de disque cloud multiplateforme et open-source alimenté par Telegram. Il associe votre stockage à un canal Telegram privé et organise vos fichiers dans un disque hiérarchique virtuel avec recherche rapide, prévisualisation et synchronisation en temps réel.",
-    "architecture": "Architecture de stockage cloud basée sur les canaux",
-    "checkingUpdates": "Vérification des mises à jour...",
-    "checkUpdates": "Rechercher des mises à jour",
+    "updateDialog": {
+      "readyBadge": "Mise à jour disponible",
+      "releaseNotesTitle": "Nouveautés de cette version",
+      "description": "Une version plus récente de TeleDrive est prête à être téléchargée.",
+      "later": "Me le rappeler plus tard",
+      "downloadPlatform": "Télécharger {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "Échec de l'ouverture du lien.",
       "upToDate": "Vous êtes à jour !",
-      "latestVersion": "TeleDrive v{{version}} est la dernière version."
+      "latestVersion": "TeleDrive v{{version}} est la dernière version.",
+      "updateAvailable": "Mise à jour disponible !",
+      "updateAvailableDesc": "TeleDrive v{{version}} est disponible au téléchargement.",
+      "checkFailed": "Impossible de vérifier les mises à jour.",
+      "checkFailedDesc": "Veuillez vérifier votre connexion ou consulter les versions sur GitHub."
     }
   },
   "encryption": {
@@ -565,6 +558,44 @@
       "invalidFields": "Vérifiez l’hôte, le port et le secret.",
       "saveFailed": "Impossible d’appliquer le proxy.",
       "clearFailed": "Impossible de désactiver le proxy."
+    }
+  },
+  "webdav": {
+    "title": "Lecteur réseau (WebDAV)",
+    "description": "Exposez votre TeleDrive en tant que point de terminaison WebDAV local et montez-le comme un lecteur réseau.",
+    "enable": {
+      "title": "Activer le serveur WebDAV local",
+      "description": "Fonctionne uniquement lorsque TeleDrive est ouvert. Écoute sur 127.0.0.1 et requiert une authentification HTTP Basic."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Nom d'utilisateur",
+      "password": "Mot de passe",
+      "togglePassword": "Afficher ou masquer le mot de passe",
+      "regenerate": "Générer un nouveau mot de passe",
+      "passwordHint": "Un mot de passe vide est remplacé par un mot de passe aléatoire de 24 caractères lors du premier démarrage du serveur."
+    },
+    "actions": {
+      "apply": "Appliquer",
+      "copyUrl": "Copier l'URL"
+    },
+    "status": {
+      "running": "En cours d'exécution",
+      "stopped": "Arrêté"
+    },
+    "mountUrl": "URL de montage",
+    "mountHint": "Utilisez cette URL avec RaiDrive ou NetDrive sous Windows, ou avec rclone mount et WinFsp. Consultez docs/WEBDAV.md pour les étapes exactes.",
+    "security": {
+      "title": "Notes de sécurité",
+      "body": "Le serveur écoute uniquement sur 127.0.0.1 et rejette les requêtes provenant de navigateurs. Le trafic entre le client de montage et TeleDrive passe en HTTP en clair sur l'interface locale ; ne redirigez pas le port et ne le liez pas à une adresse LAN."
+    },
+    "toasts": {
+      "invalidPort": "Le port doit être compris entre 1 et 65535.",
+      "started": "Le serveur WebDAV fonctionne à l'adresse {{url}}",
+      "stopped": "Serveur WebDAV arrêté.",
+      "saveFailed": "Impossible de mettre à jour le serveur WebDAV.",
+      "passwordRegenerated": "Nouveau mot de passe WebDAV généré.",
+      "passwordFailed": "Impossible de générer un nouveau mot de passe."
     }
   }
 }
