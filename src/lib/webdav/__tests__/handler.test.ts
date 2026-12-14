@@ -1085,4 +1085,108 @@ describe("WebDAV handler", () => {
     );
     expect(response.status).toBe(502);
   });
+
+  it("splits >2GB (3GB) PUT uploads into segments, reassembles GET/Range, and deletes all parts", async () => {
+    const PART_1_9_GIB = 1900 * 1024 * 1024;
+    const THREE_GIB = 3 * 1024 * 1024 * 1024;
+    const PART_2_SIZE = THREE_GIB - PART_1_9_GIB;
+    const { deps, state } = makeDeps(baseFiles());
+    deps.validateSize = async () => ({ ok: true });
+
+    const downloadCalls: Array<{
+      segments: Array<{ messageId: number; size: number }> | undefined;
+      start: number;
+      end: number;
+    }> = [];
+
+    deps.uploadFile = async (args) => {
+      state.uploads.push({ name: args.name, size: args.size, folderPath: args.folderPath });
+      return {
+        message: { id: 1001 },
+        hash: "split-sha256",
+        segments: [
+          { messageId: 1001, size: PART_1_9_GIB },
+          { messageId: 1002, size: PART_2_SIZE },
+        ],
+      };
+    };
+    deps.downloadRange = async (_channelId, file, start, end) => {
+      downloadCalls.push({ segments: file.segments, start, end });
+      return end - start + 1;
+    };
+
+    const handler = createWebdavHandler(deps);
+
+    // 1. PUT 3GB file -> stored with 2 segments
+    const putResp = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/movie-3gb.mkv",
+        bodyPath: "C:/tmp/movie-3gb.mkv",
+        contentLength: THREE_GIB,
+      })
+    );
+    expect(putResp.status).toBe(201);
+    const stored = state.files.find((f) => f.name === "movie-3gb.mkv");
+    expect(stored?.size).toBe(THREE_GIB);
+    expect(stored?.segments).toEqual([
+      { messageId: 1001, size: PART_1_9_GIB },
+      { messageId: 1002, size: PART_2_SIZE },
+    ]);
+
+    // 2. HEAD reports full 3GB Content-Length
+    const headResp = await handler.handle(
+      request({ id: 2, method: "HEAD", path: "/Docs/movie-3gb.mkv" })
+    );
+    expect(headResp.status).toBe(200);
+    expect(headResp.headers?.["Content-Length"]).toBe(String(THREE_GIB));
+
+    // 3. PROPFIND reports full 3GB getcontentlength
+    const propResp = await handler.handle(
+      request({ id: 3, method: "PROPFIND", path: "/Docs/movie-3gb.mkv", depth: "0" })
+    );
+    expect(propResp.status).toBe(207);
+    expect(propResp.body).toContain(`<D:getcontentlength>${THREE_GIB}</D:getcontentlength>`);
+
+    // 4. Range GET across the 1.9GB boundary passes both segments
+    const rangeStart = PART_1_9_GIB - 10;
+    const rangeEnd = PART_1_9_GIB + 9;
+    const rangeResp = await handler.handle(
+      request({
+        id: 4,
+        method: "GET",
+        path: "/Docs/movie-3gb.mkv",
+        range: `bytes=${rangeStart}-${rangeEnd}`,
+        outputPath: "C:/tmp/slice.bin",
+      })
+    );
+    expect(rangeResp.status).toBe(206);
+    expect(rangeResp.headers?.["Content-Range"]).toBe(
+      `bytes ${rangeStart}-${rangeEnd}/${THREE_GIB}`
+    );
+    expect(downloadCalls).toHaveLength(1);
+    expect(downloadCalls[0].segments).toHaveLength(2);
+
+    // 5. Full GET streams full 3GB
+    const fullResp = await handler.handle(
+      request({
+        id: 5,
+        method: "GET",
+        path: "/Docs/movie-3gb.mkv",
+        outputPath: "C:/tmp/full.bin",
+      })
+    );
+    expect(fullResp.status).toBe(200);
+    expect(downloadCalls[1].start).toBe(0);
+    expect(downloadCalls[1].end).toBe(THREE_GIB - 1);
+
+    // 6. DELETE removes all segment message IDs
+    const delResp = await handler.handle(
+      request({ id: 6, method: "DELETE", path: "/Docs/movie-3gb.mkv" })
+    );
+    expect(delResp.status).toBe(204);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.deleted).toEqual(expect.arrayContaining([1001, 1002]));
+  });
 });

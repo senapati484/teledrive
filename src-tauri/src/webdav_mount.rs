@@ -10,12 +10,319 @@
 //! On non-Windows platforms, it provides graceful stubs and status reporting.
 
 use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 #[cfg(windows)]
 use tauri::Manager;
 use tauri::{AppHandle, State};
 
 use crate::webdav::WebdavSettings;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+const MOUNT_HTTP_READ_TIMEOUT_SECS: u64 = 180;
+const MOUNT_HTTP_BODY_TIMEOUT_SECS: u64 = 1800;
+
+/// Disk-backed staging buffer for WinFsp writes so multi-gigabyte (>2 GB) files
+/// stream through a temporary file instead of allocating gigabytes of RAM.
+pub struct WriteStaging {
+    staging_dir: PathBuf,
+    path: Option<PathBuf>,
+    file: Option<std::fs::File>,
+    size: u64,
+}
+
+impl WriteStaging {
+    pub fn new(staging_dir: PathBuf) -> Self {
+        Self {
+            staging_dir,
+            path: None,
+            file: None,
+            size: 0,
+        }
+    }
+
+    pub fn len(&self) -> u64 {
+        self.size
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.size == 0
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    fn ensure_file(&mut self) -> std::io::Result<&mut std::fs::File> {
+        if self.file.is_none() {
+            static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
+            std::fs::create_dir_all(&self.staging_dir)?;
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let seq = STAGING_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+            let file_path = self.staging_dir.join(format!(
+                "mount-{}-{nanos}-{seq}.tmp",
+                std::process::id()
+            ));
+            let file = std::fs::OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(&file_path)?;
+            self.path = Some(file_path);
+            self.file = Some(file);
+        }
+        Ok(self.file.as_mut().expect("staging file initialized"))
+    }
+
+    pub fn write_at(
+        &mut self,
+        offset: u64,
+        write_to_eof: bool,
+        data: &[u8],
+    ) -> std::io::Result<usize> {
+        let start = if write_to_eof { self.size } else { offset };
+        let current_size = self.size;
+        let file = self.ensure_file()?;
+        if start > current_size {
+            file.set_len(start)?;
+        }
+        file.seek(SeekFrom::Start(start))?;
+        file.write_all(data)?;
+        let end = start.saturating_add(data.len() as u64);
+        if end > self.size {
+            self.size = end;
+        }
+        Ok(data.len())
+    }
+
+    pub fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        if offset >= self.size || buf.is_empty() {
+            return Ok(0);
+        }
+        let Some(file) = self.file.as_mut() else {
+            return Ok(0);
+        };
+        let available = self.size - offset;
+        let want = available.min(buf.len() as u64) as usize;
+        file.seek(SeekFrom::Start(offset))?;
+        let mut total = 0usize;
+        while total < want {
+            let n = file.read(&mut buf[total..want])?;
+            if n == 0 {
+                break;
+            }
+            total += n;
+        }
+        Ok(total)
+    }
+
+    pub fn set_len(&mut self, new_size: u64) -> std::io::Result<()> {
+        if new_size == 0 && self.file.is_none() {
+            self.size = 0;
+            return Ok(());
+        }
+        let file = self.ensure_file()?;
+        file.set_len(new_size)?;
+        self.size = new_size;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> std::io::Result<()> {
+        self.set_len(0)
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        if let Some(file) = self.file.as_mut() {
+            file.flush()?;
+        }
+        Ok(())
+    }
+
+    pub fn replace_from_remote<F>(&mut self, fetcher: F) -> std::io::Result<()>
+    where
+        F: FnOnce(&mut std::fs::File) -> std::io::Result<u64>,
+    {
+        self.set_len(0)?;
+        let file = self.ensure_file()?;
+        let result = (|| -> std::io::Result<u64> {
+            file.seek(SeekFrom::Start(0))?;
+            let written = fetcher(file)?;
+            file.flush()?;
+            Ok(written)
+        })();
+        match result {
+            Ok(written) => {
+                self.size = written;
+                Ok(())
+            }
+            Err(err) => {
+                self.size = 0;
+                self.file.take();
+                if let Some(path) = self.path.take() {
+                    let _ = std::fs::remove_file(path);
+                }
+                Err(err)
+            }
+        }
+    }
+}
+
+/// Removes orphaned staging temp files left behind by crashed processes.
+pub fn cleanup_stale_staging_dir(staging_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(staging_dir) else {
+        return;
+    };
+    let current_pid_prefix = format!("mount-{}-", std::process::id());
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("mount-") && !name_str.starts_with(&current_pid_prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+impl Drop for WriteStaging {
+    fn drop(&mut self) {
+        self.file.take();
+        if let Some(path) = self.path.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Streams a `PUT` request body directly from a staging file on disk so >2 GB
+/// uploads never buffer in memory or hit short header timeouts.
+pub fn stream_put_from_file(
+    port: u16,
+    auth_header: &str,
+    path: &str,
+    file_path: Option<&Path>,
+    content_len: u64,
+) -> std::io::Result<u16> {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    let timeout = Some(std::time::Duration::from_secs(MOUNT_HTTP_BODY_TIMEOUT_SECS));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let encoded_path = percent_encode_path(path);
+    let head = format!(
+        "PUT {encoded_path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth_header}\r\nContent-Length: {content_len}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes())?;
+
+    if content_len > 0 {
+        let Some(src_path) = file_path else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Missing staging file for non-empty PUT",
+            ));
+        };
+        let mut src = std::fs::File::open(src_path)?;
+        let mut remaining = content_len;
+        let mut buf = vec![0u8; 64 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buf.len() as u64) as usize;
+            let n = src.read(&mut buf[..want])?;
+            if n == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "Staging file truncated before Content-Length",
+                ));
+            }
+            stream.write_all(&buf[..n])?;
+            remaining -= n as u64;
+        }
+    }
+    stream.flush()?;
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line)?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid HTTP status line")
+        })?;
+    Ok(status)
+}
+
+/// Streams a `GET` (optionally with `Range`) response directly into `dest` on disk.
+pub fn stream_get_to_file(
+    port: u16,
+    auth_header: &str,
+    path: &str,
+    offset: u64,
+    length: Option<u64>,
+    dest: &mut std::fs::File,
+) -> std::io::Result<(u16, u64)> {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    let timeout = Some(std::time::Duration::from_secs(MOUNT_HTTP_BODY_TIMEOUT_SECS));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+
+    let encoded_path = percent_encode_path(path);
+    let mut head = format!(
+        "GET {encoded_path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth_header}\r\nConnection: close\r\n"
+    );
+    if let Some(len) = length.filter(|&l| l > 0) {
+        let end = offset.saturating_add(len).saturating_sub(1);
+        head.push_str(&format!("Range: bytes={offset}-{end}\r\n"));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.flush()?;
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line)?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid HTTP status line")
+        })?;
+
+    let mut expected_len: Option<u64> = None;
+    loop {
+        let mut line = String::new();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                expected_len = value.trim().parse::<u64>().ok();
+            }
+        }
+    }
+
+    if status != 200 && status != 206 {
+        return Ok((status, 0));
+    }
+
+    let written = std::io::copy(&mut reader, dest)?;
+    if let Some(expected) = expected_len {
+        if written != expected {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("HTTP GET body truncated: expected {expected} bytes, got {written}"),
+            ));
+        }
+    }
+    Ok((status, written))
+}
 
 /// Mount status returned to frontend callers and settings UI.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -457,13 +764,19 @@ mod win_impl {
         pub is_dir: bool,
         pub file_info: Mutex<FileInfo>,
         pub dir_buffer: DirBuffer,
-        pub in_memory_data: Mutex<Vec<u8>>,
+        pub staging: Mutex<WriteStaging>,
         pub modified: AtomicBool,
         pub delete_on_close: AtomicBool,
     }
 
     impl TeleDriveFileContext {
-        pub fn new(path: &str, is_dir: bool, size: u64, filetime: u64) -> Self {
+        pub fn new(
+            path: &str,
+            is_dir: bool,
+            size: u64,
+            filetime: u64,
+            staging_dir: PathBuf,
+        ) -> Self {
             let attrs = if is_dir {
                 FILE_ATTRIBUTE_DIRECTORY.0
             } else {
@@ -487,7 +800,7 @@ mod win_impl {
                 is_dir,
                 file_info: Mutex::new(info),
                 dir_buffer: DirBuffer::new(),
-                in_memory_data: Mutex::new(Vec::new()),
+                staging: Mutex::new(WriteStaging::new(staging_dir)),
                 modified: AtomicBool::new(false),
                 delete_on_close: AtomicBool::new(false),
             }
@@ -498,16 +811,20 @@ mod win_impl {
         pub port: u16,
         pub auth_header: String,
         pub root_security: Vec<u8>,
+        pub staging_dir: PathBuf,
     }
 
     impl TeleDriveFs {
         pub fn new(port: u16, username: &str, password: &str) -> Self {
             let creds = format!("{username}:{password}");
             let auth_header = format!("Basic {}", encode_base64(creds.as_bytes()));
+            let staging_dir = std::env::temp_dir().join("teledrive-winfsp-staging");
+            cleanup_stale_staging_dir(&staging_dir);
             Self {
                 port,
                 auth_header,
                 root_security: make_root_security(),
+                staging_dir,
             }
         }
 
@@ -521,10 +838,14 @@ mod win_impl {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port))
                 .map_err(|_| FspError::NTSTATUS(STATUS_OBJECT_NAME_NOT_FOUND.0))?;
             stream
-                .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+                .set_read_timeout(Some(std::time::Duration::from_secs(
+                    MOUNT_HTTP_READ_TIMEOUT_SECS,
+                )))
                 .ok();
             stream
-                .set_write_timeout(Some(std::time::Duration::from_secs(30)))
+                .set_write_timeout(Some(std::time::Duration::from_secs(
+                    MOUNT_HTTP_READ_TIMEOUT_SECS,
+                )))
                 .ok();
 
             let encoded_path = percent_encode_path(path);
@@ -598,13 +919,58 @@ mod win_impl {
             Ok(body)
         }
 
-        pub fn put(&self, path: &str, data: &[u8]) -> Result<(), FspError> {
-            let (status, _) = self.http_request("PUT", path, &[], data)?;
+        pub fn put_staging(&self, path: &str, staging: &WriteStaging) -> Result<(), FspError> {
+            let status = stream_put_from_file(
+                self.port,
+                &self.auth_header,
+                path,
+                staging.path(),
+                staging.len(),
+            )
+            .map_err(FspError::from)?;
             if status == 200 || status == 201 || status == 204 {
                 Ok(())
             } else {
                 Err(FspError::NTSTATUS(STATUS_ACCESS_DENIED.0))
             }
+        }
+
+        pub fn hydrate_staging_from_remote(
+            &self,
+            path: &str,
+            cur_size: u64,
+            staging: &mut WriteStaging,
+        ) -> Result<(), FspError> {
+            if cur_size == 0 {
+                return Ok(());
+            }
+            let port = self.port;
+            let auth_header = &self.auth_header;
+            staging
+                .replace_from_remote(|file| {
+                    let (status, written) = stream_get_to_file(
+                        port,
+                        auth_header,
+                        path,
+                        0,
+                        Some(cur_size),
+                        file,
+                    )?;
+                    if status != 200 && status != 206 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::Other,
+                            format!("WebDAV GET returned status {status}"),
+                        ));
+                    }
+                    if written != cur_size {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!("WebDAV GET hydrated {written} bytes, expected {cur_size}"),
+                        ));
+                    }
+                    Ok(written)
+                })
+                .map_err(FspError::from)
         }
 
         pub fn mkcol(&self, path: &str) -> Result<(), FspError> {
@@ -720,7 +1086,13 @@ mod win_impl {
                 info.last_write_time = now;
                 info.last_access_time = now;
                 info.change_time = now;
-                return Ok(TeleDriveFileContext::new("/", true, 0, now));
+                return Ok(TeleDriveFileContext::new(
+                    "/",
+                    true,
+                    0,
+                    now,
+                    self.staging_dir.clone(),
+                ));
             }
 
             let resources = self.propfind(&path, 0)?;
@@ -743,7 +1115,11 @@ mod win_impl {
             info.change_time = res.modified;
 
             Ok(TeleDriveFileContext::new(
-                &path, res.is_dir, res.size, res.modified,
+                &path,
+                res.is_dir,
+                res.size,
+                res.modified,
+                self.staging_dir.clone(),
             ))
         }
 
@@ -828,14 +1204,15 @@ mod win_impl {
                 return Err(FspError::NTSTATUS(STATUS_FILE_IS_A_DIRECTORY.0));
             }
             if context.modified.load(Ordering::SeqCst) {
-                let data = context.in_memory_data.lock().unwrap();
-                if offset >= data.len() as u64 {
+                let mut staging = context.staging.lock().unwrap();
+                if offset >= staging.len() {
                     return Err(FspError::NTSTATUS(STATUS_END_OF_FILE.0));
                 }
-                let end = (offset as usize + buffer.len()).min(data.len());
-                let len = end - offset as usize;
-                buffer[..len].copy_from_slice(&data[offset as usize..end]);
-                return Ok(len as u32);
+                let read = staging.read_at(offset, buffer).map_err(FspError::from)?;
+                if read == 0 {
+                    return Err(FspError::NTSTATUS(STATUS_END_OF_FILE.0));
+                }
+                return Ok(read as u32);
             }
 
             let bytes = self.get(&context.path, offset, buffer.len())?;
@@ -872,7 +1249,13 @@ mod win_impl {
                 info.last_write_time = now;
                 info.last_access_time = now;
                 info.change_time = now;
-                Ok(TeleDriveFileContext::new(&path, true, 0, now))
+                Ok(TeleDriveFileContext::new(
+                    &path,
+                    true,
+                    0,
+                    now,
+                    self.staging_dir.clone(),
+                ))
             } else {
                 let now = current_filetime();
                 let info = file_info.as_mut();
@@ -881,7 +1264,13 @@ mod win_impl {
                 info.last_write_time = now;
                 info.last_access_time = now;
                 info.change_time = now;
-                let ctx = TeleDriveFileContext::new(&path, false, 0, now);
+                let ctx = TeleDriveFileContext::new(
+                    &path,
+                    false,
+                    0,
+                    now,
+                    self.staging_dir.clone(),
+                );
                 ctx.modified.store(true, Ordering::SeqCst);
                 Ok(ctx)
             }
@@ -893,37 +1282,48 @@ mod win_impl {
             buffer: &[u8],
             offset: u64,
             write_to_eof: bool,
-            _constrained_io: bool,
+            constrained_io: bool,
             file_info: &mut FileInfo,
         ) -> winfsp::Result<u32> {
-            let mut data = context.in_memory_data.lock().unwrap();
-            if !context.modified.load(Ordering::SeqCst) && data.is_empty() {
+            let mut staging = context.staging.lock().unwrap();
+            if !context.modified.load(Ordering::SeqCst) && staging.is_empty() {
                 let cur_size = context.file_info.lock().unwrap().file_size;
                 if cur_size > 0 {
-                    if let Ok(bytes) = self.get(&context.path, 0, cur_size as usize) {
-                        *data = bytes;
-                    }
+                    self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
                 }
             }
-            let mut start = offset as usize;
-            if write_to_eof {
-                start = data.len();
+            if constrained_io {
+                let cur_len = staging.len();
+                if offset >= cur_len {
+                    *file_info = context.file_info.lock().unwrap().clone();
+                    return Ok(0);
+                }
+                let max_bytes = (cur_len - offset).min(buffer.len() as u64) as usize;
+                let written = staging
+                    .write_at(offset, false, &buffer[..max_bytes])
+                    .map_err(FspError::from)?;
+                context.modified.store(true, Ordering::SeqCst);
+                let now = current_filetime();
+                let mut info = context.file_info.lock().unwrap();
+                info.last_write_time = now;
+                info.change_time = now;
+                *file_info = info.clone();
+                return Ok(written as u32);
             }
-            let end = start + buffer.len();
-            if end > data.len() {
-                data.resize(end, 0);
-            }
-            data[start..end].copy_from_slice(buffer);
+            let written = staging
+                .write_at(offset, write_to_eof, buffer)
+                .map_err(FspError::from)?;
             context.modified.store(true, Ordering::SeqCst);
 
+            let total_size = staging.len();
             let now = current_filetime();
             let mut info = context.file_info.lock().unwrap();
-            info.file_size = data.len() as u64;
-            info.allocation_size = data.len() as u64;
+            info.file_size = total_size;
+            info.allocation_size = info.allocation_size.max(total_size);
             info.last_write_time = now;
             info.change_time = now;
             *file_info = info.clone();
-            Ok(buffer.len() as u32)
+            Ok(written as u32)
         }
 
         fn overwrite(
@@ -935,8 +1335,8 @@ mod win_impl {
             _extra_buffer: Option<&[u8]>,
             file_info: &mut FileInfo,
         ) -> winfsp::Result<()> {
-            let mut data = context.in_memory_data.lock().unwrap();
-            data.clear();
+            let mut staging = context.staging.lock().unwrap();
+            staging.clear().map_err(FspError::from)?;
             context.modified.store(true, Ordering::SeqCst);
 
             let now = current_filetime();
@@ -960,9 +1360,11 @@ mod win_impl {
             {
                 let _ = self.delete(&context.path);
             } else if context.modified.load(Ordering::SeqCst) {
-                let data = context.in_memory_data.lock().unwrap().clone();
-                let _ = self.put(&context.path, &data);
-                context.modified.store(false, Ordering::SeqCst);
+                let mut staging = context.staging.lock().unwrap();
+                let _ = staging.flush();
+                if self.put_staging(&context.path, &staging).is_ok() {
+                    context.modified.store(false, Ordering::SeqCst);
+                }
             }
         }
 
@@ -973,8 +1375,10 @@ mod win_impl {
         ) -> winfsp::Result<()> {
             if let Some(ctx) = context {
                 if ctx.modified.load(Ordering::SeqCst) {
-                    let data = ctx.in_memory_data.lock().unwrap().clone();
-                    let _ = self.put(&ctx.path, &data);
+                    let mut staging = ctx.staging.lock().unwrap();
+                    staging.flush().map_err(FspError::from)?;
+                    self.put_staging(&ctx.path, &staging)?;
+                    ctx.modified.store(false, Ordering::SeqCst);
                 }
                 let guard = ctx.file_info.lock().unwrap();
                 *file_info = guard.clone();
@@ -1016,16 +1420,43 @@ mod win_impl {
             &self,
             context: &Self::FileContext,
             new_size: u64,
-            _set_allocation_size: bool,
+            set_allocation_size: bool,
             file_info: &mut FileInfo,
         ) -> winfsp::Result<()> {
-            let mut data = context.in_memory_data.lock().unwrap();
-            data.resize(new_size as usize, 0);
+            if set_allocation_size {
+                let cur_size = context.file_info.lock().unwrap().file_size;
+                if new_size < cur_size {
+                    let mut staging = context.staging.lock().unwrap();
+                    if !context.modified.load(Ordering::SeqCst) && staging.is_empty() && new_size > 0 {
+                        self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
+                    }
+                    staging.set_len(new_size).map_err(FspError::from)?;
+                    context.modified.store(true, Ordering::SeqCst);
+                    let mut info = context.file_info.lock().unwrap();
+                    info.file_size = new_size;
+                    info.allocation_size = new_size;
+                    *file_info = info.clone();
+                } else {
+                    let mut info = context.file_info.lock().unwrap();
+                    info.allocation_size = new_size;
+                    *file_info = info.clone();
+                }
+                return Ok(());
+            }
+
+            let mut staging = context.staging.lock().unwrap();
+            if !context.modified.load(Ordering::SeqCst) && staging.is_empty() && new_size > 0 {
+                let cur_size = context.file_info.lock().unwrap().file_size;
+                if cur_size > 0 {
+                    self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
+                }
+            }
+            staging.set_len(new_size).map_err(FspError::from)?;
             context.modified.store(true, Ordering::SeqCst);
 
             let mut info = context.file_info.lock().unwrap();
             info.file_size = new_size;
-            info.allocation_size = new_size;
+            info.allocation_size = info.allocation_size.max(new_size);
             *file_info = info.clone();
             Ok(())
         }
@@ -1478,5 +1909,179 @@ mod tests {
         let serialized = serde_json::to_string(&status).unwrap();
         let deserialized: MountStatus = serde_json::from_str(&serialized).unwrap();
         assert_eq!(status, deserialized);
+    }
+
+    #[test]
+    fn write_staging_writes_reads_resizes_and_cleans_up_on_drop() {
+        let dir = std::env::temp_dir().join(format!(
+            "teledrive-mount-staging-test-{}",
+            std::process::id()
+        ));
+        let staged_path: PathBuf;
+        {
+            let mut staging = WriteStaging::new(dir.clone());
+            assert_eq!(staging.write_at(0, false, b"hello ").unwrap(), 6);
+            assert_eq!(staging.write_at(0, true, b"world!").unwrap(), 6);
+            assert_eq!(staging.len(), 12);
+            staged_path = staging.path().unwrap().to_path_buf();
+            assert!(staged_path.exists());
+
+            let mut buf = [0u8; 16];
+            let n = staging.read_at(0, &mut buf).unwrap();
+            assert_eq!(&buf[..n], b"hello world!");
+
+            staging.set_len(5).unwrap();
+            assert_eq!(staging.len(), 5);
+            let n2 = staging.read_at(0, &mut buf).unwrap();
+            assert_eq!(&buf[..n2], b"hello");
+
+            staging.clear().unwrap();
+            assert!(staging.is_empty());
+        }
+        assert!(
+            !staged_path.exists(),
+            "WriteStaging::drop must remove temporary staging file"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stream_put_and_get_roundtrip_via_disk_staging() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let dir = std::env::temp_dir().join(format!(
+            "teledrive-mount-stream-test-{}",
+            std::process::id()
+        ));
+        let mut staging = WriteStaging::new(dir.clone());
+        let payload = b"streaming-payload-for-large-file";
+        staging.write_at(0, false, payload).unwrap();
+        staging.flush().unwrap();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let auth = format!("Basic {}", encode_base64(b"teledrive:pass"));
+
+        let put_server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        content_len = v.trim().parse().unwrap();
+                    }
+                }
+            }
+            let mut received = vec![0u8; content_len];
+            reader.read_exact(&mut received).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            (received, listener)
+        });
+
+        let status = stream_put_from_file(
+            port,
+            &auth,
+            "/Movies/big.mkv",
+            staging.path(),
+            staging.len(),
+        )
+        .unwrap();
+        assert_eq!(status, 201);
+        let (received, listener) = put_server.join().unwrap();
+        assert_eq!(received, payload);
+
+        let get_server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let resp = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\n\r\n",
+                payload.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+            stream.write_all(payload).unwrap();
+        });
+
+        staging
+            .replace_from_remote(|file| {
+                let (get_status, written) = stream_get_to_file(
+                    port,
+                    &auth,
+                    "/Movies/big.mkv",
+                    0,
+                    Some(payload.len() as u64),
+                    file,
+                )?;
+                assert_eq!(get_status, 206);
+                Ok(written)
+            })
+            .unwrap();
+        get_server.join().unwrap();
+
+        let mut out = vec![0u8; payload.len()];
+        let n = staging.read_at(0, &mut out).unwrap();
+        assert_eq!(&out[..n], payload);
+
+        drop(staging);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn truncated_get_resets_staging_and_errors_without_partial_state() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let dir = std::env::temp_dir().join(format!(
+            "teledrive-mount-trunc-test-{}",
+            std::process::id()
+        ));
+        let mut staging = WriteStaging::new(dir.clone());
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let auth = format!("Basic {}", encode_base64(b"teledrive:pass"));
+
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort")
+                .unwrap();
+        });
+
+        let res = staging.replace_from_remote(|file| {
+            let (_status, written) =
+                stream_get_to_file(port, &auth, "/truncated.bin", 0, None, file)?;
+            Ok(written)
+        });
+        server.join().unwrap();
+
+        assert!(res.is_err());
+        assert_eq!(staging.len(), 0);
+        assert!(staging.path().is_none());
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -2726,4 +2726,38 @@ mod tests {
         server.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn preserves_64bit_sizes_above_4gb_in_bridge_requests_and_head() {
+        let dir = temp_dir("large-u64");
+        let five_gib: u64 = 5 * 1024 * 1024 * 1024;
+        let seen_len = Arc::new(Mutex::new(None));
+        let seen_clone = seen_len.clone();
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(move |req: &BridgeRequest| {
+            *seen_clone.lock().unwrap() = req.content_length;
+            let mut headers = HashMap::new();
+            headers.insert("Content-Length".to_string(), five_gib.to_string());
+            BridgeResponse {
+                status: 200,
+                headers,
+                ..BridgeResponse::default()
+            }
+        });
+        let server = start_test_server(bridge, dir.clone());
+        let auth = auth_header();
+
+        let (status, head_text, _) = request(
+            server.port,
+            "HEAD",
+            "/Videos/5gb.mkv",
+            &[("Authorization", auth.as_str())],
+            b"",
+        );
+        assert_eq!(status, 200);
+        assert!(head_text.contains(&format!("Content-Length: {five_gib}")));
+        assert_eq!(*seen_len.lock().unwrap(), None);
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
