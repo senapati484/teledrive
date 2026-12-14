@@ -54,6 +54,18 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
 notify = "9.0"
 
+[target.'cfg(windows)'.dependencies]
+winfsp = "0.13"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }
+
+
 [profile.release]
 opt-level = 3
 codegen-units = 1

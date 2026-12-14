@@ -4,8 +4,10 @@ import {
   Check,
   Cloud,
   Copy,
+  ExternalLink,
   Eye,
   EyeOff,
+  HardDrive,
   KeyRound,
   RefreshCw,
   Server,
@@ -18,9 +20,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import {
+  getMountStatus,
   getWebdavSettings,
   regenerateWebdavPassword,
   setWebdavSettings,
+  startWebdavMount,
+  stopWebdavMount,
+  type WebdavMountStatus,
   type WebdavSettingsStatus,
 } from "@/lib/webdav/settings";
 
@@ -32,6 +38,15 @@ const DEFAULT_STATUS: WebdavSettingsStatus = {
   password: "",
   url: "",
   error: null,
+  mountPoint: "Z:",
+  autoMount: false,
+};
+
+const DEFAULT_MOUNT_STATUS: WebdavMountStatus = {
+  mounted: false,
+  mountPoint: null,
+  error: null,
+  winfspInstalled: false,
 };
 
 export default function WebdavSection() {
@@ -40,9 +55,13 @@ export default function WebdavSection() {
   const [port, setPort] = useState("8747");
   const [username, setUsername] = useState("teledrive");
   const [password, setPassword] = useState("");
+  const [mountPoint, setMountPoint] = useState("Z:");
+  const [autoMount, setAutoMount] = useState(false);
+  const [mountStatus, setMountStatus] = useState<WebdavMountStatus>(DEFAULT_MOUNT_STATUS);
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isMounting, setIsMounting] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const applyStatus = useCallback((next: WebdavSettingsStatus) => {
@@ -50,6 +69,17 @@ export default function WebdavSection() {
     setPort(String(next.port));
     setUsername(next.username);
     setPassword(next.password);
+    if (next.mountPoint) setMountPoint(next.mountPoint);
+    if (typeof next.autoMount === "boolean") setAutoMount(next.autoMount);
+  }, []);
+
+  const refreshMountStatus = useCallback(async () => {
+    try {
+      const ms = await getMountStatus();
+      setMountStatus(ms);
+    } catch (err) {
+      logger.warn("[webdav] Failed to get mount status:", err);
+    }
   }, []);
 
   useEffect(() => {
@@ -57,7 +87,11 @@ export default function WebdavSection() {
     void (async () => {
       try {
         const next = await getWebdavSettings();
-        if (active) applyStatus(next);
+        if (active) {
+          applyStatus(next);
+          const ms = await getMountStatus();
+          if (active) setMountStatus(ms);
+        }
       } catch (err) {
         logger.warn("[webdav] Failed to load settings:", err);
       } finally {
@@ -70,7 +104,9 @@ export default function WebdavSection() {
   }, [applyStatus]);
 
   const save = useCallback(
-    async (overrides: Partial<{ enabled: boolean }> = {}) => {
+    async (
+      overrides: Partial<{ enabled: boolean; autoMount: boolean; mountPoint: string }> = {}
+    ) => {
       if (isSaving) return;
       const parsedPort = Number(port.trim());
       if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
@@ -79,13 +115,18 @@ export default function WebdavSection() {
       }
       setIsSaving(true);
       try {
+        const effectiveAutoMount = overrides.autoMount ?? autoMount;
+        const effectiveMountPoint = (overrides.mountPoint ?? mountPoint).trim().toUpperCase();
         const next = await setWebdavSettings({
           enabled: overrides.enabled ?? status.enabled,
           port: parsedPort,
           username: username.trim() || "teledrive",
           password,
+          mountPoint: effectiveMountPoint,
+          autoMount: effectiveAutoMount,
         });
         applyStatus(next);
+        await refreshMountStatus();
         if (next.error) {
           toast.error(next.error);
         } else if (next.running) {
@@ -106,10 +147,50 @@ export default function WebdavSection() {
         setIsSaving(false);
       }
     },
-    [applyStatus, isSaving, password, port, status.enabled, t, username]
+    [applyStatus, autoMount, isSaving, mountPoint, password, port, refreshMountStatus, status.enabled, t, username]
   );
 
   const handleToggle = () => void save({ enabled: !status.enabled });
+
+  const handleMount = async () => {
+    if (isMounting) return;
+    setIsMounting(true);
+    try {
+      const res = await startWebdavMount(mountPoint);
+      setMountStatus(res);
+      if (res.mounted) {
+        toast.success(
+          t("webdav.toasts.mounted", "Mounted drive {{point}} successfully.", {
+            point: res.mountPoint || mountPoint,
+          })
+        );
+      } else if (res.error) {
+        toast.error(res.error);
+      }
+    } catch (err: unknown) {
+      const msg = typeof err === "string" ? err : (err as Error)?.message || "Failed to mount drive";
+      toast.error(msg);
+      await refreshMountStatus();
+    } finally {
+      setIsMounting(false);
+    }
+  };
+
+  const handleUnmount = async () => {
+    if (isMounting) return;
+    setIsMounting(true);
+    try {
+      const res = await stopWebdavMount();
+      setMountStatus(res);
+      toast.success(t("webdav.toasts.unmounted", "Drive unmounted successfully."));
+    } catch (err: unknown) {
+      const msg = typeof err === "string" ? err : (err as Error)?.message || "Failed to unmount drive";
+      toast.error(msg);
+      await refreshMountStatus();
+    } finally {
+      setIsMounting(false);
+    }
+  };
 
   const handleRegenerate = async () => {
     if (isSaving) return;
@@ -306,6 +387,176 @@ export default function WebdavSection() {
               "Use this URL with RaiDrive or NetDrive on Windows, or `rclone mount` with WinFsp. See docs/WEBDAV.md for exact steps."
             )}
           </p>
+        </div>
+      </div>
+
+      {/* Windows Automount with WinFsp */}
+      <div className="p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">
+              <HardDrive className="h-4.5 w-4.5" />
+            </div>
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                {t("webdav.mount.title", "Windows Drive Mount (WinFsp)")}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {t(
+                  "webdav.mount.description",
+                  "Mount TeleDrive directly as a Windows drive letter using WinFsp."
+                )}
+              </p>
+            </div>
+          </div>
+          <span
+            className={cn(
+              "text-xs font-medium px-2.5 py-1 rounded-full shrink-0",
+              mountStatus.mounted
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-slate-500/10 text-slate-600 dark:text-slate-300"
+            )}
+          >
+            {mountStatus.mounted
+              ? t("webdav.mount.statusMounted", "Mounted ({{point}})", {
+                  point: mountStatus.mountPoint || mountPoint,
+                })
+              : t("webdav.mount.statusUnmounted", "Not Mounted")}
+          </span>
+        </div>
+
+        {!mountStatus.winfspInstalled ? (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                {t("webdav.mount.winfspMissingTitle", "WinFsp is not installed")}
+              </p>
+              <p className="text-amber-700 dark:text-amber-300">
+                {t(
+                  "webdav.mount.winfspMissingDesc",
+                  "WinFsp is required to mount TeleDrive as a native Windows drive. Please download and install WinFsp from https://winfsp.dev/ and restart TeleDrive."
+                )}
+              </p>
+              <a
+                href="https://winfsp.dev/"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:opacity-80 mt-1"
+              >
+                <span>{t("webdav.mount.downloadWinFsp", "Download WinFsp")}</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="webdav-mount-point">
+              {t("webdav.mount.driveLetter", "Drive Letter")}
+            </Label>
+            <Input
+              id="webdav-mount-point"
+              value={mountPoint}
+              disabled={isSaving || isMounting || mountStatus.mounted}
+              placeholder="Z:"
+              maxLength={3}
+              onChange={(e) => {
+                let val = e.target.value.toUpperCase();
+                if (val.length === 1 && /[A-Z]/.test(val)) {
+                  val = `${val}:`;
+                }
+                setMountPoint(val);
+              }}
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {t(
+                "webdav.mount.driveLetterHint",
+                "Assigned Windows drive letter (e.g. Z:, Y:, X:)."
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between p-3 border border-slate-200/80 dark:border-white/[0.06] rounded-xl bg-slate-50/50 dark:bg-white/[0.01]">
+            <div className="space-y-0.5 pr-2">
+              <Label className="text-xs font-semibold cursor-pointer" htmlFor="webdav-auto-mount">
+                {t("webdav.mount.autoMountTitle", "Auto-mount on startup")}
+              </Label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t(
+                  "webdav.mount.autoMountDesc",
+                  "Automatically mount drive on Windows startup."
+                )}
+              </p>
+            </div>
+            <button
+              id="webdav-auto-mount"
+              type="button"
+              role="switch"
+              aria-checked={autoMount}
+              disabled={isSaving || !mountStatus.winfspInstalled}
+              onClick={() => {
+                const next = !autoMount;
+                setAutoMount(next);
+                void save({ autoMount: next });
+              }}
+              className={cn(
+                "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden disabled:opacity-50 disabled:cursor-not-allowed",
+                autoMount ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
+              )}
+            >
+              <span
+                className={cn(
+                  "pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out",
+                  autoMount ? "translate-x-4" : "translate-x-0"
+                )}
+              />
+            </button>
+          </div>
+        </div>
+
+        {mountStatus.error ? (
+          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{mountStatus.error}</span>
+          </div>
+        ) : null}
+
+        <div className="flex items-center gap-3">
+          {mountStatus.mounted ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isMounting}
+              onClick={() => void handleUnmount()}
+              className="text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/40 hover:bg-red-50 dark:hover:bg-red-950/20"
+            >
+              <HardDrive className="h-4 w-4 mr-2" />
+              {t("webdav.mount.unmount", "Unmount Drive")}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isMounting || !status.running || !mountStatus.winfspInstalled}
+              onClick={() => void handleMount()}
+            >
+              <HardDrive className="h-4 w-4 mr-2" />
+              {t("webdav.mount.mountNow", "Mount Drive ({{point}})", {
+                point: mountPoint,
+              })}
+            </Button>
+          )}
+
+          {!status.running && mountStatus.winfspInstalled ? (
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {t(
+                "webdav.mount.startServerFirst",
+                "Enable WebDAV server above to mount drive."
+              )}
+            </span>
+          ) : null}
         </div>
       </div>
 
