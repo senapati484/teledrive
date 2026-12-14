@@ -52,6 +52,26 @@ export interface WebdavEncryptionState {
   saltB64: string | null;
 }
 
+export interface WebdavCacheDeps {
+  lookupRange(args: {
+    path: string;
+    etag: string;
+    fileSize: number;
+    start: number;
+    end: number;
+    outputPath: string;
+  }): Promise<number | null>;
+  storeFromRange(args: {
+    path: string;
+    etag: string;
+    fileSize: number;
+    start: number;
+    end: number;
+    sourcePath: string;
+  }): Promise<void>;
+  invalidate(path: string): Promise<void>;
+}
+
 /** Everything the protocol handler needs from the app, injected for tests. */
 export interface WebdavHandlerDeps {
   now(): number;
@@ -125,6 +145,7 @@ export interface WebdavHandlerDeps {
   ): { healedFiles: TeleFile[] };
   recordDeletedMessages(channelId: string, ids: number[]): void;
   clearDeletedMessages(channelId: string, ids: number[]): void;
+  cache?: WebdavCacheDeps;
   locks: LockManager;
   log(message: string): void;
 }
@@ -532,7 +553,34 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       throw new WebdavError(500, "Bridge did not provide an output path");
     }
 
+    const isEncrypted = file.enc?.v === 1;
     const encryption = deps.encryption();
+    if (isEncrypted && !encryption.masterKey) {
+      throw new WebdavError(403, "Encryption is enabled and the vault is locked");
+    }
+
+    const etag = etagForFile(file);
+    // Never cache decrypted E2EE plaintext to the unencrypted local disk cache.
+    if (deps.cache && !isEncrypted) {
+      const cachedWritten = await deps.cache
+        .lookupRange({
+          path: request.path,
+          etag,
+          fileSize: size,
+          start,
+          end,
+          outputPath: request.outputPath,
+        })
+        .catch(() => null);
+      if (cachedWritten === length) {
+        return {
+          status,
+          headers: commonHeaders,
+          bodyPath: request.outputPath,
+        };
+      }
+    }
+
     const written = await deps.downloadRange(
       channelId,
       file,
@@ -547,6 +595,20 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         `Incomplete Telegram download: expected ${length} bytes, got ${written}`
       );
     }
+
+    if (deps.cache && !isEncrypted) {
+      await deps.cache
+        .storeFromRange({
+          path: request.path,
+          etag,
+          fileSize: size,
+          start,
+          end,
+          sourcePath: request.outputPath,
+        })
+        .catch(() => {});
+    }
+
     return {
       status,
       headers: commonHeaders,
@@ -707,6 +769,10 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       }
     }
 
+    if (deps.cache) {
+      await deps.cache.invalidate(target).catch(() => {});
+    }
+
     const finishedAt = Date.now();
     timings.push(`commit;dur=${finishedAt - afterUploadAt}`);
     timings.push(`total;dur=${finishedAt - startedAt}`);
@@ -777,6 +843,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     });
     if (ids.length > 0) {
       deps.recordDeletedMessages(channelId, ids);
+    }
+    if (deps.cache) {
+      await deps.cache.invalidate(target).catch(() => {});
     }
     void commit.then(
       () => {
@@ -878,6 +947,11 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         // Validation failed before enqueue; no messages were touched.
         throw err;
       }
+    }
+
+    if (deps.cache) {
+      await deps.cache.invalidate(source).catch(() => {});
+      await deps.cache.invalidate(destination).catch(() => {});
     }
 
     return { status: existed ? 204 : 201 };
@@ -1027,7 +1101,6 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         }
         throw err;
       }
-      const partial = created.flatMap((entry) => messageIds([entry]));
       void commitPromise.then(
         () => {
           const liveReplaced = unreferencedMessageIds(replaced, deps.getFiles());
@@ -1039,11 +1112,14 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
           const createdIds = new Set(created.map((entry) => entry.id));
           const otherFiles = deps.getFiles().filter((entry) => !createdIds.has(entry.id));
           const liveCreated = unreferencedMessageIds(created, otherFiles);
-          if (liveCreated.length === 0 && partial.length === 0) return;
           if (liveCreated.length === 0) return;
           return deps.deleteMessages(channelId, liveCreated).catch(() => {});
         }
       );
+    }
+
+    if (deps.cache) {
+      await deps.cache.invalidate(destination).catch(() => {});
     }
 
     return { status: existed ? 204 : 201 };

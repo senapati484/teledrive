@@ -1,8 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
 import type { TeleFile, TeleFileSegment } from "../types";
 import { logger } from "../logger";
 import { toast } from "sonner";
+import { isDiskCacheSupported } from "../cache/settings";
 import { useEncryptionStore } from "../secure/e2ee";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "../secure/vault";
 import {
@@ -182,6 +184,32 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
       reconstructMissingFolders(files, channelId),
     recordDeletedMessages,
     clearDeletedMessages,
+    ...(isDiskCacheSupported()
+      ? {
+          cache: {
+            lookupRange: (args) =>
+              invoke<number | null>("cache_lookup_range", {
+                path: args.path,
+                etag: args.etag,
+                fileSize: args.fileSize,
+                start: args.start,
+                end: args.end,
+                outputPath: args.outputPath,
+              }),
+            storeFromRange: (args) =>
+              invoke<void>("cache_store_range", {
+                path: args.path,
+                etag: args.etag,
+                fileSize: args.fileSize,
+                start: args.start,
+                end: args.end,
+                sourcePath: args.sourcePath,
+              }),
+            invalidate: (path) =>
+              invoke<void>("cache_invalidate_path", { path }),
+          },
+        }
+      : {}),
     locks: webdavLocks,
     log: (message) => logger.warn(`[webdav] ${message}`),
   };

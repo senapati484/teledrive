@@ -1374,4 +1374,123 @@ describe("WebDAV handler", () => {
     expect(state.deleted).toEqual([]);
     expect(state.files.some((f) => f.name === "copy-deferred.txt")).toBe(true);
   });
+
+  it("serves repeated GETs from disk cache, rejects locked encrypted cache hits, and invalidates on PUT/MOVE/DELETE", async () => {
+    const { deps } = makeDeps(baseFiles());
+    const stored = new Map<string, { etag: string; len: number }>();
+    const invalidated: string[] = [];
+    let downloadCalls = 0;
+
+    deps.downloadRange = async (_channelId, _file, start, end) => {
+      downloadCalls += 1;
+      return end - start + 1;
+    };
+    deps.cache = {
+      lookupRange: async ({ path, etag, start, end }) => {
+        const hit = stored.get(path);
+        if (!hit || hit.etag !== etag) return null;
+        return end - start + 1;
+      },
+      storeFromRange: async ({ path, etag, start, end }) => {
+        stored.set(path, { etag, len: end - start + 1 });
+      },
+      invalidate: async (path) => {
+        invalidated.push(path);
+        stored.delete(path);
+      },
+    };
+
+    const handler = createWebdavHandler(deps);
+
+    // 1. First GET misses cache and downloads from Telegram
+    const get1 = await handler.handle(
+      request({ id: 1, method: "GET", path: "/Docs/a.txt", outputPath: "C:/tmp/out1.bin" })
+    );
+    expect(get1.status).toBe(200);
+    expect(downloadCalls).toBe(1);
+    expect(stored.has("/Docs/a.txt")).toBe(true);
+
+    // 2. Second GET hits cache and avoids Telegram download
+    const get2 = await handler.handle(
+      request({ id: 2, method: "GET", path: "/Docs/a.txt", outputPath: "C:/tmp/out2.bin" })
+    );
+    expect(get2.status).toBe(200);
+    expect(downloadCalls).toBe(1);
+
+    // 3. MOVE invalidates both source and destination
+    const moved = await handler.handle(
+      request({ id: 3, method: "MOVE", path: "/Docs/a.txt", destination: "/Docs/a-moved.txt" })
+    );
+    expect(moved.status).toBe(201);
+    expect(invalidated).toEqual(["/Docs/a.txt", "/Docs/a-moved.txt"]);
+    expect(stored.has("/Docs/a.txt")).toBe(false);
+
+    // 4. Encrypted file when vault is locked returns 403, and unlocked encrypted files bypass plaintext disk cache
+    deps.getFiles().push({
+      ...fileEntry("locked.txt", "/Docs", {
+        id: "locked-id",
+        messageId: 700,
+        enc: { v: 1, s: "salt", plainSize: 100 },
+      }),
+    });
+    stored.set("/Docs/locked.txt", { etag: "any", len: 100 });
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: null,
+      saltB64: "salt",
+    });
+    const lockedGet = await handler.handle(
+      request({ id: 4, method: "GET", path: "/Docs/locked.txt", outputPath: "C:/tmp/locked.bin" })
+    );
+    expect(lockedGet.status).toBe(403);
+    expect(downloadCalls).toBe(1);
+
+    const fakeKey = { type: "secret" } as CryptoKey;
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: fakeKey,
+      saltB64: "salt",
+    });
+    stored.delete("/Docs/locked.txt");
+    const unlockedEncGet = await handler.handle(
+      request({ id: 40, method: "GET", path: "/Docs/locked.txt", outputPath: "C:/tmp/unlocked.bin" })
+    );
+    expect(unlockedEncGet.status).toBe(200);
+    expect(downloadCalls).toBe(2);
+    expect(stored.has("/Docs/locked.txt")).toBe(false);
+
+    // 5. PUT and DELETE invalidate cache entries
+    deps.encryption = () => ({
+      configured: false,
+      encryptNewUploads: false,
+      masterKey: null,
+      saltB64: null,
+    });
+    const putResp = await handler.handle(
+      request({
+        id: 5,
+        method: "PUT",
+        path: "/Docs/a-moved.txt",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 10,
+      })
+    );
+    expect(putResp.status).toBe(204);
+    expect(invalidated).toContain("/Docs/a-moved.txt");
+
+    const delResp = await handler.handle(
+      request({ id: 6, method: "DELETE", path: "/Docs/a-moved.txt" })
+    );
+    expect(delResp.status).toBe(204);
+    expect(invalidated.filter((p) => p === "/Docs/a-moved.txt").length).toBeGreaterThanOrEqual(3);
+
+    // 6. COPY invalidates destination path
+    const copyResp = await handler.handle(
+      request({ id: 7, method: "COPY", path: "/Docs/Nested/b.txt", destination: "/Docs/copy-dest.txt" })
+    );
+    expect(copyResp.status).toBe(201);
+    expect(invalidated).toContain("/Docs/copy-dest.txt");
+  });
 });

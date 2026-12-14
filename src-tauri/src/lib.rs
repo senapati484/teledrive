@@ -8,6 +8,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 pub mod biometrics;
 use biometrics::{authenticate_device_owner, check_biometrics_available};
+pub mod cache;
 mod desktop_settings;
 mod proxy;
 pub mod webdav;
@@ -2303,6 +2304,7 @@ pub fn run() {
 
     builder
         .manage(proxy::ProxySocketState::default())
+        .manage(cache::CacheState::default())
         .manage(webdav::WebdavState::default())
         .manage(webdav_mount::MountState::default())
         .invoke_handler(tauri::generate_handler![
@@ -2356,6 +2358,13 @@ pub fn run() {
             webdav_mount::start_webdav_mount,
             webdav_mount::stop_webdav_mount,
             webdav_mount::get_mount_status,
+            cache::get_cache_settings,
+            cache::set_cache_settings,
+            cache::clear_cache,
+            cache::get_cache_stats,
+            cache::cache_lookup_range,
+            cache::cache_store_range,
+            cache::cache_invalidate_path,
             proxy::get_proxy_settings,
             proxy::save_proxy_settings,
             proxy::test_proxy_connection,
@@ -2382,6 +2391,7 @@ pub fn run() {
             #[cfg(not(mobile))]
             setup_desktop_shell(app)?;
 
+            cache::initialize(app.handle());
             webdav::initialize(app.handle());
             webdav_mount::initialize(app.handle());
 

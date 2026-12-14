@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "General",
     "network": "Network & Proxy",
-    "webdav": "Network Drive (WebDAV)"
+    "webdav": "Network Drive (WebDAV)",
+    "cache": "Disk Cache"
   },
   "language": {
     "title": "Language",
@@ -608,6 +609,34 @@
       "saveFailed": "Could not update the WebDAV server.",
       "passwordRegenerated": "New WebDAV password generated.",
       "passwordFailed": "Could not generate a new password."
+    }
+  },
+  "cache": {
+    "title": "Local Disk Cache",
+    "description": "Optionally cache accessed WebDAV and mounted drive files locally with LRU eviction for faster repeated reads.",
+    "enable": {
+      "title": "Enable local disk cache",
+      "description": "Caches accessed files and 1 MB head/tail previews on disk. When disabled, no local cache files are created."
+    },
+    "maxSizeLabel": "Maximum Cache Size",
+    "directoryLabel": "Cache Directory",
+    "directoryPlaceholder": "Default app cache folder",
+    "browse": "Browse",
+    "apply": "Apply",
+    "statsTitle": "Cache Usage",
+    "clearButton": "Clear Cache",
+    "stats": {
+      "usedSize": "Cached Size",
+      "fileCount": "Cached Files",
+      "previewSize": "Preview Cache (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Local disk cache enabled.",
+      "disabled": "Local disk cache disabled.",
+      "saved": "Disk cache settings saved.",
+      "saveFailed": "Could not update disk cache settings.",
+      "cleared": "Disk cache cleared.",
+      "clearFailed": "Failed to clear disk cache."
     }
   }
 }
