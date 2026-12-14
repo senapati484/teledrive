@@ -133,7 +133,7 @@ fn generate_password() -> String {
     // 24 characters from an unambiguous alphabet (~143 bits of entropy).
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
     let mut bytes = [0u8; 24];
-    if getrandom::getrandom(&mut bytes).is_err() {
+    if getrandom::fill(&mut bytes).is_err() {
         // getrandom failing is catastrophic for security; never fall back to
         // a predictable password. Callers surface the empty password and the
         // UI asks the user to set one.
