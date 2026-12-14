@@ -1245,4 +1245,133 @@ describe("WebDAV handler", () => {
     expect(getResp.status).toBe(200);
     expect(seenDownloadKey).toBe(fakeKey);
   });
+
+  it("performs index-only MOVE and RENAME without Telegram upload/clone/delete calls", async () => {
+    const splitEncFile: TeleFile = {
+      id: "split-enc-id",
+      name: "archive.bin",
+      size: 5000,
+      mime: "application/octet-stream",
+      folderPath: "/Docs",
+      messageId: 301,
+      channelId: "chan",
+      uploadedAt: 1000,
+      hash: "abc-hash",
+      segments: [
+        { messageId: 301, size: 3000 },
+        { messageId: 302, size: 2000 },
+      ],
+      enc: { v: 1, s: "salt", plainSize: 5000 },
+      starred: false,
+      trashed: false,
+    };
+    const { deps, state } = makeDeps([
+      ...baseFiles(),
+      folderEntry("Archive", "/"),
+      splitEncFile,
+    ]);
+    const handler = createWebdavHandler(deps);
+
+    // Same-folder RENAME succeeds without any Telegram upload/clone/delete
+    const renamed = await handler.handle(
+      request({
+        id: 1,
+        method: "RENAME",
+        path: "/Docs/archive.bin",
+        destination: "/Docs/archive-v2.bin",
+      })
+    );
+    expect(renamed.status).toBe(201);
+
+    // Cross-directory RENAME is rejected with 400
+    const badRename = await handler.handle(
+      request({
+        id: 2,
+        method: "RENAME",
+        path: "/Docs/archive-v2.bin",
+        destination: "/Archive/archive-v2.bin",
+      })
+    );
+    expect(badRename.status).toBe(400);
+
+    // Cross-folder MOVE is index-only and preserves messageId, segments, enc, hash
+    const moved = await handler.handle(
+      request({
+        id: 3,
+        method: "MOVE",
+        path: "/Docs/archive-v2.bin",
+        destination: "/Archive/archive-final.bin",
+      })
+    );
+    expect(moved.status).toBe(201);
+    expect(state.uploads).toHaveLength(0);
+    expect(state.cloned).toHaveLength(0);
+    expect(state.deleted).toHaveLength(0);
+
+    const movedEntry = state.files.find((f) => f.id === "split-enc-id");
+    expect(movedEntry?.folderPath).toBe("/Archive");
+    expect(movedEntry?.name).toBe("archive-final.bin");
+    expect(movedEntry?.messageId).toBe(301);
+    expect(movedEntry?.segments).toEqual([
+      { messageId: 301, size: 3000 },
+      { messageId: 302, size: 2000 },
+    ]);
+    expect(movedEntry?.enc).toEqual({ v: 1, s: "salt", plainSize: 5000 });
+  });
+
+  it("keeps copy working after deleting original and avoids deleting shared messageIds", async () => {
+    const { deps, state } = makeDeps(baseFiles());
+    const downloadedMsgIds: number[] = [];
+    deps.downloadRange = async (_channelId, file, start, end) => {
+      downloadedMsgIds.push(file.messageId);
+      return end - start + 1;
+    };
+    const handler = createWebdavHandler(deps);
+
+    // Copy original -> clone gets messageId 77, then delete original (messageId 5)
+    const copied = await handler.handle(
+      request({ id: 1, method: "COPY", path: "/Docs/a.txt", destination: "/Docs/copy.txt" })
+    );
+    expect(copied.status).toBe(201);
+
+    const deletedOrig = await handler.handle(
+      request({ id: 2, method: "DELETE", path: "/Docs/a.txt" })
+    );
+    expect(deletedOrig.status).toBe(204);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.deleted).toEqual([5]);
+
+    const getCopy = await handler.handle(
+      request({ id: 3, method: "GET", path: "/Docs/copy.txt", outputPath: "C:/tmp/copy.txt" })
+    );
+    expect(getCopy.status).toBe(200);
+    expect(downloadedMsgIds).toEqual([77]);
+
+    // If two index entries share a messageId, deleting one must NOT delete the Telegram message
+    state.deleted.length = 0;
+    state.tombstones.length = 0;
+    state.files.push({
+      ...fileEntry("shared-b.txt", "/Docs", { id: "shared-b", messageId: 77 }),
+    });
+    const delShared = await handler.handle(
+      request({ id: 4, method: "DELETE", path: "/Docs/copy.txt" })
+    );
+    expect(delShared.status).toBe(204);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.tombstones).not.toContain(77);
+    expect(state.deleted).not.toContain(77);
+    expect(state.files.some((f) => f.id === "shared-b")).toBe(true);
+
+    // Deferred COPY rejection (retry exhaustion keeps created entry) must NOT delete cloned messages
+    state.deleted.length = 0;
+    deps.isDeferredError = () => true;
+    state.saveError = new Error("retry exhausted");
+    const deferredCopy = await handler.handle(
+      request({ id: 5, method: "COPY", path: "/Docs/shared-b.txt", destination: "/Docs/copy-deferred.txt" })
+    );
+    expect(deferredCopy.status).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.deleted).toEqual([]);
+    expect(state.files.some((f) => f.name === "copy-deferred.txt")).toBe(true);
+  });
 });

@@ -142,6 +142,18 @@ function messageIds(entries: TeleFile[]): number[] {
   return Array.from(ids);
 }
 
+/**
+ * Returns Telegram message IDs owned by `removed` that are NOT still referenced
+ * by any entry in `remaining`, so deleting/overwriting one index entry never
+ * deletes a Telegram message still backing a copy.
+ */
+function unreferencedMessageIds(removed: TeleFile[], remaining: TeleFile[]): number[] {
+  const candidates = messageIds(removed);
+  if (candidates.length === 0) return [];
+  const stillReferenced = new Set(messageIds(remaining));
+  return candidates.filter((id) => !stillReferenced.has(id));
+}
+
 function toPropfindEntry(node: TreeNode): PropfindEntry {
   return {
     href: encodeHref(node.path, node.isFolder),
@@ -672,8 +684,15 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       // according to its eventual outcome instead.
       const deferred = scheduleCommitCleanup(
         err,
-        () => deps.deleteMessages(channelId, messageIds(replaced)),
-        () => deps.deleteMessages(channelId, messageIds([newFile]))
+        () => {
+          const ids = unreferencedMessageIds(replaced, deps.getFiles());
+          return ids.length > 0 ? deps.deleteMessages(channelId, ids) : Promise.resolve();
+        },
+        () => {
+          const otherFiles = deps.getFiles().filter((entry) => entry.id !== newFile.id);
+          const ids = unreferencedMessageIds([newFile], otherFiles);
+          return ids.length > 0 ? deps.deleteMessages(channelId, ids) : Promise.resolve();
+        }
       );
       if (!deferred) {
         await deps.deleteMessages(channelId, messageIds([newFile])).catch(() => {});
@@ -682,7 +701,10 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     if (replaced.length > 0 && !commitDeferred) {
-      await deps.deleteMessages(channelId, messageIds(replaced)).catch(() => {});
+      const ids = unreferencedMessageIds(replaced, deps.getFiles());
+      if (ids.length > 0) {
+        await deps.deleteMessages(channelId, ids).catch(() => {});
+      }
     }
 
     const finishedAt = Date.now();
@@ -744,18 +766,31 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     const targets = subtreeEntries(files, target);
     const targetPaths = new Set(targets.map((entry) => fullPathOf(entry)));
     assertWriteAllowed(target, request, Array.from(targetPaths));
-    const ids = messageIds(targets);
-    deps.recordDeletedMessages(channelId, ids);
 
     const removedIds = new Set(targets.map((entry) => entry.id));
-    const { commit } = await commitMetadataBackground(channelId, (current) =>
-      current.filter((entry) => !removedIds.has(entry.id))
-    );
+    let ids: number[] = [];
+    const { commit } = await commitMetadataBackground(channelId, (current) => {
+      const remaining = current.filter((entry) => !removedIds.has(entry.id));
+      const actuallyRemoved = current.filter((entry) => removedIds.has(entry.id));
+      ids = unreferencedMessageIds(actuallyRemoved, remaining);
+      return remaining;
+    });
+    if (ids.length > 0) {
+      deps.recordDeletedMessages(channelId, ids);
+    }
     void commit.then(
       () => {
-        if (ids.length === 0) return;
-        return deps.deleteMessages(channelId, ids).catch((err) => {
-          deps.log(`telegram delete failed for ${ids.length} message(s): ${String(err)}`);
+        const liveUnreferenced = unreferencedMessageIds(targets, deps.getFiles());
+        const liveSet = new Set(liveUnreferenced);
+        const reappeared = ids.filter((id) => !liveSet.has(id));
+        if (reappeared.length > 0) {
+          deps.clearDeletedMessages(channelId, reappeared);
+        }
+        if (liveUnreferenced.length === 0) return;
+        return deps.deleteMessages(channelId, liveUnreferenced).catch((err) => {
+          deps.log(
+            `telegram delete failed for ${liveUnreferenced.length} message(s): ${String(err)}`
+          );
         });
       },
       () => {
@@ -833,7 +868,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         void commit.then(
           () => {
             if (replaced.length === 0) return;
-            return deps.deleteMessages(channelId, messageIds(replaced)).catch(() => {});
+            const liveUnreferenced = unreferencedMessageIds(replaced, deps.getFiles());
+            if (liveUnreferenced.length === 0) return;
+            return deps.deleteMessages(channelId, liveUnreferenced).catch(() => {});
           },
           () => {}
         );
@@ -844,6 +881,17 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     return { status: existed ? 204 : 201 };
+  };
+
+  const handleRename = async (request: WebdavBridgeRequest): Promise<WebdavBridgeResponse> => {
+    await requireChannel();
+    if (!request.destination) throw new WebdavError(400, "Missing Destination header");
+    const source = normalizeVirtualPath(request.path);
+    const destination = normalizeVirtualPath(request.destination);
+    if (dirname(source) !== dirname(destination)) {
+      throw new WebdavError(400, "Cannot move across directories");
+    }
+    return handleMove(request);
   };
 
   const handleCopy = async (request: WebdavBridgeRequest): Promise<WebdavBridgeResponse> => {
@@ -980,15 +1028,20 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         throw err;
       }
       const partial = created.flatMap((entry) => messageIds([entry]));
-      const replacedIds = messageIds(replaced);
       void commitPromise.then(
         () => {
-          if (replacedIds.length === 0) return;
-          return deps.deleteMessages(channelId, replacedIds).catch(() => {});
+          const liveReplaced = unreferencedMessageIds(replaced, deps.getFiles());
+          if (liveReplaced.length === 0) return;
+          return deps.deleteMessages(channelId, liveReplaced).catch(() => {});
         },
-        () => {
-          if (partial.length === 0) return;
-          return deps.deleteMessages(channelId, partial).catch(() => {});
+        (err) => {
+          if (deps.isDeferredError(err)) return;
+          const createdIds = new Set(created.map((entry) => entry.id));
+          const otherFiles = deps.getFiles().filter((entry) => !createdIds.has(entry.id));
+          const liveCreated = unreferencedMessageIds(created, otherFiles);
+          if (liveCreated.length === 0 && partial.length === 0) return;
+          if (liveCreated.length === 0) return;
+          return deps.deleteMessages(channelId, liveCreated).catch(() => {});
         }
       );
     }
@@ -1063,6 +1116,8 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         return handleDelete(request);
       case "MOVE":
         return handleMove(request);
+      case "RENAME":
+        return handleRename(request);
       case "COPY":
         return handleCopy(request);
       case "LOCK":

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 #[cfg(windows)]
 use tauri::Manager;
 use tauri::{AppHandle, State};
@@ -168,6 +168,52 @@ impl WriteStaging {
                 }
                 Err(err)
             }
+        }
+    }
+}
+
+/// Tracks open WinFsp handle paths so renaming a file or directory retargets
+/// every live handle (not just the handle that issued the rename).
+#[derive(Default)]
+pub struct OpenPathTracker {
+    handles: Mutex<Vec<Weak<Mutex<String>>>>,
+}
+
+impl OpenPathTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&self, path: &str) -> Arc<Mutex<String>> {
+        let entry = Arc::new(Mutex::new(path.to_string()));
+        if let Ok(mut list) = self.handles.lock() {
+            list.retain(|w| w.strong_count() > 0);
+            list.push(Arc::downgrade(&entry));
+        }
+        entry
+    }
+
+    pub fn retarget(&self, old_path: &str, new_path: &str) {
+        let prefix = if old_path == "/" {
+            "/".to_string()
+        } else {
+            format!("{old_path}/")
+        };
+        if let Ok(mut list) = self.handles.lock() {
+            list.retain(|weak| {
+                let Some(arc) = weak.upgrade() else {
+                    return false;
+                };
+                if let Ok(mut p) = arc.lock() {
+                    if *p == old_path {
+                        *p = new_path.to_string();
+                    } else if old_path != "/" && p.starts_with(&prefix) {
+                        let suffix = &p[old_path.len()..];
+                        *p = format!("{new_path}{suffix}");
+                    }
+                }
+                true
+            });
         }
     }
 }
@@ -760,7 +806,7 @@ mod win_impl {
     }
 
     pub struct TeleDriveFileContext {
-        pub path: String,
+        pub path: Arc<Mutex<String>>,
         pub is_dir: bool,
         pub file_info: Mutex<FileInfo>,
         pub dir_buffer: DirBuffer,
@@ -771,7 +817,7 @@ mod win_impl {
 
     impl TeleDriveFileContext {
         pub fn new(
-            path: &str,
+            path_handle: Arc<Mutex<String>>,
             is_dir: bool,
             size: u64,
             filetime: u64,
@@ -796,7 +842,7 @@ mod win_impl {
                 ea_size: 0,
             };
             Self {
-                path: path.to_string(),
+                path: path_handle,
                 is_dir,
                 file_info: Mutex::new(info),
                 dir_buffer: DirBuffer::new(),
@@ -805,6 +851,10 @@ mod win_impl {
                 delete_on_close: AtomicBool::new(false),
             }
         }
+
+        pub fn current_path(&self) -> String {
+            self.path.lock().unwrap().clone()
+        }
     }
 
     pub struct TeleDriveFs {
@@ -812,6 +862,7 @@ mod win_impl {
         pub auth_header: String,
         pub root_security: Vec<u8>,
         pub staging_dir: PathBuf,
+        pub open_paths: OpenPathTracker,
     }
 
     impl TeleDriveFs {
@@ -825,6 +876,7 @@ mod win_impl {
                 auth_header,
                 root_security: make_root_security(),
                 staging_dir,
+                open_paths: OpenPathTracker::new(),
             }
         }
 
@@ -1012,6 +1064,8 @@ mod win_impl {
             let (status, _) = self.http_request("MOVE", path, &headers, b"")?;
             if status == 201 || status == 204 {
                 Ok(())
+            } else if status == 404 {
+                Err(FspError::NTSTATUS(STATUS_OBJECT_NAME_NOT_FOUND.0))
             } else if status == 412 {
                 Err(FspError::NTSTATUS(STATUS_OBJECT_NAME_COLLISION.0))
             } else {
@@ -1087,7 +1141,7 @@ mod win_impl {
                 info.last_access_time = now;
                 info.change_time = now;
                 return Ok(TeleDriveFileContext::new(
-                    "/",
+                    self.open_paths.register("/"),
                     true,
                     0,
                     now,
@@ -1115,7 +1169,7 @@ mod win_impl {
             info.change_time = res.modified;
 
             Ok(TeleDriveFileContext::new(
-                &path,
+                self.open_paths.register(&path),
                 res.is_dir,
                 res.size,
                 res.modified,
@@ -1167,9 +1221,10 @@ mod win_impl {
                 buffer_lock.write(&mut dotdot)?;
 
                 // Query directory children from WebDAV
-                let entries = self.propfind(&context.path, 1).unwrap_or_default();
+                let dir_path = context.current_path();
+                let entries = self.propfind(&dir_path, 1).unwrap_or_default();
                 for entry in entries {
-                    if entry.is_same_path(&context.path) {
+                    if entry.is_same_path(&dir_path) {
                         continue;
                     }
                     let mut dir_entry = DirInfo::<255>::new();
@@ -1215,7 +1270,8 @@ mod win_impl {
                 return Ok(read as u32);
             }
 
-            let bytes = self.get(&context.path, offset, buffer.len())?;
+            let path = context.current_path();
+            let bytes = self.get(&path, offset, buffer.len())?;
             if bytes.is_empty() {
                 return Err(FspError::NTSTATUS(STATUS_END_OF_FILE.0));
             }
@@ -1250,7 +1306,7 @@ mod win_impl {
                 info.last_access_time = now;
                 info.change_time = now;
                 Ok(TeleDriveFileContext::new(
-                    &path,
+                    self.open_paths.register(&path),
                     true,
                     0,
                     now,
@@ -1265,7 +1321,7 @@ mod win_impl {
                 info.last_access_time = now;
                 info.change_time = now;
                 let ctx = TeleDriveFileContext::new(
-                    &path,
+                    self.open_paths.register(&path),
                     false,
                     0,
                     now,
@@ -1289,7 +1345,8 @@ mod win_impl {
             if !context.modified.load(Ordering::SeqCst) && staging.is_empty() {
                 let cur_size = context.file_info.lock().unwrap().file_size;
                 if cur_size > 0 {
-                    self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
+                    let path = context.current_path();
+                    self.hydrate_staging_from_remote(&path, cur_size, &mut staging)?;
                 }
             }
             if constrained_io {
@@ -1355,14 +1412,15 @@ mod win_impl {
         }
 
         fn cleanup(&self, context: &Self::FileContext, _file_name: Option<&U16CStr>, flags: u32) {
+            let path = context.current_path();
             if context.delete_on_close.load(Ordering::SeqCst)
                 || FspCleanupFlags::FspCleanupDelete.is_flagged(flags)
             {
-                let _ = self.delete(&context.path);
+                let _ = self.delete(&path);
             } else if context.modified.load(Ordering::SeqCst) {
                 let mut staging = context.staging.lock().unwrap();
                 let _ = staging.flush();
-                if self.put_staging(&context.path, &staging).is_ok() {
+                if self.put_staging(&path, &staging).is_ok() {
                     context.modified.store(false, Ordering::SeqCst);
                 }
             }
@@ -1377,7 +1435,8 @@ mod win_impl {
                 if ctx.modified.load(Ordering::SeqCst) {
                     let mut staging = ctx.staging.lock().unwrap();
                     staging.flush().map_err(FspError::from)?;
-                    self.put_staging(&ctx.path, &staging)?;
+                    let path = ctx.current_path();
+                    self.put_staging(&path, &staging)?;
                     ctx.modified.store(false, Ordering::SeqCst);
                 }
                 let guard = ctx.file_info.lock().unwrap();
@@ -1428,7 +1487,8 @@ mod win_impl {
                 if new_size < cur_size {
                     let mut staging = context.staging.lock().unwrap();
                     if !context.modified.load(Ordering::SeqCst) && staging.is_empty() && new_size > 0 {
-                        self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
+                        let path = context.current_path();
+                        self.hydrate_staging_from_remote(&path, cur_size, &mut staging)?;
                     }
                     staging.set_len(new_size).map_err(FspError::from)?;
                     context.modified.store(true, Ordering::SeqCst);
@@ -1448,7 +1508,8 @@ mod win_impl {
             if !context.modified.load(Ordering::SeqCst) && staging.is_empty() && new_size > 0 {
                 let cur_size = context.file_info.lock().unwrap().file_size;
                 if cur_size > 0 {
-                    self.hydrate_staging_from_remote(&context.path, cur_size, &mut staging)?;
+                    let path = context.current_path();
+                    self.hydrate_staging_from_remote(&path, cur_size, &mut staging)?;
                 }
             }
             staging.set_len(new_size).map_err(FspError::from)?;
@@ -1478,8 +1539,10 @@ mod win_impl {
             new_file_name: &U16CStr,
             replace_if_exists: bool,
         ) -> winfsp::Result<()> {
+            let old_path = context.current_path();
             let new_path = ntfs_path_to_webdav(new_file_name);
-            self.move_resource(&context.path, &new_path, replace_if_exists)?;
+            self.move_resource(&old_path, &new_path, replace_if_exists)?;
+            self.open_paths.retarget(&old_path, &new_path);
             Ok(())
         }
 
@@ -2083,5 +2146,24 @@ mod tests {
         assert!(staging.path().is_none());
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn open_path_tracker_retargets_sibling_and_descendant_handles_on_rename() {
+        let tracker = OpenPathTracker::new();
+        let h_file_a = tracker.register("/Docs/report.txt");
+        let h_file_b = tracker.register("/Docs/report.txt");
+        let h_child = tracker.register("/Docs/Sub/note.md");
+        let h_unrelated = tracker.register("/Docs/report.txt.bak");
+
+        tracker.retarget("/Docs/report.txt", "/Docs/final.txt");
+        assert_eq!(*h_file_a.lock().unwrap(), "/Docs/final.txt");
+        assert_eq!(*h_file_b.lock().unwrap(), "/Docs/final.txt");
+        assert_eq!(*h_unrelated.lock().unwrap(), "/Docs/report.txt.bak");
+
+        tracker.retarget("/Docs", "/Archive");
+        assert_eq!(*h_file_a.lock().unwrap(), "/Archive/final.txt");
+        assert_eq!(*h_child.lock().unwrap(), "/Archive/Sub/note.md");
+        assert_eq!(*h_unrelated.lock().unwrap(), "/Archive/report.txt.bak");
     }
 }
