@@ -330,5 +330,35 @@ describe("uploadFileToTelegram enhancements", () => {
     expect(seenParts.size).toBe(5);
     expect(maxAfterFlood).toBeLessThanOrEqual(2);
   }, 15_000);
+
+  it("aborts immediately with FloodWaitAbortError on finalizing sendFile FLOOD_WAIT (m6)", async () => {
+    const size = 1024;
+    const fakeFile = new File([new Uint8Array(size)], "finalize-flood.bin", {
+      type: "application/octet-stream",
+    });
+
+    invokeMock.mockResolvedValue(true);
+    sendFileMock.mockRejectedValueOnce(
+      Object.assign(new Error("A wait of 30 seconds is required"), { seconds: 30 })
+    );
+
+    const start = Date.now();
+    await expect(
+      uploadFileToTelegram(
+        "-100123",
+        "finalize-flood.bin",
+        size,
+        fakeFile,
+        "/",
+        undefined,
+        undefined,
+        false,
+        null,
+        { floodWaitAbortSeconds: 10 }
+      )
+    ).rejects.toBeInstanceOf(FloodWaitAbortError);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(sendFileMock).toHaveBeenCalledTimes(1);
+  });
 });
 

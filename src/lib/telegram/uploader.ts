@@ -12,7 +12,11 @@ import bigInt from "big-integer";
 import { Buffer } from "buffer";
 import { invoke } from "@tauri-apps/api/core";
 import { withTimeout } from "../storage/metadataStore";
-import { shouldThrottleOnRetry, withTelegramRetry } from "./rateLimit";
+import {
+  shouldThrottleOnRetry,
+  withTelegramRetry,
+  type TelegramRetryEvent,
+} from "./rateLimit";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import i18n from "@/i18n";
@@ -705,6 +709,23 @@ export async function uploadFileToTelegram(
           ? buildTelegramThumbFile(thumbBytes)
           : undefined;
 
+      const sendFileOnRetry =
+        onRetry || advanced?.floodWaitAbortSeconds !== undefined
+          ? (e: TelegramRetryEvent) => {
+              if (
+                e.floodSeconds !== null &&
+                advanced?.floodWaitAbortSeconds !== undefined &&
+                e.floodSeconds > advanced.floodWaitAbortSeconds
+              ) {
+                throw new FloodWaitAbortError(e.floodSeconds);
+              }
+              onRetry?.({
+                ...e,
+                label: finalizeLabel,
+              });
+            }
+          : undefined;
+
       const sentMsg = await withTelegramRetry(
         () =>
           withTimeout(
@@ -720,13 +741,7 @@ export async function uploadFileToTelegram(
           ),
         finalizeLabel,
         3,
-        onRetry
-          ? (e) =>
-              onRetry({
-                ...e,
-                label: finalizeLabel,
-              })
-          : undefined
+        sendFileOnRetry
       );
 
       return { sentMsg, wireSize: segWireSize };

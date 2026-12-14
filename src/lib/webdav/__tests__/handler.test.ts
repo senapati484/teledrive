@@ -994,4 +994,94 @@ describe("WebDAV handler", () => {
     await Promise.resolve();
     expect(state.deleted).toEqual([]);
   });
+
+  it("deletes overwritten destination messages on COPY and respects index cooldown (m7)", async () => {
+    const { deps, state } = makeDeps([
+      folderEntry("Docs", "/"),
+      fileEntry("src.txt", "/Docs", { messageId: 10 }),
+      fileEntry("dst.txt", "/Docs", { messageId: 20 }),
+    ]);
+    const handler = createWebdavHandler(deps);
+
+    const response = await handler.handle(
+      request({ id: 1, method: "COPY", path: "/Docs/src.txt", destination: "/Docs/dst.txt" })
+    );
+    expect(response.status).toBe(204);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.deleted).toContain(20);
+
+    state.indexBackoffMs = 5_000;
+    const cooled = await handler.handle(
+      request({ id: 2, method: "COPY", path: "/Docs/src.txt", destination: "/Docs/cooled.txt" })
+    );
+    expect(cooled.status).toBe(503);
+  });
+
+  it("checks locks across the entire subtree on MOVE (m8)", async () => {
+    const { deps } = makeDeps(baseFiles());
+    const handler = createWebdavHandler(deps);
+    const locked = await handler.handle(
+      request({ id: 1, method: "LOCK", path: "/Docs/Nested/b.txt", timeout: "Second-120" })
+    );
+    expect(locked.status).toBe(200);
+
+    const blocked = await handler.handle(
+      request({ id: 2, method: "MOVE", path: "/Docs", destination: "/DocsMoved" })
+    );
+    expect(blocked.status).toBe(423);
+  });
+
+  it("returns 404 when MOVE source equals destination for a missing path (m9)", async () => {
+    const { deps } = makeDeps(baseFiles());
+    const handler = createWebdavHandler(deps);
+    const missing = await handler.handle(
+      request({ id: 1, method: "MOVE", path: "/Docs/missing.txt", destination: "/Docs/missing.txt" })
+    );
+    expect(missing.status).toBe(404);
+
+    const existing = await handler.handle(
+      request({ id: 2, method: "MOVE", path: "/Docs/a.txt", destination: "/Docs/a.txt" })
+    );
+    expect(existing.status).toBe(204);
+  });
+
+  it("rejects MKCOL with a non-empty request body with 415 (m10)", async () => {
+    const { deps, state } = makeDeps(baseFiles());
+    const handler = createWebdavHandler(deps);
+    const response = await handler.handle(
+      request({ id: 1, method: "MKCOL", path: "/Docs/WithBody", contentLength: 12 })
+    );
+    expect(response.status).toBe(415);
+    expect(state.files.some((entry) => entry.name === "WithBody")).toBe(false);
+  });
+
+  it("honours Depth: 0 on collection COPY by copying only the folder (m11)", async () => {
+    const { deps, state } = makeDeps(baseFiles());
+    const handler = createWebdavHandler(deps);
+    const response = await handler.handle(
+      request({ id: 1, method: "COPY", path: "/Docs", destination: "/DocsShallow", depth: "0" })
+    );
+    expect(response.status).toBe(201);
+    expect(state.cloned).toEqual([]);
+    expect(
+      state.files.some((entry) => entry.folderPath === "/" && entry.name === "DocsShallow")
+    ).toBe(true);
+    expect(state.files.some((entry) => entry.folderPath.startsWith("/DocsShallow"))).toBe(false);
+  });
+
+  it("returns 502 if downloadRange writes fewer bytes than requested (m13)", async () => {
+    const { deps } = makeDeps(baseFiles());
+    deps.downloadRange = async () => 2;
+    const handler = createWebdavHandler(deps);
+    const response = await handler.handle(
+      request({
+        id: 1,
+        method: "GET",
+        path: "/Docs/a.txt",
+        range: "bytes=0-4",
+        outputPath: "C:/tmp/short.bin",
+      })
+    );
+    expect(response.status).toBe(502);
+  });
 });

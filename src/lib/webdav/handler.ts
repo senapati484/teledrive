@@ -521,7 +521,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     const encryption = deps.encryption();
-    await deps.downloadRange(
+    const written = await deps.downloadRange(
       channelId,
       file,
       start,
@@ -529,6 +529,12 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       request.outputPath,
       encryption.masterKey
     );
+    if (written !== length) {
+      throw new WebdavError(
+        502,
+        `Incomplete Telegram download: expected ${length} bytes, got ${written}`
+      );
+    }
     return {
       status,
       headers: commonHeaders,
@@ -693,6 +699,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
 
   const handleMkcol = async (request: WebdavBridgeRequest): Promise<WebdavBridgeResponse> => {
     const channelId = await requireChannel();
+    if ((request.contentLength ?? 0) > 0) {
+      throw new WebdavError(415, "MKCOL request bodies are not supported");
+    }
     const target = normalizeVirtualPath(request.path);
     if (target === "/") throw new WebdavError(405, "Drive root already exists");
     const parent = dirname(target);
@@ -763,6 +772,8 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     const source = normalizeVirtualPath(request.path);
     const destination = normalizeVirtualPath(request.destination);
     if (source === "/") throw new WebdavError(403, "Cannot move the drive root");
+    const files = deps.getFiles();
+    if (!nodeForPath(files, source)) throw new WebdavError(404, "Source not found");
     if (source === destination) return { status: 204 };
     if (isWithinPath(destination, source)) {
       throw new WebdavError(409, "Cannot move a collection into itself");
@@ -770,16 +781,19 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     if (isWithinPath(source, destination)) {
       throw new WebdavError(409, "Destination is an ancestor of source");
     }
-    if (!folderExists(deps.getFiles(), dirname(destination))) {
+    if (!folderExists(files, dirname(destination))) {
       throw new WebdavError(409, "Destination parent does not exist");
     }
     const overwrite = (request.overwrite ?? "T").trim().toUpperCase() !== "F";
-    const destinationNode = nodeForPath(deps.getFiles(), destination);
+    const destinationNode = nodeForPath(files, destination);
     if (destinationNode && !overwrite) {
       throw new WebdavError(412, "Destination exists and Overwrite is F");
     }
-    assertWriteAllowed(source, request);
-    assertWriteAllowed(destination, request);
+    const sourceSubtree = subtreeEntries(files, source).map((entry) => fullPathOf(entry));
+    const destSubtree = destinationNode
+      ? subtreeEntries(files, destination).map((entry) => fullPathOf(entry))
+      : [];
+    assertWriteAllowed(source, request, [destination, ...sourceSubtree, ...destSubtree]);
 
     let existed = Boolean(destinationNode);
     let replaced: TeleFile[] = [];
@@ -835,6 +849,11 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
   const handleCopy = async (request: WebdavBridgeRequest): Promise<WebdavBridgeResponse> => {
     const channelId = await requireChannel();
     if (!request.destination) throw new WebdavError(400, "Missing Destination header");
+    const rawDepth = request.depth?.trim().toLowerCase();
+    if (rawDepth !== undefined && rawDepth !== "" && rawDepth !== "0" && rawDepth !== "infinity") {
+      throw new WebdavError(400, "Invalid Depth header");
+    }
+    const depthZero = rawDepth === "0";
     const source = normalizeVirtualPath(request.path);
     const destination = normalizeVirtualPath(request.destination);
     if (source === "/") throw new WebdavError(403, "Cannot copy the drive root");
@@ -852,12 +871,22 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       throw new WebdavError(409, "Destination parent does not exist");
     }
     const overwrite = (request.overwrite ?? "T").trim().toUpperCase() !== "F";
-    if (nodeForPath(files, destination) && !overwrite) {
+    const destinationNode = nodeForPath(files, destination);
+    if (destinationNode && !overwrite) {
       throw new WebdavError(412, "Destination exists and Overwrite is F");
     }
-    assertWriteAllowed(destination, request);
+    const destSubtree = destinationNode
+      ? subtreeEntries(files, destination).map((entry) => fullPathOf(entry))
+      : [];
+    assertWriteAllowed(destination, request, destSubtree);
+    assertIndexWritable(channelId);
 
-    const sourceEntries = subtreeEntries(files, source);
+    const sourceEntries =
+      sourceNode.isFolder && depthZero
+        ? sourceNode.file
+          ? [sourceNode.file]
+          : []
+        : subtreeEntries(files, source);
     const copyFiles = sourceEntries.filter((entry) => !isFolderEntry(entry));
     if (copyFiles.length > MAX_COPY_FILES) {
       throw new WebdavError(507, "COPY is limited to 500 files per request");
@@ -902,6 +931,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     let existed = false;
+    let replaced: TeleFile[] = [];
     {
       let commitPromise: Promise<void> | null = null;
       try {
@@ -911,7 +941,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
           if (currentNode && !overwrite) {
             throw new WebdavError(412, "Destination exists and Overwrite is F");
           }
-          const replaced = currentNode ? subtreeEntries(current, destination) : [];
+          replaced = currentNode ? subtreeEntries(current, destination) : [];
           const replacedIds = new Set(replaced.map((entry) => entry.id));
           const base = current.filter((entry) => !replacedIds.has(entry.id));
 
@@ -936,7 +966,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
             });
           }
 
-                  return deps.reconstructMissingFolders(
+          return deps.reconstructMissingFolders(
             [...base, ...folders, ...created],
             channelId
           ).healedFiles;
@@ -950,10 +980,17 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         throw err;
       }
       const partial = created.flatMap((entry) => messageIds([entry]));
-      void commitPromise.catch(() => {
-        if (partial.length === 0) return;
-        return deps.deleteMessages(channelId, partial).catch(() => {});
-      });
+      const replacedIds = messageIds(replaced);
+      void commitPromise.then(
+        () => {
+          if (replacedIds.length === 0) return;
+          return deps.deleteMessages(channelId, replacedIds).catch(() => {});
+        },
+        () => {
+          if (partial.length === 0) return;
+          return deps.deleteMessages(channelId, partial).catch(() => {});
+        }
+      );
     }
 
     return { status: existed ? 204 : 201 };

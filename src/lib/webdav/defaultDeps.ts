@@ -56,6 +56,9 @@ function newId(): string {
   return `webdav_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+/** Hard local safety cap on WebDAV PUTs (mirrors `MAX_PUT_BODY_BYTES` in `webdav.rs`). */
+export const MAX_WEBDAV_PUT_BYTES = 100 * 1024 * 1024 * 1024;
+
 /** Real app wiring for the WebDAV bridge (telegram, catalog, index queue). */
 export function createDefaultWebdavDeps(): WebdavHandlerDeps {
   return {
@@ -170,8 +173,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
       // Multi-segment uploads split at the Telegram single-file cap, so the
       // only hard ceiling here is a local safety limit against filling the
       // temp volume. Real Telegram limits surface as 507 via the uploader.
-      const maxBytes = 100 * 1024 * 1024 * 1024;
-      if (size > maxBytes) {
+      if (size > MAX_WEBDAV_PUT_BYTES) {
         return { ok: false, message: "File exceeds the 100 GiB WebDAV upload limit" };
       }
       return { ok: true };

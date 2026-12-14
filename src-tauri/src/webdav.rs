@@ -20,7 +20,7 @@
 //! - never logs credentials, bodies, or file contents.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -38,6 +38,8 @@ const SETTINGS_FILE: &str = "webdav_settings.json";
 const TEMP_DIR_NAME: &str = "webdav_tmp";
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_SMALL_BODY: usize = 4 * 1024 * 1024;
+/// Matches `maxBytes` in `src/lib/webdav/defaultDeps.ts` (`validateSize`).
+pub const MAX_PUT_BODY_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 /// Bounded WebDAV PUT concurrency. Each PUT drives up to three concurrent
 /// MTProto `SaveBigFilePart` RPCs, so two PUTs keep at most six in flight on
@@ -272,7 +274,6 @@ impl RunningServer {
     }
 }
 
-#[derive(Default)]
 struct WebdavInner {
     settings: WebdavSettings,
     running: Option<RunningServer>,
@@ -281,12 +282,28 @@ struct WebdavInner {
     /// socket earlier would emit events into the void and hang the first
     /// client until the bridge timeout.
     bridge_ready: bool,
+    stale_temp_cleaned: bool,
+    process_started_at: SystemTime,
+}
+
+impl Default for WebdavInner {
+    fn default() -> Self {
+        Self {
+            settings: WebdavSettings::default(),
+            running: None,
+            error: None,
+            bridge_ready: false,
+            stale_temp_cleaned: false,
+            process_started_at: SystemTime::now(),
+        }
+    }
 }
 
 pub struct WebdavState {
     inner: Mutex<WebdavInner>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<BridgeResponse>>>>,
     next_id: Arc<AtomicU64>,
+    in_flight_temps: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl Default for WebdavState {
@@ -295,6 +312,7 @@ impl Default for WebdavState {
             inner: Mutex::new(WebdavInner::default()),
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
+            in_flight_temps: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 }
@@ -329,13 +347,31 @@ fn webdav_temp_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn clear_temp_dir(dir: &Path) {
+fn clear_stale_temp_dir(dir: &Path, in_flight: &HashSet<PathBuf>, process_started_at: SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
+    let current_pid_prefix = format!("{}-", std::process::id());
     for entry in entries.flatten() {
-        if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            let _ = std::fs::remove_file(entry.path());
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let path = entry.path();
+        if in_flight.contains(&path) {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with(&current_pid_prefix) {
+            continue;
+        }
+        let is_older_than_process = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map(|modified| modified <= process_started_at)
+            .unwrap_or(true);
+        if is_older_than_process {
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -345,6 +381,7 @@ fn apply_settings(
     app: &AppHandle,
     state: &WebdavState,
     settings: WebdavSettings,
+    allow_stale_cleanup: bool,
 ) -> Result<Option<String>, String> {
     let mut inner = state
         .inner
@@ -366,13 +403,21 @@ fn apply_settings(
 
     if settings.enabled {
         let temp_dir = webdav_temp_dir(app)?;
-        clear_temp_dir(&temp_dir);
+        if allow_stale_cleanup && !inner.stale_temp_cleaned {
+            let in_flight = state
+                .in_flight_temps
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default();
+            clear_stale_temp_dir(&temp_dir, &in_flight, inner.process_started_at);
+            inner.stale_temp_cleaned = true;
+        }
         let bridge = Arc::new(EventBridge {
             app: app.clone(),
             pending: state.pending.clone(),
             next_id: state.next_id.clone(),
         });
-        match start_server(
+        match start_server_with_limits_and_tracker(
             ServerConfig {
                 port: settings.port,
                 username: settings.username.clone(),
@@ -380,6 +425,8 @@ fn apply_settings(
             },
             temp_dir,
             bridge,
+            ServerLimits::default(),
+            Some(state.in_flight_temps.clone()),
         ) {
             Ok(server) => inner.running = Some(server),
             Err(err) => inner.error = Some(err),
@@ -389,25 +436,48 @@ fn apply_settings(
     Ok(inner.error.clone())
 }
 
+fn resolve_initial_settings_with<F>(
+    mut settings: WebdavSettings,
+    generate_fn: F,
+) -> (WebdavSettings, bool, Option<String>)
+where
+    F: FnOnce() -> String,
+{
+    if settings.enabled && settings.password.is_empty() {
+        settings.password = generate_fn();
+        if settings.password.is_empty() {
+            settings.enabled = false;
+            return (
+                settings,
+                false,
+                Some("Failed to generate a secure WebDAV password".to_string()),
+            );
+        }
+        return (settings, true, None);
+    }
+    (settings, false, None)
+}
+
 /// Loads persisted settings during Tauri `.setup()`. The socket is only
 /// started after the webview calls `webdav_bridge_ready`, because events
 /// emitted before a listener exists are dropped.
 pub fn initialize(app: &AppHandle) {
     let state = app.state::<WebdavState>();
-    let mut settings = match settings_path(app) {
+    let loaded = match settings_path(app) {
         Ok(path) => load_settings_from_path(&path),
         Err(_) => WebdavSettings::default(),
     };
     // A hand-edited or legacy file must never expose an empty Basic-auth
-    // password; mint one before the socket can start.
-    if settings.enabled && settings.password.is_empty() {
-        settings.password = generate_password();
-        if let (Ok(path), false) = (settings_path(app), settings.password.is_empty()) {
+    // password; mint one before the socket can start, or disable if RNG fails.
+    let (settings, updated, error) = resolve_initial_settings_with(loaded, generate_password);
+    if updated {
+        if let Ok(path) = settings_path(app) {
             let _ = save_settings_to_path(&path, &settings);
         }
     }
     if let Ok(mut inner) = state.inner.lock() {
         inner.settings = settings;
+        inner.error = error;
     };
 }
 
@@ -420,7 +490,7 @@ pub fn mark_bridge_ready(app: &AppHandle, state: &WebdavState) -> Result<Option<
     inner.bridge_ready = true;
     let settings = inner.settings.clone();
     drop(inner);
-    apply_settings(app, state, settings)
+    apply_settings(app, state, settings, true)
 }
 
 /// Stops the listener on app exit.
@@ -479,7 +549,7 @@ pub async fn set_webdav_settings(
     if let Ok(path) = settings_path(&app) {
         save_settings_to_path(&path, &settings)?;
     }
-    let error = apply_settings(&app, &state, settings)?;
+    let error = apply_settings(&app, &state, settings, true)?;
     if let Some(err) = error {
         webdav_log(&format!("start failed: {err}"));
     }
@@ -515,7 +585,7 @@ pub async fn regenerate_webdav_password(
     if let Ok(path) = settings_path(&app) {
         save_settings_to_path(&path, &settings)?;
     }
-    apply_settings(&app, &state, settings)?;
+    apply_settings(&app, &state, settings, false)?;
     Ok(snapshot(&state))
 }
 
@@ -557,6 +627,7 @@ pub struct ServerConfig {
 pub struct ServerLimits {
     pub max_concurrent_puts: usize,
     pub put_queue_timeout: Duration,
+    pub max_put_body_bytes: u64,
 }
 
 impl Default for ServerLimits {
@@ -564,6 +635,56 @@ impl Default for ServerLimits {
         Self {
             max_concurrent_puts: DEFAULT_MAX_CONCURRENT_PUTS,
             put_queue_timeout: DEFAULT_PUT_QUEUE_TIMEOUT,
+            max_put_body_bytes: MAX_PUT_BODY_BYTES,
+        }
+    }
+}
+
+struct ConnectionGuard(Arc<AtomicUsize>);
+
+impl ConnectionGuard {
+    fn acquire(active: &Arc<AtomicUsize>) -> Self {
+        active.fetch_add(1, Ordering::SeqCst);
+        Self(active.clone())
+    }
+}
+
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct TempFileGuard {
+    path: PathBuf,
+    tracker: Arc<Mutex<HashSet<PathBuf>>>,
+    delete_on_drop: bool,
+}
+
+impl TempFileGuard {
+    fn register(path: PathBuf, tracker: Arc<Mutex<HashSet<PathBuf>>>) -> Self {
+        if let Ok(mut guard) = tracker.lock() {
+            guard.insert(path.clone());
+        }
+        Self {
+            path,
+            tracker,
+            delete_on_drop: true,
+        }
+    }
+
+    fn preserve(&mut self) {
+        self.delete_on_drop = false;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if self.delete_on_drop {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        if let Ok(mut guard) = self.tracker.lock() {
+            guard.remove(&self.path);
         }
     }
 }
@@ -632,6 +753,19 @@ pub fn start_server_with_limits(
     bridge: Arc<dyn WebdavBridge>,
     limits: ServerLimits,
 ) -> Result<RunningServer, String> {
+    start_server_with_limits_and_tracker(config, temp_dir, bridge, limits, None)
+}
+
+fn start_server_with_limits_and_tracker(
+    config: ServerConfig,
+    temp_dir: PathBuf,
+    bridge: Arc<dyn WebdavBridge>,
+    limits: ServerLimits,
+    in_flight_temps: Option<Arc<Mutex<HashSet<PathBuf>>>>,
+) -> Result<RunningServer, String> {
+    if config.password.is_empty() {
+        return Err("WebDAV password must not be empty".to_string());
+    }
     let listener = TcpListener::bind(("127.0.0.1", config.port))
         .map_err(|e| format!("Failed to bind 127.0.0.1:{}: {e}", config.port))?;
     let port = listener
@@ -646,6 +780,8 @@ pub fn start_server_with_limits(
     let config = Arc::new(config);
     let bridge: Arc<dyn WebdavBridge> = bridge;
     let temp_dir = Arc::new(temp_dir);
+    let in_flight_temps = in_flight_temps.unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new())));
+    let max_put_body_bytes = limits.max_put_body_bytes;
     let limiter = Arc::new(PutLimiter::new(
         limits.max_concurrent_puts,
         limits.put_queue_timeout,
@@ -674,16 +810,17 @@ pub fn start_server_with_limits(
                     );
                     continue;
                 }
-                active.fetch_add(1, Ordering::SeqCst);
-                let active = active.clone();
+                let conn_guard = ConnectionGuard::acquire(&active);
                 let config = config.clone();
                 let bridge = bridge.clone();
                 let temp_dir = temp_dir.clone();
                 let stop = accept_stop.clone();
                 let limiter = limiter.clone();
+                let in_flight_temps = in_flight_temps.clone();
                 let _ = std::thread::Builder::new()
                     .name("teledrive-webdav-conn".to_string())
                     .spawn(move || {
+                        let _conn_guard = conn_guard;
                         let mut stream = stream;
                         handle_connection(
                             &mut stream,
@@ -692,8 +829,9 @@ pub fn start_server_with_limits(
                             &temp_dir,
                             &stop,
                             limiter.as_ref(),
+                            max_put_body_bytes,
+                            &in_flight_temps,
                         );
-                        active.fetch_sub(1, Ordering::SeqCst);
                     });
             }
             drop(listener);
@@ -715,6 +853,8 @@ fn handle_connection(
     temp_dir: &Path,
     stop: &AtomicBool,
     put_limiter: &PutLimiter,
+    max_put_body_bytes: u64,
+    in_flight_temps: &Arc<Mutex<HashSet<PathBuf>>>,
 ) {
     let _ = stream.set_read_timeout(Some(HEADER_TIMEOUT));
     let _ = stream.set_write_timeout(Some(BODY_TIMEOUT));
@@ -878,9 +1018,9 @@ fn handle_connection(
                     let mut sink = std::io::sink();
                     let mut discarded = 0u64;
                     let _ = if chunked {
-                        copy_chunked_body(&mut reader, &mut sink, &mut discarded)
+                        copy_chunked_body(&mut reader, &mut sink, &mut discarded, u64::MAX)
                     } else if let Some(len) = content_length {
-                        copy_exact_body(&mut reader, &mut sink, len, &mut discarded)
+                        copy_exact_body(&mut reader, &mut sink, len, &mut discarded, u64::MAX)
                     } else {
                         Ok(())
                     };
@@ -913,6 +1053,17 @@ fn handle_connection(
         .unwrap_or(false);
 
     if is_put {
+        if content_length.is_some_and(|len| len > max_put_body_bytes) {
+            let _ = write_simple_response(
+                stream,
+                413,
+                "Payload Too Large",
+                &[],
+                b"Request body too large",
+                false,
+            );
+            return;
+        }
         if headers
             .get("expect")
             .map(|v| v.trim().eq_ignore_ascii_case("100-continue"))
@@ -934,26 +1085,40 @@ fn handle_connection(
     }
 
     let mut body_path: Option<PathBuf> = None;
+    let mut body_guard: Option<TempFileGuard> = None;
     let mut small_body: Vec<u8> = Vec::new();
     let mut received: u64 = 0;
 
     let read_result = if is_put {
         match create_temp_file(temp_dir) {
             Ok((path, mut file)) => {
+                let guard = TempFileGuard::register(path.clone(), in_flight_temps.clone());
                 let result = if has_chunked {
-                    copy_chunked_body(&mut reader, &mut file, &mut received)
+                    copy_chunked_body(
+                        &mut reader,
+                        &mut file,
+                        &mut received,
+                        max_put_body_bytes,
+                    )
                 } else {
                     match content_length {
                         Some(0) => Ok(()),
-                        Some(len) => copy_exact_body(&mut reader, &mut file, len, &mut received),
+                        Some(len) => copy_exact_body(
+                            &mut reader,
+                            &mut file,
+                            len,
+                            &mut received,
+                            max_put_body_bytes,
+                        ),
                         None => Ok(()),
                     }
                 };
                 drop(file);
                 if result.is_err() {
-                    let _ = std::fs::remove_file(&path);
+                    drop(guard);
                 } else {
                     body_path = Some(path);
+                    body_guard = Some(guard);
                 }
                 result
             }
@@ -969,9 +1134,7 @@ fn handle_connection(
     };
 
     if let Err(status) = read_result {
-        if let Some(path) = &body_path {
-            let _ = std::fs::remove_file(path);
-        }
+        drop(body_guard);
         let _ = write_simple_response(
             stream,
             status,
@@ -983,7 +1146,8 @@ fn handle_connection(
         return;
     }
 
-    let mut output_path_for_cleanup: Option<PathBuf> = None;
+    let mut output_guard: Option<TempFileGuard> = None;
+    let mut bridge_timed_out = false;
 
     let response = if method == "OPTIONS" {
         HttpResponse::empty(200).with_headers(vec![
@@ -998,7 +1162,8 @@ fn handle_connection(
                     drop(file);
                     match std::fs::remove_file(&path) {
                         Ok(()) => {
-                            output_path_for_cleanup = Some(path.clone());
+                            output_guard =
+                                Some(TempFileGuard::register(path.clone(), in_flight_temps.clone()));
                             Some(path)
                         }
                         Err(_) => None,
@@ -1021,7 +1186,7 @@ fn handle_connection(
             timeout: headers.get("timeout").cloned(),
             range: headers.get("range").cloned(),
             content_type: headers.get("content-type").cloned(),
-            content_length: if is_put {
+            content_length: if is_put || has_chunked {
                 Some(received)
             } else {
                 content_length
@@ -1037,20 +1202,25 @@ fn handle_connection(
         };
 
         let bridge_response = bridge.handle(&request);
+        bridge_timed_out = bridge_response.status == 504;
         HttpResponse::from_bridge(bridge_response, temp_dir, &method)
     };
 
     let is_head = method == "HEAD";
     let _ = write_response(stream, response, is_head);
 
-    if let Some(path) = &body_path {
-        let _ = std::fs::remove_file(path);
+    if bridge_timed_out {
+        // On a bridge timeout (504), TS may still be uploading from body_path
+        // or writing to output_path; leave the file until next startup purge.
+        if let Some(guard) = body_guard.as_mut() {
+            guard.preserve();
+        }
+        if let Some(guard) = output_guard.as_mut() {
+            guard.preserve();
+        }
     }
-    if let Some(path) = &output_path_for_cleanup {
-        // Served GET/HEAD temp files are single-use; never let them pile up
-        // in the app data directory across requests.
-        let _ = std::fs::remove_file(path);
-    }
+    drop(body_guard);
+    drop(output_guard);
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,7 +1262,11 @@ fn copy_exact_body<W: Write>(
     file: &mut W,
     len: u64,
     received: &mut u64,
+    max_bytes: u64,
 ) -> Result<(), u16> {
+    if len > max_bytes.saturating_sub(*received) {
+        return Err(413);
+    }
     let mut remaining = len;
     let mut buffer = vec![0u8; 64 * 1024];
     while remaining > 0 {
@@ -1119,7 +1293,8 @@ fn read_chunked_body(
             consume_trailers(reader)?;
             return Ok(());
         }
-        if out.len() as u64 + size > MAX_SMALL_BODY as u64 {
+        let remaining_cap = (MAX_SMALL_BODY as u64).saturating_sub(out.len() as u64);
+        if size > remaining_cap {
             return Err(413);
         }
         let mut remaining = size;
@@ -1142,12 +1317,16 @@ fn copy_chunked_body<W: Write>(
     reader: &mut BufReader<TcpStream>,
     file: &mut W,
     received: &mut u64,
+    max_bytes: u64,
 ) -> Result<(), u16> {
     loop {
         let size = read_chunk_size(reader)?;
         if size == 0 {
             consume_trailers(reader)?;
             return Ok(());
+        }
+        if size > max_bytes.saturating_sub(*received) {
+            return Err(413);
         }
         let mut remaining = size;
         let mut buffer = vec![0u8; 64 * 1024];
@@ -2125,6 +2304,7 @@ mod tests {
             ServerLimits {
                 max_concurrent_puts: 1,
                 put_queue_timeout: Duration::from_millis(100),
+                ..ServerLimits::default()
             },
         )
         .unwrap();
@@ -2187,6 +2367,201 @@ mod tests {
         };
         let response = HttpResponse::from_bridge(bridge, &dir.join("root"), "GET");
         assert_eq!(response.status, 500);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn refuses_empty_password_on_start_and_disables_on_rng_failure_m1() {
+        let dir = temp_dir("empty-pass");
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(|_req: &BridgeRequest| BridgeResponse {
+            status: 200,
+            ..BridgeResponse::default()
+        });
+        let err = match start_server(
+            ServerConfig {
+                port: 0,
+                username: "user".to_string(),
+                password: String::new(),
+            },
+            dir.clone(),
+            bridge,
+        ) {
+            Ok(_) => panic!("start_server must reject empty password"),
+            Err(err) => err,
+        };
+        assert!(err.contains("empty"));
+
+        let loaded = WebdavSettings {
+            enabled: true,
+            port: DEFAULT_PORT,
+            username: DEFAULT_USERNAME.to_string(),
+            password: String::new(),
+        };
+        let (resolved, updated, init_err) = resolve_initial_settings_with(loaded, String::new);
+        assert!(!resolved.enabled);
+        assert!(!updated);
+        assert!(init_err.is_some());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn chunked_small_body_rejects_huge_chunk_without_wrapping_m2() {
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(|_req: &BridgeRequest| BridgeResponse {
+            status: 207,
+            ..BridgeResponse::default()
+        });
+        let dir = temp_dir("chunk-overflow");
+        let server = start_test_server(bridge, dir.clone());
+        let port = server.port;
+        let auth = auth_header();
+        let mut stream = StdTcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let head = format!(
+            "PROPFIND / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream
+            .write_all(b"1\r\na\r\nFFFFFFFFFFFFFFFF\r\n")
+            .unwrap();
+        stream.flush().unwrap();
+
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        assert!(String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 413"));
+
+        server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn put_enforces_size_cap_for_content_length_and_chunked_m3() {
+        let bridge_called = Arc::new(AtomicBool::new(false));
+        let called = bridge_called.clone();
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(move |_req: &BridgeRequest| {
+            called.store(true, Ordering::SeqCst);
+            BridgeResponse {
+                status: 201,
+                ..BridgeResponse::default()
+            }
+        });
+        let dir = temp_dir("put-cap");
+
+        // 1. Default 100 GiB cap rejects oversize Content-Length early with 413.
+        let default_server = start_test_server(bridge.clone(), dir.clone());
+        let port = default_server.port;
+        let auth = auth_header();
+        {
+            let mut stream = StdTcpStream::connect(("127.0.0.1", port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let over = MAX_PUT_BODY_BYTES + 1;
+            let head = format!(
+                "PUT /huge.bin HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {auth}\r\nContent-Length: {over}\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).unwrap();
+            assert!(String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 413"));
+        }
+        default_server.stop();
+
+        // 2. Chunked PUT exceeding max_put_body_bytes aborts with 413 and cleans temp file.
+        let capped_server = start_server_with_limits(
+            ServerConfig {
+                port: 0,
+                username: "user".to_string(),
+                password: "pass".to_string(),
+            },
+            dir.clone(),
+            bridge,
+            ServerLimits {
+                max_put_body_bytes: 8,
+                ..ServerLimits::default()
+            },
+        )
+        .unwrap();
+        let capped_port = capped_server.port;
+        {
+            let mut stream = StdTcpStream::connect(("127.0.0.1", capped_port)).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let head = format!(
+                "PUT /chunked-over.bin HTTP/1.1\r\nHost: 127.0.0.1:{capped_port}\r\nAuthorization: {auth}\r\nTransfer-Encoding: chunked\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(b"5\r\nhello\r\n5\r\nworld\r\n0\r\n\r\n").unwrap();
+            stream.flush().unwrap();
+            let mut raw = Vec::new();
+            stream.read_to_end(&mut raw).unwrap();
+            assert!(String::from_utf8_lossy(&raw).starts_with("HTTP/1.1 413"));
+        }
+        assert!(!bridge_called.load(Ordering::SeqCst));
+        let leftovers = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(leftovers, 0);
+
+        capped_server.stop();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn connection_guard_releases_slot_on_panic_m4() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let cloned = active.clone();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _guard = ConnectionGuard::acquire(&cloned);
+            assert_eq!(cloned.load(Ordering::SeqCst), 1);
+            panic!("simulated connection panic");
+        }));
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn stale_temp_cleanup_preserves_in_flight_and_504_leaves_body_m5() {
+        let dir = temp_dir("stale-temp");
+        let stale_old = dir.join("999999-1-1.tmp");
+        let stale_in_flight = dir.join("999998-1-2.tmp");
+        let own_pid_file = dir.join(format!("{}-1-3.tmp", std::process::id()));
+        std::fs::write(&stale_old, b"old").unwrap();
+        std::fs::write(&stale_in_flight, b"active").unwrap();
+        std::fs::write(&own_pid_file, b"mine").unwrap();
+
+        let cutoff = SystemTime::now() + Duration::from_secs(10);
+        let in_flight = HashSet::from([stale_in_flight.clone()]);
+        clear_stale_temp_dir(&dir, &in_flight, cutoff);
+
+        assert!(!stale_old.exists(), "stale file from dead process must be removed");
+        assert!(stale_in_flight.exists(), "in-flight file must not be removed");
+        assert!(own_pid_file.exists(), "current-process temp file must not be removed");
+
+        // Verify 504 bridge timeout preserves body_path so TS can finish reading.
+        let captured_body_path: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let cap = captured_body_path.clone();
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(move |req: &BridgeRequest| {
+            *cap.lock().unwrap() = req.body_path.as_ref().map(PathBuf::from);
+            BridgeResponse {
+                status: 504,
+                ..BridgeResponse::default()
+            }
+        });
+        let server = start_test_server(bridge, dir.clone());
+        let (status, _, _) = request(
+            server.port,
+            "PUT",
+            "/timeout.bin",
+            &[("Authorization", auth_header().as_str())],
+            b"payload",
+        );
+        assert_eq!(status, 504);
+        let body_path = captured_body_path.lock().unwrap().clone().unwrap();
+        assert!(body_path.exists(), "504 timeout must leave body_path intact for TS");
+
+        server.stop();
         let _ = std::fs::remove_dir_all(dir);
     }
 }
