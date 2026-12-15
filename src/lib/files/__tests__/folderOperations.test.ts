@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   applyFolderRename,
@@ -243,13 +244,32 @@ describe("applyMoveItems", () => {
   });
 });
 
+function findRepoRoot(startDir: string): string {
+  for (const seed of [startDir, process.cwd()]) {
+    let dir = path.resolve(seed);
+    while (dir) {
+      if (fs.existsSync(path.join(dir, "src", "components", "files", "FileBrowser.tsx"))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return process.cwd();
+}
+
 describe("FileBrowser folder management UI wiring", () => {
   it("wires Move to and New folder controls across desktop, list, bulk bar, and mobile menus", () => {
-    const fileBrowserPath = path.resolve(
-      import.meta.dirname,
-      "../../../components/files/FileBrowser.tsx"
+    const repoRoot = findRepoRoot(fileURLToPath(new URL(".", import.meta.url)));
+    const fileBrowserPath = path.join(
+      repoRoot,
+      "src",
+      "components",
+      "files",
+      "FileBrowser.tsx"
     );
-    const src = readFileSync(fileBrowserPath, "utf8");
+    const src = fs.readFileSync(fileBrowserPath, "utf8");
 
     expect(src).toContain("<MoveToDialog");
     expect(src).toContain("handleBulkMove");
