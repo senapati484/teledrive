@@ -13,8 +13,8 @@ import { Buffer } from "buffer";
 import { invoke } from "@tauri-apps/api/core";
 import { withTimeout } from "../storage/metadataStore";
 import { shouldThrottleOnRetry, withTelegramRetry } from "./rateLimit";
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import i18n from "@/i18n";
 import {
   E2EE_BLOCK_SIZE,
