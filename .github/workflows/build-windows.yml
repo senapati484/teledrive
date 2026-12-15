@@ -1,6 +1,9 @@
 name: Build Windows Installer & MSI
 
 on:
+  push:
+    branches:
+      - feat/webdav-winfsp
   workflow_dispatch:
     inputs:
       bundle_type:

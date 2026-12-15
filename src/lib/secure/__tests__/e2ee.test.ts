@@ -299,5 +299,129 @@ describe("multi-device account vault sync & isolation", () => {
     expect(other.vaultMetadata.mode).toBe("auto");
     expect(other.vaultMetadata.saltB64).not.toBe(legacySalt);
   });
+
+  it("changes password via wrapped master key while keeping old encrypted files decryptable", async () => {
+    await useEncryptionStore.getState().setupPassphrase("initial-secret-1", {
+      encryptNewUploads: true,
+      rememberKey: true,
+    });
+    const salt = useEncryptionStore.getState().config!.saltB64;
+    const keyBefore = await requireEncryptionKey(salt);
+
+    const enc = new StreamEncryptor(keyBefore, E2EE_BLOCK_SIZE);
+    const plain = new TextEncoder().encode("file encrypted before password rotation");
+    const block = await enc.encryptBlock(plain);
+    const wire = new Uint8Array(enc.header.length + block.length);
+    wire.set(enc.header, 0);
+    wire.set(block, enc.header.length);
+
+    // Wrong old password must fail
+    expect(
+      await useEncryptionStore.getState().changePassphrase("wrong-old", "new-secret-2")
+    ).toBe(false);
+
+    // Correct old password rotates the wrapping key
+    expect(
+      await useEncryptionStore.getState().changePassphrase("initial-secret-1", "new-secret-2")
+    ).toBe(true);
+
+    await useEncryptionStore.getState().lock();
+    expect(await useEncryptionStore.getState().unlockWithPassphrase("initial-secret-1")).toBe(
+      false
+    );
+    expect(await useEncryptionStore.getState().unlockWithPassphrase("new-secret-2")).toBe(
+      true
+    );
+
+    // Old encrypted file still decrypts transparently with the new password
+    const keyAfter = await requireEncryptionKey(salt);
+    const dec = new StreamDecryptor(keyAfter);
+    const recovered = await dec.pushChunk(wire);
+    dec.finish();
+    expect(recovered).toEqual(plain);
+  });
+
+  it("upgrades an auto account vault with protectWithPassphrase without losing old files", async () => {
+    const auto = await useEncryptionStore
+      .getState()
+      .syncFromRemoteMetadata("-100AUTO", null);
+    const keyAuto = await requireEncryptionKey(auto.vaultMetadata.saltB64);
+
+    const enc = new StreamEncryptor(keyAuto, E2EE_BLOCK_SIZE);
+    const plain = new TextEncoder().encode("auto-encrypted-before-passphrase");
+    const block = await enc.encryptBlock(plain);
+    const wire = new Uint8Array(enc.header.length + block.length);
+    wire.set(enc.header, 0);
+    wire.set(block, enc.header.length);
+
+    await useEncryptionStore.getState().protectWithPassphrase("user-chosen-pass", {
+      encryptNewUploads: true,
+      rememberKey: false,
+    });
+    expect(useEncryptionStore.getState().config?.mode).toBe("passphrase");
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(true);
+
+    // Simulate reload / sync against stale remote auto metadata
+    await useEncryptionStore
+      .getState()
+      .syncFromRemoteMetadata("-100AUTO", auto.vaultMetadata);
+    expect(useEncryptionStore.getState().config?.mode).toBe("passphrase");
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(true);
+
+    await useEncryptionStore.getState().lock();
+    expect(await useEncryptionStore.getState().unlockWithPassphrase("user-chosen-pass")).toBe(
+      true
+    );
+    const keyAfter = await requireEncryptionKey(auto.vaultMetadata.saltB64);
+    const dec = new StreamDecryptor(keyAfter);
+    const out = await dec.pushChunk(wire);
+    dec.finish();
+    expect(out).toEqual(plain);
+  });
+
+  it("refuses protectWithPassphrase on a locked existing vault and persists rotated wrapped keys on sync", async () => {
+    await useEncryptionStore.getState().setupPassphrase("pass-v1", {
+      encryptNewUploads: true,
+      rememberKey: false,
+    });
+    const vaultIdBefore = useEncryptionStore.getState().config!.vaultId;
+    await useEncryptionStore.getState().lock();
+    await expect(
+      useEncryptionStore.getState().protectWithPassphrase("overwrite-attempt")
+    ).rejects.toMatchObject({ code: "locked" });
+    expect(useEncryptionStore.getState().config?.vaultId).toBe(vaultIdBefore);
+
+    expect(
+      await useEncryptionStore.getState().unlockWithPassphrase("pass-v1")
+    ).toBe(true);
+    expect(
+      await useEncryptionStore.getState().changePassphrase("pass-v1", "pass-v2")
+    ).toBe(true);
+    const cfgV2 = useEncryptionStore.getState().config!;
+    expect(cfgV2.wrappedMasterKey).toBeTruthy();
+
+    // Simulate receiving an updated wrapped key from another device with the same vaultId
+    await useEncryptionStore.getState().changePassphrase("pass-v2", "pass-v3");
+    const cfgV3 = useEncryptionStore.getState().config!;
+    vaultMap.set(e2eeConfigKey("-100ROT"), JSON.stringify(cfgV2));
+    useEncryptionStore.getState().resetSessionOnLogout();
+
+    await useEncryptionStore.getState().syncFromRemoteMetadata("-100ROT", {
+      v: 1,
+      vaultId: cfgV3.vaultId!,
+      saltB64: cfgV3.saltB64,
+      canaryIvB64: cfgV3.canaryIvB64,
+      canaryCtB64: cfgV3.canaryCtB64,
+      mode: "passphrase",
+      wrappedMasterKey: cfgV3.wrappedMasterKey,
+      updatedAt: (cfgV2.updatedAt ?? 0) + 1000,
+    });
+
+    // Reload from local storage — rotated v3 wrapped key must be persisted, v2 must fail
+    useEncryptionStore.getState().resetSessionOnLogout();
+    await useEncryptionStore.getState().initFromVault("-100ROT");
+    expect(await useEncryptionStore.getState().unlockWithPassphrase("pass-v2")).toBe(false);
+    expect(await useEncryptionStore.getState().unlockWithPassphrase("pass-v3")).toBe(true);
+  });
 });
 

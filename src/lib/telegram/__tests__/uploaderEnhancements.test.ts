@@ -24,6 +24,7 @@ import {
   CHUNK_TIMEOUT_MS,
   CLEAN_ACKS_FOR_CONCURRENCY_RECOVERY,
   DEFAULT_BIG_PART_CONCURRENCY,
+  FloodWaitAbortError,
   FREE_MAX_FILE_PARTS,
   nextConcurrencyAfterCleanAck,
   nextConcurrencyAfterFlood,
@@ -271,5 +272,93 @@ describe("uploadFileToTelegram enhancements", () => {
     // Dropping from 4 -> 2 guarantees subsequent dispatches never exceed 2 concurrent chunks
     expect(postTimeoutDispatchedConcurrency).toBeLessThanOrEqual(2);
   }, 15_000);
+
+  it("aborts immediately on long FLOOD_WAIT when floodWaitAbortSeconds is set, while throttling without it (m16)", async () => {
+    const size = 2 * 1024 * 1024 + 512 * 1024; // 5 parts (>1 part for concurrency)
+    const fakeFile = new File([new Uint8Array(size)], "flood.bin", {
+      type: "application/octet-stream",
+    });
+
+    // 1. With floodWaitAbortSeconds=10, FLOOD_WAIT_25 throws FloodWaitAbortError without sleeping
+    invokeMock.mockImplementation(async (req: any) => {
+      if (req.filePart === 0) {
+        throw Object.assign(new Error("A wait of 25 seconds is required"), { seconds: 25 });
+      }
+      return true;
+    });
+
+    const start = Date.now();
+    await expect(
+      uploadFileToTelegram(
+        "-100123",
+        "flood.bin",
+        size,
+        fakeFile,
+        "/",
+        undefined,
+        undefined,
+        false,
+        null,
+        { floodWaitAbortSeconds: 10 }
+      )
+    ).rejects.toBeInstanceOf(FloodWaitAbortError);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(sendFileMock).not.toHaveBeenCalled();
+
+    // 2. Without floodWaitAbortSeconds (or when floodSeconds <= threshold), adaptive throttle kicks in and retries
+    let floodedOnce = false;
+    let inFlight = 0;
+    let maxAfterFlood = 0;
+    const seenParts = new Set<number>();
+    invokeMock.mockImplementation(async (req: any) => {
+      if (req.filePart === 0 && !floodedOnce) {
+        floodedOnce = true;
+        throw Object.assign(new Error("A wait of 1 seconds is required"), { seconds: 1 });
+      }
+      inFlight++;
+      if (floodedOnce && req.filePart > 2) {
+        maxAfterFlood = Math.max(maxAfterFlood, inFlight);
+      }
+      await new Promise((r) => setTimeout(r, 15));
+      inFlight--;
+      seenParts.add(req.filePart);
+      return true;
+    });
+
+    await uploadFileToTelegram("-100123", "flood.bin", size, fakeFile, "/", undefined, undefined, false);
+    expect(floodedOnce).toBe(true);
+    expect(seenParts.size).toBe(5);
+    expect(maxAfterFlood).toBeLessThanOrEqual(2);
+  }, 15_000);
+
+  it("aborts immediately with FloodWaitAbortError on finalizing sendFile FLOOD_WAIT (m6)", async () => {
+    const size = 1024;
+    const fakeFile = new File([new Uint8Array(size)], "finalize-flood.bin", {
+      type: "application/octet-stream",
+    });
+
+    invokeMock.mockResolvedValue(true);
+    sendFileMock.mockRejectedValueOnce(
+      Object.assign(new Error("A wait of 30 seconds is required"), { seconds: 30 })
+    );
+
+    const start = Date.now();
+    await expect(
+      uploadFileToTelegram(
+        "-100123",
+        "finalize-flood.bin",
+        size,
+        fakeFile,
+        "/",
+        undefined,
+        undefined,
+        false,
+        null,
+        { floodWaitAbortSeconds: 10 }
+      )
+    ).rejects.toBeInstanceOf(FloodWaitAbortError);
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(sendFileMock).toHaveBeenCalledTimes(1);
+  });
 });
 

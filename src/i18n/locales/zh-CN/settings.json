@@ -13,7 +13,8 @@
     "encryption": "端到端加密",
     "security": "Security & App Lock",
     "general": "常规",
-    "network": "网络与代理"
+    "network": "网络与代理",
+    "webdav": "网络驱动器 (WebDAV)"
   },
   "language": {
     "title": "语言",
@@ -96,7 +97,26 @@
       "description": "文件夹镜像在您的设备备份根目录下并保持同步。自动保存。",
       "empty": "尚未添加文件夹。点击下面的“添加文件夹”。",
       "add": "添加文件夹",
-      "pickerTitle": "选择要备份的文件夹"
+      "enterManually": "手动输入路径",
+      "pickerTitle": "选择要备份的文件夹",
+      "dialog": {
+        "title": "选择源文件夹",
+        "description": "选择设备上的预设文件夹，或手动输入绝对文件夹路径。",
+        "presets": "常用设备文件夹",
+        "camera": "相机 (DCIM)",
+        "downloads": "下载",
+        "pictures": "图片",
+        "documents": "文档",
+        "music": "音乐",
+        "movies": "视频",
+        "whatsapp": "WhatsApp 媒体",
+        "telegram": "Telegram 下载",
+        "customPath": "文件夹路径",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "添加文件夹",
+        "cancel": "取消",
+        "invalidPath": "请提供有效的文件夹路径"
+      }
     },
     "excludes": {
       "title": "排除模式",
@@ -111,13 +131,24 @@
       "active": "积极的",
       "description": "TeleDrive 应多久重新扫描一次源文件夹。仅重新上传更改的文件。",
       "off": "离开",
+      "onChange": "文件更改时",
       "every6h": "每 6 小时",
       "every12h": "每12小时一次",
-      "every24h": "每24小时一次",
-      "onChange": "文件更改时"
+      "every24h": "每24小时一次"
     },
     "lastBackup": "最后备份：",
     "lastBackupAgo": "{{时间}}前",
+    "lastAttempt": "上次尝试：",
+    "lastAttemptAgo": "{{time}}前",
+    "runStatus": {
+      "success": "成功",
+      "partial": "完成（存在警告）",
+      "failed": "失败",
+      "cancelled": "已取消 — 将在下次运行时恢复"
+    },
+    "missingRoots_one": "{{count}} 个源文件夹不可用。其他文件夹已备份。",
+    "missingRoots_other": "{{count}} 个源文件夹不可用。其他文件夹已备份。",
+    "editFolders": "编辑文件夹",
     "never": "绝不",
     "lastResult": {
       "uploaded_one": "已上传 {{count}} 个，",
@@ -130,30 +161,6 @@
       "deleted_other": "已从磁盘删除 {{count}} 个"
     },
     "progressHint": "查看右下角的进度面板。",
-    "cancel": "取消",
-    "running": "正在备份...",
-    "runNow": "立即运行备份",
-    "howItWorks": "<strong>备份的工作原理</strong>：TeleDrive 会遍历您选择的文件夹，与本地清单进行比较，并仅上传新的或更改的文件。",
-    "viewBackups": "查看备份",
-    "toasts": {
-      "maxFolders_one": "最多 {{count}} 个源文件夹。",
-      "maxFolders_other": "最多 {{count}} 个源文件夹。",
-      "maxExcludes_one": "最多排除 {{count}} 个模式。",
-      "maxExcludes_other": "最多排除 {{count}} 个模式。",
-      "pickerFailed": "无法打开文件夹选择器",
-      "noFolders": "首先至少选择一个源文件夹"
-    },
-    "lastAttempt": "上次尝试：",
-    "lastAttemptAgo": "{{time}}前",
-    "runStatus": {
-      "success": "成功",
-      "partial": "完成（存在警告）",
-      "failed": "失败",
-      "cancelled": "已取消 — 将在下次运行时恢复"
-    },
-    "missingRoots_one": "{{count}} 个源文件夹不可用。其他文件夹已备份。",
-    "missingRoots_other": "{{count}} 个源文件夹不可用。其他文件夹已备份。",
-    "editFolders": "编辑文件夹",
     "autoDelete": {
       "title": "备份后从磁盘删除",
       "description": "每次备份后，备份文件夹中已安全保存在 Telegram 的文件会从这台电脑上删除。只影响上面列出的文件夹中的文件；上传后又被编辑的文件会保留，直到再次备份。",
@@ -173,6 +180,26 @@
       "degraded_one": "{{count}} 个文件夹未被监控（不存在或无法访问）。每 5 分钟重试一次。",
       "degraded_other": "{{count}} 个文件夹未被监控（不存在或无法访问）。每 5 分钟重试一次。",
       "nextRetry": "部分文件失败。下次自动重试时间：{{time}}。"
+    },
+    "cancel": "取消",
+    "running": "正在备份...",
+    "runNow": "立即运行备份",
+    "howItWorks": "<strong>备份的工作原理</strong>：TeleDrive 会遍历您选择的文件夹，与本地清单进行比较，并仅上传新的或更改的文件。",
+    "viewBackups": "查看备份",
+    "toasts": {
+      "maxFolders_one": "最多 {{count}} 个源文件夹。",
+      "maxFolders_other": "最多 {{count}} 个源文件夹。",
+      "maxExcludes_one": "最多排除 {{count}} 个模式。",
+      "maxExcludes_other": "最多排除 {{count}} 个模式。",
+      "pickerFailed": "无法打开文件夹选择器",
+      "noFolders": "首先至少选择一个源文件夹"
+    },
+    "androidPermission": {
+      "title": "需要 Android 存储访问权限",
+      "description": "在运行备份同步之前，请允许 TeleDrive 读取设备共享文件夹（照片、下载、文档）。",
+      "grant": "授予存储权限",
+      "settingsOpened": "请为 TeleDrive 开启“所有文件访问权限”，然后返回以开始同步。",
+      "prompted": "请在系统提示时允许存储访问权限以开始同步文件夹。"
     }
   },
   "appearance": {
@@ -213,6 +240,10 @@
     },
     "recalculating": "正在重新计算...",
     "recalculate": "重新计算存储空间",
+    "indexSave": {
+      "saving": "正在将更新后的文件列表保存至 Telegram…",
+      "retrying": "Telegram 正在对保存操作进行速率限制。将在 {{seconds}} 秒后自动重试。您的文件十分安全。"
+    },
     "info": {
       "noLimit": "Telegram 对私人频道中存储的累计数据量没有任何限制。",
       "fileLimits": "单个文件限制：标准账户每个文件最多<strong>2 GB</strong>，Telegram Premium 订阅者最多<strong>4 GB</strong>。"
@@ -222,10 +253,6 @@
       "refreshed": "从 Telegram 刷新存储。",
       "refreshFailed": "刷新存储数据失败。",
       "indexIncomplete": "无法验证完整索引。仍会显示本地缓存的文件；修改操作保持暂停状态。"
-    },
-    "indexSave": {
-      "saving": "正在将更新后的文件列表保存至 Telegram…",
-      "retrying": "Telegram 正在对保存操作进行速率限制。将在 {{seconds}} 秒后自动重试。您的文件十分安全。"
     },
     "recovery": {
       "button": "恢复缺失文件",
@@ -287,10 +314,21 @@
       "title": "免责声明",
       "body": "TeleDrive 是一款独立的开源客户端应用程序，不隶属于 Telegram FZ-LLC 或其任何附属公司，也不受其授权、维护、赞助或认可。"
     },
+    "updateDialog": {
+      "readyBadge": "有可用更新",
+      "releaseNotesTitle": "此版本更新内容",
+      "description": "新版本的 TeleDrive 已准备好下载。",
+      "later": "稍后提醒",
+      "downloadPlatform": "下载 {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "无法打开链接。",
       "upToDate": "你是最新的！",
-      "latestVersion": "TeleDrive v{{version}} 是最新版本。"
+      "latestVersion": "TeleDrive v{{version}} 是最新版本。",
+      "updateAvailable": "有可用更新！",
+      "updateAvailableDesc": "TeleDrive v{{version}} 可供下载。",
+      "checkFailed": "无法检查更新。",
+      "checkFailedDesc": "请检查您的网络连接或访问 GitHub Releases。"
     }
   },
   "encryption": {
@@ -520,6 +558,44 @@
       "invalidFields": "请检查服务器、端口和密钥。",
       "saveFailed": "无法应用代理设置。",
       "clearFailed": "无法停用代理。"
+    }
+  },
+  "webdav": {
+    "title": "网络驱动器 (WebDAV)",
+    "description": "将您的 TeleDrive 暴露为本地 WebDAV 服务端点并挂载为驱动器盘符。",
+    "enable": {
+      "title": "启用本地 WebDAV 服务器",
+      "description": "仅在 TeleDrive 打开时运行。绑定至 127.0.0.1 并需要 HTTP Basic 认证。"
+    },
+    "fields": {
+      "port": "端口",
+      "username": "用户名",
+      "password": "密码",
+      "togglePassword": "显示或隐藏密码",
+      "regenerate": "生成新密码",
+      "passwordHint": "如果密码为空，首次启动服务器时将自动替换为随机生成的 24 位密码。"
+    },
+    "actions": {
+      "apply": "应用",
+      "copyUrl": "复制 URL"
+    },
+    "status": {
+      "running": "运行中",
+      "stopped": "已停止"
+    },
+    "mountUrl": "挂载 URL",
+    "mountHint": "在 Windows 上可配合 RaiDrive 或 NetDrive 使用此 URL，或搭配 WinFsp 使用 rclone mount。详细步骤请参阅 docs/WEBDAV.md。",
+    "security": {
+      "title": "安全提示",
+      "body": "服务器仅监听 127.0.0.1 并拒绝来自浏览器的请求。挂载客户端与 TeleDrive 之间通过回环接口使用明文 HTTP 通信；切勿转发此端口或将其绑定到局域网地址。"
+    },
+    "toasts": {
+      "invalidPort": "端口必须在 1 到 65535 之间。",
+      "started": "WebDAV 服务器正在 {{url}} 上运行",
+      "stopped": "WebDAV 服务器已停止。",
+      "saveFailed": "无法更新 WebDAV 服务器。",
+      "passwordRegenerated": "已生成新的 WebDAV 密码。",
+      "passwordFailed": "无法生成新密码。"
     }
   }
 }

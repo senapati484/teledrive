@@ -13,7 +13,8 @@
     "encryption": "Cifrado",
     "security": "Seguridad y Bloqueo",
     "general": "General",
-    "network": "Red y Proxy"
+    "network": "Red y Proxy",
+    "webdav": "Unidad de red (WebDAV)"
   },
   "language": {
     "title": "Idioma",
@@ -130,43 +131,13 @@
       "active": "Activo",
       "description": "Con qué frecuencia TeleDrive debe volver a examinar tus carpetas de origen. Solo se vuelven a cargar los archivos modificados.",
       "off": "Desactivado",
+      "onChange": "Cuando cambien los archivos",
       "every6h": "Cada 6 horas",
       "every12h": "Cada 12 horas",
-      "every24h": "Cada 24 horas",
-      "onChange": "Cuando cambien los archivos"
+      "every24h": "Cada 24 horas"
     },
     "lastBackup": "Última copia de seguridad:",
     "lastBackupAgo": "hace {{time}}",
-    "never": "Nunca",
-    "lastResult": {
-      "uploaded_one": "{{count}} subido, ",
-      "uploaded_other": "{{count}} subidos, ",
-      "unchanged_one": "{{count}} sin cambios, ",
-      "unchanged_other": "{{count}} sin cambios, ",
-      "failed_one": "{{count}} fallido",
-      "failed_other": "{{count}} fallidos",
-      "uploaded_zero": "{{count}} subidos, ",
-      "unchanged_zero": "{{count}} sin cambios, ",
-      "failed_zero": "{{count}} fallidos",
-      "deleted_one": "{{count}} eliminado del disco",
-      "deleted_other": "{{count}} eliminados del disco"
-    },
-    "progressHint": "Sigue el progreso en el panel flotante de la esquina inferior derecha.",
-    "cancel": "Cancelar",
-    "running": "Respaldando…",
-    "runNow": "Respaldar ahora",
-    "howItWorks": "<strong>Cómo funciona la copia de seguridad:</strong> TeleDrive recorre las carpetas de origen seleccionadas, compara los cambios con un manifiesto local y solo carga los archivos que son nuevos o modificados.",
-    "viewBackups": "Ver copias de seguridad",
-    "toasts": {
-      "maxFolders_one": "Máximo {{count}} carpeta de origen.",
-      "maxFolders_other": "Máximo {{count}} carpetas de origen.",
-      "maxExcludes_one": "Máximo {{count}} patrón de exclusión.",
-      "maxExcludes_other": "Máximo {{count}} patrones de exclusión.",
-      "pickerFailed": "No se pudo abrir el selector de carpetas",
-      "noFolders": "Selecciona al menos una carpeta de origen primero",
-      "maxFolders_zero": "Máximo {{count}} carpetas de origen.",
-      "maxExcludes_zero": "Máximo {{count}} patrones de exclusión."
-    },
     "lastAttempt": "Último intento:",
     "lastAttemptAgo": "hace {{time}}",
     "runStatus": {
@@ -178,6 +149,18 @@
     "missingRoots_one": "{{count}} carpeta de origen no está disponible. Se respaldaron las demás carpetas.",
     "missingRoots_other": "{{count}} carpetas de origen no están disponibles. Se respaldaron las demás carpetas.",
     "editFolders": "Editar carpetas",
+    "never": "Nunca",
+    "lastResult": {
+      "uploaded_one": "{{count}} subido, ",
+      "uploaded_other": "{{count}} subidos, ",
+      "unchanged_one": "{{count}} sin cambios, ",
+      "unchanged_other": "{{count}} sin cambios, ",
+      "failed_one": "{{count}} fallido",
+      "failed_other": "{{count}} fallidos",
+      "deleted_one": "{{count}} eliminado del disco",
+      "deleted_other": "{{count}} eliminados del disco"
+    },
+    "progressHint": "Sigue el progreso en el panel flotante de la esquina inferior derecha.",
     "autoDelete": {
       "title": "Eliminar del disco tras el respaldo",
       "description": "Después de cada respaldo, los archivos de tus carpetas de respaldo que ya están a salvo en Telegram se eliminan de este equipo. Solo se ven afectados los archivos de las carpetas indicadas arriba, y un archivo editado después de subirse se conserva hasta que se respalde de nuevo.",
@@ -197,6 +180,26 @@
       "degraded_one": "{{count}} carpeta no se está supervisando (falta o no es accesible). Se reintentará cada 5 minutos.",
       "degraded_other": "{{count}} carpetas no se están supervisando (faltan o no son accesibles). Se reintentará cada 5 minutos.",
       "nextRetry": "Algunos archivos fallaron. Próximo reintento automático a las {{time}}."
+    },
+    "cancel": "Cancelar",
+    "running": "Respaldando…",
+    "runNow": "Respaldar ahora",
+    "howItWorks": "<strong>Cómo funciona la copia de seguridad:</strong> TeleDrive recorre las carpetas de origen seleccionadas, compara los cambios con un manifiesto local y solo carga los archivos que son nuevos o modificados.",
+    "viewBackups": "Ver copias de seguridad",
+    "toasts": {
+      "maxFolders_one": "Máximo {{count}} carpeta de origen.",
+      "maxFolders_other": "Máximo {{count}} carpetas de origen.",
+      "maxExcludes_one": "Máximo {{count}} patrón de exclusión.",
+      "maxExcludes_other": "Máximo {{count}} patrones de exclusión.",
+      "pickerFailed": "No se pudo abrir el selector de carpetas",
+      "noFolders": "Selecciona al menos una carpeta de origen primero"
+    },
+    "androidPermission": {
+      "title": "Se requiere acceso al almacenamiento de Android",
+      "description": "Permite que TeleDrive lea las carpetas compartidas del dispositivo (Fotos, Descargas, Documentos) antes de ejecutar la sincronización de copia de seguridad.",
+      "grant": "Conceder acceso al almacenamiento",
+      "settingsOpened": "Activa 'Acceso a todos los archivos' para TeleDrive y vuelve para iniciar la sincronización.",
+      "prompted": "Permite el acceso al almacenamiento cuando se te solicite para empezar a sincronizar tus carpetas."
     }
   },
   "appearance": {
@@ -237,6 +240,10 @@
     },
     "recalculating": "Recalculando…",
     "recalculate": "Recalcular almacenamiento",
+    "indexSave": {
+      "saving": "Guardando lista de archivos actualizada en Telegram…",
+      "retrying": "Telegram está limitando la tasa de guardado. Reintentando automáticamente en {{seconds}}s. Sus archivos están seguros."
+    },
     "info": {
       "noLimit": "Telegram no impone límites al volumen total de datos almacenados en canales privados.",
       "fileLimits": "Límites por archivo: hasta <strong>2 GB</strong> por archivo para cuentas gratuitas de Telegram y hasta <strong>4 GB</strong> para suscriptores de Telegram Premium."
@@ -246,10 +253,6 @@
       "refreshed": "Almacenamiento actualizado desde Telegram.",
       "refreshFailed": "No se pudieron actualizar los datos de almacenamiento.",
       "indexIncomplete": "No se pudo verificar un índice completo. Los archivos en caché se siguen mostrando; los cambios permanecen pausados."
-    },
-    "indexSave": {
-      "saving": "Guardando lista de archivos actualizada en Telegram…",
-      "retrying": "Telegram está limitando la tasa de guardado. Reintentando automáticamente en {{seconds}}s. Sus archivos están seguros."
     },
     "recovery": {
       "button": "Restaurar archivos faltantes",
@@ -311,10 +314,21 @@
       "title": "Descargo de responsabilidad",
       "body": "TeleDrive es una aplicación cliente de código abierto independiente y no está afiliada, autorizada, mantenida, patrocinada ni respaldada por Telegram FZ-LLC ni ninguna de sus filiales."
     },
+    "updateDialog": {
+      "readyBadge": "Actualización disponible",
+      "releaseNotesTitle": "Novedades de esta versión",
+      "description": "Hay una nueva versión de TeleDrive lista para descargar.",
+      "later": "Recordar más tarde",
+      "downloadPlatform": "Descargar {{platform}}"
+    },
     "toasts": {
       "openLinkFailed": "No se pudo abrir el enlace.",
       "upToDate": "¡Estás actualizado!",
-      "latestVersion": "TeleDrive v{{version}} es la última versión disponible."
+      "latestVersion": "TeleDrive v{{version}} es la última versión disponible.",
+      "updateAvailable": "¡Actualización disponible!",
+      "updateAvailableDesc": "TeleDrive v{{version}} está disponible para descargar.",
+      "checkFailed": "No se pudieron buscar actualizaciones.",
+      "checkFailedDesc": "Comprueba tu conexión o visita las versiones en GitHub."
     }
   },
   "encryption": {
@@ -544,6 +558,44 @@
       "invalidFields": "Revisa servidor, puerto y secreto.",
       "saveFailed": "No se pudo aplicar el proxy.",
       "clearFailed": "No se pudo desactivar el proxy."
+    }
+  },
+  "webdav": {
+    "title": "Unidad de red (WebDAV)",
+    "description": "Expón tu TeleDrive como un punto de conexión WebDAV local y móntalo como una letra de unidad.",
+    "enable": {
+      "title": "Habilitar servidor WebDAV local",
+      "description": "Solo se ejecuta mientras TeleDrive está abierto. Se enlaza a 127.0.0.1 y requiere autenticación HTTP Basic."
+    },
+    "fields": {
+      "port": "Puerto",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "togglePassword": "Mostrar u ocultar contraseña",
+      "regenerate": "Generar una contraseña nueva",
+      "passwordHint": "Si la contraseña está vacía, se reemplaza por una aleatoria de 24 caracteres la primera vez que se inicia el servidor."
+    },
+    "actions": {
+      "apply": "Aplicar",
+      "copyUrl": "Copiar URL"
+    },
+    "status": {
+      "running": "En ejecución",
+      "stopped": "Detenido"
+    },
+    "mountUrl": "URL de montaje",
+    "mountHint": "Usa esta URL con RaiDrive o NetDrive en Windows, o con rclone mount y WinFsp. Consulta docs/WEBDAV.md para ver los pasos exactos.",
+    "security": {
+      "title": "Notas de seguridad",
+      "body": "El servidor escucha solo en 127.0.0.1 y rechaza solicitudes originadas desde navegadores. El tráfico entre el cliente de montaje y TeleDrive usa HTTP plano en la interfaz loopback; no reenvíes el puerto ni lo enlaces a una dirección LAN."
+    },
+    "toasts": {
+      "invalidPort": "El puerto debe estar entre 1 y 65535.",
+      "started": "El servidor WebDAV está en ejecución en {{url}}",
+      "stopped": "Servidor WebDAV detenido.",
+      "saveFailed": "No se pudo actualizar el servidor WebDAV.",
+      "passwordRegenerated": "Nueva contraseña WebDAV generada.",
+      "passwordFailed": "No se pudo generar una nueva contraseña."
     }
   }
 }

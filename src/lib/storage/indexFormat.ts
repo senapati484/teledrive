@@ -250,6 +250,20 @@ export function parseRemoteVaultMetadata(raw: unknown): RemoteVaultMetadata | un
       ? candidate.updatedAt
       : 0;
 
+  const wrappedRaw = candidate.wrappedMasterKey;
+  const wrappedMasterKey =
+    wrappedRaw &&
+    typeof wrappedRaw === "object" &&
+    isNonEmptyString((wrappedRaw as Record<string, unknown>).saltB64) &&
+    isNonEmptyString((wrappedRaw as Record<string, unknown>).ivB64) &&
+    isNonEmptyString((wrappedRaw as Record<string, unknown>).ctB64)
+      ? {
+          saltB64: (wrappedRaw as { saltB64: string }).saltB64,
+          ivB64: (wrappedRaw as { ivB64: string }).ivB64,
+          ctB64: (wrappedRaw as { ctB64: string }).ctB64,
+        }
+      : undefined;
+
   return {
     v,
     vaultId: candidate.vaultId,
@@ -258,6 +272,7 @@ export function parseRemoteVaultMetadata(raw: unknown): RemoteVaultMetadata | un
     canaryCtB64: candidate.canaryCtB64,
     mode,
     ...(accountKeyB64 ? { accountKeyB64 } : {}),
+    ...(wrappedMasterKey ? { wrappedMasterKey } : {}),
     ...(typeof candidate.encryptNewUploads === "boolean"
       ? { encryptNewUploads: candidate.encryptNewUploads }
       : {}),

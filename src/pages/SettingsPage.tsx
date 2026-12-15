@@ -3,22 +3,27 @@ import { logger } from "@/lib/logger";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe } from "lucide-react";
+import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Cloud, ShieldCheck, Database } from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
+import { isWebdavSupported } from "@/lib/webdav/settings";
+import { isDiskCacheSupported } from "@/lib/cache/settings";
 import { Button } from "@/components/ui/button";
 import TelegramAccountSection from "@/components/settings/TelegramAccountSection";
 import GeneralSection from "@/components/settings/GeneralSection";
 import NetworkSection from "@/components/settings/NetworkSection";
+import WebdavSection from "@/components/settings/WebdavSection";
+import CacheSection from "@/components/settings/CacheSection";
 import AppearanceSection from "@/components/settings/AppearanceSection";
 import LanguageSection from "@/components/settings/LanguageSection";
 import StorageSection from "@/components/settings/StorageSection";
 import BackupSection from "@/components/settings/BackupSection";
 import SecuritySection from "@/components/settings/SecuritySection";
+import EncryptionSection from "@/components/settings/EncryptionSection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 
-type SectionType = "account" | "backup" | "security" | "general" | "network" | "appearance" | "language" | "storage" | "about";
+type SectionType = "account" | "backup" | "security" | "encryption" | "general" | "network" | "webdav" | "cache" | "appearance" | "language" | "storage" | "about";
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
@@ -52,6 +57,12 @@ export default function SettingsPage() {
       component: SecuritySection,
     },
     {
+      id: "encryption" as const,
+      label: t("nav.encryption", "Encryption"),
+      icon: ShieldCheck,
+      component: EncryptionSection,
+    },
+    {
       id: "general" as const,
       label: t("nav.general", "General"),
       icon: SlidersHorizontal,
@@ -64,6 +75,26 @@ export default function SettingsPage() {
             label: t("nav.network", "Network & Proxy"),
             icon: Globe,
             component: NetworkSection,
+          },
+        ]
+      : []),
+    ...(isWebdavSupported()
+      ? [
+          {
+            id: "webdav" as const,
+            label: t("nav.webdav", "Network Drive (WebDAV)"),
+            icon: Cloud,
+            component: WebdavSection,
+          },
+        ]
+      : []),
+    ...(isDiskCacheSupported()
+      ? [
+          {
+            id: "cache" as const,
+            label: t("nav.cache", "Disk Cache"),
+            icon: Database,
+            component: CacheSection,
           },
         ]
       : []),

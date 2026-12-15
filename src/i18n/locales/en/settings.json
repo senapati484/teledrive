@@ -13,7 +13,9 @@
     "encryption": "Encryption",
     "security": "Security & App Lock",
     "general": "General",
-    "network": "Network & Proxy"
+    "network": "Network & Proxy",
+    "webdav": "Network Drive (WebDAV)",
+    "cache": "Disk Cache"
   },
   "language": {
     "title": "Language",
@@ -363,6 +365,18 @@
       "title": "Disable Local Encryption Vault?",
       "description": "Existing encrypted files in Telegram remain encrypted and will ask for your original passphrase whenever opened."
     },
+    "changePassword": {
+      "title": "Change Encryption Password",
+      "description": "Re-wrap your master key with a new password. Existing encrypted files remain accessible with the new password.",
+      "button": "Change Password",
+      "oldPlaceholder": "Current encryption password",
+      "newPlaceholder": "New password (min. 6 characters)",
+      "confirmPlaceholder": "Confirm new password",
+      "saveButton": "Update Password",
+      "wrongOld": "Current password is incorrect.",
+      "updated": "Encryption password updated. All existing encrypted files remain accessible."
+    },
+    "recoveryWarning": "If you forget your password, encrypted files cannot be recovered.",
     "errors": {
       "tooShort": "Passphrase must be at least 6 characters long.",
       "mismatch": "Passphrases do not match.",
@@ -557,6 +571,72 @@
       "invalidFields": "Check host, port, and secret.",
       "saveFailed": "Could not apply proxy settings.",
       "clearFailed": "Could not disable proxy."
+    }
+  },
+  "webdav": {
+    "title": "Network Drive (WebDAV)",
+    "description": "Expose your TeleDrive as a local WebDAV endpoint and mount it as a drive letter.",
+    "enable": {
+      "title": "Enable local WebDAV server",
+      "description": "Runs only while TeleDrive is open. Binds to 127.0.0.1 and requires HTTP Basic auth."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Username",
+      "password": "Password",
+      "togglePassword": "Show or hide password",
+      "regenerate": "Generate a new password",
+      "passwordHint": "An empty password is replaced with a random 24-character password the first time the server starts."
+    },
+    "actions": {
+      "apply": "Apply",
+      "copyUrl": "Copy URL"
+    },
+    "status": {
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "mountUrl": "Mount URL",
+    "mountHint": "Use this URL with RaiDrive or NetDrive on Windows, or rclone mount with WinFsp. See docs/WEBDAV.md for exact steps.",
+    "security": {
+      "title": "Security notes",
+      "body": "The server listens on 127.0.0.1 only and rejects browser-originated requests. Traffic between the mount client and TeleDrive is plain HTTP on the loopback interface; do not forward the port or bind it to a LAN address."
+    },
+    "toasts": {
+      "invalidPort": "Port must be between 1 and 65535.",
+      "started": "WebDAV server is running at {{url}}",
+      "stopped": "WebDAV server stopped.",
+      "saveFailed": "Could not update the WebDAV server.",
+      "passwordRegenerated": "New WebDAV password generated.",
+      "passwordFailed": "Could not generate a new password."
+    }
+  },
+  "cache": {
+    "title": "Local Disk Cache",
+    "description": "Optionally cache accessed WebDAV and mounted drive files locally with LRU eviction for faster repeated reads.",
+    "enable": {
+      "title": "Enable local disk cache",
+      "description": "Caches accessed files and 1 MB head/tail previews on disk. When disabled, no local cache files are created."
+    },
+    "maxSizeLabel": "Maximum Cache Size",
+    "directoryLabel": "Cache Directory",
+    "directoryPlaceholder": "Default app cache folder",
+    "browse": "Browse",
+    "apply": "Apply",
+    "statsTitle": "Cache Usage",
+    "clearButton": "Clear Cache",
+    "stats": {
+      "usedSize": "Cached Size",
+      "fileCount": "Cached Files",
+      "previewSize": "Preview Cache (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Local disk cache enabled.",
+      "disabled": "Local disk cache disabled.",
+      "saved": "Disk cache settings saved.",
+      "saveFailed": "Could not update disk cache settings.",
+      "cleared": "Disk cache cleared.",
+      "clearFailed": "Failed to clear disk cache."
     }
   }
 }
