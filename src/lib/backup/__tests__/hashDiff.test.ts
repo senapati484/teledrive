@@ -14,8 +14,8 @@ import { emptyManifest, loadManifest, saveManifest, type ManifestEntryV2 } from 
 import { useLicenseStore } from "@/stores/licenseStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useFileStore } from "@/stores/fileStore";
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 const h = vi.hoisted(() => ({
   backend: null as MemoryBackend | null,

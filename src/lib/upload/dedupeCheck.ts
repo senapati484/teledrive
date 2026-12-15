@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { getClient } from "../telegram/client";
 import { canonicalChannelId } from "../telegram/peerId";
