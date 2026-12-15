@@ -140,7 +140,8 @@
       "deletePermanently": "完全に削除",
       "moveSelectedToTrash": "選択したものをゴミ箱に移動",
       "clearSelection": "選択をクリア",
-      "downloadSelected": "選択項目をダウンロード"
+      "downloadSelected": "選択項目をダウンロード",
+      "moveSelected": "選択項目を移動"
     },
     "mobileMenu": {
       "addToStarred": "スター付きに追加",
@@ -175,6 +176,16 @@
         "title": "永久に削除しますか？",
         "description_one": "これにより、Telegram ストレージ チャネルから <strong>{{count}} 個の選択したアイテム</strong>が完全に削除されます。この操作は元に戻すことができません。",
         "description_other": "これにより、Telegram ストレージ チャネルから <strong>{{count}} 個の選択したアイテム</strong>が完全に削除されます。この操作は元に戻すことができません。"
+      },
+      "moveTo": {
+        "titleSingle": "「{{name}}」を移動",
+        "titleMultiple": "{{count}} 件の項目を移動",
+        "searchPlaceholder": "フォルダーを検索...",
+        "noMatchingFolders": "一致するフォルダーがありません",
+        "current": "現在地",
+        "newFolder": "新しいフォルダー",
+        "newFolderPlaceholder": "{{parent}} 内に新しいフォルダー",
+        "submit": "ここに移動"
       }
     }
   },
@@ -254,7 +265,9 @@
       "alreadyInFolder": "アイテムはすでにそのフォルダー内にあります",
       "success_one": "{{count}} 個のアイテムを正常に移動しました",
       "success_other": "{{count}} 個のアイテムを正常に移動しました",
-      "failed": "アイテムの移動に失敗しました"
+      "failed": "アイテムの移動に失敗しました",
+      "folderExists": "移動先にフォルダー「{{name}}」が既に存在します。",
+      "backupReadonly": "バックアップは読み取り専用のため移動できません。"
     },
     "indexStuck": "まだ変更を保存できませんでした。変更はローカルに保持され自動的に再試行されます。またはバナーの「再試行」をクリックしてください。"
   },

@@ -140,7 +140,8 @@
       "deletePermanently": "Delete permanently",
       "moveSelectedToTrash": "Move selected to trash",
       "clearSelection": "Clear selection",
-      "downloadSelected": "Download selected"
+      "downloadSelected": "Download selected",
+      "moveSelected": "Move selected"
     },
     "mobileMenu": {
       "addToStarred": "Add to Starred",
@@ -159,6 +160,16 @@
         "title": "Rename",
         "placeholder": "New name",
         "submit": "OK"
+      },
+      "moveTo": {
+        "titleSingle": "Move \"{{name}}\"",
+        "titleMultiple": "Move {{count}} items",
+        "searchPlaceholder": "Search folders...",
+        "noMatchingFolders": "No matching folders",
+        "current": "Current",
+        "newFolder": "New folder",
+        "newFolderPlaceholder": "New folder in {{parent}}",
+        "submit": "Move here"
       },
       "emptyTrash": {
         "title": "Empty trash?",
@@ -252,6 +263,8 @@
       "nothingToMove": "Nothing to move",
       "destinationMissing": "Destination folder no longer exists.",
       "intoItself": "Cannot move folder \"{{name}}\" into itself or its subfolders.",
+      "folderExists": "Folder \"{{name}}\" already exists in destination.",
+      "backupReadonly": "Backups are read-only and cannot be moved.",
       "alreadyInFolder": "Items are already in that folder",
       "success_one": "Successfully moved {{count}} item",
       "success_other": "Successfully moved {{count}} items",

@@ -213,7 +213,8 @@
       "deletePermanently": "Hapus permanen",
       "moveSelectedToTrash": "Pindahkan yang dipilih ke sampah",
       "clearSelection": "Hapus pilihan",
-      "downloadSelected": "Unduh yang dipilih"
+      "downloadSelected": "Unduh yang dipilih",
+      "moveSelected": "Pindahkan yang dipilih"
     },
     "mobileMenu": {
       "addToStarred": "Tambahkan ke Berbintang",
@@ -248,6 +249,16 @@
         "title": "Hapus selamanya?",
         "description_one": "Ini akan menghapus secara permanen <strong>{{count}} item yang dipilih</strong> dari saluran Telegram Anda. Tindakan ini tidak dapat dibatalkan.",
         "description_other": "Ini akan menghapus secara permanen <strong>{{count}} item yang dipilih</strong> dari saluran Telegram Anda. Tindakan ini tidak dapat dibatalkan."
+      },
+      "moveTo": {
+        "titleSingle": "Pindahkan \"{{name}}\"",
+        "titleMultiple": "Pindahkan {{count}} item",
+        "searchPlaceholder": "Cari folder...",
+        "noMatchingFolders": "Tidak ada folder yang cocok",
+        "current": "Saat ini",
+        "newFolder": "Folder baru",
+        "newFolderPlaceholder": "Folder baru di {{parent}}",
+        "submit": "Pindahkan ke sini"
       }
     }
   },
@@ -327,7 +338,9 @@
       "alreadyInFolder": "Item sudah ada di folder tersebut",
       "success_one": "Berhasil memindahkan {{count}} item",
       "success_other": "Berhasil memindahkan {{count}} item",
-      "failed": "Gagal memindahkan item"
+      "failed": "Gagal memindahkan item",
+      "folderExists": "Folder \"{{name}}\" sudah ada di tujuan.",
+      "backupReadonly": "Cadangan bersifat baca-saja dan tidak dapat dipindahkan."
     },
     "indexStuck": "Belum dapat menyimpan perubahan. Perubahan Anda disimpan secara lokal dan akan dicoba lagi otomatis — atau gunakan Coba lagi di banner."
   },

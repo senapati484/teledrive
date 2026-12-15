@@ -140,7 +140,8 @@
       "deletePermanently": "Eliminar permanentemente",
       "moveSelectedToTrash": "Mover seleccionados a la papelera",
       "clearSelection": "Limpiar selección",
-      "downloadSelected": "Descargar seleccionados"
+      "downloadSelected": "Descargar seleccionados",
+      "moveSelected": "Mover seleccionados"
     },
     "mobileMenu": {
       "addToStarred": "Destacar",
@@ -175,6 +176,16 @@
         "title": "¿Eliminar para siempre?",
         "description_one": "Esto eliminará permanentemente <strong>{{count}} elemento seleccionado</strong> de Telegram. Esta acción no se puede deshacer.",
         "description_other": "Esto eliminará permanentemente <strong>{{count}} elementos seleccionados</strong> de Telegram. Esta acción no se puede deshacer."
+      },
+      "moveTo": {
+        "titleSingle": "Mover \"{{name}}\"",
+        "titleMultiple": "Mover {{count}} elementos",
+        "searchPlaceholder": "Buscar carpetas...",
+        "noMatchingFolders": "Sin carpetas coincidentes",
+        "current": "Actual",
+        "newFolder": "Nueva carpeta",
+        "newFolderPlaceholder": "Nueva carpeta en {{parent}}",
+        "submit": "Mover aquí"
       }
     }
   },
@@ -254,7 +265,9 @@
       "alreadyInFolder": "Los elementos ya están en esa carpeta",
       "success_one": "Movido {{count}} elemento con éxito",
       "success_other": "Movidos {{count}} elementos con éxito",
-      "failed": "Error al mover elementos"
+      "failed": "Error al mover elementos",
+      "folderExists": "Ya existe una carpeta llamada \"{{name}}\" en el destino.",
+      "backupReadonly": "Las copias de seguridad son de solo lectura y no se pueden mover."
     },
     "indexStuck": "Aún no se pudieron guardar los cambios. Se mantienen localmente y se reintentará automáticamente, o use Reintentar en el banner."
   },

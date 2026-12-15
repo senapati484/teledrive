@@ -213,7 +213,8 @@
       "deletePermanently": "Supprimer définitivement",
       "moveSelectedToTrash": "Déplacer la sélection dans la corbeille",
       "clearSelection": "Effacer la sélection",
-      "downloadSelected": "Télécharger la sélection"
+      "downloadSelected": "Télécharger la sélection",
+      "moveSelected": "Déplacer la sélection"
     },
     "mobileMenu": {
       "addToStarred": "Ajouter aux favoris",
@@ -248,6 +249,16 @@
         "title": "Supprimer définitivement ?",
         "description_one": "Cela supprimera définitivement <strong>{{count}} élément sélectionné</strong> de votre canal Telegram. Cette action est irréversible.",
         "description_other": "Cela supprimera définitivement <strong>{{count}} éléments sélectionnés</strong> de votre canal Telegram. Cette action est irréversible."
+      },
+      "moveTo": {
+        "titleSingle": "Déplacer \"{{name}}\"",
+        "titleMultiple": "Déplacer {{count}} éléments",
+        "searchPlaceholder": "Rechercher des dossiers...",
+        "noMatchingFolders": "Aucun dossier correspondant",
+        "current": "Actuel",
+        "newFolder": "Nouveau dossier",
+        "newFolderPlaceholder": "Nouveau dossier dans {{parent}}",
+        "submit": "Déplacer ici"
       }
     }
   },
@@ -327,7 +338,9 @@
       "alreadyInFolder": "Les éléments sont déjà dans ce dossier",
       "success_one": "{{count}} élément déplacé avec succès",
       "success_other": "{{count}} éléments déplacés avec succès",
-      "failed": "Échec du déplacement des éléments"
+      "failed": "Échec du déplacement des éléments",
+      "folderExists": "Un dossier nommé \"{{name}}\" existe déjà dans la destination.",
+      "backupReadonly": "Les sauvegardes sont en lecture seule et ne peuvent pas être déplacées."
     },
     "indexStuck": "Impossible d'enregistrer les modifications pour l'instant. Vos modifications sont conservées localement et seront réessayées automatiquement — ou utilisez Réessayer dans la bannière."
   },
