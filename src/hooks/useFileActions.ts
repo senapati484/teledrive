@@ -9,9 +9,16 @@ import {
 import {
   deleteTelegramMessage,
   folderIdForPath,
-  fullPathForFolder,
   findFoldersByPath,
 } from "../lib/storage/metadataStore";
+import {
+  applyFolderRename,
+  applyMoveItems,
+  isBackupTargetPath,
+  isFolderEntry as isFolder,
+  getFolderFullPath,
+  isSameOrDescendantPath,
+} from "../lib/files/folderOperations";
 import { useFileStore } from "../stores/fileStore";
 import { useAuthStore } from "../stores/authStore";
 import { TeleFile } from "../lib/types";
@@ -87,22 +94,6 @@ class ActionQueue {
 }
 
 const fileActionQueue = new ActionQueue();
-
-const DIRECTORY_MIMES = new Set(["inode/directory", "application/x-directory"]);
-
-function isFolder(file: TeleFile): boolean {
-  return DIRECTORY_MIMES.has(file.mime);
-}
-
-function getFolderFullPath(folder: TeleFile): string {
-  return normalizeFolderFullPath(folder.folderPath, folder.name);
-}
-
-function isSameOrDescendantPath(path: string, parentPath: string): boolean {
-  const normalizedPath = normalizeFolderPath(path);
-  const normalizedParentPath = normalizeFolderPath(parentPath);
-  return normalizedPath === normalizedParentPath || normalizedPath.startsWith(`${normalizedParentPath}/`);
-}
 
 function matchesSingleFileOrSubtree(candidate: TeleFile, target: TeleFile): boolean {
   if (candidate.id === target.id) return true;
@@ -354,13 +345,13 @@ export function useFileActions() {
     return cid;
   }, [phoneNumber, t]);
 
-  const createFolder = useCallback(async (name: string) => {
+  const createFolder = useCallback(async (name: string, parentPathOverride?: string): Promise<TeleFile | null> => {
     const validation = validateFolderName(name);
     if (!validation.ok) {
       if (validation.reason === "slash") {
         toast.error(t("actions.folder.invalidSlash"));
       }
-      return;
+      return null;
     }
     try {
       const channelId = await getChannelId();
@@ -368,11 +359,15 @@ export function useFileActions() {
 
       // No-op if a folder with the same full path already exists.
       const files = useFileStore.getState().files;
-      const targetParent = normalizeFolderPath(currentFolder);
+      const targetParent = normalizeFolderPath(parentPathOverride ?? currentFolder);
       const newFullPath = normalizeFolderFullPath(targetParent, cleanName);
+      if (isBackupTargetPath(newFullPath)) {
+        toast.error(t("actions.folder.createFailed"));
+        return null;
+      }
       if (findFoldersByPath(files, newFullPath).length > 0) {
         toast.info(t("actions.folder.alreadyExists", { name: cleanName }));
-        return;
+        return null;
       }
 
       const newFolder: TeleFile = {
@@ -390,9 +385,11 @@ export function useFileActions() {
 
       toast.success(t("actions.folder.created", { name: cleanName }));
       await applyOptimistic(channelId, [...files, newFolder], { eventType: "folder.created", eventPayload: { name: cleanName } });
+      return newFolder;
     } catch (err: unknown) {
       logger.error("Failed to create folder:", err);
       toast.error(getErrorMessage(err, t("actions.folder.createFailed")));
+      return null;
     }
   }, [currentFolder, getChannelId, t]);
 
@@ -401,49 +398,29 @@ export function useFileActions() {
     try {
       const channelId = await getChannelId();
       const allFiles = useFileStore.getState().files;
-      const fileToRename = allFiles.find((f) => f.id === fileId);
-      if (!fileToRename) throw new Error(t("actions.fileNotFound"));
-
-      const isFolderRename = fileToRename.mime === "inode/directory" || fileToRename.mime === "application/x-directory";
-
-      let oldPath = "";
-      let newPath = "";
-      let cleanNewName = newName.trim().normalize("NFC");
-      if (isFolderRename) {
-        const validation = validateFolderName(newName);
-        if (!validation.ok) {
-          if (validation.reason === "slash") {
-            toast.error(t("actions.folder.invalidSlash"));
-          }
+      const result = applyFolderRename(allFiles, fileId, newName);
+      if (!result.ok) {
+        if (result.reason === "no_change" || result.reason === "empty") return;
+        if (result.reason === "slash") {
+          toast.error(t("actions.folder.invalidSlash"));
           return;
         }
-        cleanNewName = validation.name;
-        oldPath = fullPathForFolder(fileToRename);
-        newPath = normalizeFolderFullPath(fileToRename.folderPath, cleanNewName);
+        if (result.reason === "already_exists") {
+          toast.error(t("actions.folder.alreadyExists", { name: result.name }));
+          return;
+        }
+        if (result.reason === "backup_readonly") {
+          toast.error(t("actions.rename.failed"));
+          return;
+        }
+        throw new Error(t("actions.fileNotFound"));
       }
 
-      const updatedFiles = allFiles.map((f) => {
-        if (isFolderRename) {
-          if (isFolder(f) && fullPathForFolder(f) === oldPath) {
-            return { ...f, name: cleanNewName };
-          }
-          const currentPath = normalizeFolderPath(f.folderPath);
-          if (currentPath === oldPath) {
-            return { ...f, folderPath: newPath };
-          }
-          if (currentPath.startsWith(oldPath + "/")) {
-            return { ...f, folderPath: newPath + currentPath.substring(oldPath.length) };
-          }
-          return f;
-        }
-        if (f.id === fileId) {
-          return { ...f, name: cleanNewName };
-        }
-        return f;
-      });
-
       toast.success(t("actions.rename.success"));
-      await applyOptimistic(channelId, updatedFiles, { eventType: "file.renamed", eventPayload: { name: fileToRename.name } });
+      await applyOptimistic(channelId, result.files, {
+        eventType: "file.renamed",
+        eventPayload: { name: result.renamedFrom },
+      });
     } catch (err: unknown) {
       logger.error("Failed to rename:", err);
       toast.error(getErrorMessage(err, t("actions.rename.failed")));
@@ -814,101 +791,41 @@ export function useFileActions() {
     });
   }, [getChannelId, t]);
 
-  const moveMultipleFilesOrFolders = useCallback(async (fileIds: string[], targetFolderPath: string) => {
-    if (fileIds.length === 0) return;
+  const moveMultipleFilesOrFolders = useCallback(async (fileIds: string[], targetFolderPath: string): Promise<boolean> => {
+    if (fileIds.length === 0) return false;
     try {
       const channelId = await getChannelId();
-      const normalizedTargetPath = normalizeFolderPath(targetFolderPath);
-      
       const files = useFileStore.getState().files;
-      const selectedIdSet = new Set(fileIds);
-      const selectedFiles = files.filter((f) => selectedIdSet.has(f.id));
-
-      if (selectedFiles.length === 0) {
-        toast.info(t("actions.move.nothingToMove"));
-        return;
-      }
-
-      if (normalizedTargetPath !== "/") {
-        const targetFolderExists = files.some(
-          (f) => isFolder(f) && getFolderFullPath(f) === normalizedTargetPath
-        );
-        if (!targetFolderExists) {
-          throw new Error(t("actions.move.destinationMissing"));
+      const result = applyMoveItems(files, fileIds, targetFolderPath);
+      if (!result.ok) {
+        switch (result.reason) {
+          case "nothing_to_move":
+            toast.info(t("actions.move.nothingToMove"));
+            return false;
+          case "already_in_folder":
+            toast.info(t("actions.move.alreadyInFolder"));
+            return false;
+          case "destination_missing":
+            throw new Error(t("actions.move.destinationMissing"));
+          case "into_itself":
+            throw new Error(t("actions.move.intoItself", { name: result.name }));
+          case "target_conflict":
+            throw new Error(t("actions.move.folderExists", { name: result.name }));
+          case "backup_readonly":
+            throw new Error(t("actions.move.backupReadonly"));
         }
       }
 
-      const selectedFolders = selectedFiles.filter(isFolder);
-      const selectedFolderPaths = selectedFolders.map((folder) => ({
-        folder,
-        fullPath: getFolderFullPath(folder),
-      }));
-
-      for (const { folder, fullPath } of selectedFolderPaths) {
-        if (isSameOrDescendantPath(normalizedTargetPath, fullPath)) {
-          throw new Error(t("actions.move.intoItself", { name: folder.name }));
-        }
-      }
-
-      const rootSelectedIds = new Set<string>();
-      for (const file of selectedFiles) {
-        const filePath = isFolder(file) ? getFolderFullPath(file) : normalizeFolderPath(file.folderPath);
-        const isCoveredBySelectedParent = selectedFolderPaths.some(
-          ({ folder, fullPath }) => folder.id !== file.id && isSameOrDescendantPath(filePath, fullPath)
-        );
-
-        if (!isCoveredBySelectedParent) {
-          rootSelectedIds.add(file.id);
-        }
-      }
-
-      const movedRootFolders = selectedFolders
-        .filter((folder) => rootSelectedIds.has(folder.id))
-        .map((folder) => {
-          const oldFullPath = getFolderFullPath(folder);
-          const newFullPath = normalizedTargetPath === "/"
-            ? `/${folder.name}`
-            : `${normalizedTargetPath}/${folder.name}`;
-          return { folder, oldFullPath, newFullPath };
-        });
-      
-      const updatedFiles = files.map((f) => {
-        // Files/folers explicitly selected: re-home them.
-        if (rootSelectedIds.has(f.id)) {
-          if (normalizeFolderPath(f.folderPath) === normalizedTargetPath) return f;
-          return { ...f, folderPath: normalizedTargetPath };
-        }
-
-        for (const { oldFullPath, newFullPath } of movedRootFolders) {
-          // Apply the path shift to EVERY folder entry sharing the old full
-          // path — handles duplicates from the pre-fix bootstrap bug. Files
-          // (non-folders) match by their `folderPath` field as before.
-          if (isFolder(f) && fullPathForFolder(f) === oldFullPath) {
-            return { ...f, folderPath: newFullPath };
-          }
-          const currentPath = normalizeFolderPath(f.folderPath);
-          if (currentPath === oldFullPath) {
-            return { ...f, folderPath: newFullPath };
-          }
-          if (currentPath.startsWith(`${oldFullPath}/`)) {
-            return { ...f, folderPath: `${newFullPath}${currentPath.substring(oldFullPath.length)}` };
-          }
-        }
-
-        return f;
+      toast.success(t("actions.move.success", { count: result.movedCount }));
+      await applyOptimistic(channelId, result.files, {
+        eventType: "files.moved",
+        eventPayload: { count: result.movedCount, target: result.targetPath },
       });
-
-      const hasChanges = updatedFiles.some((file, index) => file !== files[index]);
-      if (!hasChanges) {
-        toast.info(t("actions.move.alreadyInFolder"));
-        return;
-      }
-
-      toast.success(t("actions.move.success", { count: fileIds.length }));
-      await applyOptimistic(channelId, updatedFiles, { eventType: "files.moved", eventPayload: { count: fileIds.length, target: targetFolderPath } });
+      return true;
     } catch (err: unknown) {
       logger.error("Failed to move items:", err);
       toast.error(getErrorMessage(err, t("actions.move.failed")));
+      return false;
     }
   }, [getChannelId, t]);
 

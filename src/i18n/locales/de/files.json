@@ -140,7 +140,8 @@
       "deletePermanently": "Dauerhaft löschen",
       "moveSelectedToTrash": "Ausgewählte Datei in den Papierkorb verschieben",
       "clearSelection": "Klare Auswahl",
-      "downloadSelected": "Auswahl herunterladen"
+      "downloadSelected": "Auswahl herunterladen",
+      "moveSelected": "Auswahl verschieben"
     },
     "mobileMenu": {
       "addToStarred": "Zu den Favoriten hinzufügen",
@@ -175,6 +176,16 @@
         "title": "Für immer löschen?",
         "description_one": "Dadurch werden <strong>{{count}} ausgewähltes Element</strong> dauerhaft aus Ihrem Telegram-Speicherkanal gelöscht. Diese Aktion kann nicht rückgängig gemacht werden.",
         "description_other": "Dadurch werden <strong>{{count}} ausgewählte Elemente</strong> dauerhaft aus Ihrem Telegram-Speicherkanal gelöscht. Diese Aktion kann nicht rückgängig gemacht werden."
+      },
+      "moveTo": {
+        "titleSingle": "\"{{name}}\" verschieben",
+        "titleMultiple": "{{count}} Elemente verschieben",
+        "searchPlaceholder": "Ordner durchsuchen...",
+        "noMatchingFolders": "Keine passenden Ordner",
+        "current": "Aktuell",
+        "newFolder": "Neuer Ordner",
+        "newFolderPlaceholder": "Neuer Ordner in {{parent}}",
+        "submit": "Hierher verschieben"
       }
     }
   },
@@ -254,7 +265,9 @@
       "alreadyInFolder": "Die Elemente befinden sich bereits in diesem Ordner",
       "success_one": "{{count}} Element erfolgreich verschoben",
       "success_other": "{{count}} Elemente erfolgreich verschoben",
-      "failed": "Elemente konnten nicht verschoben werden"
+      "failed": "Elemente konnten nicht verschoben werden",
+      "folderExists": "Ein Ordner namens \"{{name}}\" existiert bereits am Zielort.",
+      "backupReadonly": "Sicherungen sind schreibgeschützt und können nicht verschoben werden."
     },
     "indexStuck": "Änderungen konnten noch nicht gespeichert werden. Ihre Änderungen werden lokal beibehalten und automatisch wiederholt — oder nutzen Sie 'Wiederholen' im Banner."
   },

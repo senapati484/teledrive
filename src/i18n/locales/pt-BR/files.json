@@ -149,7 +149,8 @@
       "moveSelectedToTrash": "Mover selecionados para a lixeira",
       "clearSelection": "Limpar seleção",
       "selected_zero": "selecionados",
-      "downloadSelected": "Baixar selecionados"
+      "downloadSelected": "Baixar selecionados",
+      "moveSelected": "Mover selecionados"
     },
     "mobileMenu": {
       "addToStarred": "Adicionar às estrelas",
@@ -186,6 +187,16 @@
         "description_one": "Isso vai excluir permanentemente <strong>{{count}} item selecionado</strong> do seu canal de armazenamento no Telegram. Essa ação não pode ser desfeita.",
         "description_other": "Isso vai excluir permanentemente <strong>{{count}} itens selecionados</strong> do seu canal de armazenamento no Telegram. Essa ação não pode ser desfeita.",
         "description_zero": "Isso vai excluir permanentemente <strong>{{count}} itens selecionados</strong> do seu canal de armazenamento no Telegram. Essa ação não pode ser desfeita."
+      },
+      "moveTo": {
+        "titleSingle": "Mover \"{{name}}\"",
+        "titleMultiple": "Mover {{count}} itens",
+        "searchPlaceholder": "Pesquisar pastas...",
+        "noMatchingFolders": "Nenhuma pasta correspondente",
+        "current": "Atual",
+        "newFolder": "Nova pasta",
+        "newFolderPlaceholder": "Nova pasta em {{parent}}",
+        "submit": "Mover para cá"
       }
     }
   },
@@ -273,7 +284,9 @@
       "success_one": "{{count}} item movido",
       "success_other": "{{count}} itens movidos",
       "failed": "Não foi possível mover os itens",
-      "success_zero": "{{count}} itens movidos"
+      "success_zero": "{{count}} itens movidos",
+      "folderExists": "A pasta \"{{name}}\" já existe no destino.",
+      "backupReadonly": "Os backups são somente leitura e não podem ser movidos."
     },
     "indexStuck": "Não foi possível salvar as alterações ainda. Suas alterações foram mantidas localmente e serão tentadas automaticamente — ou use Tentar novamente no banner."
   }
