@@ -273,10 +273,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ─── 3. Build iOS IPA (Sequential after Desktop) ─────────────────────────────
+  # ─── 3. Build iOS IPA (Parallel on Apple Silicon) ─────────────────────────
   build-ios:
     name: Build iOS IPA
-    needs: [build-desktop]
     runs-on: macos-15
     timeout-minutes: 45
 
@@ -461,7 +460,7 @@ jobs:
   package-distribution:
     name: Package Distribution & Release
     needs: [build-desktop, build-android, build-ios]
-    if: ${{ !cancelled() && needs.build-desktop.result == 'success' }}
+    if: ${{ !cancelled() && needs.build-desktop.result == 'success' && needs.build-ios.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
