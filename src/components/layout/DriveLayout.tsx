@@ -1078,13 +1078,13 @@ export default function DriveLayout() {
           window.history.back();
         }
       }}>
-        <DialogContent className="w-[calc(100%-2rem)] sm:w-full max-w-lg p-6 rounded-2xl sm:rounded-3xl bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl shadow-black/20 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.7)]">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <DialogTitle>
               {t("shortcuts.title")}
             </DialogTitle>
           </DialogHeader>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-3 select-none">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1 select-none">
             <div>
               <h4 className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">{t("shortcuts.navigationGroup")}</h4>
               <div className="space-y-3">

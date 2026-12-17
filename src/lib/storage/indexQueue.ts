@@ -139,7 +139,7 @@ export function chunkFilesStable(files: TeleFile[], existingCount: number): Tele
 export const CHUNK_SIZE = 25;
 
 /** Per-RPC edit/send timeout (ms). */
-const EDIT_TIMEOUT_MS = 5000;
+const EDIT_TIMEOUT_MS = 15_000;
 /**
  * Telegram floods a channel after ~20 messages in a burst. A 460-file index
  * used to send 47 chunks back-to-back and immediately enter a 5-minute
@@ -280,6 +280,28 @@ class ChannelQueue {
 
   isRateLimited(): boolean {
     return this.retryTimer != null || this.stuckTimer != null;
+  }
+
+  hasPendingWork(): boolean {
+    return (
+      this.pending !== null ||
+      this.retryingEntry !== null ||
+      this.stuckEntry !== null ||
+      this.inflight !== null
+    );
+  }
+
+  getUncommittedState(): TeleFile[] | null {
+    return (
+      this.pending?.state ??
+      this.retryingEntry?.state ??
+      this.stuckEntry?.state ??
+      null
+    );
+  }
+
+  getKnownEpoch(): number {
+    return this.known?.epoch ?? 0;
   }
 
   getKnownIndexMsgIds(): number[] | null {
@@ -1261,12 +1283,31 @@ const queues: Map<string, ChannelQueue> = new Map();
  * Returns the queue for the given channel, creating it on first use.
  */
 export function getIndexQueue(channelId: string): ChannelQueue {
-  let q = queues.get(channelId);
+  const key = canonicalChannelId(channelId);
+  let q = queues.get(key);
   if (!q) {
-    q = new ChannelQueue(channelId);
-    queues.set(channelId, q);
+    q = new ChannelQueue(key);
+    queues.set(key, q);
   }
   return q;
+}
+
+/** Returns true if the channel currently has an inflight, pending, retrying, or stuck index save. */
+export function hasUncommittedIndexWork(channelId: string): boolean {
+  const q = queues.get(canonicalChannelId(channelId));
+  return q ? q.hasPendingWork() : false;
+}
+
+/** Returns the latest uncommitted index snapshot waiting in the channel queue, if any. */
+export function getUncommittedIndexState(channelId: string): TeleFile[] | null {
+  const q = queues.get(canonicalChannelId(channelId));
+  return q ? q.getUncommittedState() : null;
+}
+
+/** Returns the cached remote epoch timestamp known to the channel queue (0 if unknown). */
+export function getKnownIndexEpoch(channelId: string): number {
+  const q = queues.get(canonicalChannelId(channelId));
+  return q ? q.getKnownEpoch() : 0;
 }
 
 /**
@@ -1318,14 +1359,14 @@ export async function flushAllQueues(): Promise<
 
 /** Force an immediate retry on a currently-failed/stuck queue. */
 export function retryQueue(channelId: string): void {
-  const q = queues.get(channelId);
+  const q = queues.get(canonicalChannelId(channelId));
   if (!q || !isIndexReady()) return;
   q.retryNow(useFileStore.getState().files);
 }
 
 /** Returns true if the channel's index queue is actively cooling down from a rate limit / retry. */
 export function isChannelQueueRateLimited(channelId: string): boolean {
-  const q = queues.get(channelId);
+  const q = queues.get(canonicalChannelId(channelId));
   return q ? q.isRateLimited() : false;
 }
 

@@ -7,6 +7,7 @@ import { useFileStore } from "../../stores/fileStore";
 import { useEncryptionStore } from "../secure/e2ee";
 import { enqueueSave, getIndexQueue } from "./indexQueue";
 import { filterDeletedMessages } from "./tombstones";
+import { readPendingMarker } from "./pendingIndex";
 import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
 import { folderIdForPath } from "./folderIdentity";
 export { folderIdForPath } from "./folderIdentity";
@@ -15,6 +16,7 @@ import {
   epochTimestamp,
   isValidManifest,
   parseIndexMessage,
+  splitChunksIntoEpochs,
   type ParsedIndexChunk,
 } from "./indexFormat";
 
@@ -43,6 +45,25 @@ export function dedupeByMessageId(files: TeleFile[]): TeleFile[] {
     const existing = byMsgId.get(f.messageId);
     if (!existing) {
       byMsgId.set(f.messageId, f);
+      continue;
+    }
+    const fSegCount = Array.isArray(f.segments) ? f.segments.length : 0;
+    const existingSegCount = Array.isArray(existing.segments)
+      ? existing.segments.length
+      : 0;
+    if (
+      fSegCount > 1 &&
+      existingSegCount <= 1 &&
+      (existing.id.startsWith("recovered_") || /\.part\d{3,}$/i.test(existing.name))
+    ) {
+      byMsgId.set(f.messageId, f);
+      continue;
+    }
+    if (
+      existingSegCount > 1 &&
+      fSegCount <= 1 &&
+      (f.id.startsWith("recovered_") || /\.part\d{3,}$/i.test(f.name))
+    ) {
       continue;
     }
     // Prefer the entry with the larger uploadedAt (last write wins).
@@ -404,6 +425,16 @@ async function healAndSave(channelId: string, files: TeleFile[]): Promise<TeleFi
   //   full path.
   const cleaned = collapseDuplicateFolders(dedupeByContentKey(dedupeByMessageId(healedFiles)));
   if (changed || cleaned.length !== files.length) {
+    const queue = getIndexQueue(channelId) as { hasPendingWork?: () => boolean };
+    const hasPendingQueue =
+      typeof queue?.hasPendingWork === "function" && queue.hasPendingWork();
+    const hasLocalPending = Boolean(readPendingMarker(channelId));
+    if (hasPendingQueue || hasLocalPending) {
+      logger.log(
+        "[metadataStore] Skipping healAndSave write because uncommitted local index changes exist."
+      );
+      return cleaned;
+    }
     logger.log(
       `[metadataStore] Healed ${changed ? "folders" : ""}${
         changed && cleaned.length !== files.length ? " + " : ""
@@ -477,23 +508,7 @@ export function findMostRecentCoherentEpoch(
   chunks: ParsedIndexChunk[]
 ): ParsedIndexChunk[] | null {
   if (chunks.length === 0) return null;
-  const sorted = [...chunks].sort((a, b) => a.msgId - b.msgId);
-
-  const epochs: ParsedIndexChunk[][] = [];
-  let current: ParsedIndexChunk[] = [sorted[0]];
-  let maxChunkIdx = sorted[0].chunkIndex;
-  for (let i = 1; i < sorted.length; i++) {
-    const c = sorted[i];
-    if (c.chunkIndex <= maxChunkIdx) {
-      epochs.push(current);
-      current = [c];
-      maxChunkIdx = c.chunkIndex;
-    } else {
-      current.push(c);
-      maxChunkIdx = c.chunkIndex;
-    }
-  }
-  epochs.push(current);
+  const epochs = splitChunksIntoEpochs(chunks);
 
   for (let i = epochs.length - 1; i >= 0; i--) {
     const epoch = coherentEpoch(epochs[i]);

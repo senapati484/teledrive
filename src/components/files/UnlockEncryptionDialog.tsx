@@ -60,17 +60,17 @@ export function UnlockEncryptionDialog() {
         if (!next) cancelUnlockPrompt();
       }}
     >
-      <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+      <DialogContent className="max-w-sm sm:max-w-md">
         <DialogHeader>
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="h-9 w-9 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-2.5 pr-8">
+            <div className="h-9 w-9 rounded-xl bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
               <Lock className="h-4.5 w-4.5" />
             </div>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <DialogTitle className="pr-0">
               {t("encryption.unlockDialog.title", "Unlock Encrypted Files")}
             </DialogTitle>
           </div>
-          <DialogDescription className="text-xs text-[#444746] dark:text-[#C4C7C5]">
+          <DialogDescription>
             {t(
               "encryption.unlockDialog.description",
               "Enter your Zero-Knowledge E2EE passphrase to decrypt this file locally on your device."
@@ -78,7 +78,7 @@ export function UnlockEncryptionDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 pt-1">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div className="relative">
             <Input
               type={showPass ? "text" : "password"}
@@ -86,12 +86,12 @@ export function UnlockEncryptionDialog() {
               onChange={(e) => setPassphrase(e.target.value)}
               placeholder={t("encryption.passphrasePlaceholder", "Enter encryption passphrase")}
               autoFocus
-              className="rounded-xl h-11 pr-10 border-slate-300 dark:border-white/[0.08] bg-white dark:bg-[#060709]"
+              className="rounded-xl h-10 pr-10 text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
             <button
               type="button"
               onClick={() => setShowPass((v) => !v)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+              className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
               aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
             >
               {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -103,7 +103,7 @@ export function UnlockEncryptionDialog() {
               type="checkbox"
               checked={remember}
               onChange={(e) => setRemember(e.target.checked)}
-              className="rounded border-slate-300 dark:border-white/20"
+              className="h-3.5 w-3.5 rounded accent-[#0b57d0]"
             />
             <span>{t("encryption.rememberOnDevice", "Remember key securely on this device")}</span>
           </label>
@@ -112,19 +112,19 @@ export function UnlockEncryptionDialog() {
             <p className="text-xs font-medium text-red-600 dark:text-red-400">{errorMsg}</p>
           )}
 
-          <DialogFooter className="gap-2 justify-end pt-1">
+          <DialogFooter className="gap-2 justify-end">
             <Button
               type="button"
               variant="ghost"
               onClick={cancelUnlockPrompt}
-              className="rounded-full cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
             >
               {t("logout.cancel", "Cancel")}
             </Button>
             <Button
               type="submit"
               disabled={submitting || !passphrase.trim()}
-              className="rounded-full bg-[#0b57d0] hover:bg-[#0842a0] text-white cursor-pointer"
+              className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
               {t("encryption.unlockButton", "Unlock")}

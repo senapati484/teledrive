@@ -30,6 +30,7 @@ import {
   type UploadCheckpoint,
 } from "../upload/uploadCheckpoints";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
+import { buildUploadCaption } from "../storage/channelFileParser";
 import type { TeleFileEncryption, TeleFileSegment } from "../types";
 
 export const UPLOAD_CHUNK_SIZE = 512 * 1024; // 512 KiB recommended chunk size for Telegram
@@ -655,21 +656,12 @@ export async function uploadFileToTelegram(
             md5Checksum: "",
           });
 
-      const rawCaption =
-        i === 0
-          ? `teledrive_file:${JSON.stringify({
-              folder: folderPath,
-              ...(isMulti ? { name: fileName, seg: 0, totalSegs } : {}),
-            })}`
-          : `teledrive_file_part:${JSON.stringify({
-              folder: folderPath,
-              name: fileName,
-              seg: i,
-              totalSegs,
-            })}`;
-      // Telegram caps document captions at 1024 chars; extremely deep nested paths still
-      // preserve their full hierarchy in TeleDrive's encrypted/chunked index manifest.
-      const caption = rawCaption.length <= 1024 ? rawCaption : undefined;
+      const caption = buildUploadCaption({
+        folderPath,
+        fileName,
+        seg: i,
+        totalSegs,
+      });
 
       const finalizeLabel = "client.sendFile";
       const thumbFile =

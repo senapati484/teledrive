@@ -5,6 +5,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { getClient } from "../telegram/client";
 import { canonicalChannelId } from "../telegram/peerId";
 import { resolveFileSegments } from "../files/segmentHelpers";
+import { buildUploadCaption } from "../storage/channelFileParser";
 import type { TeleFile, TeleFileSegment } from "../types";
 import { normalizeFolderPath } from "../utils";
 
@@ -138,19 +139,12 @@ export async function cloneTelegramFileMessages(
     if (!doc) {
       throw new Error("Source document missing on Telegram; falling back to upload.");
     }
-    const isMulti = segs.length > 1;
-    const caption =
-      i === 0
-        ? `teledrive_file:${JSON.stringify({
-            folder: destinationFolder,
-            ...(isMulti ? { name: fileName, seg: 0, totalSegs: segs.length } : {}),
-          })}`
-        : `teledrive_file_part:${JSON.stringify({
-            folder: destinationFolder,
-            name: fileName,
-            seg: i,
-            totalSegs: segs.length,
-          })}`;
+    const caption = buildUploadCaption({
+      folderPath: destinationFolder,
+      fileName,
+      seg: i,
+      totalSegs: segs.length,
+    });
 
     const sent = await client.sendFile(peer, {
       file: doc,

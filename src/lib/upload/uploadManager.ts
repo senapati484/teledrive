@@ -9,7 +9,8 @@ import { isIndexReady } from "../telegram/indexReadiness";
 import { useSupportStore } from "../../stores/supportStore";
 import { logEvent } from "../events";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "../secure/vault";
-import { enqueueSave } from "../storage/indexQueue";
+import { enqueueSave, getIndexQueue } from "../storage/indexQueue";
+import { writePendingMarker } from "../storage/pendingIndex";
 import {
   findFoldersByPath,
   folderIdForPath,
@@ -111,6 +112,23 @@ let uploadCommitChain = Promise.resolve();
 let indexSaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let activeSavingChannelId: string | null = null;
 
+export function hasPendingUploadIndexSave(): boolean {
+  return indexSaveDebounceTimer !== null;
+}
+
+export function flushUploadIndexSave(channelId?: string): void {
+  if (!indexSaveDebounceTimer) return;
+  clearTimeout(indexSaveDebounceTimer);
+  indexSaveDebounceTimer = null;
+  const targetChannel = channelId || activeSavingChannelId;
+  const currentFiles = useFileStore.getState().files;
+  if (targetChannel && currentFiles.length > 0) {
+    void enqueueSave(targetChannel, currentFiles).catch((err) => {
+      logger.warn("[uploadManager] Flushed upload index save error:", err);
+    });
+  }
+}
+
 /**
  * Coalesces/debounces index saves to Telegram during active uploads.
  * If 100 files are uploading, we don't spam Telegram with 100 individual index saves.
@@ -141,6 +159,17 @@ export function scheduleUploadIndexSave(channelId: string, immediate = false): v
   if (immediate || !hasMoreUploads) {
     runSave();
   } else {
+    // Persist the uncommitted upload locally right away so closing/restarting
+    // or recalculating during the 1.5s debounce window never loses finished files.
+    const queue = getIndexQueue(channelId) as { getKnownEpoch?: () => number };
+    const baseSavedAt =
+      typeof queue?.getKnownEpoch === "function" ? queue.getKnownEpoch() : 0;
+    writePendingMarker({
+      channelId,
+      baseSavedAt,
+      at: Date.now(),
+    });
+    useFileStore.getState().flushFileCacheNow();
     indexSaveDebounceTimer = setTimeout(runSave, 1500);
   }
 }

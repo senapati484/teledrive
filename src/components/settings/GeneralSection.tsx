@@ -527,7 +527,7 @@ export default function GeneralSection() {
                   type="button"
                   size="sm"
                   onClick={handleRequestBatteryUnrestricted}
-                  className="rounded-full text-xs font-medium bg-[#0B57D0] hover:bg-[#0842a0] text-white h-9 px-4 shrink-0 cursor-pointer"
+                  className="rounded-lg text-xs font-medium bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] h-9 px-4 shrink-0 cursor-pointer"
                 >
                   {t(
                     "general.android.allowUnrestricted",
@@ -576,7 +576,7 @@ export default function GeneralSection() {
                   size="sm"
                   variant="outline"
                   onClick={() => void handleRequestNotifications()}
-                  className="rounded-full text-xs font-medium h-9 px-4 shrink-0 cursor-pointer"
+                  className="rounded-lg text-xs font-medium h-9 px-4 shrink-0 cursor-pointer"
                 >
                   {t(
                     "general.android.enableNotifications",
@@ -590,7 +590,7 @@ export default function GeneralSection() {
       )}
 
       {/* Cross-OS Native Notifications Card */}
-      <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+      <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
@@ -637,7 +637,7 @@ export default function GeneralSection() {
                   type="button"
                   size="sm"
                   onClick={() => void handleRequestNotifications()}
-                  className="rounded-full text-xs font-medium bg-[#0B57D0] hover:bg-[#0842a0] text-white h-8 px-3.5 cursor-pointer"
+                  className="rounded-lg text-xs font-medium bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] h-8 px-3.5 cursor-pointer"
                 >
                   {t(
                     "general.notifications.allowBtn",
@@ -652,7 +652,7 @@ export default function GeneralSection() {
                 variant="outline"
                 disabled={testingNotification}
                 onClick={() => void handleSendTestNotification()}
-                className="rounded-full text-xs font-medium h-8 px-3.5 cursor-pointer"
+                className="rounded-lg text-xs font-medium h-8 px-3.5 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5 mr-1.5" />
                 {t("general.notifications.testBtn", "Test notification")}

@@ -275,6 +275,77 @@ export function epochTimestamp(chunks: ParsedIndexChunk[]): number {
   return saved > 0 ? saved : edited;
 }
 
+/**
+ * Splits parsed index chunks (ordered by ascending Telegram message id) into
+ * candidate save epochs. Handles both sequential 0..N-1 epochs and COW
+ * sendAllNew epochs where chunk 0 is emitted last with the same `savedAt`.
+ */
+export function splitChunksIntoEpochs(
+  chunks: ParsedIndexChunk[]
+): ParsedIndexChunk[][] {
+  if (chunks.length === 0) return [];
+  const sorted = [...chunks].sort((a, b) => a.msgId - b.msgId);
+
+  const epochs: ParsedIndexChunk[][] = [];
+  let current: ParsedIndexChunk[] = [];
+  let maxChunkIdx = -1;
+  let seenIndices = new Set<number>();
+
+  const flush = () => {
+    if (current.length > 0) epochs.push(current);
+    current = [];
+    maxChunkIdx = -1;
+    seenIndices = new Set<number>();
+  };
+
+  for (const c of sorted) {
+    if (current.length === 0) {
+      current = [c];
+      maxChunkIdx = c.chunkIndex;
+      seenIndices.add(c.chunkIndex);
+      continue;
+    }
+
+    const head = current[0];
+    const sameTotal = head.totalChunks === c.totalChunks;
+    const sameSavedAt =
+      head.savedAt != null &&
+      c.savedAt != null &&
+      head.savedAt === c.savedAt;
+    const savedAtConflict =
+      head.savedAt != null &&
+      c.savedAt != null &&
+      head.savedAt !== c.savedAt;
+    const isTrailingCommitChunk0 =
+      sameTotal &&
+      c.chunkIndex === 0 &&
+      !seenIndices.has(0) &&
+      maxChunkIdx > 0 &&
+      sameSavedAt;
+
+    if (isTrailingCommitChunk0) {
+      current.push(c);
+      flush();
+      continue;
+    }
+
+    if (
+      !sameTotal ||
+      savedAtConflict ||
+      seenIndices.has(c.chunkIndex) ||
+      c.chunkIndex <= maxChunkIdx
+    ) {
+      flush();
+    }
+
+    current.push(c);
+    maxChunkIdx = Math.max(maxChunkIdx, c.chunkIndex);
+    seenIndices.add(c.chunkIndex);
+  }
+  flush();
+  return epochs;
+}
+
 export function manifestBudget(totalChunks: number): number {
   return Math.min(MAX_MANIFEST_BUDGET, 24 + 12 * Math.max(1, totalChunks));
 }

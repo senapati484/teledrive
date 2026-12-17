@@ -136,6 +136,14 @@ describe("pending index marker", () => {
     expect(result.replay).toBe(false);
     expect(result.files.map((f) => f.id)).toEqual(["same", "remote"]);
   });
+
+  it("never lets an unhydrated empty cache wipe a non-empty remote index", () => {
+    const loaded = [file("remote1"), file("remote2")];
+    const result = resolvePendingIndex(marker({ baseSavedAt: 5000 }), [], loaded, 4000);
+    expect(result.kind).toBe("discard");
+    expect(result.replay).toBe(false);
+    expect(result.files).toBe(loaded);
+  });
 });
 
 describe("queue pending-marker integration", () => {

@@ -165,11 +165,17 @@
         "titleSingle": "Move \"{{name}}\"",
         "titleMultiple": "Move {{count}} items",
         "searchPlaceholder": "Search folders...",
+        "clearSearch": "Clear search",
         "noMatchingFolders": "No matching folders",
+        "noSubfolders": "No subfolders yet",
         "current": "Current",
+        "movingTo": "Moving to {{destination}}",
+        "alreadyHere": "Already in {{destination}}",
+        "cannotMoveIntoSelf": "Cannot move a folder into itself",
         "newFolder": "New folder",
         "newFolderPlaceholder": "New folder in {{parent}}",
-        "submit": "Move here"
+        "submit": "Move here",
+        "moving": "Moving..."
       },
       "emptyTrash": {
         "title": "Empty trash?",

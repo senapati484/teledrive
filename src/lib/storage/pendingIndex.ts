@@ -105,6 +105,12 @@ export function resolvePendingIndex(
     return { kind: "none", files: loadedFiles, replay: false };
   }
 
+  if (cachedFiles.length === 0 && loadedFiles.length > 0) {
+    // An unhydrated or evicted local cache must never wipe a healthy non-empty
+    // index on Telegram when a pending marker happened to remain on disk.
+    return { kind: "discard", files: loadedFiles, replay: false };
+  }
+
   if (marker.baseSavedAt > 0) {
     if (marker.baseSavedAt >= loadedSavedAt) {
       return { kind: "keep-cache", files: cachedFiles, replay: true };

@@ -99,29 +99,29 @@ export function ChangePasscodeDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="rounded-2xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0E1015] border border-slate-200 dark:border-white/10 shadow-2xl">
+      <DialogContent className="max-w-sm sm:max-w-md">
         <DialogHeader>
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="h-9 w-9 rounded-full bg-[#E8F0FE] dark:bg-[#0B57D0]/20 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
-              <KeyRound className="h-5 w-5" />
+          <div className="flex items-center gap-2.5 pr-8">
+            <div className="h-9 w-9 rounded-xl bg-[#E8F0FE] dark:bg-[#004A77]/40 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
+              <KeyRound className="h-4.5 w-4.5" />
             </div>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <DialogTitle className="pr-0">
               {hasExistingCustom
                 ? t("security.dialog.changeTitle", "Change Passcode")
                 : t("security.dialog.setTitle", "Set App Lock Passcode")}
             </DialogTitle>
           </div>
-          <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+          <DialogDescription>
             {format === "pin"
               ? t("security.dialog.pinHint", "Enter a 4-to-6 digit numeric PIN.")
               : t("security.dialog.passphraseHint", "Enter a master passphrase.")}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4 my-2">
+        <form onSubmit={handleSubmit} className="space-y-3.5">
           {hasExistingCustom && (
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t("security.dialog.currentPass", "Current Passcode")}
               </label>
               <Input
@@ -135,13 +135,13 @@ export function ChangePasscodeDialog({
                 onChange={(e) => setCurrentPass(e.target.value)}
                 placeholder="••••"
                 required
-                className="h-11 rounded-xl text-sm"
+                className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
               />
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t("security.dialog.newPass", "New Passcode")}
             </label>
             <Input
@@ -155,12 +155,12 @@ export function ChangePasscodeDialog({
               onChange={(e) => setNewPass(e.target.value)}
               placeholder="••••"
               required
-              className="h-11 rounded-xl text-sm"
+              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
               {t("security.dialog.confirmPass", "Confirm New Passcode")}
             </label>
             <Input
@@ -174,7 +174,7 @@ export function ChangePasscodeDialog({
               onChange={(e) => setConfirmPass(e.target.value)}
               placeholder="••••"
               required
-              className="h-11 rounded-xl text-sm"
+              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
           </div>
 
@@ -184,22 +184,22 @@ export function ChangePasscodeDialog({
             </div>
           )}
 
-          <DialogFooter className="flex sm:flex-row gap-2 pt-2">
+          <DialogFooter className="flex sm:flex-row gap-2">
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={handleClose}
-              className="rounded-xl cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
             >
               {t("security.dialog.cancel", "Cancel")}
             </Button>
             <Button
               type="submit"
               disabled={isSubmitting || !newPass || !confirmPass}
-              className="rounded-xl bg-[#0B57D0] hover:bg-[#0B57D0]/90 text-white cursor-pointer"
+              className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
             >
               {isSubmitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <span>{t("security.dialog.save", "Save Passcode")}</span>
               )}

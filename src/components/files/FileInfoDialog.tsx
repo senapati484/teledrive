@@ -67,9 +67,9 @@ export function FileInfoDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md rounded-2xl p-6 bg-white dark:bg-[#141518] border border-slate-200/80 dark:border-white/[0.08]">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-3 text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] pr-6">
+          <DialogTitle className="flex items-center gap-3 pr-8">
             <div className="h-10 w-10 rounded-xl bg-[#f0f4f9] dark:bg-[#1e2024] flex items-center justify-center shrink-0">
               {stats.isDirectory ? (
                 <FolderIcon className="h-6 w-6" />
@@ -83,7 +83,7 @@ export function FileInfoDialog({
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 pt-2">
+        <div className="space-y-3.5">
           {/* Status Badges */}
           <div className="flex flex-wrap gap-1.5">
             {file.enc && (
