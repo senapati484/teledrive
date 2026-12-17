@@ -1,6 +1,7 @@
 import type { TeleFile } from "../types";
 import { logger } from "@/lib/logger";
 import { normalizeFolderPath } from "../utils";
+import { canonicalChannelId, channelKeyVariants } from "../telegram/peerId";
 
 export const LEGACY_CACHE_KEY = "teledrive_cached_files";
 export const CACHE_HINT_KEY = "teledrive_has_cached_index";
@@ -14,7 +15,7 @@ let activeCacheChannelId: string | null = null;
 
 function normalizeChannelScope(channelId?: string | null): string | null {
   const trimmed = typeof channelId === "string" ? channelId.trim() : "";
-  return trimmed.length > 0 ? trimmed : null;
+  return trimmed.length > 0 ? canonicalChannelId(trimmed) : null;
 }
 
 export function getActiveCacheChannelId(): string | null {
@@ -42,23 +43,29 @@ export function setActiveCacheChannelId(channelId: string | null): void {
   }
 }
 
+function resolveScope(channelId?: string | null): string | null {
+  return channelId === undefined
+    ? activeCacheChannelId
+    : normalizeChannelScope(channelId);
+}
+
 function cacheKeysFor(channelId?: string | null): {
+  scope: string | null;
   idbKey: string;
   hintKey: string;
   legacyKey: string;
 } {
-  const scope =
-    channelId === undefined
-      ? activeCacheChannelId
-      : normalizeChannelScope(channelId);
+  const scope = resolveScope(channelId);
   if (!scope) {
     return {
+      scope: null,
       idbKey: IDB_KEY,
       hintKey: CACHE_HINT_KEY,
       legacyKey: LEGACY_CACHE_KEY,
     };
   }
   return {
+    scope,
     idbKey: `${IDB_KEY}:${scope}`,
     hintKey: `${CACHE_HINT_KEY}:${scope}`,
     legacyKey: `${LEGACY_CACHE_KEY}:${scope}`,
@@ -159,11 +166,20 @@ async function withIdbStore<T>(
  */
 export function hasCachedFilesHint(channelId?: string | null): boolean {
   if (typeof localStorage === "undefined") return false;
-  const { hintKey, legacyKey } = cacheKeysFor(channelId);
+  const { scope, hintKey, legacyKey } = cacheKeysFor(channelId);
   try {
     if (localStorage.getItem(hintKey) === "1") return true;
     const legacy = readLegacyLocalStorage(legacyKey);
-    return Boolean(legacy && legacy.length > 0);
+    if (legacy && legacy.length > 0) return true;
+    if (scope) {
+      for (const variant of channelKeyVariants(scope)) {
+        if (variant === scope) continue;
+        if (localStorage.getItem(`${CACHE_HINT_KEY}:${variant}`) === "1") return true;
+        const vLegacy = readLegacyLocalStorage(`${LEGACY_CACHE_KEY}:${variant}`);
+        if (vLegacy && vLegacy.length > 0) return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
@@ -219,7 +235,7 @@ export async function saveCachedFilesSnapshot(
 export async function loadCachedFilesSnapshot(
   channelId?: string | null
 ): Promise<TeleFile[]> {
-  const { idbKey, hintKey, legacyKey } = cacheKeysFor(channelId);
+  const { scope, idbKey, hintKey, legacyKey } = cacheKeysFor(channelId);
   if (hasIndexedDb()) {
     try {
       const stored = await withIdbStore<unknown>("readonly", (store) =>
@@ -237,20 +253,56 @@ export async function loadCachedFilesSnapshot(
   }
 
   const legacy = readLegacyLocalStorage(legacyKey);
-  if (!legacy) return [];
-
-  if (hasIndexedDb()) {
-    try {
-      await withIdbStore("readwrite", (store) => store.put(legacy, idbKey));
-      setHintSafe(legacy.length > 0, hintKey);
-      if (typeof localStorage !== "undefined") {
-        localStorage.removeItem(legacyKey);
+  if (legacy) {
+    if (hasIndexedDb()) {
+      try {
+        await withIdbStore("readwrite", (store) => store.put(legacy, idbKey));
+        setHintSafe(legacy.length > 0, hintKey);
+        if (typeof localStorage !== "undefined") {
+          localStorage.removeItem(legacyKey);
+        }
+      } catch {
+        // Keep legacy copy intact if migration write fails.
       }
-    } catch {
-      // Keep legacy copy intact if migration write fails.
+    }
+    return legacy;
+  }
+
+  if (scope) {
+    for (const variant of channelKeyVariants(scope)) {
+      if (variant === scope) continue;
+      if (hasIndexedDb()) {
+        try {
+          const variantStored = await withIdbStore<unknown>("readonly", (store) =>
+            store.get(`${IDB_KEY}:${variant}`)
+          );
+          if (Array.isArray(variantStored) && variantStored.length > 0) {
+            const normalized = normalizeEntries(variantStored);
+            await saveCachedFilesSnapshot(normalized, scope).catch(() => {});
+            return normalized;
+          }
+        } catch {
+          // Ignore variant IDB read errors
+        }
+      }
+      const legacyVariantKey = `${LEGACY_CACHE_KEY}:${variant}`;
+      const variantData = readLegacyLocalStorage(legacyVariantKey);
+      if (variantData && variantData.length > 0) {
+        await saveCachedFilesSnapshot(variantData, scope).catch(() => {});
+        if (typeof localStorage !== "undefined") {
+          try {
+            localStorage.removeItem(legacyVariantKey);
+            localStorage.removeItem(`${CACHE_HINT_KEY}:${variant}`);
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+        return variantData;
+      }
     }
   }
-  return legacy;
+
+  return [];
 }
 
 export async function clearCachedFilesSnapshot(

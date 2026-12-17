@@ -14,6 +14,7 @@
 import type { TeleFile } from "../types";
 import { logger } from "@/lib/logger";
 import { canonicalChannelId, channelKeyVariants } from "../telegram/peerId";
+import { getFileMessageIds } from "../files/segmentHelpers";
 
 export { canonicalChannelId };
 
@@ -111,8 +112,8 @@ export function filterDeletedMessages(channelId: string, files: TeleFile[]): Tel
   const deleted = getDeletedMessageIds(channelId);
   if (deleted.size === 0) return files;
   return files.filter((file) => {
-    const messageId = Number(file.messageId);
-    return !(Number.isFinite(messageId) && messageId > 0 && deleted.has(messageId));
+    const ids = getFileMessageIds(file);
+    return !ids.some((id) => deleted.has(id));
   });
 }
 

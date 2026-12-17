@@ -18,21 +18,34 @@ import {
 import {
   parseIndexMessage,
   isValidManifest,
+  splitChunksIntoEpochs,
   type ParsedIndexChunk,
 } from "./indexFormat";
 import { normalizeFolderPath } from "../utils";
-import { enqueueSaveDuringRecovery } from "./indexQueue";
+import { enqueueSaveDuringRecovery, getIndexQueue } from "./indexQueue";
 import { useFileStore } from "../../stores/fileStore";
 import { clearPendingMarker, writePendingMarker } from "./pendingIndex";
 import type { TeleFile } from "../types";
 import { invoke } from "@tauri-apps/api/core";
-import { filterDeletedMessages, getDeletedMessageIds } from "./tombstones";
+import {
+  clearDeletedMessages,
+  filterDeletedMessages,
+  getDeletedMessageIds,
+} from "./tombstones";
 import { getFileMessageIds } from "../files/segmentHelpers";
+import {
+  assembleChannelMediaFiles,
+  isPartialMultiSegmentPlaceholder,
+  parseChannelMediaMessage,
+  type ParsedChannelMediaPart,
+} from "./channelFileParser";
+import { computeRetryDelay, isTransientError } from "../telegram/rateLimit";
 
 const MAX_SCAN_CHUNKS = 5000;
 const MAX_SCAN_MS = 60_000;
+const HISTORY_FALLBACK_PAGES = 40;
 const MAX_CHANNEL_FILE_MESSAGES = 10_000;
-const MAX_CHANNEL_FILE_MS = 45_000;
+const MAX_CHANNEL_FILE_MS = 60_000;
 const PAGE_SIZE = 100;
 
 export interface RecoverableFile {
@@ -46,6 +59,8 @@ export interface RecoveryReport {
   scannedChunks: number;
   scannedChannelMessages: number;
   recoverable: RecoverableFile[];
+  deletedRecoverable?: RecoverableFile[];
+  truncated?: boolean;
   cancelled: boolean;
 }
 
@@ -87,28 +102,55 @@ function epochTimestampOf(chunks: ParsedIndexChunk[]): number {
 function groupLegacyWindows(
   parsed: Map<number, ParsedIndexChunk>
 ): ParsedIndexChunk[][] {
-  const sorted = [...parsed.values()].sort((a, b) => a.msgId - b.msgId);
-  const windows: ParsedIndexChunk[][] = [];
-  let current: ParsedIndexChunk[] = [];
-  let maxIndex = -1;
-
-  for (const chunk of sorted) {
-    if (current.length === 0 || chunk.chunkIndex > maxIndex) {
-      current.push(chunk);
-      maxIndex = Math.max(maxIndex, chunk.chunkIndex);
-    } else {
-      windows.push(current);
-      current = [chunk];
-      maxIndex = chunk.chunkIndex;
-    }
-  }
-  if (current.length > 0) windows.push(current);
-
-  return windows.filter((window) => {
+  return splitChunksIntoEpochs(Array.from(parsed.values())).filter((window) => {
     const zero = window.find((c) => c.chunkIndex === 0);
     // A manifest epoch is handled separately; never treat it as legacy.
     return !(zero && isValidManifest(zero));
   });
+}
+
+async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return;
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function withRecoveryRetry<T>(
+  fn: () => Promise<T>,
+  label: string,
+  signal?: AbortSignal,
+  maxAttempts = 3
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      throw new Error("Recovery scan aborted");
+    }
+    try {
+      return await withTimeout(fn(), 12_000, label);
+    } catch (err) {
+      lastErr = err;
+      if (signal?.aborted || attempt >= maxAttempts || !isTransientError(err)) {
+        throw err;
+      }
+      const delayMs = Math.min(computeRetryDelay(attempt, err), 30_000);
+      logger.warn(
+        `[recovery] ${label} transient error (attempt ${attempt}/${maxAttempts}); retrying in ${Math.ceil(delayMs / 1000)}s`,
+        err
+      );
+      await sleepAbortable(delayMs, signal);
+    }
+  }
+  throw lastErr;
 }
 
 async function fetchMessagesByIds(
@@ -121,10 +163,11 @@ async function fetchMessagesByIds(
   for (let i = 0; i < ids.length; i += PAGE_SIZE) {
     if (signal?.aborted) return found;
     const batch = ids.slice(i, i + PAGE_SIZE);
-    const messages = await withTimeout(
-      client.getMessages(peer, { ids: batch }),
-      10_000,
-      "recovery.getMessages(ids)"
+    const messages = await withRecoveryRetry(
+      () => client.getMessages(peer, { ids: batch }),
+      "recovery.getMessages(ids)",
+      signal,
+      4
     );
     for (const msg of Array.isArray(messages) ? messages : []) {
       const id = Number(msg?.id);
@@ -134,67 +177,20 @@ async function fetchMessagesByIds(
   return found;
 }
 
-function uploadedFileFromMessage(
-  msg: any,
-  channelId: string
-): TeleFile | null {
-  const media = (msg as any)?.media;
-  const doc = media?.document;
-  if (!doc) return null;
-
-  const caption = String((msg as any)?.message ?? (msg as any)?.text ?? "").trim();
-  if (!caption.startsWith("teledrive_file:")) return null;
-
-  let folderPath = "/";
-  try {
-    const meta = JSON.parse(caption.slice("teledrive_file:".length));
-    if (!meta || typeof meta.folder !== "string") return null;
-    folderPath = normalizeFolderPath(meta.folder);
-  } catch {
-    return null;
-  }
-
-  const attributes = Array.isArray(doc.attributes) ? doc.attributes : [];
-  const filenameAttr = attributes.find(
-    (attr: any) =>
-      attr?.className === "DocumentAttributeFilename" ||
-      attr?._ === "documentAttributeFilename"
-  );
-  const name =
-    (typeof filenameAttr?.fileName === "string" && filenameAttr.fileName.trim()) ||
-    `file-${Number(msg?.id) || 0}`;
-
-  const file: TeleFile = {
-    id: `recovered_${Number(msg.id)}`,
-    name,
-    size: Number(doc.size) || 0,
-    mime: doc.mimeType || "application/octet-stream",
-    folderPath,
-    messageId: Number(msg.id),
-    channelId,
-    uploadedAt: (Number(msg.date) || 0) * 1000,
-    starred: false,
-    trashed: false,
-    archived: false,
-  };
-  return file;
-}
-
 /**
- * Read every TeleDrive document ever sent to the channel (bounded, read-only).
- * This is the safety net when index snapshots are gone: the file bytes and
- * their folder caption still live in channel history.
+ * Scan TeleDrive media documents (`teledrive_file:` and `teledrive_file_part:`)
+ * across channel history so large >1.9/3.8 GB multi-segment files and older
+ * archives remain recoverable even when index snapshots are missing.
  */
 async function scanChannelFileMessages(
   client: any,
   peer: any,
-  channelId: string,
-  signal: AbortSignal | undefined,
-  shouldSkip: (file: TeleFile) => boolean
-): Promise<{ files: RecoverableFile[]; scanned: number; cancelled: boolean }> {
-  const files: RecoverableFile[] = [];
+  rawMediaParts: Map<number, ParsedChannelMediaPart>,
+  signal: AbortSignal | undefined
+): Promise<{ scanned: number; truncated: boolean; cancelled: boolean }> {
   let offsetId = 0;
   let scanned = 0;
+  let truncated = false;
   let cancelled = false;
   const started = Date.now();
 
@@ -209,16 +205,20 @@ async function scanChannelFileMessages(
 
     let page: any[] = [];
     try {
-      page = await withTimeout(
-        client.getMessages(peer, {
-          filter: new Api.InputMessagesFilterDocument(),
-          limit: PAGE_SIZE,
-          ...(offsetId > 0 ? { offsetId } : {}),
-        }),
-        10_000,
-        "recovery.channelFiles"
+      page = await withRecoveryRetry(
+        () =>
+          client.getMessages(peer, {
+            filter: new Api.InputMessagesFilterDocument(),
+            limit: PAGE_SIZE,
+            ...(offsetId > 0 ? { offsetId } : {}),
+          }),
+        "recovery.channelFiles",
+        signal,
+        3
       );
-    } catch {
+    } catch (err) {
+      logger.warn("[recovery] Document scan stopped early after retries:", err);
+      if (!signal?.aborted) truncated = true;
       break;
     }
     if (!Array.isArray(page) || page.length === 0) break;
@@ -229,13 +229,10 @@ async function scanChannelFileMessages(
       if (!Number.isFinite(id) || id <= 0) continue;
       oldest = oldest === 0 ? id : Math.min(oldest, id);
       scanned++;
-      const file = uploadedFileFromMessage(msg, channelId);
-      if (!file || shouldSkip(file)) continue;
-      files.push({
-        file,
-        epochAt: -1,
-        epochMsgIds: [id],
-      });
+      if (!rawMediaParts.has(id)) {
+        const part = parseChannelMediaMessage(msg);
+        if (part) rawMediaParts.set(id, part);
+      }
     }
 
     if (oldest === offsetId) break;
@@ -243,16 +240,23 @@ async function scanChannelFileMessages(
     if (page.length < PAGE_SIZE) break;
   }
 
+  if (
+    !cancelled &&
+    (scanned >= MAX_CHANNEL_FILE_MESSAGES || Date.now() - started >= MAX_CHANNEL_FILE_MS)
+  ) {
+    truncated = true;
+  }
+
   return {
-    files,
     scanned,
+    truncated,
     cancelled: cancelled || signal?.aborted === true,
   };
 }
 
 /**
- * Scan channel history for index chunks. Read-only: it never calls the queue,
- * saveIndex, deleteMessages, or editMessage.
+ * Scan channel history for index chunks and uploaded files. Read-only: it never
+ * calls the queue, saveIndex, deleteMessages, or editMessage.
  */
 export async function scanIndexHistory(
   channelId: string,
@@ -273,7 +277,10 @@ export async function scanIndexHistory(
   const started = Date.now();
 
   const parsed = new Map<number, ParsedIndexChunk>();
+  const rawMediaParts = new Map<number, ParsedChannelMediaPart>();
+  const seenMsgIds = new Set<number>();
   let cancelled = false;
+  let truncated = false;
 
   const collectFromMessages = (messages: any[]): number | null => {
     let oldest: number | null = null;
@@ -281,22 +288,29 @@ export async function scanIndexHistory(
       const id = Number(msg?.id);
       if (Number.isFinite(id) && id > 0) {
         oldest = oldest === null ? id : Math.min(oldest, id);
+        seenMsgIds.add(id);
       }
       const chunk = parseIndexMessage(msg);
       if (chunk) parsed.set(chunk.msgId, chunk);
+      if (Number.isFinite(id) && id > 0 && !rawMediaParts.has(id)) {
+        const part = parseChannelMediaMessage(msg);
+        if (part) rawMediaParts.set(id, part);
+      }
     }
     return oldest;
   };
 
   // 1. Pinned messages often hold chunk 0 or older epochs regardless of server search.
   try {
-    const pinned = await withTimeout(
-      client.getMessages(peer, {
-        filter: new Api.InputMessagesFilterPinned(),
-        limit: PAGE_SIZE,
-      }),
-      10_000,
-      "recovery.pinned"
+    const pinned = await withRecoveryRetry(
+      () =>
+        client.getMessages(peer, {
+          filter: new Api.InputMessagesFilterPinned(),
+          limit: PAGE_SIZE,
+        }),
+      "recovery.pinned",
+      signal,
+      3
     );
     if (Array.isArray(pinned)) collectFromMessages(pinned);
   } catch (err) {
@@ -312,14 +326,16 @@ export async function scanIndexHistory(
     }
     let page: any = [];
     try {
-      page = await withTimeout(
-        client.getMessages(peer, {
-          search: "teledrive_index",
-          limit: PAGE_SIZE,
-          offsetId,
-        }),
-        10_000,
-        "recovery.scan"
+      page = await withRecoveryRetry(
+        () =>
+          client.getMessages(peer, {
+            search: "teledrive_index",
+            limit: PAGE_SIZE,
+            offsetId,
+          }),
+        "recovery.scan",
+        signal,
+        3
       );
     } catch (err) {
       logger.warn("[recovery] Search scan page failed (continuing to fallback):", err);
@@ -334,14 +350,14 @@ export async function scanIndexHistory(
     if (messages.length < PAGE_SIZE) break;
   }
 
-  // 3. Fallback when Telegram search misses compressed/old `teledrive_index` messages:
-  // walk recent channel history directly so older epochs remain recoverable.
-  if (parsed.size === 0 && !signal?.aborted) {
-    const FALLBACK_HISTORY_PAGES = 20;
+  // 3. Always walk recent unfiltered channel history so compressed
+  // `teledrive_index gz:` chunks missed by Telegram search AND non-document
+  // media uploads are recovered even when pinned chunks already exist.
+  if (!signal?.aborted) {
     let historyOffset = 0;
     for (
       let pageIdx = 0;
-      pageIdx < FALLBACK_HISTORY_PAGES && Date.now() - started < MAX_SCAN_MS;
+      pageIdx < HISTORY_FALLBACK_PAGES && Date.now() - started < MAX_SCAN_MS;
       pageIdx++
     ) {
       if (signal?.aborted) {
@@ -350,15 +366,19 @@ export async function scanIndexHistory(
       }
       let page: any = [];
       try {
-        page = await withTimeout(
-          client.getMessages(peer, {
-            limit: PAGE_SIZE,
-            ...(historyOffset > 0 ? { offsetId: historyOffset } : {}),
-          }),
-          10_000,
-          "recovery.historyFallback"
+        page = await withRecoveryRetry(
+          () =>
+            client.getMessages(peer, {
+              limit: PAGE_SIZE,
+              ...(historyOffset > 0 ? { offsetId: historyOffset } : {}),
+            }),
+          "recovery.historyFallback",
+          signal,
+          3
         );
-      } catch {
+      } catch (err) {
+        logger.warn("[recovery] History walk stopped early:", err);
+        if (!signal?.aborted) truncated = true;
         break;
       }
       const messages = Array.isArray(page) ? page : [];
@@ -428,31 +448,79 @@ export async function scanIndexHistory(
     });
   }
 
+  // Index snapshots can be deleted after a commit. The actual uploaded
+  // documents cannot, so scan older document messages as a final safety net
+  // and reassemble all discovered single/multi-segment files together.
+  const raw = await scanChannelFileMessages(client, peer, rawMediaParts, signal);
+  const assembledChannelFiles = assembleChannelMediaFiles(
+    Array.from(rawMediaParts.values()),
+    channelId
+  );
+  const multiSegmentByPrimaryId = new Map<number, TeleFile>();
+  for (const assembled of assembledChannelFiles) {
+    if ((assembled.segments?.length ?? 0) > 1 && assembled.messageId > 0) {
+      multiSegmentByPrimaryId.set(Number(assembled.messageId), assembled);
+    }
+  }
+
   const current = useFileStore.getState().files;
   const currentIds = new Set(current.map((f) => f.id));
-  const currentPathKeys = new Set(current.map(pathKey));
-  const seenMessageIds = new Set<number>(
-    current.flatMap((f) => getFileMessageIds(f))
-  );
+  const currentByMsgId = new Map<number, TeleFile>();
+  const currentActivePathKeys = new Set<string>();
+  const seenMessageIds = new Set<number>();
+  for (const f of current) {
+    if (!f.trashed) currentActivePathKeys.add(pathKey(f));
+    for (const id of getFileMessageIds(f)) {
+      seenMessageIds.add(id);
+      if (!currentByMsgId.has(id)) currentByMsgId.set(id, f);
+    }
+  }
   const seenIds = new Set<string>();
   const seenContent = new Set<string>();
-  const recoverable: RecoverableFile[] = [];
+  const recoverableAll: RecoverableFile[] = [];
 
   candidates.sort((a, b) => b.at - a.at);
   for (const epoch of candidates) {
-    for (const file of epoch.files) {
+    for (const rawFile of epoch.files) {
+      const upgraded =
+        rawFile.messageId > 0
+          ? multiSegmentByPrimaryId.get(Number(rawFile.messageId))
+          : undefined;
+      const file =
+        upgraded &&
+        isPartialMultiSegmentPlaceholder(
+          rawFile,
+          upgraded.segments?.length ?? 0
+        )
+          ? {
+              ...rawFile,
+              name: upgraded.name,
+              size: upgraded.size,
+              segments: upgraded.segments,
+            }
+          : rawFile;
+
       const fileMsgIds = getFileMessageIds(file);
-      if (currentIds.has(file.id)) continue;
-      if (fileMsgIds.some((id) => seenMessageIds.has(id))) {
-        continue;
+      const overlappingCurrent = fileMsgIds
+        .map((id) => currentByMsgId.get(id))
+        .find(Boolean);
+      const upgradesCurrent = isPartialMultiSegmentPlaceholder(
+        overlappingCurrent,
+        fileMsgIds.length
+      );
+
+      if (!upgradesCurrent) {
+        if (currentIds.has(file.id)) continue;
+        if (fileMsgIds.some((id) => seenMessageIds.has(id))) continue;
       }
       if (seenIds.has(file.id)) continue;
       const key = contentKey(file);
       if (seenContent.has(key)) continue;
+
       seenIds.add(file.id);
       for (const id of fileMsgIds) seenMessageIds.add(id);
       seenContent.add(key);
-      recoverable.push({
+      recoverableAll.push({
         file,
         epochAt: epoch.at,
         epochMsgIds: epoch.ids,
@@ -460,46 +528,64 @@ export async function scanIndexHistory(
     }
   }
 
-  // Index snapshots can be deleted after a commit. The actual uploaded
-  // documents cannot, so scan channel history as a final safety net.
-  const raw = await scanChannelFileMessages(
-    client,
-    peer,
-    channelId,
-    signal,
-    (file) => {
-      const messageId = Number(file.messageId);
-      if (currentIds.has(file.id)) return true;
-      if (currentPathKeys.has(pathKey(file))) return true;
-      if (Number.isFinite(messageId) && messageId > 0 && seenMessageIds.has(messageId)) {
-        return true;
-      }
-      return seenContent.has(contentKey(file));
+  const rawPaths = new Set(currentActivePathKeys);
+  for (const entry of recoverableAll) {
+    if (!entry.file.trashed) rawPaths.add(pathKey(entry.file));
+  }
+
+  for (const channelFile of assembledChannelFiles) {
+    const fileMsgIds = getFileMessageIds(channelFile);
+    const overlappingCurrent = fileMsgIds
+      .map((id) => currentByMsgId.get(id))
+      .find(Boolean);
+    const upgradesCurrent = isPartialMultiSegmentPlaceholder(
+      overlappingCurrent,
+      fileMsgIds.length
+    );
+
+    if (!upgradesCurrent) {
+      if (currentIds.has(channelFile.id)) continue;
+      if (fileMsgIds.some((id) => seenMessageIds.has(id))) continue;
+      if (rawPaths.has(pathKey(channelFile))) continue;
+      if (seenContent.has(contentKey(channelFile))) continue;
+    } else if (seenIds.has(channelFile.id)) {
+      continue;
     }
-  );
-  const rawPaths = new Set(currentPathKeys);
-  for (const entry of raw.files) {
-    const key = pathKey(entry.file);
-    if (rawPaths.has(key)) continue;
-    rawPaths.add(key);
-    seenMessageIds.add(Number(entry.file.messageId));
-    recoverable.push(entry);
+
+    rawPaths.add(pathKey(channelFile));
+    for (const id of fileMsgIds) seenMessageIds.add(id);
+    seenContent.add(contentKey(channelFile));
+    seenIds.add(channelFile.id);
+    recoverableAll.push({
+      file: channelFile,
+      epochAt: -1,
+      epochMsgIds: fileMsgIds,
+    });
   }
 
   const deleted = getDeletedMessageIds(channelId);
-  const visibleRecoverable =
-    deleted.size === 0
-      ? recoverable
-      : recoverable.filter((entry) => {
-          const messageId = Number(entry.file.messageId);
-          return !(Number.isFinite(messageId) && messageId > 0 && deleted.has(messageId));
-        });
+  const visibleRecoverable: RecoverableFile[] = [];
+  const deletedRecoverable: RecoverableFile[] = [];
+
+  for (const entry of recoverableAll) {
+    const entryMsgIds = getFileMessageIds(entry.file);
+    const isDeleted =
+      deleted.size > 0 && entryMsgIds.some((id) => deleted.has(id));
+    if (!isDeleted) {
+      visibleRecoverable.push(entry);
+    } else if (entry.epochAt === -1) {
+      // Document is physically still present in Telegram despite a local tombstone.
+      deletedRecoverable.push(entry);
+    }
+  }
 
   return {
     scannedEpochs: candidates.length,
     scannedChunks: parsed.size,
-    scannedChannelMessages: raw.scanned,
+    scannedChannelMessages: Math.max(seenMsgIds.size, raw.scanned),
     recoverable: visibleRecoverable,
+    ...(deletedRecoverable.length > 0 ? { deletedRecoverable } : {}),
+    ...(truncated || raw.truncated ? { truncated: true } : {}),
     cancelled:
       cancelled || raw.cancelled || signal?.aborted === true,
   };
@@ -556,13 +642,13 @@ function pathKey(file: TeleFile): string {
 export async function mergeIndexFromRecovery(
   channelId: string,
   files: TeleFile[],
-  options?: { trustedMessageIds?: Set<number> }
+  options?: { trustedMessageIds?: Set<number>; clearTombstoneIds?: Iterable<number> }
 ): Promise<MergeRestoreResult> {
   const trusted = options?.trustedMessageIds;
   const untrusted = trusted
     ? files.filter((f) => {
-        const id = Number(f.messageId);
-        return !(Number.isFinite(id) && id > 0 && trusted.has(id));
+        const ids = getFileMessageIds(f);
+        return ids.length === 0 || !ids.every((id) => trusted.has(id));
       })
     : files;
 
@@ -570,11 +656,9 @@ export async function mergeIndexFromRecovery(
   let missing: TeleFile[] = [];
   if (untrusted.length > 0) {
     const verified = await verifyExistingMessages(channelId, untrusted);
-    const missingMessageIds = new Set(
-      verified.missing.map((f) => Number(f.messageId))
-    );
+    const missingSet = new Set(verified.missing);
     missing = verified.missing;
-    live = files.filter((f) => !missingMessageIds.has(Number(f.messageId)));
+    live = files.filter((f) => !missingSet.has(f));
   }
   if (missing.length > 0) {
     await invoke("log_vault_state", {
@@ -584,43 +668,85 @@ export async function mergeIndexFromRecovery(
     }).catch(() => {});
   }
 
+  if (options?.clearTombstoneIds) {
+    const clearSet = new Set<number>();
+    for (const id of options.clearTombstoneIds) {
+      if (Number.isFinite(id) && id > 0) clearSet.add(id);
+    }
+    const allowedIds = live
+      .flatMap((f) => getFileMessageIds(f))
+      .filter((id) => clearSet.has(id));
+    if (allowedIds.length > 0) {
+      clearDeletedMessages(channelId, allowedIds);
+    }
+  }
+
   // A permanently deleted file may still have its Telegram document if the
-  // original delete failed. Recovery must not resurrect it.
+  // original delete failed. Recovery must not resurrect it unless explicitly requested.
   live = filterDeletedMessages(channelId, live);
 
   const current = useFileStore.getState().files;
+  const updatedCurrent = [...current];
   const currentIds = new Set(current.map((f) => f.id));
-  const currentMsgIds = new Set(
-    current
-      .map((f) => Number(f.messageId))
-      .filter((id) => Number.isFinite(id) && id > 0)
-  );
-  const currentPaths = new Set(current.map(pathKey));
+  const currentByMsgId = new Map<number, TeleFile>();
+  const currentActivePaths = new Set<string>();
+  for (const f of current) {
+    if (!f.trashed) currentActivePaths.add(pathKey(f));
+    for (const id of getFileMessageIds(f)) {
+      if (!currentByMsgId.has(id)) currentByMsgId.set(id, f);
+    }
+  }
 
   const additions: TeleFile[] = [];
   let alreadyPresent = 0;
+  let upgradedCount = 0;
   for (const file of live) {
-    const messageId = Number(file.messageId);
+    const fileMsgIds = getFileMessageIds(file);
+    const overlapping = fileMsgIds
+      .map((id) => currentByMsgId.get(id))
+      .find(Boolean);
+
     if (
-      currentIds.has(file.id) ||
-      (Number.isFinite(messageId) && messageId > 0 && currentMsgIds.has(messageId))
+      overlapping &&
+      isPartialMultiSegmentPlaceholder(overlapping, fileMsgIds.length)
     ) {
+      const idx = updatedCurrent.findIndex((f) => f.id === overlapping.id);
+      const upgradedFile: TeleFile = {
+        ...overlapping,
+        ...file,
+        id: overlapping.id,
+        starred: overlapping.starred,
+        archived: overlapping.archived,
+        trashed: false,
+      };
+      if (idx >= 0) {
+        updatedCurrent[idx] = upgradedFile;
+        upgradedCount++;
+      } else {
+        additions.push(upgradedFile);
+      }
+      for (const id of fileMsgIds) currentByMsgId.set(id, upgradedFile);
+      currentActivePaths.add(pathKey(upgradedFile));
+      continue;
+    }
+
+    if (currentIds.has(file.id) || overlapping) {
       alreadyPresent++;
       continue;
     }
     const key = pathKey(file);
-    if (currentPaths.has(key)) {
+    if (!file.trashed && currentActivePaths.has(key)) {
       alreadyPresent++;
       continue;
     }
     additions.push(file);
     currentIds.add(file.id);
-    if (Number.isFinite(messageId) && messageId > 0) currentMsgIds.add(messageId);
-    currentPaths.add(key);
+    for (const id of fileMsgIds) currentByMsgId.set(id, file);
+    if (!file.trashed) currentActivePaths.add(key);
   }
 
   const merged = reconstructMissingFolders(
-    [...current, ...additions],
+    [...updatedCurrent, ...additions],
     channelId
   ).healedFiles;
 
@@ -632,9 +758,10 @@ export async function mergeIndexFromRecovery(
   store.setIndexLoadState("ready", null);
   store.setBootstrapComplete(true);
   store.flushFileCacheNow();
+  const q = getIndexQueue(channelId) as { getKnownEpoch?: () => number };
   writePendingMarker({
     channelId,
-    baseSavedAt: 0,
+    baseSavedAt: typeof q?.getKnownEpoch === "function" ? q.getKnownEpoch() : 0,
     at: Date.now(),
   });
 
@@ -657,11 +784,11 @@ export async function mergeIndexFromRecovery(
   ]);
 
   await invoke("log_vault_state", {
-    state: `INDEX_RECOVERY_MERGE current=${current.length} added=${additions.length} already=${alreadyPresent} skipped=${missing.length} queued=${settled ? 0 : 1}`,
+    state: `INDEX_RECOVERY_MERGE current=${current.length} added=${additions.length} upgraded=${upgradedCount} already=${alreadyPresent} skipped=${missing.length} queued=${settled ? 0 : 1}`,
   }).catch(() => {});
 
   return {
-    restored: additions.length,
+    restored: additions.length + upgradedCount,
     skipped: missing.length,
     alreadyPresent,
   };

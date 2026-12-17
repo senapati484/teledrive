@@ -14,8 +14,19 @@ import {
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
 import { useEncryptionStore } from "../secure/e2ee";
-import { setActiveCacheChannelId } from "../storage/localIndexCache";
+import {
+  hasCachedFilesHint,
+  loadCachedFilesSnapshot,
+  setActiveCacheChannelId,
+} from "../storage/localIndexCache";
 import { getIndexQueue } from "../storage/indexQueue";
+import { getFileMessageIds } from "../files/segmentHelpers";
+import {
+  assembleChannelMediaFiles,
+  isPartialMultiSegmentPlaceholder,
+  parseChannelMediaMessage,
+  type ParsedChannelMediaPart,
+} from "../storage/channelFileParser";
 import { isIndexReady } from "./indexReadiness";
 import { TeleFile } from "../types";
 import { invoke } from "@tauri-apps/api/core";
@@ -25,7 +36,6 @@ import {
   isManifestCorrupt,
   manifestEntryToTeleFile,
 } from "../backup/manifest";
-import { normalizeFolderPath } from "../utils";
 import {
   readPendingMarker,
   clearPendingMarker,
@@ -153,8 +163,14 @@ async function bootstrapTeleDriveInner(
   // A pending marker means the local cache may contain an action that never
   // reached Telegram (crash, failed logout, killed window). Resolve it before
   // overwriting the store with the loaded index.
-  const cachedFiles = useFileStore.getState().files;
+  let cachedFiles = useFileStore.getState().files;
   const marker = readPendingMarker(channelId);
+  if (cachedFiles.length === 0 && (marker || hasCachedFilesHint(channelId))) {
+    const hydrated = await loadCachedFilesSnapshot(channelId).catch(() => []);
+    if (hydrated.length > 0) {
+      cachedFiles = hydrated;
+    }
+  }
   const resolution = resolvePendingIndex(
     marker,
     cachedFiles,
@@ -336,82 +352,54 @@ async function bootstrapTeleDriveInner(
     // Read current files from store
     const currentFiles = useFileStore.getState().files;
     const indexHighWater = useFileStore.getState().lastIndexMsgId;
-    const indexedMsgIds = new Set(
-      currentFiles
-        .map((f) => Number(f.messageId))
-        .filter((id) => Number.isFinite(id) && id > 0)
-    );
-    const orphans: TeleFile[] = [];
+    const indexedByMsgId = new Map<number, TeleFile>();
+    const indexedMsgIds = new Set<number>();
+    for (const f of currentFiles) {
+      for (const id of getFileMessageIds(f)) {
+        indexedMsgIds.add(id);
+        if (!indexedByMsgId.has(id)) indexedByMsgId.set(id, f);
+      }
+    }
+    const orphanParts: ParsedChannelMediaPart[] = [];
 
     for (const msg of recentMessages) {
       if (!msg?.id) continue;
       // Skip text-only index messages
       if (msg.text?.includes("teledrive_index")) continue;
 
-      const msgId = Number(msg.id);
-      // Skip if already in the index
-      if (indexedMsgIds.has(msgId)) continue;
+      const parsedPart = parseChannelMediaMessage(msg);
+      if (!parsedPart) continue;
 
-      // Telegram ids increase monotonically. A file message older than the
-      // newest index chunk was already visible when the current index was
-      // written; its absence is an intentional permanent deletion, not a
-      // failed index save. Recovering it would resurrect deleted files.
+      // Always collect segment parts regardless of high-water or seg0 indexing
+      // so complete multi-segment files can be assembled first, then filtered.
+      if (parsedPart.kind === "segment") {
+        orphanParts.push(parsedPart);
+        continue;
+      }
+
+      const msgId = Number(msg.id);
+      if (indexedMsgIds.has(msgId)) continue;
       if (indexHighWater > 0 && msgId < indexHighWater) continue;
 
-      // Only care about document media (uploaded files)
-      const media = (msg as any).media;
-      if (!media?.document) continue;
-
-      // CRITICAL: Only recover files that were actually uploaded by TeleDrive!
-      // TeleDrive always tags uploaded files with `teledrive_file:{"folder":"..."}` caption.
-      // Random files, bot messages, or channel noise without this caption must NEVER
-      // be injected into the drive as unknown files.
-      const captionText = (msg.message || msg.text || "").trim();
-      if (!captionText.startsWith("teledrive_file:")) {
-        continue;
-      }
-
-      let folderPath = "/";
-      try {
-        const jsonStr = captionText.substring("teledrive_file:".length);
-        const meta = JSON.parse(jsonStr);
-        if (meta && typeof meta.folder === "string") {
-          folderPath = normalizeFolderPath(meta.folder);
-        } else {
-          continue;
-        }
-      } catch {
-        // Corrupted or non-JSON metadata caption — do not inject unknown files
-        continue;
-      }
-
-      const doc = media.document;
-      const mimeType: string = doc.mimeType || "application/octet-stream";
-      const size: number = Number(doc.size) || 0;
-
-      // Resolve name from document attribute
-      let name = "Untitled";
-      const filenameAttr = (doc.attributes || []).find(
-        (a: any) => a.className === "DocumentAttributeFilename"
-      );
-      if (filenameAttr?.fileName) {
-        name = filenameAttr.fileName;
-      }
-
-      orphans.push({
-        id: `recovered_${msgId}`,
-        name,
-        size,
-        mime: mimeType,
-        folderPath,
-        messageId: msgId,
-        channelId,
-        uploadedAt: (msg.date || 0) * 1000,
-        starred: false,
-        trashed: false,
-        archived: false,
-      });
+      orphanParts.push(parsedPart);
     }
+
+    const assembledOrphans = assembleChannelMediaFiles(orphanParts, channelId);
+    const orphans = assembledOrphans.filter((candidate) => {
+      const candidateMsgIds = getFileMessageIds(candidate);
+      const existing = candidateMsgIds
+        .map((id) => indexedByMsgId.get(id))
+        .find(Boolean);
+      if (isPartialMultiSegmentPlaceholder(existing, candidateMsgIds.length)) {
+        return true;
+      }
+      if (existing) return false;
+      const primaryId = Number(candidate.messageId);
+      if (indexHighWater > 0 && primaryId > 0 && primaryId < indexHighWater) {
+        return false;
+      }
+      return true;
+    });
 
     if (orphans.length > 0) {
       // Read latest store state — DO NOT use the cached `files` from
@@ -422,10 +410,21 @@ async function bootstrapTeleDriveInner(
       // user reported: "the file comes back to the root folder because
       // it's still trying").
       const latestFiles = useFileStore.getState().files;
-      const existingMsgIds = new Set(latestFiles.map((f) => Number(f.messageId)));
+      const latestByMsgId = new Map<number, TeleFile>();
+      for (const f of latestFiles) {
+        for (const id of getFileMessageIds(f)) {
+          if (!latestByMsgId.has(id)) latestByMsgId.set(id, f);
+        }
+      }
       const newOrphans = filterDeletedMessages(
         channelId,
-        orphans.filter((o) => !existingMsgIds.has(Number(o.messageId))),
+        orphans.filter((o) => {
+          const existing = getFileMessageIds(o)
+            .map((id) => latestByMsgId.get(id))
+            .find(Boolean);
+          if (!existing) return true;
+          return isPartialMultiSegmentPlaceholder(existing, o.segments?.length ?? 0);
+        }),
       );
 
       if (newOrphans.length > 0) {
@@ -499,9 +498,9 @@ async function bootstrapTeleDriveInner(
         // action will trigger another enqueueSave with the same merged
         // state, so no data is lost.
         await invoke("log_vault_state", {
-          state: `BOOTSTRAP_ORPHAN_RECOVER count=${newOrphans.length} total=${cleaned.length}`,
+          state: `BOOTSTRAP_ORPHAN_RECOVER count=${newOrphans.length} total=${finalState.length}`,
         }).catch(() => {});
-        fireAndForgetSaveIndex(channelId, cleaned);
+        fireAndForgetSaveIndex(channelId, finalState);
       }
     }
 
