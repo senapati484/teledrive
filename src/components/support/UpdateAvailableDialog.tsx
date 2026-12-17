@@ -335,7 +335,7 @@ export function UpdateAvailableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-2rem)] max-w-[560px] p-0 gap-0 rounded-3xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0c0d12] shadow-2xl shadow-slate-900/15 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] max-h-[88dvh] sm:max-h-[85vh] flex flex-col overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-200 ease-out"
+        className="w-[calc(100%-2rem)] max-w-[560px] p-0 gap-0 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e1015] shadow-2xl shadow-slate-900/15 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] max-h-[88dvh] sm:max-h-[85vh] flex flex-col overflow-hidden"
       >
         {/* ── Top Header with App Logo, Version Pill & Close X ── */}
         <DialogHeader className="relative px-5 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-4.5 border-b border-slate-100 dark:border-white/[0.06] bg-gradient-to-b from-blue-500/[0.06] via-blue-500/[0.01] to-transparent shrink-0 text-left space-y-0">
@@ -421,7 +421,7 @@ export function UpdateAvailableDialog({
             type="button"
             variant="ghost"
             onClick={() => onOpenChange(false)}
-            className="rounded-xl text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer w-full sm:w-auto h-9 font-medium"
+            className="rounded-lg text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer w-full sm:w-auto h-9 font-medium"
           >
             {t("about.updateDialog.later", "Remind me later")}
           </Button>
@@ -432,7 +432,7 @@ export function UpdateAvailableDialog({
               variant="outline"
               size="sm"
               onClick={handleOpenGitHub}
-              className="h-9 px-3 rounded-xl text-xs gap-1.5 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="h-9 px-3 rounded-lg text-xs gap-1.5 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer"
               title="View on GitHub Releases"
             >
               <GithubIcon />
@@ -445,7 +445,7 @@ export function UpdateAvailableDialog({
               variant="outline"
               size="sm"
               onClick={handleOpenSourceForge}
-              className="h-9 px-3 rounded-xl text-xs gap-1.5 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="h-9 px-3 rounded-lg text-xs gap-1.5 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer"
               title="View on SourceForge"
             >
               <span className="h-2 w-2 rounded-full bg-[#EE5B2B] shrink-0" />
@@ -456,7 +456,7 @@ export function UpdateAvailableDialog({
             <Button
               type="button"
               onClick={handleDownload}
-              className="h-9 px-4.5 rounded-xl text-xs sm:text-[13px] font-semibold gap-2 bg-[#0B57D0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white shadow-sm hover:shadow-md transition-all active:scale-98 cursor-pointer border border-blue-400/20"
+              className="h-9 px-4 rounded-lg text-xs sm:text-[13px] font-semibold gap-2 bg-[#0B57D0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs hover:shadow-sm transition-all active:scale-98 cursor-pointer border-0"
             >
               <Download className="h-4 w-4" />
               <span>{t("about.updateDialog.downloadPlatform", { platform: updateInfo.platformName, defaultValue: `Download ${updateInfo.platformName}` })}</span>

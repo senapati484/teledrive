@@ -148,7 +148,7 @@ export default function WhatsNewDialog() {
     <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}>
       <DialogContent
         showCloseButton={false}
-        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-2rem)] max-w-[480px] sm:max-w-[500px] p-0 gap-0 rounded-3xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0c0d12] shadow-2xl shadow-slate-900/15 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] max-h-[86dvh] sm:max-h-[84vh] flex flex-col overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-200 ease-out"
+        className="w-[calc(100%-2rem)] max-w-[480px] sm:max-w-[500px] p-0 gap-0 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e1015] shadow-2xl shadow-slate-900/15 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] max-h-[86dvh] sm:max-h-[84vh] flex flex-col overflow-hidden"
       >
         {/* ── Header ── */}
         <div className="relative px-5 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-4.5 border-b border-slate-100 dark:border-white/[0.06] bg-gradient-to-b from-blue-500/[0.04] via-blue-500/[0.01] to-transparent shrink-0">
@@ -222,7 +222,7 @@ export default function WhatsNewDialog() {
             <button
               type="button"
               onClick={handleStar}
-              className="w-full sm:flex-1 h-10 px-4 flex items-center justify-center gap-2 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
+              className="w-full sm:flex-1 h-9.5 px-4 flex items-center justify-center gap-2 rounded-lg border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
             >
               <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0" />
               <span className="truncate">{starButtonText || "Star on GitHub"}</span>
@@ -231,7 +231,7 @@ export default function WhatsNewDialog() {
 
           <Button
             onClick={dismiss}
-            className="w-full sm:flex-1 h-10 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white shadow-xs active:scale-[0.98] transition-all cursor-pointer border border-blue-400/20"
+            className="w-full sm:flex-1 h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-all cursor-pointer border-0"
           >
             {t("whatsNew.close")}
           </Button>

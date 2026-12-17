@@ -549,12 +549,12 @@ export default function TelegramAccountSection() {
 
       {/* Select / Bind Storage Channel Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="w-[calc(100%-2rem)] sm:w-full max-w-md bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] p-6 rounded-2xl sm:rounded-3xl shadow-2xl">
+        <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+            <DialogTitle>
               {t("account.switchDialog.title")}
             </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+            <DialogDescription>
               {t(
                 "account.switchDialog.selectDescription",
                 "Pick one of your Telegram admin channels or enter a channel ID to share files across accounts."
@@ -562,7 +562,7 @@ export default function TelegramAccountSection() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 pt-1">
+          <div className="space-y-3">
             <div className="flex gap-2">
               <Input
                 value={customChannelInput}
@@ -571,7 +571,7 @@ export default function TelegramAccountSection() {
                   "storage.channel.placeholder",
                   "-1001234567890, @username, or t.me/c/..."
                 )}
-                className="text-xs rounded-xl"
+                className="h-9 text-xs rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
                 disabled={switchingChannel}
               />
               <Button
@@ -579,7 +579,7 @@ export default function TelegramAccountSection() {
                 size="sm"
                 disabled={!customChannelInput.trim() || switchingChannel}
                 onClick={() => void handleBindChannel(customChannelInput)}
-                className="rounded-xl text-xs h-9 px-3.5 shrink-0 cursor-pointer bg-[#0B57D0] hover:bg-[#0842A0] text-white"
+                className="rounded-lg text-xs font-semibold h-9 px-3.5 shrink-0 cursor-pointer bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0 shadow-xs disabled:opacity-45"
               >
                 {switchingChannel ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -595,7 +595,7 @@ export default function TelegramAccountSection() {
                 {t("storage.channel.loadingList", "Loading your Telegram channels…")}
               </div>
             ) : eligibleChannels.length > 0 ? (
-              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/45 dark:bg-[#060709] p-1.5 space-y-1">
                 {eligibleChannels.map((ch) => {
                   const isCurrent = channelId === ch.id;
                   return (
@@ -605,19 +605,19 @@ export default function TelegramAccountSection() {
                       disabled={switchingChannel || isCurrent}
                       onClick={() => void handleBindChannel(ch.id)}
                       className={cn(
-                        "w-full text-left text-xs px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer",
+                        "w-full text-left text-xs px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 cursor-pointer border-0",
                         isCurrent
-                          ? "bg-[#C2E7FF]/40 dark:bg-[#004A77]/40 border-[#0B57D0]/30 text-foreground"
-                          : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/70 dark:border-white/[0.06] hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
+                          ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                          : "bg-transparent hover:bg-[#edf2f8] dark:hover:bg-white/[0.06]"
                       )}
                     >
                       <div className="min-w-0">
                         <span className="font-medium truncate block">{ch.title}</span>
-                        <span className="text-[11px] text-muted-foreground font-mono">
+                        <span className="text-[11px] opacity-75 font-mono">
                           {ch.id}
                         </span>
                       </div>
-                      <span className="text-[11px] font-medium shrink-0 text-muted-foreground">
+                      <span className="text-[11px] font-medium shrink-0 opacity-80">
                         {isCurrent
                           ? t("storage.channel.activeBadge", "Active")
                           : ch.isCreator
@@ -631,10 +631,10 @@ export default function TelegramAccountSection() {
             ) : null}
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-2 mt-2">
+          <DialogFooter className="gap-2 sm:gap-2">
             <Button
-              variant="outline"
-              className="rounded-xl text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+              variant="ghost"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               onClick={() => setIsDialogOpen(false)}
             >
               {t("account.switchDialog.cancel")}

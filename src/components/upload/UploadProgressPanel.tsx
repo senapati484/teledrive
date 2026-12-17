@@ -164,14 +164,14 @@ export function UploadProgressPanel() {
       aria-label={t("transfers.panelLabel", "File transfers")}
       aria-live="polite"
       className={cn(
-        "fixed z-50 flex flex-col bg-white dark:bg-[#111214] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
+        "fixed z-50 flex flex-col bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
         isMinimized
           ? "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-12 left-3 right-20 md:left-auto md:right-6 md:w-88"
           : "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+5.25rem)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-[min(22rem,calc(100dvh-13rem))] md:h-[min(24rem,calc(100dvh-6rem))] left-3 right-3 md:left-auto md:right-6 md:w-88"
       )}
     >
       <div
-        className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 sm:py-3 bg-[#f0f4f9] dark:bg-[#161719] text-[#1f1f1f] dark:text-[#e3e3e3] select-none cursor-pointer border-b border-slate-200/80 dark:border-white/[0.04]"
+        className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 sm:py-3 bg-[#f0f4f9] dark:bg-white/[0.04] text-[#1f1f1f] dark:text-[#e3e3e3] select-none cursor-pointer border-b border-slate-200/80 dark:border-white/[0.06]"
         onClick={() => setIsMinimized(!isMinimized)}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -209,7 +209,7 @@ export function UploadProgressPanel() {
           <button
             type="button"
             onClick={() => setIsMinimized(!isMinimized)}
-            className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-[#1f2124] rounded-full transition-colors cursor-pointer border-0 bg-transparent outline-none"
+            className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.08] rounded-full transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
             title={isMinimized ? t("upload.expand") : t("upload.collapse")}
             aria-label={isMinimized ? t("upload.expand") : t("upload.collapse")}
             aria-expanded={!isMinimized}
@@ -223,7 +223,7 @@ export function UploadProgressPanel() {
           <button
             type="button"
             onClick={handleClose}
-            className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-[#1f2124] rounded-full transition-colors cursor-pointer border-0 bg-transparent outline-none"
+            className="h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.08] rounded-full transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
             title={t("upload.close")}
             aria-label={t("upload.close")}
           >
@@ -233,7 +233,7 @@ export function UploadProgressPanel() {
       </div>
 
       {!isMinimized && (
-        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.03] bg-white dark:bg-[#111214]">
+        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.04] bg-white dark:bg-[#0e1015]">
           {isAndroid && !androidBatteryUnrestricted && activeCount > 0 && (
             <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-amber-50/90 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200">
               <span className="truncate">

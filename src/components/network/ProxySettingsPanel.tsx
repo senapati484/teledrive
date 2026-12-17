@@ -321,7 +321,7 @@ export default function ProxySettingsPanel({
             type="button"
             disabled={!supported || isBusy || !linkInput.trim()}
             onClick={() => void handleImportLink()}
-            className="h-11 sm:h-9.5 px-4 rounded-xl text-xs font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#A8C7FA] dark:hover:bg-[#7CACF8] dark:text-[#041E49] text-white shrink-0 cursor-pointer"
+            className="h-11 sm:h-9.5 px-4 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] text-white shrink-0 cursor-pointer"
           >
             {busyAction === "link" ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
@@ -505,7 +505,7 @@ export default function ProxySettingsPanel({
               <Button
                 type="submit"
                 disabled={!supported || isBusy || !formValues.host.trim()}
-                className="h-11 sm:h-9 px-4 rounded-xl text-xs font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#A8C7FA] dark:hover:bg-[#7CACF8] dark:text-[#041E49] text-white cursor-pointer"
+                className="h-11 sm:h-9 px-4 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] text-white cursor-pointer"
               >
                 {busyAction === "manual" ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />

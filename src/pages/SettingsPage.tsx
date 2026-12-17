@@ -7,6 +7,14 @@ import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Lang
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import TelegramAccountSection from "@/components/settings/TelegramAccountSection";
 import GeneralSection from "@/components/settings/GeneralSection";
 import NetworkSection from "@/components/settings/NetworkSection";
@@ -231,19 +239,17 @@ export default function SettingsPage() {
       </div>
 
       {/* Logout Confirmation Dialog */}
-      {logoutDialogOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          {/* Backdrop */}
-          <div
-            className="absolute inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-xs"
-            onClick={() => !isLoggingOut && setLogoutDialogOpen(false)}
-          />
-          {/* Dialog card */}
-          <div className="relative z-10 w-full max-w-sm bg-white dark:bg-[#0d0e11] border border-slate-200 dark:border-white/[0.08] rounded-3xl shadow-2xl p-6 animate-in fade-in zoom-in-95 duration-200">
-            {/* Icon */}
-            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-rose-50 dark:bg-rose-950/30 border border-rose-200/60 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 mx-auto mb-4">
+      <Dialog
+        open={logoutDialogOpen}
+        onOpenChange={(next) => {
+          if (!isLoggingOut) setLogoutDialogOpen(next);
+        }}
+      >
+        <DialogContent className="max-w-sm" showCloseButton={!isLoggingOut}>
+          <DialogHeader className="items-center text-center">
+            <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/60 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 mb-1">
               <svg
-                className="h-6 w-6"
+                className="h-5 w-5"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -256,44 +262,43 @@ export default function SettingsPage() {
                 />
               </svg>
             </div>
-
-            <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] text-center mb-1.5">
+            <DialogTitle className="pr-0 text-center">
               {t("logout.title")}
-            </h3>
-            <p className="text-sm text-[#444746] dark:text-[#C4C7C5] text-center leading-relaxed mb-6">
+            </DialogTitle>
+            <DialogDescription className="text-center">
               {t("logout.description")}
-            </p>
+            </DialogDescription>
+          </DialogHeader>
 
-            <div className="flex gap-3">
-              <Button
-                variant="ghost"
-                className="flex-1 rounded-full h-10 text-sm font-medium border border-slate-300 dark:border-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-[#F0F4F9] dark:hover:bg-white/[0.06] cursor-pointer"
-                disabled={isLoggingOut}
-                onClick={() => setLogoutDialogOpen(false)}
-              >
-                {t("logout.cancel")}
-              </Button>
-              <Button
-                className="flex-1 rounded-full h-10 text-sm font-medium bg-red-600 hover:bg-red-700 dark:bg-red-600/90 dark:hover:bg-red-600 text-white border-0 shadow-sm cursor-pointer disabled:opacity-40"
-                disabled={isLoggingOut}
-                onClick={handleLogout}
-              >
-                {isLoggingOut ? (
-                  <span className="flex items-center gap-2">
-                    <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                    </svg>
-                    {t("logout.loggingOut")}
-                  </span>
-                ) : (
-                  t("logout.confirm")
-                )}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+          <DialogFooter className="grid grid-cols-2 gap-2 sm:flex-row">
+            <Button
+              variant="ghost"
+              className="rounded-lg h-9 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              disabled={isLoggingOut}
+              onClick={() => setLogoutDialogOpen(false)}
+            >
+              {t("logout.cancel")}
+            </Button>
+            <Button
+              className="rounded-lg h-9 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white border-0 shadow-xs cursor-pointer disabled:opacity-45"
+              disabled={isLoggingOut}
+              onClick={handleLogout}
+            >
+              {isLoggingOut ? (
+                <span className="flex items-center gap-2">
+                  <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                  </svg>
+                  {t("logout.loggingOut")}
+                </span>
+              ) : (
+                t("logout.confirm")
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <RecoveryDialog />
     </div>
   );

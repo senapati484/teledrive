@@ -7,7 +7,9 @@ import {
   FolderInput,
   FolderPlus,
   Home,
+  Loader2,
   Search,
+  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -33,7 +35,10 @@ interface MoveToDialogProps {
   files: TeleFile[];
   targetItems: TeleFile[];
   isOperating?: boolean;
-  onConfirmMove: (itemIds: string[], destinationPath: string) => Promise<boolean> | Promise<unknown>;
+  onConfirmMove: (
+    itemIds: string[],
+    destinationPath: string
+  ) => Promise<boolean> | Promise<unknown>;
   onCreateFolder: (name: string, parentPath: string) => Promise<TeleFile | null>;
 }
 
@@ -60,12 +65,15 @@ export function MoveToDialog({
 }: MoveToDialogProps) {
   const { t } = useTranslation("files");
   const [selectedPath, setSelectedPath] = useState<string>("/");
-  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set(["/"]));
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(
+    () => new Set(["/"])
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [creatingSubfolder, setCreatingSubfolder] = useState(false);
   const [newSubfolderName, setNewSubfolderName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const prevOpenRef = useRef(false);
+  const treeContainerRef = useRef<HTMLDivElement>(null);
 
   const targetIds = useMemo(() => targetItems.map((i) => i.id), [targetItems]);
   const folderTree = useMemo(
@@ -123,6 +131,43 @@ export function MoveToDialog({
     );
   }, [flatFolders, trimmedQuery]);
 
+  // Visible ordered selectable paths for ArrowUp / ArrowDown tree & search navigation.
+  const visibleSelectablePaths = useMemo(() => {
+    if (trimmedQuery) {
+      return matchingFolders.filter((n) => !isDisallowed(n.path)).map((n) => n.path);
+    }
+    const ordered: string[] = ["/"];
+    const walk = (nodes: FolderTreeNode[]) => {
+      for (const node of nodes) {
+        if (!isDisallowed(node.path)) ordered.push(node.path);
+        if (node.children.length > 0 && expandedPaths.has(node.path)) {
+          walk(node.children);
+        }
+      }
+    };
+    walk(folderTree);
+    return ordered;
+  }, [trimmedQuery, matchingFolders, folderTree, expandedPaths, disallowedPrefixes]);
+
+  const moveSelectionByStep = (delta: -1 | 1) => {
+    if (visibleSelectablePaths.length === 0) return;
+    const idx = visibleSelectablePaths.indexOf(selectedPath);
+    const nextIdx =
+      idx === -1
+        ? 0
+        : Math.max(0, Math.min(visibleSelectablePaths.length - 1, idx + delta));
+    const nextPath = visibleSelectablePaths[nextIdx];
+    setSelectedPath(nextPath);
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(nextPath)
+        : nextPath.replace(/"/g, '\\"');
+    const row = treeContainerRef.current?.querySelector<HTMLElement>(
+      `[data-folder-path="${escaped}"]`
+    );
+    row?.focus();
+  };
+
   const toggleExpand = (path: string) => {
     setExpandedPaths((prev) => {
       const next = new Set(prev);
@@ -133,17 +178,25 @@ export function MoveToDialog({
   };
 
   const newFolderParent = isDisallowed(selectedPath) ? "/" : selectedPath;
+  const myDriveLabel = t("browser.header.myDrive");
   const newFolderParentLabel =
     newFolderParent === "/"
-      ? t("browser.header.myDrive")
+      ? myDriveLabel
       : newFolderParent.split("/").filter(Boolean).pop() ?? newFolderParent;
 
+  const destinationDisplay =
+    selectedPath === "/"
+      ? myDriveLabel
+      : `${myDriveLabel}${selectedPath.replace(/\//g, " / ")}`;
+
+  const selectedIsDisallowed = isDisallowed(selectedPath);
+  const selectedIsCurrent = selectedPath === currentCommonParent;
   const canConfirm =
     targetIds.length > 0 &&
     !submitting &&
     !isOperating &&
-    !isDisallowed(selectedPath) &&
-    selectedPath !== currentCommonParent;
+    !selectedIsDisallowed &&
+    !selectedIsCurrent;
 
   const handleConfirm = async () => {
     if (!canConfirm) return;
@@ -192,13 +245,15 @@ export function MoveToDialog({
   const titleText =
     targetItems.length === 1
       ? t("browser.dialogs.moveTo.titleSingle", {
-          defaultValue: "Move \"{{name}}\"",
+          defaultValue: 'Move "{{name}}"',
           name: targetItems[0]?.name ?? "",
         })
       : t("browser.dialogs.moveTo.titleMultiple", {
           defaultValue: "Move {{count}} items",
           count: targetItems.length,
         });
+
+  const busy = submitting || isOperating;
 
   const renderTreeNodes = (nodes: FolderTreeNode[], depth: number) =>
     nodes.map((node) => {
@@ -209,10 +264,13 @@ export function MoveToDialog({
       const isExpanded = expandedPaths.has(node.path);
 
       return (
-        <div key={node.path}>
+        <div key={node.path} role="none">
           <div
-            role="button"
+            role="treeitem"
+            data-folder-path={node.path}
             tabIndex={disabled ? -1 : 0}
+            aria-expanded={hasChildren ? isExpanded : undefined}
+            aria-selected={isSelected}
             aria-disabled={disabled}
             onClick={() => {
               if (!disabled) setSelectedPath(node.path);
@@ -222,25 +280,38 @@ export function MoveToDialog({
             }}
             onKeyDown={(e) => {
               if (disabled) return;
-              if (e.key === "Enter" || e.key === " ") {
+              if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSelectedPath(node.path);
+                moveSelectionByStep(1);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                moveSelectionByStep(-1);
               } else if (e.key === "ArrowRight" && hasChildren && !isExpanded) {
                 e.preventDefault();
                 toggleExpand(node.path);
               } else if (e.key === "ArrowLeft" && isExpanded) {
                 e.preventDefault();
                 toggleExpand(node.path);
+              } else if (e.key === " ") {
+                e.preventDefault();
+                setSelectedPath(node.path);
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                if (!isSelected) {
+                  setSelectedPath(node.path);
+                } else if (canConfirm) {
+                  void handleConfirm();
+                }
               }
             }}
-            style={{ paddingLeft: `${depth * 18 + 8}px` }}
+            style={{ paddingLeft: `${depth * 18 + 6}px` }}
             className={cn(
-              "flex items-center gap-1.5 pr-3 py-2 rounded-xl text-xs transition-colors select-none",
+              "group flex items-center gap-1.5 pr-2.5 min-h-[38px] sm:min-h-[36px] py-1.5 rounded-lg text-[13px] transition-colors select-none outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
               disabled
                 ? "opacity-40 cursor-not-allowed text-slate-400 dark:text-slate-500"
                 : isSelected
-                ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-semibold cursor-pointer"
-                : "text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer"
+                ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium cursor-pointer"
+                : "text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06] cursor-pointer"
             )}
           >
             <button
@@ -252,9 +323,9 @@ export function MoveToDialog({
                 if (hasChildren) toggleExpand(node.path);
               }}
               className={cn(
-                "h-5 w-5 rounded-md flex items-center justify-center shrink-0 border-0 bg-transparent",
+                "h-6 w-6 rounded-md flex items-center justify-center shrink-0 border-0 bg-transparent transition-colors",
                 hasChildren
-                  ? "hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                  ? "text-[#444746] dark:text-[#c4c7c5] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
                   : "opacity-0 pointer-events-none"
               )}
             >
@@ -265,43 +336,83 @@ export function MoveToDialog({
                   <ChevronRight className="h-3.5 w-3.5" />
                 ))}
             </button>
-            <Folder className="h-4 w-4 shrink-0 text-[#444746] dark:text-[#c4c7c5]" />
+            <Folder
+              className={cn(
+                "h-4 w-4 shrink-0 transition-colors",
+                isSelected
+                  ? "text-[#001d35] dark:text-[#c2e7ff]"
+                  : "text-[#5f6368] dark:text-[#9aa0a6]"
+              )}
+            />
             <span className="truncate flex-1">{node.name}</span>
             {isCurrent && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 text-[#444746] dark:text-[#c4c7c5] shrink-0">
+              <span
+                className={cn(
+                  "text-[11px] font-medium px-1.5 py-0.5 rounded-md shrink-0",
+                  isSelected
+                    ? "bg-[#001d35]/10 text-[#001d35] dark:bg-white/15 dark:text-[#c2e7ff]"
+                    : "bg-slate-200/70 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
+                )}
+              >
                 {t("browser.dialogs.moveTo.current", "Current")}
               </span>
             )}
           </div>
-          {hasChildren && isExpanded && renderTreeNodes(node.children, depth + 1)}
+          {hasChildren && isExpanded && (
+            <div role="group">{renderTreeNodes(node.children, depth + 1)}</div>
+          )}
         </div>
       );
     });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="rounded-2xl sm:rounded-3xl max-w-md p-5 sm:p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
-        <DialogHeader>
-          <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2 pr-6 truncate">
+      <DialogContent className="rounded-2xl max-w-md p-5 sm:p-6 gap-4 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogHeader className="gap-1">
+          <DialogTitle className="text-[15px] sm:text-base font-semibold tracking-[-0.01em] text-slate-900 dark:text-white flex items-center gap-2 pr-8">
             <FolderInput className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
             <span className="truncate">{titleText}</span>
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-3 pt-1">
+        <div className="space-y-2.5">
           {/* Search filter */}
           <div className="relative">
             <Search className="h-3.5 w-3.5 text-slate-400 dark:text-[#8e918f] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t("browser.dialogs.moveTo.searchPlaceholder", "Search folders...")}
-              className="pl-8.5 h-9.5 text-xs rounded-xl border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#060709]"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  moveSelectionByStep(1);
+                }
+              }}
+              placeholder={t(
+                "browser.dialogs.moveTo.searchPlaceholder",
+                "Search folders..."
+              )}
+              className="pl-8.5 pr-8 h-9 text-[13px] rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                aria-label={t("browser.dialogs.moveTo.clearSearch", "Clear search")}
+                onClick={() => setSearchQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 h-6 w-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
-          {/* Folder Tree / Search Results */}
-          <div className="max-h-64 min-h-40 overflow-y-auto rounded-xl border border-slate-200/80 dark:border-white/[0.06] bg-slate-50/40 dark:bg-[#060709] p-1.5 space-y-0.5">
+          {/* Folder Tree / Search Results (concentric rounded-lg rows inside rounded-xl panel) */}
+          <div
+            ref={treeContainerRef}
+            role="tree"
+            aria-label={titleText}
+            className="max-h-60 min-h-[132px] overflow-y-auto rounded-xl border border-slate-200/85 dark:border-white/[0.07] bg-slate-50/45 dark:bg-[#060709] p-1.5 space-y-0.5"
+          >
             {trimmedQuery ? (
               matchingFolders.length === 0 ? (
                 <div className="py-10 text-center text-xs text-slate-500 dark:text-[#8e918f]">
@@ -316,24 +427,57 @@ export function MoveToDialog({
                     <button
                       key={node.path}
                       type="button"
+                      role="treeitem"
+                      data-folder-path={node.path}
+                      aria-selected={isSelected}
                       disabled={disabled}
                       onClick={() => setSelectedPath(node.path)}
+                      onKeyDown={(e) => {
+                        if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          moveSelectionByStep(1);
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          moveSelectionByStep(-1);
+                        } else if (e.key === "Enter" && isSelected && canConfirm) {
+                          e.preventDefault();
+                          void handleConfirm();
+                        }
+                      }}
                       className={cn(
-                        "w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left text-xs transition-colors border-0",
+                        "w-full flex items-center gap-2.5 px-2.5 min-h-[42px] py-1.5 rounded-lg text-left text-[13px] transition-colors border-0 outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
                         disabled
                           ? "opacity-40 cursor-not-allowed bg-transparent text-slate-400"
                           : isSelected
-                          ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-semibold cursor-pointer"
-                          : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer"
+                          ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium cursor-pointer"
+                          : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06] cursor-pointer"
                       )}
                     >
-                      <Folder className="h-4 w-4 shrink-0 text-[#444746] dark:text-[#c4c7c5]" />
+                      <Folder
+                        className={cn(
+                          "h-4 w-4 shrink-0",
+                          isSelected
+                            ? "text-[#001d35] dark:text-[#c2e7ff]"
+                            : "text-[#5f6368] dark:text-[#9aa0a6]"
+                        )}
+                      />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium">{node.name}</div>
-                        <div className="truncate text-[10px] opacity-70">{node.path}</div>
+                        <div className="truncate font-medium leading-tight">
+                          {node.name}
+                        </div>
+                        <div className="truncate text-[11px] opacity-70 leading-tight mt-0.5">
+                          {node.path}
+                        </div>
                       </div>
                       {isCurrent && (
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 shrink-0">
+                        <span
+                          className={cn(
+                            "text-[11px] font-medium px-1.5 py-0.5 rounded-md shrink-0",
+                            isSelected
+                              ? "bg-[#001d35]/10 text-[#001d35] dark:bg-white/15 dark:text-[#c2e7ff]"
+                              : "bg-slate-200/70 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
+                          )}
+                        >
                           {t("browser.dialogs.moveTo.current", "Current")}
                         </span>
                       )}
@@ -345,75 +489,142 @@ export function MoveToDialog({
               <>
                 <button
                   type="button"
+                  role="treeitem"
+                  data-folder-path="/"
+                  aria-selected={selectedPath === "/"}
                   onClick={() => setSelectedPath("/")}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      moveSelectionByStep(1);
+                    } else if (e.key === "Enter" && selectedPath === "/" && canConfirm) {
+                      e.preventDefault();
+                      void handleConfirm();
+                    }
+                  }}
                   className={cn(
-                    "w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors border-0 cursor-pointer",
+                    "w-full flex items-center gap-2 px-2.5 min-h-[38px] sm:min-h-[36px] py-1.5 rounded-lg text-left text-[13px] transition-colors border-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
                     selectedPath === "/"
-                      ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-semibold"
-                      : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
+                      ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium"
+                      : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06]"
                   )}
                 >
-                  <Home className="h-4 w-4 shrink-0" />
-                  <span className="flex-1 truncate">{t("browser.header.myDrive")}</span>
+                  <Home
+                    className={cn(
+                      "h-4 w-4 shrink-0",
+                      selectedPath === "/"
+                        ? "text-[#001d35] dark:text-[#c2e7ff]"
+                        : "text-[#5f6368] dark:text-[#9aa0a6]"
+                    )}
+                  />
+                  <span className="flex-1 truncate">{myDriveLabel}</span>
                   {currentCommonParent === "/" && (
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 shrink-0">
+                    <span
+                      className={cn(
+                        "text-[11px] font-medium px-1.5 py-0.5 rounded-md shrink-0",
+                        selectedPath === "/"
+                          ? "bg-[#001d35]/10 text-[#001d35] dark:bg-white/15 dark:text-[#c2e7ff]"
+                          : "bg-slate-200/70 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
+                      )}
+                    >
                       {t("browser.dialogs.moveTo.current", "Current")}
                     </span>
                   )}
                 </button>
-                {folderTree.length > 0 && (
-                  <div className="space-y-0.5 pt-0.5">
+                {folderTree.length > 0 ? (
+                  <div role="group" className="space-y-0.5 pt-0.5">
                     {renderTreeNodes(folderTree, 1)}
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-xs text-slate-400 dark:text-[#8e918f]">
+                    {t("browser.dialogs.moveTo.noSubfolders", "No subfolders yet")}
                   </div>
                 )}
               </>
             )}
           </div>
 
+          {/* Destination readout: explains why Move is disabled or confirms target path */}
+          <div className="flex items-center justify-between gap-2 px-0.5 text-xs min-h-[20px]">
+            {selectedIsDisallowed ? (
+              <span className="truncate text-amber-700 dark:text-amber-300 font-medium">
+                {t(
+                  "browser.dialogs.moveTo.cannotMoveIntoSelf",
+                  "Cannot move a folder into itself"
+                )}
+              </span>
+            ) : selectedIsCurrent ? (
+              <span className="truncate text-slate-500 dark:text-[#8e918f]">
+                {t("browser.dialogs.moveTo.alreadyHere", {
+                  defaultValue: "Already in {{destination}}",
+                  destination: destinationDisplay,
+                })}
+              </span>
+            ) : (
+              <span className="truncate text-slate-600 dark:text-slate-300 font-medium">
+                {t("browser.dialogs.moveTo.movingTo", {
+                  defaultValue: "Moving to {{destination}}",
+                  destination: destinationDisplay,
+                })}
+              </span>
+            )}
+          </div>
+
           {/* Inline New Folder form inside picker */}
           {creatingSubfolder && (
-            <form onSubmit={handleCreateSubfolder} className="flex items-center gap-2 pt-0.5">
+            <form
+              onSubmit={handleCreateSubfolder}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#060709] p-1.5"
+            >
               <Input
                 value={newSubfolderName}
                 onChange={(e) => setNewSubfolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setCreatingSubfolder(false);
+                    setNewSubfolderName("");
+                  }
+                }}
                 placeholder={t("browser.dialogs.moveTo.newFolderPlaceholder", {
                   defaultValue: "New folder in {{parent}}",
                   parent: newFolderParentLabel,
                 })}
                 autoFocus
-                className="h-9 text-xs rounded-xl border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#060709]"
+                className="h-8 text-[13px] rounded-lg border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0e1015] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18"
               />
               <Button
                 type="submit"
                 size="sm"
                 disabled={!newSubfolderName.trim() || submitting}
-                className="h-9 px-3 rounded-xl text-xs bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white border-0 cursor-pointer shrink-0"
+                className="h-8 px-3 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0 cursor-pointer shrink-0"
               >
                 {t("browser.dialogs.createFolder.submit")}
               </Button>
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                aria-label={t("browser.dialogs.cancel")}
                 onClick={() => {
                   setCreatingSubfolder(false);
                   setNewSubfolderName("");
                 }}
-                className="h-9 px-2.5 rounded-xl text-xs cursor-pointer shrink-0"
+                className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
               >
-                {t("browser.dialogs.cancel")}
+                <X className="h-3.5 w-3.5" />
               </Button>
             </form>
           )}
         </div>
 
-        <DialogFooter className="mt-4 flex flex-wrap items-center justify-between gap-2 sm:justify-between">
+        <DialogFooter className="flex flex-row flex-wrap items-center justify-between gap-2 sm:justify-between pt-0.5">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setCreatingSubfolder((v) => !v)}
-            className="rounded-xl h-9 px-3 text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer"
+            className="rounded-lg h-9 px-2.5 text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06] cursor-pointer"
           >
             <FolderPlus className="h-3.5 w-3.5 mr-1.5" />
             {t("browser.dialogs.moveTo.newFolder", "New folder")}
@@ -424,7 +635,7 @@ export function MoveToDialog({
               type="button"
               variant="ghost"
               onClick={() => onOpenChange(false)}
-              className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
             >
               {t("browser.dialogs.cancel")}
             </Button>
@@ -432,9 +643,16 @@ export function MoveToDialog({
               type="button"
               disabled={!canConfirm}
               onClick={() => void handleConfirm()}
-              className="rounded-xl h-9.5 px-5 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold shadow-sm cursor-pointer border-0 disabled:opacity-40"
+              className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45 min-w-[92px]"
             >
-              {t("browser.dialogs.moveTo.submit", "Move here")}
+              {busy ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  {t("browser.dialogs.moveTo.moving", "Moving...")}
+                </>
+              ) : (
+                t("browser.dialogs.moveTo.submit", "Move here")
+              )}
             </Button>
           </div>
         </DialogFooter>

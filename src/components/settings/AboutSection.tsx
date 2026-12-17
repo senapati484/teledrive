@@ -128,7 +128,7 @@ export default function AboutSection() {
           <img
             src="/teledrive.png"
             alt={t("about.logoAlt")}
-            className="h-12 w-12 object-contain rounded-2xl shrink-0 border border-slate-200/80 dark:border-white/[0.06] p-1.5 bg-white dark:bg-[#060709]"
+            className="h-12 w-12 object-contain rounded-xl shrink-0 border border-slate-200/80 dark:border-white/[0.06] p-1.5 bg-white dark:bg-[#060709]"
           />
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
@@ -162,7 +162,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.github)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <Star className="h-3.5 w-3.5 text-yellow-500 fill-yellow-400 shrink-0" />
             <span className="truncate">{t("about.starOnGithub")}</span>
@@ -173,7 +173,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.issues)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <Bug className="h-3.5 w-3.5 text-[#444746] dark:text-[#C4C7C5] shrink-0" />
             <span className="truncate">{t("about.reportIssue")}</span>
@@ -184,7 +184,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.github)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <GithubIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{t("about.githubRepository")}</span>
@@ -195,7 +195,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.demo)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <YoutubeIcon className="h-3.5 w-3.5 text-red-500 shrink-0" />
             <span className="truncate">{t("about.watchDemo")}</span>
@@ -206,7 +206,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.beta)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <FlaskConical className="h-3.5 w-3.5 text-purple-500 shrink-0" />
             <span className="truncate">{t("about.joinBeta")}</span>
@@ -217,7 +217,7 @@ export default function AboutSection() {
             variant="outline"
             size="sm"
             onClick={() => handleOpenLink(LINKS.website)}
-            className="w-full rounded-full text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
+            className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
             <Globe className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0" />
             <span className="truncate">{t("about.website")}</span>
@@ -231,7 +231,7 @@ export default function AboutSection() {
           <Button
             onClick={handleCheckUpdates}
             disabled={checking}
-            className="rounded-full text-xs font-semibold bg-[#0B57D0] hover:bg-[#0842A0] text-white dark:bg-[#1a73e8] dark:hover:bg-[#1558b0] dark:text-white px-5 h-9 cursor-pointer transition-colors shadow-xs border-0 inline-flex items-center gap-2"
+            className="rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] px-4 h-9 cursor-pointer transition-colors shadow-xs border-0 inline-flex items-center gap-2"
           >
             {checking && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
             <span>{checking ? t("about.checkingUpdates") : t("about.checkUpdates")}</span>

@@ -4,7 +4,8 @@ import { HardDrive, RefreshCw, Info, Loader2, Files, Folder, Trash2, ShieldCheck
 import { Trans, useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore, type SyncIntervalMs } from "@/stores/uiStore";
-import { loadIndexOutcome } from "@/lib/storage/metadataStore";
+import { recalculateChannelStorage } from "@/lib/storage/recalculateStorage";
+import { isFolderMime } from "@/lib/storage/indexFormat";
 import { runSyncTickOnce } from "@/lib/sync/remoteSync";
 import { retryIndexDiscovery } from "@/lib/telegram/bootstrap";
 import { useRecoveryStore } from "@/stores/recoveryStore";
@@ -37,7 +38,6 @@ function safeSize(raw: unknown): number {
 export default function StorageSection() {
   const { t } = useTranslation("settings");
   const files = useFileStore((state) => state.files);
-  const setFiles = useFileStore((state) => state.setFiles);
   const indexQueueState = useFileStore((state) => state.indexQueueState);
   const indexQueueRetryInSec = useFileStore(
     (state) => state.indexQueueRetryInSec
@@ -65,11 +65,14 @@ export default function StorageSection() {
     };
   }, [phoneNumber]);
 
-  const activeFiles = files.filter((f) => !f.trashed && f.mime !== "inode/directory");
-  const activeFolders = files.filter((f) => !f.trashed && f.mime === "inode/directory");
+  const activeFiles = files.filter((f) => !f.trashed && !isFolderMime(f.mime));
+  const activeFolders = files.filter((f) => !f.trashed && isFolderMime(f.mime));
   const trashedItems = files.filter((f) => f.trashed);
 
-  const totalSizeBytes = activeFiles.reduce((acc, f) => acc + safeSize(f.size), 0);
+  const totalSizeBytes = activeFiles.reduce(
+    (acc, f) => acc + safeSize(f.enc?.plainSize ?? f.size),
+    0
+  );
   const formattedSize = formatBytes(totalSizeBytes);
 
   const handleRecalculate = useCallback(async () => {
@@ -81,28 +84,31 @@ export default function StorageSection() {
         return;
       }
       setActiveChannelId(channelId);
-      const outcome = await loadIndexOutcome(channelId);
+      const outcome = await recalculateChannelStorage(channelId);
       if (outcome.status !== "ready") {
         retryIndexDiscovery(channelId);
         toast.error(t("storage.toasts.indexIncomplete"));
         return;
       }
-      let freshFiles = outcome.files;
-      try {
-        const { syncOfflineStatusWithDisk } = await import("@/lib/storage/offlineStorage");
-        freshFiles = await syncOfflineStatusWithDisk(freshFiles);
-      } catch (err) {
-        logger.warn("[StorageSection] Failed to sync offline status with disk:", err);
+      const recoveredTotal =
+        outcome.preservedCount + outcome.orphanRecoveredCount;
+      if (recoveredTotal > 0) {
+        toast.success(
+          t("storage.toasts.refreshedRecovered", {
+            count: recoveredTotal,
+            defaultValue: `Storage refreshed and kept ${recoveredTotal} unindexed file(s).`,
+          })
+        );
+      } else {
+        toast.success(t("storage.toasts.refreshed"));
       }
-      setFiles(freshFiles);
-      toast.success(t("storage.toasts.refreshed"));
     } catch (err: unknown) {
       logger.error("[StorageSection] Recalculate failed:", err);
       toast.error(getErrorMessage(err, t("storage.toasts.refreshFailed")));
     } finally {
       setIsRefreshing(false);
     }
-  }, [setFiles, phoneNumber, t]);
+  }, [phoneNumber, t]);
 
   const handleOpenRecovery = useCallback(async () => {
     const channelId = await getStorageChannelId(phoneNumber);
@@ -450,14 +456,14 @@ export default function StorageSection() {
                   "storage.channel.inputPlaceholder",
                   "Paste link, @username, or -100 ID"
                 )}
-                className="flex-1 min-w-0 text-xs px-3 py-2 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus:ring-1 focus:ring-[#0B57D0]"
+                className="flex-1 min-w-0 h-9 text-xs px-3 rounded-xl border border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-foreground focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#a8c7fa] focus:ring-2 focus:ring-[#0b57d0]/18 dark:focus:ring-[#a8c7fa]/20"
               />
               <Button
                 type="button"
                 size="sm"
                 disabled={switchingChannel || !customChannelInput.trim()}
                 onClick={() => void handleSwitchChannel(customChannelInput)}
-                className="rounded-xl text-xs h-8.5 px-3.5 cursor-pointer shrink-0"
+                className="rounded-lg text-xs font-semibold h-9 px-3.5 cursor-pointer shrink-0 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0 shadow-xs disabled:opacity-45"
               >
                 {switchingChannel ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -473,7 +479,7 @@ export default function StorageSection() {
                 {t("storage.channel.loadingList", "Loading your Telegram channels…")}
               </div>
             ) : eligibleChannels.length > 0 ? (
-              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+              <div className="max-h-44 overflow-y-auto rounded-xl border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/45 dark:bg-[#060709] p-1.5 space-y-1">
                 {eligibleChannels.map((ch) => {
                   const isCurrent = activeChannelId === ch.id;
                   return (
@@ -482,10 +488,10 @@ export default function StorageSection() {
                       type="button"
                       disabled={switchingChannel || isCurrent}
                       onClick={() => void handleSwitchChannel(ch.id)}
-                      className={`w-full text-left text-xs px-3 py-2 rounded-xl border transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                      className={`w-full text-left text-xs px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 cursor-pointer border-0 ${
                         isCurrent
-                          ? "bg-[#C2E7FF]/40 dark:bg-[#004A77]/40 border-[#0B57D0]/30 text-foreground"
-                          : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/70 dark:border-white/[0.06] hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
+                          ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                          : "bg-transparent hover:bg-[#edf2f8] dark:hover:bg-white/[0.06]"
                       }`}
                     >
                       <div className="min-w-0">

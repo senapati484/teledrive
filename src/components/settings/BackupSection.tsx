@@ -538,12 +538,12 @@ export default function BackupSection() {
             </div>
 
             <Dialog open={folderDialogOpen} onOpenChange={setFolderDialogOpen}>
-              <DialogContent className="max-w-md p-6 bg-white dark:bg-[#161719] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl">
+              <DialogContent className="max-w-md">
                 <DialogHeader>
-                  <DialogTitle className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <DialogTitle>
                     {t("backup.folders.dialog.title")}
                   </DialogTitle>
-                  <DialogDescription className="text-xs text-[#444746] dark:text-[#C4C7C5]">
+                  <DialogDescription>
                     {t("backup.folders.dialog.description")}
                   </DialogDescription>
                 </DialogHeader>
@@ -586,7 +586,7 @@ export default function BackupSection() {
                   </div>
                 )}
 
-                <div className="space-y-2 mt-3">
+                <div className="space-y-2">
                   <label className="text-xs font-medium text-[#444746] dark:text-[#C4C7C5]">
                     {t("backup.folders.dialog.customPath")}
                   </label>
@@ -594,7 +594,7 @@ export default function BackupSection() {
                     value={manualFolderInput}
                     onChange={(e) => setManualFolderInput(e.target.value)}
                     placeholder={t("backup.folders.dialog.pathPlaceholder")}
-                    className="text-xs font-mono h-9 bg-slate-50 dark:bg-[#060709] border-slate-300 dark:border-white/[0.08]"
+                    className="text-xs font-mono h-10 rounded-xl bg-slate-50/70 dark:bg-[#060709] border-slate-200/90 dark:border-white/[0.09] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -604,15 +604,15 @@ export default function BackupSection() {
                   />
                 </div>
 
-                <DialogFooter className="mt-4 flex gap-2 justify-end">
+                <DialogFooter className="flex gap-2 justify-end">
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     onClick={() => {
                       setFolderDialogOpen(false);
                       setManualFolderInput("");
                     }}
-                    className="rounded-full text-xs"
+                    className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
                   >
                     {t("backup.folders.dialog.cancel")}
                   </Button>
@@ -620,7 +620,7 @@ export default function BackupSection() {
                     size="sm"
                     onClick={() => handleConfirmManualFolder()}
                     disabled={!manualFolderInput.trim()}
-                    className="rounded-full text-xs bg-[#0B57D0] hover:bg-[#0B57D0]/90 text-white"
+                    className="rounded-lg h-9 px-4 text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0 shadow-xs cursor-pointer disabled:opacity-45"
                   >
                     {t("backup.folders.dialog.add")}
                   </Button>
@@ -805,30 +805,30 @@ export default function BackupSection() {
             </div>
           </div>
           <Dialog open={autoDeleteConfirmOpen} onOpenChange={setAutoDeleteConfirmOpen}>
-            <DialogContent className="max-w-md p-6 bg-white dark:bg-[#161719] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl">
+            <DialogContent className="max-w-md">
               <DialogHeader>
-                <DialogTitle className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <DialogTitle>
                   {t("backup.autoDelete.confirmTitle")}
                 </DialogTitle>
-                <DialogDescription className="text-xs leading-relaxed text-[#444746] dark:text-[#C4C7C5]">
+                <DialogDescription>
                   {t("backup.autoDelete.confirmBody")}
                 </DialogDescription>
               </DialogHeader>
               {paths.length > 0 && (
                 <ul className="space-y-1 text-[11px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]">
                   {paths.map((p) => (
-                    <li key={p} className="truncate rounded-lg bg-slate-50 dark:bg-[#060709] px-2.5 py-1" title={p}>
+                    <li key={p} className="truncate rounded-lg bg-slate-50 dark:bg-[#060709] px-2.5 py-1.5 border border-slate-200/70 dark:border-white/[0.06]" title={p}>
                       {p}
                     </li>
                   ))}
                 </ul>
               )}
-              <DialogFooter className="mt-4 flex gap-2 justify-end">
+              <DialogFooter className="flex gap-2 justify-end">
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => setAutoDeleteConfirmOpen(false)}
-                  className="rounded-full text-xs"
+                  className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
                 >
                   {t("backup.autoDelete.cancel")}
                 </Button>
@@ -838,7 +838,7 @@ export default function BackupSection() {
                     setAutoDelete(true);
                     setAutoDeleteConfirmOpen(false);
                   }}
-                  className="rounded-full text-xs bg-rose-600 hover:bg-rose-700 text-white"
+                  className="rounded-lg h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer border-0"
                 >
                   {t("backup.autoDelete.confirm")}
                 </Button>

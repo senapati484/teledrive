@@ -440,17 +440,17 @@ export function LockScreen() {
 
       {/* Forgot Passcode Recovery Modal */}
       <Dialog open={forgotDialogOpen} onOpenChange={setForgotDialogOpen}>
-        <DialogContent className="rounded-2xl max-w-md p-6 bg-white dark:bg-[#0E1015] border border-slate-200 dark:border-white/10 shadow-2xl">
+        <DialogContent className="max-w-md">
           <DialogHeader>
-            <div className="flex items-center gap-2.5 mb-1.5">
-              <div className="h-9 w-9 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+            <div className="flex items-center gap-2.5 pr-8">
+              <div className="h-9 w-9 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                 <ShieldAlert className="h-5 w-5" />
               </div>
-              <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+              <DialogTitle className="pr-0">
                 {t("security.lockScreen.forgotTitle", "Forgot Your Passcode?")}
               </DialogTitle>
             </div>
-            <DialogDescription className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            <DialogDescription>
               {t(
                 "security.lockScreen.forgotDescription",
                 "To protect your privacy, TeleDrive cannot recover a forgotten passcode. Resetting it will sign you out of this device and remove the lock. All your files and backups remain completely safe and untouched in your Telegram cloud."
@@ -458,20 +458,19 @@ export function LockScreen() {
             </DialogDescription>
           </DialogHeader>
 
-          <DialogFooter className="flex sm:flex-row gap-2 mt-4">
+          <DialogFooter className="flex sm:flex-row gap-2">
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               onClick={() => setForgotDialogOpen(false)}
-              className="rounded-xl cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
             >
               {t("security.lockScreen.cancel", "Cancel")}
             </Button>
             <Button
               type="button"
-              variant="destructive"
               onClick={handleForgotConfirm}
-              className="rounded-xl cursor-pointer"
+              className="rounded-lg h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer border-0"
             >
               {t("security.lockScreen.resetAndLogout", "Sign Out & Reset Lock")}
             </Button>

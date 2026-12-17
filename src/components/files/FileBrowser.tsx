@@ -2528,31 +2528,31 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* dialog for creating folder */}
       <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
-        <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">{t("browser.dialogs.createFolder.title")}</DialogTitle>
+            <DialogTitle>{t("browser.dialogs.createFolder.title")}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleCreateFolderSubmit} className="space-y-5 pt-2">
+          <form onSubmit={handleCreateFolderSubmit} className="space-y-4">
             <Input
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
               placeholder={t("browser.dialogs.createFolder.placeholder")}
               autoFocus
-              className="rounded-xl h-11 px-3.5 border-slate-300 dark:border-white/[0.08] bg-white dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#1a73e8]/40"
+              className="rounded-xl h-10 px-3.5 text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
             <DialogFooter className="gap-2 justify-end">
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setCreateDialogOpen(false)}
-                className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               >
                 {t("browser.dialogs.cancel")}
               </Button>
               <Button
                 type="submit"
                 disabled={!newFolderName.trim()}
-                className="rounded-xl h-9.5 px-5 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold shadow-sm cursor-pointer border-0 disabled:opacity-40"
+                className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
               >
                 {t("browser.dialogs.createFolder.submit")}
               </Button>
@@ -2563,31 +2563,31 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* dialog for renaming file */}
       <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
-        <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">{t("browser.dialogs.rename.title")}</DialogTitle>
+            <DialogTitle>{t("browser.dialogs.rename.title")}</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleRenameSubmit} className="space-y-5 pt-2">
+          <form onSubmit={handleRenameSubmit} className="space-y-4">
             <Input
               value={newFileName}
               onChange={(e) => setNewFileName(e.target.value)}
               placeholder={t("browser.dialogs.rename.placeholder")}
               autoFocus
-              className="rounded-xl h-11 px-3.5 border-slate-300 dark:border-white/[0.08] bg-white dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#1a73e8]/40"
+              className="rounded-xl h-10 px-3.5 text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
             <DialogFooter className="gap-2 justify-end">
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setRenameDialogOpen(false)}
-                className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+                className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               >
                 {t("browser.dialogs.cancel")}
               </Button>
               <Button
                 type="submit"
                 disabled={!newFileName.trim()}
-                className="rounded-xl h-9.5 px-5 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold shadow-sm cursor-pointer border-0 disabled:opacity-40"
+                className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
               >
                 {t("browser.dialogs.rename.submit")}
               </Button>
@@ -2754,14 +2754,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       {/* Empty Trash confirmation dialog (replaces window.confirm)           */}
       {/* ------------------------------------------------------------------ */}
       <Dialog open={emptyTrashDialogOpen} onOpenChange={setEmptyTrashDialogOpen}>
-        <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600" />
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.emptyTrash.title")}
             </DialogTitle>
           </DialogHeader>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-1">
+          <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
             <Trans
               t={t}
               i18nKey="browser.dialogs.emptyTrash.description"
@@ -2769,11 +2769,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               components={{ strong: <strong /> }}
             />
           </p>
-          <DialogFooter className="mt-5 flex gap-2 justify-end">
+          <DialogFooter className="flex gap-2 justify-end">
             <Button
               variant="ghost"
               size="sm"
-              className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               onClick={() => setEmptyTrashDialogOpen(false)}
             >
               {t("browser.dialogs.cancel")}
@@ -2781,7 +2781,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             <Button
               size="sm"
               disabled={isOperating}
-              className="rounded-xl h-9.5 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer border-0"
+              className="rounded-lg h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer border-0"
               onClick={async () => {
                 setEmptyTrashDialogOpen(false);
                 await emptyTrash();
@@ -2798,15 +2798,15 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       {/* Individual item permanent delete confirmation dialog               */}
       {/* ------------------------------------------------------------------ */}
       <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600" />
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.deleteItem.title")}
             </DialogTitle>
           </DialogHeader>
           {deleteTarget && (
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-1">
+            <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
               <Trans
                 t={t}
                 i18nKey={
@@ -2819,11 +2819,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               />
             </p>
           )}
-          <DialogFooter className="mt-5 flex gap-2 justify-end">
+          <DialogFooter className="flex gap-2 justify-end">
             <Button
               variant="ghost"
               size="sm"
-              className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               onClick={() => setDeleteTarget(null)}
             >
               {t("browser.dialogs.cancel")}
@@ -2831,7 +2831,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             <Button
               size="sm"
               disabled={isOperating}
-              className="rounded-xl h-9.5 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer border-0"
+              className="rounded-lg h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer border-0"
               onClick={async () => {
                 if (deleteTarget) {
                   const targetId = deleteTarget.id;
@@ -2849,14 +2849,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       {/* Bulk permanent delete confirmation dialog                           */}
       {/* ------------------------------------------------------------------ */}
       <Dialog open={bulkDeleteDialogOpen} onOpenChange={setBulkDeleteDialogOpen}>
-        <DialogContent className="rounded-2xl sm:rounded-3xl max-w-sm sm:max-w-md p-6 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
+        <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600" />
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.bulkDelete.title")}
             </DialogTitle>
           </DialogHeader>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed mt-1">
+          <p className="text-xs sm:text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
             <Trans
               t={t}
               i18nKey="browser.dialogs.bulkDelete.description"
@@ -2864,11 +2864,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               components={{ strong: <strong /> }}
             />
           </p>
-          <DialogFooter className="mt-5 flex gap-2 justify-end">
+          <DialogFooter className="flex gap-2 justify-end">
             <Button
               variant="ghost"
               size="sm"
-              className="rounded-xl h-9.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              className="rounded-lg h-9 px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
               onClick={() => setBulkDeleteDialogOpen(false)}
             >
               {t("browser.dialogs.cancel")}
@@ -2876,7 +2876,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             <Button
               size="sm"
               disabled={isOperating}
-              className="rounded-xl h-9.5 px-5 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer border-0"
+              className="rounded-lg h-9 px-4 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white shadow-xs cursor-pointer border-0"
               onClick={confirmBulkDelete}
             >
               {isOperating ? t("browser.dialogs.deleting") : t("browser.dialogs.deleteForever")}

@@ -99,7 +99,7 @@ export default function StarPromptDialog() {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-2rem)] max-w-[390px] sm:max-w-[440px] p-0 gap-0 rounded-2xl sm:rounded-3xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0c0d10] shadow-2xl shadow-black/30 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-200 ease-out"
+        className="w-[calc(100%-2rem)] max-w-[390px] sm:max-w-[440px] p-0 gap-0 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e1015] shadow-2xl shadow-black/30 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden"
       >
         {/* ── Close (×) button — acts as "Maybe later" ── */}
         <button
@@ -127,9 +127,9 @@ export default function StarPromptDialog() {
         <div className="flex flex-col gap-2 px-5 pb-5 sm:px-6 sm:pb-6 shrink-0">
           <Button
             onClick={handleStar}
-            className="w-full h-9.5 rounded-xl text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white shadow-xs active:scale-[0.98] transition-all cursor-pointer border border-blue-400/20"
+            className="w-full h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-all cursor-pointer border-0"
           >
-            <Star className="h-3.5 w-3.5 mr-1.5 fill-current text-amber-300" />
+            <Star className="h-3.5 w-3.5 mr-1.5 fill-current text-amber-300 dark:text-[#003258]" />
             {t("starPrompt.starButton")}
           </Button>
 
@@ -137,14 +137,14 @@ export default function StarPromptDialog() {
             <Button
               variant="outline"
               onClick={handleMaybeLater}
-              className="flex-1 h-9 rounded-xl text-xs font-medium border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer"
+              className="flex-1 h-9 rounded-lg text-xs font-medium border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer"
             >
               {t("starPrompt.maybeLater")}
             </Button>
             <Button
               variant="ghost"
               onClick={handleDontAskAgain}
-              className="flex-1 h-9 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer"
+              className="flex-1 h-9 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.04] cursor-pointer"
             >
               {t("starPrompt.dontAskAgain")}
             </Button>

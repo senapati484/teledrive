@@ -159,12 +159,12 @@ export function BackupProgressOverlay() {
     state.status === "failed"
       ? "border-rose-300 dark:border-rose-800 bg-rose-50/95 dark:bg-rose-950/70"
       : state.status === "cancelled"
-        ? "border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#141518]"
+        ? "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0e1015]"
         : isPartial
         ? "border-amber-300 dark:border-amber-800 bg-amber-50/95 dark:bg-amber-950/70"
         : state.status === "done"
           ? "border-emerald-300 dark:border-emerald-800 bg-emerald-50/95 dark:bg-emerald-950/70"
-          : "border-slate-200 dark:border-white/[0.06] bg-white dark:bg-[#141518]";
+          : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0e1015]";
 
   const iconColor =
     state.status === "failed"
@@ -242,7 +242,7 @@ export function BackupProgressOverlay() {
           <button
             type="button"
             onClick={() => state.clear()}
-            className="h-7 w-7 rounded-full hover:bg-[#F0F4F9] dark:hover:bg-[#1f2124] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] shrink-0 transition-colors cursor-pointer"
+            className="h-7 w-7 rounded-full hover:bg-[#F0F4F9] dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
             aria-label={t("backup.dismiss")}
           >
             <X className="h-4 w-4" />
