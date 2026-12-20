@@ -1124,7 +1124,7 @@ async fn run_actor(
     };
     let result = tokio::select! {biased;_=stop.changed()=>return,r=boot=>r};
     login_proxy_state(&mut m.frame, loaded_route);
-    let mut backup = BackupRuntime::open(profile.clone(), !mode.is_telegram()).await;
+    let mut backup = BackupRuntime::open(profile.clone()).await;
     m.frame.backup = backup.snapshot.clone();
     m.frame.busy = false;
     m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));

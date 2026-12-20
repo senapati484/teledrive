@@ -13,6 +13,10 @@ use tokio::task::JoinHandle;
 
 #[derive(Clone, Debug)]
 pub enum BackupRequest {
+    /// Replace all relative exclude rules after validation.
+    Exclusions(Vec<String>),
+    /// Verify objects against the manifest and re-copy damaged entries.
+    Repair,
     Add(PathBuf),
     Remove(u64),
     SetSchedule(Schedule),
@@ -39,9 +43,9 @@ pub(crate) struct BackupRuntime {
     retry_after: u64,
 }
 impl BackupRuntime {
-    pub async fn open(profile: PathBuf, offline: bool) -> Self {
+    pub async fn open(profile: PathBuf) -> Self {
         let mut rt = Self::default();
-        if offline {
+        {
             match tokio::task::spawn_blocking(move || {
                 let engine = BackupEngine::open(&profile)?;
                 let view = engine.view()?;
@@ -75,8 +79,8 @@ impl BackupRuntime {
             self.snapshot.error = Some("Local Device Backup is not available for this profile");
             return;
         };
-        if matches!(request, BackupRequest::Run) {
-            self.start(engine);
+        if matches!(request, BackupRequest::Run | BackupRequest::Repair) {
+            self.start(engine, matches!(request, BackupRequest::Repair), false);
             return;
         }
 
@@ -84,7 +88,8 @@ impl BackupRuntime {
             BackupRequest::Add(path) => engine.add_source(&path),
             BackupRequest::Remove(id) => engine.remove_source(id),
             BackupRequest::SetSchedule(schedule) => engine.set_schedule(schedule),
-            BackupRequest::Run | BackupRequest::Cancel => unreachable!(),
+            BackupRequest::Exclusions(patterns) => engine.set_exclusions(patterns),
+            BackupRequest::Run | BackupRequest::Cancel | BackupRequest::Repair => unreachable!(),
         })
         .await;
         match outcome {
@@ -96,7 +101,7 @@ impl BackupRuntime {
         }
     }
 
-    fn start(&mut self, engine: BackupEngine) {
+    fn start(&mut self, engine: BackupEngine, verify: bool, on_change: bool) {
         if self
             .snapshot
             .view
@@ -111,7 +116,7 @@ impl BackupRuntime {
         self.snapshot.running = true;
         self.snapshot.cancelling = false;
         self.pending = Some(tokio::task::spawn_blocking(move || {
-            engine.run(cancel.as_ref())
+            engine.copy_sources(cancel.as_ref(), verify, on_change)
         }));
     }
 
@@ -141,7 +146,12 @@ impl BackupRuntime {
         let Some(engine) = self.engine.clone() else {
             return false;
         };
-        self.start(engine);
+        let watch = self
+            .snapshot
+            .view
+            .as_ref()
+            .is_some_and(|v| v.schedule == Schedule::OnChange);
+        self.start(engine, false, watch);
         self.snapshot.running
     }
 
@@ -161,7 +171,7 @@ impl BackupRuntime {
         match result {
             Ok(Ok(view)) => {
                 self.snapshot.view = Some(Arc::new(view));
-                self.retry_after = now_unix_ms().saturating_add(60_000);
+                self.retry_after = now_unix_ms().saturating_add(30_000);
             }
             _ => {
                 // A broken disk or cancelled/failed initialize cannot busy-spin.

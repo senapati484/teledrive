@@ -74,6 +74,8 @@ fn unix_ms(time: SystemTime) -> f64 {
 pub enum Schedule {
     #[default]
     Off,
+    /// Poll the selected trees for changes while the app is open.
+    OnChange,
     Hours6,
     Hours12,
     Hours24,
@@ -90,7 +92,7 @@ impl Schedule {
     }
     pub const fn hours(self) -> u32 {
         match self {
-            Self::Off => 0,
+            Self::Off | Self::OnChange => 0,
             Self::Hours6 => 6,
             Self::Hours12 => 12,
             Self::Hours24 => 24,
@@ -118,6 +120,8 @@ pub struct BackupRun {
 
 #[derive(Debug, Clone)]
 pub struct BackupView {
+    /// User-defined glob patterns relative to each source.
+    pub exclusions: Vec<String>,
     pub sources: Vec<BackupSource>,
     pub schedule: Schedule,
     pub output: PathBuf,
@@ -144,6 +148,8 @@ struct Source {
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct Config {
+    #[serde(default)]
+    exclusions: Vec<String>,
     version: u8,
     next_id: u64,
     sources: Vec<Source>,
@@ -153,6 +159,7 @@ struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            exclusions: Vec::new(),
             version: 1,
             next_id: 1,
             sources: vec![],
@@ -160,6 +167,24 @@ impl Default for Config {
             schedule_changed_unix_ms: 0,
         }
     }
+}
+
+fn exclusion_set(patterns: &[String]) -> io::Result<globset::GlobSet> {
+    if patterns.len() > 20 {
+        return Err(bad("too many exclusion patterns"));
+    }
+    let mut rules = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        if pattern.is_empty() || pattern.len() > 240 || pattern.chars().any(char::is_control) {
+            return Err(bad("invalid exclusion pattern"));
+        }
+        let glob = globset::GlobBuilder::new(&pattern.replace('\\', "/"))
+            .case_insensitive(cfg!(windows))
+            .build()
+            .map_err(io::Error::other)?;
+        rules.add(glob);
+    }
+    rules.build().map_err(io::Error::other)
 }
 
 #[derive(Clone)]
@@ -242,6 +267,7 @@ impl BackupEngine {
         {
             return Err(bad("invalid local backup configuration"));
         }
+        exclusion_set(&config.exclusions)?;
         Ok(config)
     }
     fn write_config(&self, config: &Config) -> io::Result<()> {
@@ -301,12 +327,16 @@ impl BackupEngine {
             None
         } else {
             let last = last_run.as_ref().map_or(0, |run| run.completed_unix_ms);
-            Some(
-                last.max(config.schedule_changed_unix_ms)
-                    .saturating_add(u64::from(config.schedule.hours()) * 3_600_000),
-            )
+            Some(last.max(config.schedule_changed_unix_ms).saturating_add(
+                if config.schedule == Schedule::OnChange {
+                    30_000
+                } else {
+                    u64::from(config.schedule.hours()) * 3_600_000
+                },
+            ))
         };
         Ok(BackupView {
+            exclusions: config.exclusions,
             sources: config
                 .sources
                 .into_iter()
@@ -371,6 +401,15 @@ impl BackupEngine {
         self.view_config(config)
     }
 
+    pub(crate) fn set_exclusions(&self, patterns: Vec<String>) -> io::Result<BackupView> {
+        exclusion_set(&patterns)?;
+        let _guard = self.lock()?;
+        let mut config = self.config()?;
+        config.exclusions = patterns;
+        self.write_config(&config)?;
+        self.view_config(config)
+    }
+
     pub fn set_schedule(&self, schedule: Schedule) -> io::Result<BackupView> {
         let _guard = self.lock()?;
         let mut config = self.config()?;
@@ -398,6 +437,15 @@ impl BackupEngine {
     }
 
     pub fn run(&self, cancel: &AtomicBool) -> io::Result<BackupView> {
+        self.copy_sources(cancel, false, false)
+    }
+
+    pub(crate) fn copy_sources(
+        &self,
+        cancel: &AtomicBool,
+        verify: bool,
+        on_change: bool,
+    ) -> io::Result<BackupView> {
         let _guard = self.lock()?;
         let config = self.config()?;
         if config.sources.is_empty() {
@@ -408,7 +456,10 @@ impl BackupEngine {
         let store = ManifestStore::new(self.base());
         let manifest = store.load(CHANNEL)?;
         let output = self.base().join(OBJECTS);
-        let mut walk = Walk::default();
+        let mut walk = Walk {
+            exclusions: Some(exclusion_set(&config.exclusions)?),
+            ..Walk::default()
+        };
         let mut roots = BTreeMap::new();
         for source in &config.sources {
             if is_cancelled(cancel) || walk.at_limit {
@@ -445,7 +496,14 @@ impl BackupEngine {
                         == Some(current.stamp.as_str());
                 let object_present = checked_optional_file(&object_path(&output, entry.message_id))
                     .is_ok_and(|m| m.is_some_and(|m| m.len() == entry.size));
-                if same_source && object_present {
+                let intact = !verify
+                    || (object_present
+                        && entry.hash.as_ref().is_some_and(|expected| {
+                            File::open(object_path(&output, entry.message_id))
+                                .and_then(content_sha256)
+                                .is_ok_and(|actual| actual == *expected)
+                        }));
+                if same_source && object_present && intact {
                     // Match the already loaded number for older local manifests
                     // containing sub-millisecond values. Exact native identity,
                     // timestamps, size and the copy are all verified above.
@@ -454,6 +512,29 @@ impl BackupEngine {
                     changed.push(file.abs_path.clone());
                 }
             }
+        }
+        if on_change
+            && changed.is_empty()
+            && walk.failed == 0
+            && walk.missing.is_empty()
+            && !walk.at_limit
+            && !is_cancelled(cancel)
+            && manifest.last_attempt_at.is_some()
+            && walk.files.len()
+                == manifest
+                    .entries
+                    .values()
+                    .filter(|e| !e.source_missing)
+                    .count()
+            && walk
+                .files
+                .iter()
+                .all(|file| manifest.entries.contains_key(&file.abs_path))
+        {
+            // Leave the manifest, version history and last actual run time untouched.
+            let mut view = self.view_config(config)?;
+            view.next_due_unix_ms = Some(now_unix_ms().saturating_add(30_000));
+            return Ok(view);
         }
         let existing_bytes = storage_bytes(&output, cancel);
         let mut backend = LocalBackend {
@@ -804,6 +885,7 @@ fn source_stamp(f: &File) -> io::Result<(FileIdentity, u64, f64, String)> {
 
 #[derive(Default)]
 struct Walk {
+    exclusions: Option<globset::GlobSet>,
     seen: usize,
     path_bytes: usize,
     files: Vec<WalkedFile>,
@@ -890,6 +972,11 @@ impl Walk {
                 }
             };
             let nested = relative.join(&name);
+            if self.exclusions.as_ref().is_some_and(|patterns| {
+                patterns.is_match(&nested) || patterns.is_match(Path::new(&name))
+            }) {
+                continue;
+            }
             if ty.is_dir() {
                 if name == ".git" || name == "node_modules" {
                     continue;
@@ -1167,6 +1254,43 @@ mod tests {
         fs::create_dir(&profile).unwrap();
         fs::create_dir(&source).unwrap();
         (tmp, BackupEngine::open(&profile).unwrap(), source)
+    }
+
+    #[test]
+    fn change_scan_respects_globs_skips_unchanged_runs_and_repairs_bad_bytes() {
+        let (_tmp, engine, source) = setup();
+        fs::write(source.join("keep"), b"good").unwrap();
+        fs::write(source.join("omit.tmp"), b"scratch").unwrap();
+        fs::create_dir(source.join("cache")).unwrap();
+        fs::write(source.join("cache/child"), b"cached").unwrap();
+        engine.add_source(&source).unwrap();
+        engine
+            .set_exclusions(vec!["*.tmp".into(), "cache".into()])
+            .unwrap();
+        assert!(engine.set_exclusions(vec!["[".into()]).is_err());
+        assert_eq!(engine.view().unwrap().exclusions.len(), 2);
+        engine.set_schedule(Schedule::OnChange).unwrap();
+        let cancel = AtomicBool::new(false);
+        let first = engine.run(&cancel).unwrap();
+        assert_eq!(first.last_run.unwrap().copied, 1);
+        let store = ManifestStore::new(engine.base());
+        let manifest = store.load(CHANNEL).unwrap();
+        let entry = manifest.entries.values().next().unwrap();
+        let copy = object_path(&first.output, entry.message_id);
+        engine.copy_sources(&cancel, false, true).unwrap();
+        assert_eq!(store.load(CHANNEL).unwrap().generation, manifest.generation);
+        fs::write(&copy, b"oops").unwrap();
+        engine.copy_sources(&cancel, true, false).unwrap();
+        let fixed = store.load(CHANNEL).unwrap();
+        let latest = fixed.entries.values().next().unwrap();
+        assert_ne!(latest.message_id, entry.message_id);
+        assert_eq!(
+            fs::read(object_path(&first.output, latest.message_id)).unwrap(),
+            b"good"
+        );
+        fs::write(source.join("keep"), b"updated").unwrap();
+        let changed = engine.copy_sources(&cancel, false, true).unwrap();
+        assert_eq!(changed.last_run.unwrap().copied, 1);
     }
 
     #[test]
