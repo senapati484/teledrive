@@ -1084,13 +1084,23 @@ async fn io_action(
                     "Choose a folder outside RE-TeleDrive's profile. Nothing was copied.",
                     "Выберите папку вне профиля RE-TeleDrive. Ничего не скопировано.",
                 ).into()),
-                _ => return Err(l.text(
-                    "The source folder could not be imported safely. Nothing was copied.",
-                    "Не удалось безопасно импортировать исходную папку. Ничего не скопировано.",
-                ).into()),
+                _failure => {
+                    #[cfg(test)]
+                    match _failure {
+                        Ok(Err(error)) => eprintln!("synthetic folder source preflight: {error:?}"),
+                        Err(error) => eprintln!("synthetic folder source worker: {error}"),
+                        Ok(Ok(_)) => unreachable!(),
+                    }
+                    return Err(l.text(
+                        "The source folder could not be imported safely. Nothing was copied.",
+                        "Не удалось безопасно импортировать исходную папку. Ничего не скопировано.",
+                    ).into());
+                }
             };
             progress(out, l.text("Copying the folder…", "Копируем папку…").into());
             let report = session.import_local_folder(tree, folder.as_deref()).await.map_err(|err| {
+                #[cfg(test)]
+                eprintln!("synthetic folder transaction error: {err:?}");
                 match err.downcast_ref::<LocalFolderImportError>() {
                     Some(LocalFolderImportError::DestinationConflict) => l.text(
                         "The destination already has a folder or file with this name. Nothing was replaced.",

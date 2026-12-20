@@ -196,8 +196,12 @@ fn rejected(controller: &mut Controller, profile: &Path, selected: PathBuf) {
 #[test]
 fn uploads_unicode_tree_in_the_actor_selected_folder_and_reopens_exact_bytes() {
     let temp = tempfile::tempdir().unwrap();
-    let profile = temp.path().join("private-profile");
-    let selected = temp.path().join("Проект");
+    // The fixture itself is known ordinary; use the same normalized DOS path
+    // that a successful modern Windows picker supplies. The dedicated test
+    // below still exercises a raw alias and the deliberate refusal separately.
+    let canonical = temp.path().canonicalize().unwrap();
+    let profile = canonical.join("private-profile");
+    let selected = canonical.join("Проект");
     let nested = selected.join("Вложено");
     fs::create_dir_all(nested.join("Пусто")).unwrap();
     fs::create_dir(selected.join("Пустая папка")).unwrap();
@@ -231,8 +235,19 @@ fn uploads_unicode_tree_in_the_actor_selected_folder_and_reopens_exact_bytes() {
         }
         !c.has_pending() && !c.snapshot().busy
     });
-    assert_eq!(actor.snapshot().path(), "/Назначение");
-    assert_eq!(listed(&actor), [("Проект", true)]);
+    assert_eq!(
+        actor.snapshot().path(),
+        "/Назначение",
+        "positive Unicode folder import: {}",
+        actor.snapshot().status
+    );
+    assert_eq!(
+        listed(&actor),
+        [("Проект", true)],
+        "positive Unicode folder import: {}; transfer notice: {:?}",
+        actor.snapshot().status,
+        actor.snapshot().transfer_notice
+    );
     assert!(matches!(
         actor.snapshot().transfer_notice,
         Some((_, TransferNotice::Uploaded))
@@ -297,10 +312,11 @@ fn uploads_unicode_tree_in_the_actor_selected_folder_and_reopens_exact_bytes() {
 #[test]
 fn rejects_case_and_exact_root_collisions_without_replacing_original_payload() {
     let temp = tempfile::tempdir().unwrap();
-    let profile = temp.path().join("private-profile");
-    let original = temp.path().join("original").join("Package");
-    let exact = temp.path().join("same").join("Package");
-    let folded = temp.path().join("different").join("pAcKaGe");
+    let canonical = temp.path().canonicalize().unwrap();
+    let profile = canonical.join("private-profile");
+    let original = canonical.join("original").join("Package");
+    let exact = canonical.join("same").join("Package");
+    let folded = canonical.join("different").join("pAcKaGe");
     for (folder, bytes) in [
         (&original, b"Unchanged original".as_slice()),
         (&exact, b"Conflicting exact replacement".as_slice()),
@@ -315,7 +331,13 @@ fn rejects_case_and_exact_root_collisions_without_replacing_original_payload() {
     open(&mut actor, "Target", "/Target");
     actor.dispatch(Action::UploadFolder(original)).unwrap();
     complete(&mut actor);
-    assert_eq!(listed(&actor), [("Package", true)]);
+    assert_eq!(
+        listed(&actor),
+        [("Package", true)],
+        "positive ASCII folder import before checking collisions: {}; transfer notice: {:?}",
+        actor.snapshot().status,
+        actor.snapshot().transfer_notice
+    );
     let id = row(&actor, "Package", true).id.clone();
     rejected(&mut actor, &profile, exact);
     rejected(&mut actor, &profile, folded);
@@ -328,6 +350,175 @@ fn rejects_case_and_exact_root_collisions_without_replacing_original_payload() {
         b"Unchanged original",
     );
     shutdown(actor);
+}
+
+fn synthetic_error(error: &(dyn std::error::Error + 'static), temp: &Path) -> String {
+    use re_teledrive::native_session::LocalFolderImportError;
+    let mut cause = Some(error);
+    let mut clues = Vec::new();
+    let fixture = temp.to_string_lossy();
+    let portable_fixture = fixture.replace('\\', "/");
+    let extended_fixture = format!(r"\\?\{fixture}");
+    while let Some(e) = cause.filter(|_| clues.len() < 6) {
+        if let Some(io) = e.downcast_ref::<std::io::Error>() {
+            clues.push(format!(
+                "io kind={:?}, raw_os_error={:?}",
+                io.kind(),
+                io.raw_os_error()
+            ));
+        } else if let Some(stage) = e.downcast_ref::<LocalFolderImportError>() {
+            clues.push(format!("typed profile error={stage:?}"));
+        } else {
+            let msg = e
+                .to_string()
+                .replace(&extended_fixture, "<synthetic-fixture>")
+                .replace(fixture.as_ref(), "<synthetic-fixture>")
+                .replace(&portable_fixture, "<synthetic-fixture>");
+            clues.push(msg.chars().filter(|c| !c.is_control()).take(200).collect());
+        }
+        cause = e.source();
+    }
+    clues.join(" → ")
+}
+
+#[test]
+fn direct_local_folder_import_identifies_synthetic_stage_boundaries() {
+    use crate::folder_source;
+    use re_teledrive::native_session::{LocalFolderEntry, LocalFolderTree, Session};
+
+    let temp = tempfile::tempdir().unwrap();
+    let canonical = temp.path().canonicalize().unwrap();
+    let profile = canonical.join("offline-profile");
+    let selected_no_payload = canonical.join("DirectoriesOnly");
+    let selected_plain = canonical.join("PlainReadHandle");
+    let selected_cap = canonical.join("Избранное для диагностики");
+    fs::create_dir_all(selected_no_payload.join("Empty")).unwrap();
+    fs::create_dir(&selected_plain).unwrap();
+    fs::create_dir(&selected_cap).unwrap();
+    let bytes = b"Synthetic folder stage payload, no account state";
+    let ordinary = selected_plain.join("payload.bin");
+    fs::write(&ordinary, bytes).unwrap();
+    fs::write(selected_cap.join("байты.bin"), bytes).unwrap();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut s = Session::open(profile.clone(), false, false)
+            .await
+            .unwrap_or_else(|e| {
+                panic!(
+                    "synthetic profile open: {}",
+                    synthetic_error(e.as_ref(), temp.path())
+                )
+            });
+        s.command(serde_json::json!({"action":"create_folder","name":"Known destination"}))
+            .await
+            .unwrap_or_else(|e| {
+                panic!(
+                    "synthetic destination publication: {}",
+                    synthetic_error(e.as_ref(), temp.path())
+                )
+            });
+        let dest = s
+            .files()
+            .iter()
+            .find(|f| f.is_dir() && f.name() == "Known destination")
+            .expect("synthetic destination visible")
+            .id()
+            .to_owned();
+
+        let legacy = temp.path().join("Избранное для диагностики");
+        let long = selected_cap.canonicalize().unwrap();
+        let path_parts = |path: &Path| {
+            path.components().filter_map(|part| match part {
+                std::path::Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+                _ => None, // Drive/verbatim spelling itself isn't an 8.3 alias.
+            }).collect::<Vec<_>>()
+        };
+        let same_components = path_parts(&legacy) == path_parts(&long);
+        let raw_preflight = folder_source::preflight(&legacy, &profile).map(|_| ());
+        #[cfg(windows)]
+        if !same_components {
+            assert!(
+                raw_preflight.is_err(),
+                "an alternate raw DOS path spelling must not be accepted"
+            );
+        }
+        let mut dot_alias = long.as_os_str().to_owned();
+        let sep = std::path::MAIN_SEPARATOR;
+        // Append to OsString rather than PathBuf: pushing onto a verbatim
+        // Windows path may otherwise normalize the test's literal '..'.
+        dot_alias.push(format!("{sep}..{sep}Избранное для диагностики"));
+        assert!(
+            matches!(folder_source::preflight(Path::new(&dot_alias), &profile),
+                Err(folder_source::FolderSourceError::UnsafeSource)),
+            "raw dot-dot spelling of the synthetic source must be refused"
+        );
+
+        let no_payload = folder_source::preflight(&selected_no_payload, &profile)
+            .map_err(|e| format!("preflight={e:?}"));
+        let plain_payload = fs::File::open(ordinary)
+            .map(|source| LocalFolderTree {
+                root: "PlainReadHandle".into(),
+                entries: vec![LocalFolderEntry::File {
+                    components: vec!["payload.bin".into()],
+                    source,
+                    expected_len: bytes.len() as u64,
+                }],
+            })
+            .map_err(|e| {
+                format!(
+                    "ordinary source open kind={:?}, raw_os_error={:?}",
+                    e.kind(),
+                    e.raw_os_error()
+                )
+            });
+        let capability_payload = folder_source::preflight(&long, &profile)
+            .map_err(|e| format!("preflight={e:?}"));
+
+        let mut stage_results = Vec::new();
+        for (stage, tree, expected) in [
+            (
+                "preflight/directory-only plan+catalog",
+                no_payload,
+                (2, 0, 0),
+            ),
+            (
+                "plain-read-handle plan+stage+catalog",
+                plain_payload,
+                (1, 1, bytes.len() as u64),
+            ),
+            (
+                "preflight-handle plan+stage+catalog",
+                capability_payload,
+                (1, 1, bytes.len() as u64),
+            ),
+        ] {
+            let report = match tree {
+                Ok(tree) => s
+                    .import_local_folder(tree, Some(&dest))
+                    .await
+                    .map(|r| (r.folders, r.files, r.bytes))
+                    .map_err(|e| synthetic_error(e.as_ref(), temp.path())),
+                Err(e) => Err(e),
+            };
+            let count = s.files().len();
+            let staged = fs::read_dir(profile.join("objects"))
+                .map(|entries| entries.count())
+                .unwrap_or(0);
+            stage_results.push((stage, report, expected, count, staged));
+        }
+        assert!(
+            stage_results
+                .iter()
+                .all(|(_, result, expected, _, _)| result.as_ref() == Ok(expected)),
+            "same raw/canonical path components={same_components}, raw preflight={raw_preflight:?}; synthetic stage results (catalog rows, object entries): {stage_results:#?}"
+        );
+        assert_eq!(s.files().len(), 7);
+        assert_eq!(entries(&profile.join("objects")).len(), 2);
+    });
 }
 
 #[test]
