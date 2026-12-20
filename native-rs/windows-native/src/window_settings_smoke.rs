@@ -304,57 +304,175 @@ fn interval_report(presentations: usize, gaps: &[Duration]) -> serde_json::Value
     })
 }
 
+const CORNER_OFFSETS: [(i32, i32); 9] = [
+    (0, 0),
+    (2, 1),
+    (4, 3),
+    (7, 4),
+    (10, 6),
+    (13, 7),
+    (16, 3),
+    (20, 2),
+    (22, 4),
+];
+const CORNER_NAMES: [&str; 4] = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+/// Describe an unreadable HWND pixel without reading pixels from other windows.
+/// A clip exclusion by itself does not establish what obscured the point.
+unsafe fn corner_visibility(h: HWND, point: POINT, in_clip: bool) -> String {
+    let mut client = RECT::default();
+    let has_client = GetClientRect(h, &mut client) != 0;
+    let in_client = has_client.then(|| {
+        Rect::new(
+            client.left,
+            client.top,
+            client.right - client.left,
+            client.bottom - client.top,
+        )
+        .contains(point.x, point.y)
+    });
+    let mut screen = point;
+    let owner = if in_client != Some(true) || ClientToScreen(h, &mut screen) == 0 {
+        "not available".to_owned()
+    } else {
+        let found = WindowFromPoint(screen);
+        if found == h {
+            "expected HWND".to_owned()
+        } else if found.is_null() {
+            "no HWND at screen point".to_owned()
+        } else if IsChild(h, found) != 0 {
+            format!("own child HWND ({found:p}) covers point")
+        } else {
+            format!("different HWND ({found:p}) covers point")
+        }
+    };
+    format!(
+        "inside_hwnd_client={in_client:?}, in_owner_dc_clip={in_clip}, screen=({}, {}), hit={owner}",
+        screen.x, screen.y
+    )
+}
+
 /// Outside, antialiased edge, and inside of each fixed rounded pane corner.
 /// <=7 DIP vertically excludes the scrollbar, which starts at 8 DIP.
 unsafe fn corner_pixels(
     h: HWND,
     l: &crate::settings_panel::SettingsLayout,
+    reference: Option<&[u32]>,
 ) -> Result<Vec<u32>, String> {
     let p = |n| paint::px(l.dpi, n);
     let (sheet, radius) = l
         .sheet_contour()
         .ok_or("Settings corner proof needs the native desktop sheet.")?;
+    let client = l.client;
+    let context = || {
+        format!(
+            "section={:?}, pass={}, dpi={}, radius={radius}, sheet={sheet:?}, viewport={:?}, client={client:?}",
+            l.section,
+            if reference.is_some() {
+                "against seeded mask"
+            } else {
+                "initial seed"
+            },
+            l.dpi,
+            l.viewport,
+        )
+    };
     if sheet.w < p(96) || sheet.h < p(40) || radius < p(16) {
-        return Err("Settings corner proof needs the real rounded sheet.".into());
+        return Err(format!(
+            "Settings corner proof needs the real rounded sheet ({})",
+            context()
+        ));
     }
     let left = sheet.x;
     let right = sheet.right() - 1;
     let top = sheet.y;
     let bottom = sheet.bottom() - 1;
-    let offsets = [
-        (0, 0),
-        (2, 1),
-        (4, 3),
-        (7, 4),
-        (10, 6),
-        (13, 7),
-        (16, 3),
-        (20, 2),
-        (22, 4),
-    ];
+    let positions = |corner: usize, point: usize| {
+        let (x, y, dx, dy) = [
+            (left, top, 1, 1),
+            (right, top, -1, 1),
+            (left, bottom, 1, -1),
+            (right, bottom, -1, -1),
+        ][corner];
+        let (u, v) = CORNER_OFFSETS[point];
+        POINT {
+            x: x + dx * p(u),
+            y: y + dy * p(v),
+        }
+    };
+    let n = CORNER_OFFSETS.len();
+    let color_at = |colors: &[u32], index| {
+        colors
+            .get(index)
+            .map_or_else(|| "none".to_owned(), |c| format!("{c:#010X}"))
+    };
     GdiFlush();
     let dc = GetDC(h);
     if dc.is_null() {
-        return Err("Could not sample the Settings window corners.".into());
+        return Err(format!(
+            "Could not sample the Settings window corners ({})",
+            context()
+        ));
     }
-    let mut pixels = Vec::with_capacity(4 * offsets.len());
-    for (x, y, dx, dy) in [
-        (left, top, 1, 1),
-        (right, top, -1, 1),
-        (left, bottom, 1, -1),
-        (right, bottom, -1, -1),
-    ] {
-        for (u, v) in offsets {
-            pixels.push(GetPixel(dc, x + dx * p(u), y + dy * p(v)));
+    let mut pixels = Vec::with_capacity(CORNER_NAMES.len() * n);
+    for (corner, name) in CORNER_NAMES.iter().enumerate() {
+        for (point, offset) in CORNER_OFFSETS.iter().enumerate() {
+            let at = positions(corner, point);
+            let color = GetPixel(dc, at.x, at.y);
+            if color == u32::MAX {
+                let in_clip = PtVisible(dc, at.x, at.y) != 0;
+                ReleaseDC(h, dc);
+                let visibility = corner_visibility(h, at, in_clip);
+                let seeded = reference
+                    .map_or_else(|| "none".to_owned(), |r| color_at(r, corner * n + point));
+                return Err(format!(
+                    "Settings {name} corner point {point} offset={offset:?} at ({}, {}) was unreadable: CLR_INVALID={color:#010X}, seed={seeded}, {visibility} ({}).",
+                    at.x,
+                    at.y,
+                    context()
+                ));
+            }
+            pixels.push(color);
         }
     }
     ReleaseDC(h, dc);
-    if pixels.contains(&u32::MAX)
-        || pixels
-            .chunks_exact(offsets.len())
-            .any(|corner| corner.iter().all(|p| *p == corner[0]))
-    {
-        return Err("At least one Settings corner had no readable rounded mask.".into());
+    for (corner, actual) in pixels.chunks_exact(n).enumerate() {
+        let name = CORNER_NAMES[corner];
+        let seeded = reference.and_then(|r| r.get(corner * n..(corner + 1) * n));
+        if actual.iter().all(|&c| c == actual[0]) {
+            let a = positions(corner, 0);
+            let b = positions(corner, n - 1);
+            let seed_colors = seeded.map_or_else(|| "none".to_owned(), |r| format!("{r:X?}"));
+            return Err(format!(
+                "Settings {name} corner had {n} readable but uniform COLORREFs {:#010X}; samples from ({}, {}) to ({}, {}), seed={seed_colors} ({}).",
+                actual[0],
+                a.x,
+                a.y,
+                b.x,
+                b.y,
+                context()
+            ));
+        }
+        if let Some(seeded) = seeded
+            && let Some(point) = actual.iter().zip(seeded).position(|(a, b)| a != b)
+        {
+            let at = positions(corner, point);
+            return Err(format!(
+                "Settings {name} corner point {point} offset={:?} at ({}, {}) changed COLORREF from {:#010X} to {:#010X} ({}).",
+                CORNER_OFFSETS[point],
+                at.x,
+                at.y,
+                seeded[point],
+                actual[point],
+                context()
+            ));
+        }
+    }
+    if reference.is_some_and(|r| r.len() != pixels.len()) {
+        return Err(format!(
+            "Settings corner reference had an invalid sample count ({})",
+            context()
+        ));
     }
     Ok(pixels)
 }
@@ -394,7 +512,7 @@ unsafe fn start_pane(h: HWND, s: &mut State, index: usize) -> Result<(), String>
 
 unsafe fn start_all_panes(h: HWND, s: &mut State) -> Result<(), String> {
     let l = s.settings_layout(h);
-    s.smoke_settings.panes.corners = corner_pixels(h, &l)?;
+    s.smoke_settings.panes.corners = corner_pixels(h, &l, None)?;
     start_pane(h, s, 0)
 }
 
@@ -403,15 +521,7 @@ unsafe fn verify_pane_corners(
     s: &mut State,
     l: &crate::settings_panel::SettingsLayout,
 ) -> Result<(), String> {
-    let expected = &s.smoke_settings.panes.corners;
-    let actual = corner_pixels(h, l)?;
-    if actual != *expected {
-        let changed = actual.iter().zip(expected).position(|(a, b)| a != b);
-        return Err(format!(
-            "Settings corner mask changed during a real paint of {:?} at sample {changed:?}.",
-            l.section
-        ));
-    }
+    corner_pixels(h, l, Some(&s.smoke_settings.panes.corners))?;
     s.smoke_settings.panes.corner_checks += 1;
     Ok(())
 }
