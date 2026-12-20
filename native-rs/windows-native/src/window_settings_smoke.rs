@@ -1007,6 +1007,13 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             }
             s.smoke_settings.panes.stopped_sections.push(key);
             eprintln!("[settings-pane-smoke] {key} verified (reduced={reopen})");
+            if !reopen {
+                let pane = &s.smoke_settings.panes;
+                eprintln!(
+                    "[settings-pane-timing] through {key}: {}",
+                    interval_report(pane.timed_frames, &pane.gaps)
+                );
+            }
             let next = s.smoke_settings.panes.index + 1;
             if next < ALL_SECTIONS.len() {
                 start_pane(h, s, next)?;
