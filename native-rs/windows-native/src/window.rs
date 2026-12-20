@@ -1,9 +1,13 @@
 //! Win32 message pump, native controls/dialogs, and capability-gated user commands.
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
+#[path = "window_create_smoke.rs"]
+mod create_smoke;
 #[path = "window_desktop.rs"]
 mod desktop_host;
 #[path = "window_drive_popup.rs"]
 mod drive_popup;
+#[path = "window_drive_scroll_smoke.rs"]
+mod drive_scroll_smoke;
 #[path = "window_frame_clock.rs"]
 mod frame_clock;
 #[path = "window_new_folder_dialog.rs"]
@@ -259,6 +263,11 @@ struct State {
     smoke_offline_ready: bool,
     smoke_settings: settings_smoke::SettingsSmoke,
     smoke_search: search_smoke::SearchSmoke,
+    smoke_create: create_smoke::CreateSmoke,
+    smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke,
+    smoke_scroll_vblank_start: Option<u64>,
+    smoke_visual_done: bool,
+    smoke_extended: bool,
     ignore_release: bool,
     filter_grab: Option<Hit>,
     smoke: bool,
@@ -309,6 +318,13 @@ impl State {
             smoke_offline_ready: false,
             smoke_settings: settings_smoke::SettingsSmoke::default(),
             smoke_search: search_smoke::SearchSmoke::default(),
+            smoke_create: create_smoke::CreateSmoke::default(),
+            smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke::default(),
+            smoke_scroll_vblank_start: None,
+            smoke_visual_done: false,
+            smoke_extended: smoke
+                && std::env::var_os("RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC")
+                    .is_some_and(|v| v == "1"),
             ignore_release: false,
             filter_grab: None,
             smoke,
@@ -426,7 +442,7 @@ impl State {
                 | Action::SetSort(_)
         );
         if forget {
-            self.scroll = 0;
+            self.reset_drive_scroll();
         }
         let clear_query = matches!(a, Action::Navigate(_) | Action::Breadcrumb(_));
         let open_folder = matches!(a, Action::Open(ref id) if self.ctl.snapshot().row(id).is_some_and(|row| row.is_dir));
@@ -452,8 +468,6 @@ impl State {
             self.reveal_new_backup_feedback();
             self.update_content_motion(h);
             self.transfer_notice(h);
-            let l = self.layout(h);
-            self.scroll = l.scroll;
             self.invalidate(h);
             if self.ctl.snapshot().preview.is_some() && !self.shown_preview && !self.closing {
                 self.shown_preview = true;
@@ -462,17 +476,20 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        let smoke_limit = if search_host::synthetic_suggestions_enabled() {
+        let smoke_limit = if self.smoke_extended {
+            46
+        } else if search_host::synthetic_suggestions_enabled() {
             33
         } else {
             12
         };
         if self.smoke && self.start.elapsed() > Duration::from_secs(smoke_limit) && !self.closing {
             let diagnosis = format!(
-                "Timed out after {} completed resize steps; scope {:?}, settings phase {}, pending actor={}, pending Search={}",
+                "Timed out after {} completed resize steps; scope {:?}, settings phase {}, Drive scroll phase {}, pending actor={}, pending Search={}",
                 self.smoke_results.len(),
                 self.ctl.snapshot().scope,
                 self.smoke_settings.phase(),
+                self.smoke_drive_scroll.phase(),
                 self.ctl.has_pending(),
                 self.suggestion_wait.is_some()
             );
@@ -906,6 +923,9 @@ impl State {
     }
     unsafe fn new_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
+        if !paint::can_new(f) {
+            return;
+        }
         let lang = f.language;
         let options = [
             popup_row(
@@ -1526,7 +1546,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         return 0;
     }
     match msg {
+        WM_WINDOWPOSCHANGED | WM_MOVE => {
+            // Compare the monitor attached to this HWND; movement within
+            // one output doesn't cause a new worker job or restart its phase.
+            data.clock.output_changed(h, false);
+        }
         WM_DISPLAYCHANGE | WM_SHOWWINDOW => {
+            data.clock.output_changed(h, msg == WM_DISPLAYCHANGE);
             // Settings scratch bitmaps are compatible with one output/mode
             // only and are not needed while that window is hidden.
             if let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut() {
@@ -1534,6 +1560,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         WM_SIZE | WM_EXITSIZEMOVE => {
+            data.clock.output_changed(h, false);
             if msg == WM_SIZE
                 && w as u32 == SIZE_MINIMIZED
                 && let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut()
@@ -1547,6 +1574,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_DPICHANGED => {
+            data.clock.output_changed(h, false);
             if l != 0 {
                 data.dpi_rect.set(Some(*(l as *const RECT)));
             }
@@ -1656,6 +1684,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
             let mut suggestions_drawn = None;
+            let mut drive_drawn = false;
             let mut empty_drawn = None;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
@@ -1707,6 +1736,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             data.settings_back_buffer.borrow_mut().clear();
+            let measuring_drive = a.smoke_drive_scroll.measuring();
             if !dc.is_null() {
                 let layout = a.layout(h);
                 let layout = if let Some(blend) = a.category_blend() {
@@ -1780,7 +1810,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         render(
                             target,
                             damage,
-                            a.smoke && frame.ready && frame.catalog_loaded,
+                            a.smoke && !measuring_drive && frame.ready && frame.catalog_loaded,
                         ),
                         false,
                     )
@@ -1809,7 +1839,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     render_base(dc, dirty)
                 };
                 let ready = frame.ready && frame.catalog_loaded;
-                if a.smoke && animated {
+                drive_drawn = observed.drawn && frame.scope == Scope::Drive && ready;
+                if a.smoke && animated && !measuring_drive {
                     if let Some(sample) = motion_sample {
                         if let Err(error) = settings_smoke::record(h, &mut a, layout, sample) {
                             a.smoke_error = Some(error);
@@ -1829,6 +1860,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
             EndPaint(h, &ps);
+            if let Some(started) = paint_started
+                && measuring_drive
+            {
+                if let Err(error) =
+                    drive_scroll_smoke::record_paint(&mut a, drive_drawn, started, Instant::now())
+                {
+                    a.smoke_error = Some(error);
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                }
+                return 0;
+            }
             if a.smoke
                 && let Err(error) = search_smoke::record_edit_hover_presented(h, &mut a)
             {
@@ -1852,6 +1894,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         FRAME_TICK | WM_TIMER if msg == FRAME_TICK || w == MOTION_TIMER => {
+            if msg == WM_TIMER {
+                if !a.frame_clock.uses_window_timer() {
+                    return 0;
+                }
+                a.frame_clock.record_window_timer();
+            }
             let active = a.frame_clock.roles();
             if active & frame_clock::MOTION != 0 {
                 a.animation_pulse(h);
@@ -2323,11 +2371,32 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                             }
                         }
                     }
-                    if let Err(error) = visual_smoke(h, &s, s.layout(h)) {
-                        s.smoke_error = Some(error);
-                    } else {
-                        s.confirmed_smoke = true;
-                        s.smoke_offline_ready = offline_ready;
+                    let work = (|| -> Result<bool, String> {
+                        if !s.smoke_visual_done {
+                            visual_smoke(h, &s, s.layout(h))?;
+                            s.smoke_visual_done = true;
+                        }
+                        if s.smoke_extended {
+                            if !create_smoke::advance(h, &mut s)? {
+                                return Ok(false);
+                            }
+                            let done = drive_scroll_smoke::advance(h, &mut s)?;
+                            if s.smoke_scroll_vblank_start.is_none()
+                                && s.smoke_drive_scroll.measuring()
+                            {
+                                s.smoke_scroll_vblank_start = Some(s.frame_clock.vblank_frames());
+                            }
+                            return Ok(done);
+                        }
+                        Ok(true)
+                    })();
+                    match work {
+                        Ok(false) => return,
+                        Ok(true) => {
+                            s.confirmed_smoke = true;
+                            s.smoke_offline_ready = offline_ready;
+                        }
+                        Err(error) => s.smoke_error = Some(error),
                     }
                     PostMessageW(h, WM_CLOSE, 0, 0);
                     return;
@@ -2467,7 +2536,7 @@ fn report_resize_smoke(
     settings: &settings_smoke::SettingsSmoke,
     search: &search_smoke::SearchSmoke,
     dpi: u32,
-    motion_clock: &'static str,
+    state: &State,
 ) -> Result<(), String> {
     let Some(path) = std::env::var_os("RE_TELEDRIVE_RESIZE_SMOKE_REPORT").map(PathBuf::from) else {
         return Ok(());
@@ -2490,7 +2559,13 @@ fn report_resize_smoke(
        "search_suggestions_light":search.suggestions_light_verified,"search_suggestions_open":search.suggestions_open_verified,
        "search_suggestions_motion_frames":search.suggestions_motion_frames,
        "search_hover_dark":search.hover_dark_verified,"search_hover_light":search.hover_light_verified,"search_hover_outside_checks":search.hover_outside_checks,
-       "settings_panes":settings.panes_report(),"motion_clock":motion_clock,
+       "settings_panes":settings.panes_report(),
+       "motion_clock":state.frame_clock.evidence_mode().unwrap_or("not_sampled"),
+       "motion_clock_reported_hz":state.frame_clock.evidence_refresh_hz(),
+       "output_vblank_wakes":state.frame_clock.vblank_frames(),
+       "drive_scroll_vblank_wakes":state.smoke_scroll_vblank_start.map(|start| state.frame_clock.vblank_frames().saturating_sub(start)),
+       "drive_scroll":state.smoke_drive_scroll.report(state.frame_clock.evidence_refresh_hz()),
+       "backups_create":state.smoke_create.report(),
        "per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -2668,7 +2743,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 &s.smoke_settings,
                 &s.smoke_search,
                 s.depth,
-                s.frame_clock.mode(),
+                &s,
             )?;
         }
         Ok(())

@@ -148,9 +148,19 @@ jobs:
               expected_panes = {"account", "backup", "security", "general", "network", "appearance", "language", "storage", "about"}
               if set(panes.get("stopped_sections", [])) != expected_panes:
                   raise ValueError("the nine Settings sections did not each stop at a verified static repaint")
-              if report.get("motion_clock") not in {"high_resolution_waitable", "window_timer_fallback"}:
+              initial = sys.argv[2] == "initial-launch"
+              modes = {"output_vblank", "high_resolution_waitable", "window_timer_fallback"}
+              if not initial:
+                  modes.add("not_sampled")  # Reduced Motion may not wake an animation clock.
+              if report.get("motion_clock") not in modes:
                   raise ValueError("the native frame scheduler was not identified")
-              if sys.argv[2] == "initial-launch":
+              refresh = report.get("motion_clock_reported_hz")
+              if refresh is not None and (type(refresh) is not int or not 2 <= refresh <= 1000):
+                  raise ValueError("invalid reported nominal monitor mode")
+              native = report.get("output_vblank_wakes")
+              if type(native) is not int or native < 0 or (report["motion_clock"] == "output_vblank" and native < 1):
+                  raise ValueError("clock evidence was inconsistent with actual output notices")
+              if initial:
                   if set(panes.get("full_sections", [])) != expected_panes or panes.get("corner_checks", 0) < 36:
                       raise ValueError("not all nine Settings sections painted differently through their native rounded transition")
                   pace = panes.get("timing", {})
@@ -163,6 +173,29 @@ jobs:
                                            (unprobed.get("active_wm_paint_to_end_paint", {}), "sample_count")):
                       if stats.get(count_key, 0) < 12 or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
                           raise ValueError("not enough independent no-probe frame duration samples")
+                  create = report.get("backups_create", {})
+                  if (create.get("status") != "passed"
+                      or any(create.get(k) is not True for k in ("stable_anchor", "backups_click_inert",
+                                                               "drive_catalog_unchanged", "drive_hit_restored"))
+                      or create.get("pixel_checks", 0) < 6 or create.get("popup_observation_ticks", 0) < 2):
+                      raise ValueError("live Backups Create visibility/disabled click or ordinary Drive hit could not be verified")
+                  scroll = report.get("drive_scroll", {})
+                  if scroll.get("verified") is not True or scroll.get("fixture_rows") != 128:
+                      raise ValueError("normal native scrollbar motion on a 128-row Drive catalog was not verified")
+                  for stats, minimum in ((scroll.get("end_paint_intervals", {}), 26),
+                                         (scroll.get("active_wm_paint_to_end_paint", {}), 28)):
+                      if stats.get("sample_count", 0) < minimum or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
+                          raise ValueError("insufficient native long-list cadence samples without pixel probes")
+                  dirs = scroll.get("directions", [])
+                  if (len(dirs) != 2 or {d.get("direction") for d in dirs} != {"forward", "reverse"}
+                      or any(d.get("wheel_messages") != 12 or d.get("distinct_scroll_paints", 0) < 14
+                             or d.get("viewport_boundaries_crossed", 0) < 3
+                             or d.get("changes_without_a_new_wheel_message", 0) < 2
+                             or d.get("settled_by_production_clock") is not True for d in dirs)):
+                      raise ValueError("sustained native scrolling did not pass both directions and settle")
+                  scroll_wakes = report.get("drive_scroll_vblank_wakes")
+                  if type(scroll_wakes) is not int or not 0 <= scroll_wakes <= native:
+                      raise ValueError("the scroll trial did not identify its native vblank evidence")
                   if report.get("search_hover_dark") is not True or report.get("search_hover_light") is not True or report.get("search_hover_outside_checks", 0) < 4:
                       raise ValueError("physical Search hover did not preserve the outside pixels in both palettes")
                   if report.get("settings_exercised") is not True:
@@ -224,6 +257,11 @@ jobs:
                 ("search_suggestions_dark", "search_suggestions_light", "search_suggestions_open", "search_suggestions_motion_frames")))
           print("Native EDIT hover proof: " + ", ".join(f"{name}={report[name]}" for name in
                 ("search_hover_dark", "search_hover_light", "search_hover_outside_checks")))
+          print("Native window refresh and vblank: " + json.dumps({k: report[k] for k in (
+                "motion_clock", "motion_clock_reported_hz", "output_vblank_wakes", "drive_scroll_vblank_wakes")}, sort_keys=True))
+          if sys.argv[2] == "initial-launch":
+              print("Native Backups Create evidence: " + json.dumps(report["backups_create"], sort_keys=True))
+              print("Native Drive scrolling and frame pacing: " + json.dumps(report["drive_scroll"], sort_keys=True))
           print("Native Settings panes and frame pacing (clock=" + report["motion_clock"] + "): " +
                 json.dumps(report["settings_panes"], sort_keys=True))
           print("Settings exercised: " + str(report["settings_exercised"]) +
@@ -259,9 +297,11 @@ jobs:
             $start.Environment.Remove('RE_TELEDRIVE_VISUAL_SMOKE_DIR') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_EXPECT_DARK_REOPEN') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_SEARCH_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
               $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
+              $start.Environment['RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC'] = '1'
             } else {
               $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
@@ -280,7 +320,7 @@ jobs:
               $stderr = $proc.StandardError.ReadToEndAsync()
               $clock = [System.Diagnostics.Stopwatch]::StartNew()
               $windowAudited = $false
-              while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 45000) {
+              while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 55000) {
                 $proc.Refresh()
                 try {
                   $visibleWindow = $proc.MainWindowHandle -ne [IntPtr]::Zero
@@ -302,7 +342,7 @@ jobs:
                 $proc.WaitForExit()
                 $details = if ($stderr.Wait(2000)) { $stderr.Result } else { '' }
                 if ($details) { Write-Host $details }
-                Stop-NativeGuiSmoke $launchName 'The fixture did not finish within 45 seconds.' $details
+                Stop-NativeGuiSmoke $launchName 'The fixture did not finish within 55 seconds.' $details
               }
               if ($proc.ExitCode -ne 0) {
                 $details = if ($stderr.Wait(1000)) { $stderr.Result } else { '' }
