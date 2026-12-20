@@ -10,6 +10,10 @@ mod new_folder_form;
 mod proxy_dialog;
 #[path = "window_motion.rs"]
 mod scroll_host;
+#[path = "window_search_host.rs"]
+mod search_host;
+#[path = "window_search_suggestions.rs"]
+mod search_popup;
 #[path = "window_search_smoke.rs"]
 mod search_smoke;
 #[path = "window_settings.rs"]
@@ -23,7 +27,7 @@ use crate::{
     paint::{self, Hit, Layout, Rect},
     state::{Action, Auth, DateRange, Language, Scope, SizeRange, Snapshot, Theme},
     theme::{Palette, wide},
-    window_search::{SEARCH_EDIT_CHANGED, SearchEditColors},
+    window_search::{SEARCH_EDIT_CHANGED, SearchEditColors, SuggestionState},
 };
 use drive_popup::{PopupKind, PopupRow};
 use std::{
@@ -58,8 +62,10 @@ use windows_sys::Win32::{
 };
 const PULSE: usize = 1;
 const MOTION_TIMER: usize = 2;
+const SEARCH_TIMER: usize = 3;
 const GEOMETRY: u32 = WM_APP + 1;
 const PREVIEW: u32 = WM_APP + 2;
+const SEARCH_SYNC: u32 = WM_APP + 0x6b;
 
 /// Geometry notifications can arrive synchronously inside native sizing, a
 /// popup or an owned control update. Record them without borrowing app state.
@@ -70,6 +76,8 @@ struct WindowData {
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
     dpi_rect: Cell<Option<RECT>>,
+    search_pending: Cell<bool>,
+    search_posted: Cell<bool>,
 }
 impl WindowData {
     fn new(state: State) -> Self {
@@ -80,10 +88,16 @@ impl WindowData {
             geometry_posted: Cell::new(false),
             paint_deferred: Cell::new(false),
             dpi_rect: Cell::new(None),
+            search_pending: Cell::new(false),
+            search_posted: Cell::new(false),
         }
     }
     fn queue_geometry(&self, h: HWND) {
         self.geometry_pending.set(true);
+        self.flush(h);
+    }
+    fn queue_search(&self, h: HWND) {
+        self.search_pending.set(true);
         self.flush(h);
     }
     fn flush(&self, h: HWND) {
@@ -102,6 +116,12 @@ impl WindowData {
             }
             if self.paint_deferred.replace(false) {
                 InvalidateRect(h, null(), 0);
+            }
+            if self.search_pending.get()
+                && !self.search_posted.get()
+                && PostMessageW(h, SEARCH_SYNC, 0, 0) != 0
+            {
+                self.search_posted.set(true);
             }
         }
     }
@@ -185,6 +205,8 @@ unsafe fn apply_geometry(h: HWND, data: &WindowData) {
     s.depth = dpi;
     s.hover = Hit::Nothing;
     s.ignore_release = false;
+    s.search_suggestions.cancel_press();
+    s.suggestion_hover = None;
     let l = s.layout(h);
     s.scroll = l.scroll;
     if l.client.w > 0 && l.client.h > 0 && IsIconic(h) == 0 {
@@ -203,6 +225,13 @@ struct State {
     font: HFONT,
     font_dpi: u32,
     search_edit: Rc<SearchEditColors>,
+    search_suggestions: SuggestionState,
+    suggestion_freshness: Option<search_host::Freshness>,
+    suggestion_wait: Option<(u64, Instant)>,
+    suggestion_timer: bool,
+    suggestion_hover: Option<usize>,
+    suggestion_capture: bool,
+    suggestion_last_click: Option<(Instant, POINT)>,
     colors: Palette,
     theme: Theme,
     scroll: i32,
@@ -244,6 +273,13 @@ impl State {
             font: null_mut(),
             font_dpi: 0,
             search_edit,
+            search_suggestions: SuggestionState::default(),
+            suggestion_freshness: None,
+            suggestion_wait: None,
+            suggestion_timer: false,
+            suggestion_hover: None,
+            suggestion_capture: false,
+            suggestion_last_click: None,
             colors,
             theme,
             scroll: 0,
@@ -372,8 +408,13 @@ impl State {
             self.scroll = 0;
         }
         let clear_query = matches!(a, Action::Navigate(_) | Action::Breadcrumb(_));
+        let open_folder = matches!(a, Action::Open(ref id) if self.ctl.snapshot().row(id).is_some_and(|row| row.is_dir));
         self.error = self.ctl.dispatch(a).err().unwrap_or_default();
+        if open_folder {
+            self.dismiss_suggestions(hwnd);
+        }
         if clear_query && !self.edit.is_null() {
+            self.dismiss_suggestions(hwnd);
             SetWindowTextW(self.edit, wide("").as_ptr());
         }
         SetTimer(hwnd, PULSE, 75, None);
@@ -399,7 +440,12 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        if self.smoke && self.start.elapsed() > Duration::from_secs(12) && !self.closing {
+        let smoke_limit = if search_host::synthetic_suggestions_enabled() {
+            28
+        } else {
+            12
+        };
+        if self.smoke && self.start.elapsed() > Duration::from_secs(smoke_limit) && !self.closing {
             self.smoke_error = Some(format!(
                 "Timed out after {} completed resize steps.",
                 self.smoke_results.len()
@@ -475,8 +521,12 @@ impl State {
     }
     unsafe fn search(&mut self, h: HWND) {
         let q = read_edit(self.edit, 256);
+        if q.trim().is_empty() {
+            return;
+        }
+        self.dismiss_suggestions(h);
         SetFocus(h);
-        self.dispatch(h, Action::Search(q));
+        self.dispatch(h, Action::Search(q.trim().to_owned()));
     }
     unsafe fn focus_search(&self, select_for_shortcut: bool) {
         if !self.edit.is_null() && self.ctl.snapshot().ready {
@@ -1483,12 +1533,24 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         SEARCH_EDIT_CHANGED if data.search.owns(l as HWND) => {
             data.search.invalidate_edit();
             InvalidateRect(h, null(), 0);
+            data.queue_search(h);
             return 0;
         }
         WM_COMMAND if data.search.owns(l as HWND) && ((w >> 16) & 0xffff) == EN_CHANGE as usize => {
             // Draw/hit uses the live native EDIT value, not the last
             // asynchronously committed catalog search.
             InvalidateRect(h, null(), 0);
+            data.queue_search(h);
+            return 0;
+        }
+        SEARCH_SYNC => {
+            data.search_posted.set(false);
+            let _after = FlushAfterState(data, h);
+            if let Ok(mut state) = data.state.try_borrow_mut()
+                && data.search_pending.replace(false)
+            {
+                state.sync_search_input(h);
+            }
             return 0;
         }
         // The dirty region is always cleared and drawn by WM_PAINT (no
@@ -1552,6 +1614,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
+            let mut suggestions_drawn = None;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
                 let mut composited = false;
@@ -1601,76 +1664,81 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let frame = a.ctl.snapshot();
                 let dirty = Rect::from_win(ps.rcPaint);
                 let motion_sample = a.motion_frame();
-                let animated = motion_sample.is_some_and(|frame_motion| {
-                    crate::motion_surface::composite_enter(
-                        dc,
-                        layout.client,
-                        layout.motion_body(),
-                        layout.dpi,
-                        frame_motion,
-                        a.colors.background,
-                        |surface| {
-                            paint::render(
-                                surface,
-                                layout,
-                                layout.client,
-                                frame,
-                                a.hover,
-                                a.colors,
-                                &a.error,
-                                auth_label(frame),
-                                frame.permits("login_qr"),
-                                false,
-                            )
-                            .drawn
-                        },
-                    )
-                });
-                let render_normal = |surface| {
-                    paint::render(
-                        surface,
-                        layout,
-                        dirty,
-                        frame,
-                        a.hover,
-                        a.colors,
-                        &a.error,
-                        auth_label(frame),
-                        frame.permits("login_qr"),
-                        a.smoke && frame.ready && frame.catalog_loaded,
-                    )
-                };
-                let observed = if animated {
-                    paint::PaintResult {
-                        drawn: true,
-                        explicitly_cleared: false,
-                    }
-                } else if a.has_empty_transition() {
-                    let mut observation = paint::PaintResult::default();
-                    if crate::motion_surface::buffered_frame(dc, layout.client, |buffer| {
-                        // This buffer is full-sized, including areas outside
-                        // the PAINTSTRUCT. Initialize them before Publish.
-                        observation = paint::render(
-                            buffer,
+                let render_base = |target, damage| {
+                    let render = |surface, region, smoke_check| {
+                        paint::render(
+                            surface,
                             layout,
-                            layout.client,
+                            region,
                             frame,
                             a.hover,
                             a.colors,
                             &a.error,
                             auth_label(frame),
                             frame.permits("login_qr"),
-                            false,
-                        );
-                        a.animate_empty(buffer, layout);
-                        observation.drawn
+                            smoke_check,
+                        )
+                    };
+                    if motion_sample.is_some_and(|sample| {
+                        crate::motion_surface::composite_enter(
+                            target,
+                            layout.client,
+                            layout.motion_body(),
+                            layout.dpi,
+                            sample,
+                            a.colors.background,
+                            |surface| render(surface, layout.client, false).drawn,
+                        )
                     }) {
-                        observation
+                        return (
+                            paint::PaintResult {
+                                drawn: true,
+                                explicitly_cleared: false,
+                            },
+                            true,
+                        );
+                    }
+                    if a.has_empty_transition() {
+                        let mut observed = paint::PaintResult::default();
+                        if crate::motion_surface::buffered_frame(target, layout.client, |surface| {
+                            observed = render(surface, layout.client, false);
+                            a.animate_empty(surface, layout);
+                            observed.drawn
+                        }) {
+                            return (observed, false);
+                        }
+                    }
+                    (
+                        render(
+                            target,
+                            damage,
+                            a.smoke && frame.ready && frame.catalog_loaded,
+                        ),
+                        false,
+                    )
+                };
+                let now = Instant::now();
+                let (observed, animated) = if a.suggestion_geometry(h, now).is_some() {
+                    let mut base = (paint::PaintResult::default(), false);
+                    // Transparent entrance and the base content reach the
+                    // client together, as a single completed GDI blit.
+                    if crate::motion_surface::buffered_frame(dc, layout.client, |surface| {
+                        base = render_base(surface, layout.client);
+                        if base.0.drawn {
+                            suggestions_drawn = a.render_suggestions(h, surface, now);
+                        }
+                        base.0.drawn
+                    }) {
+                        base
                     } else {
-                        render_normal(dc)
+                        let base = render_base(dc, dirty);
+                        if base.0.drawn {
+                            suggestions_drawn = a.render_suggestions(h, dc, now);
+                        }
+                        base
                     }
                 } else {
-                    render_normal(dc)
+                    render_base(dc, dirty)
                 };
                 let ready = frame.ready && frame.catalog_loaded;
                 if a.smoke && animated {
@@ -1694,6 +1762,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             EndPaint(h, &ps);
             if a.smoke
+                && search_host::synthetic_suggestions_enabled()
+                && let Some(opacity) = suggestions_drawn
+                && let Err(error) = search_smoke::record_suggestions_presented(h, &mut a, opacity)
+            {
+                a.smoke_error = Some(error);
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+            if a.smoke
                 && let Err(error) = settings_smoke::record_presented(h, &mut a)
             {
                 a.smoke_error = Some(error);
@@ -1705,7 +1781,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.animation_pulse(h);
             return 0;
         }
+        WM_TIMER if w == SEARCH_TIMER => {
+            a.advance_suggestions(h, Instant::now());
+            return 0;
+        }
         WM_TIMER if w == PULSE => {
+            if !a.suggestion_timer {
+                a.advance_suggestions(h, Instant::now());
+            }
             if a.pulse(h) {
                 drop(a);
                 DestroyWindow(h);
@@ -1713,11 +1796,40 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_MOUSEWHEEL => {
+            // Mouse wheel lParam is screen-relative. An exposed quick result
+            // should not scroll the file table underneath its own rectangle.
+            let (x, y) = coords(l);
+            let mut p = POINT { x, y };
+            if ScreenToClient(h, &mut p) != 0 && a.suggestion_pointer(h, p.x, p.y, Instant::now()).0
+            {
+                return 0;
+            }
             a.wheel_input(h, (w >> 16) as u16 as i16 as i32);
             return 0;
         }
         WM_LBUTTONDOWN => {
             let (x, y) = coords(l);
+            if a.suggestion_capture {
+                a.suggestion_capture = false;
+                a.search_suggestions.cancel_press();
+            }
+            if data.search_pending.get() {
+                a.sync_search_input(h);
+            }
+            let now = Instant::now();
+            let (over, choice) = a.suggestion_pointer(h, x, y, now);
+            if over {
+                // Keep real EDIT focus during the pointer pair, like upstream
+                // mousedown preventDefault. An inert row also consumes input.
+                if let Some(index) = choice {
+                    a.search_suggestions.press(index, now);
+                }
+                a.suggestion_capture = true;
+                if GetCapture().is_null() {
+                    SetCapture(h);
+                }
+                return 0;
+            }
             if a.scrollbar_down(h, x, y) {
                 return 0;
             }
@@ -1733,6 +1845,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
+            if a.suggestion_capture {
+                // Retain the consumed-up marker but disarm the pick. Never
+                // click underlying content if capture/DPI changed mid-press.
+                a.search_suggestions.cancel_press();
+                if msg == WM_CANCELMODE && GetCapture() == h {
+                    ReleaseCapture();
+                }
+                return 0;
+            }
             if a.filter_grab.take().is_some() {
                 a.end_filter_press(h);
                 if msg == WM_CANCELMODE && GetCapture() == h {
@@ -1749,7 +1870,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if a.scrollbar_drag(h, y) || a.ctl.snapshot().scope == Scope::Settings {
                 return 0;
             }
-            let next = a.content_hit(h, x, y);
+            let (over, choice) = a.suggestion_pointer(h, x, y, Instant::now());
+            let prior_popup_hover = std::mem::replace(&mut a.suggestion_hover, choice);
+            if prior_popup_hover != choice {
+                a.invalidate(h);
+            }
+            let next = if over {
+                Hit::Nothing
+            } else {
+                a.content_hit(h, x, y)
+            };
             if a.search_edit
                 .set_hovered(matches!(next, Hit::Search | Hit::SearchClear))
             {
@@ -1777,9 +1907,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 a.hover = next;
             }
+            if over && prior_popup_hover.is_none() {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut track);
+            }
             return 0;
         }
         WM_MOUSELEAVE => {
+            if a.suggestion_hover.take().is_some() {
+                a.invalidate(h);
+            }
             if a.search_edit.set_hovered(false) {
                 a.search_edit.invalidate_edit();
             }
@@ -1787,6 +1929,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 InvalidateRect(h, &r.win(), 0);
             }
             a.hover = Hit::Nothing;
+            return 0;
+        }
+        WM_LBUTTONUP if a.suggestion_capture => {
+            let (x, y) = coords(l);
+            if data.search_pending.get() {
+                a.sync_search_input(h);
+            }
+            a.complete_suggestion_pointer(h, x, y, Instant::now());
             return 0;
         }
         WM_LBUTTONUP if a.scrollbar_cancel() => {
@@ -1810,6 +1960,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_LBUTTONDBLCLK if a.ctl.snapshot().scope == Scope::Settings => return 0,
         WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+            let (x, y) = coords(l);
+            let now = Instant::now();
+            if msg == WM_LBUTTONDBLCLK && a.follows_suggestion_click(x, y, now) {
+                a.ignore_release = true;
+                return 0;
+            }
             if msg == WM_LBUTTONUP && a.ignore_release {
                 a.ignore_release = false;
                 if a.filter_grab.take().is_some() {
@@ -1824,7 +1980,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 a.ignore_release = true;
             }
 
-            let (x, y) = coords(l);
+            if a.suggestion_pointer(h, x, y, now).0 {
+                return 0;
+            }
             let hit = a.content_hit(h, x, y);
             if msg == WM_LBUTTONUP {
                 if let Some(grab) = a.filter_grab.take() {
@@ -1858,6 +2016,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             };
             let mut c = p;
             ScreenToClient(h, &mut c);
+            if a.suggestion_pointer(h, c.x, c.y, Instant::now()).0 {
+                return 0;
+            }
             let d = a.content_hit(h, c.x, c.y);
             if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
                 a.row_menu(h, i, p, false);
@@ -1881,6 +2042,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_CLOSE => {
             if !a.closing {
+                a.dismiss_suggestions(h);
                 a.closing = true;
                 a.ctl.request_shutdown();
                 SetTimer(h, PULSE, 75, None);
@@ -1895,6 +2057,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.desktop.tray.take();
             KillTimer(h, PULSE);
             KillTimer(h, MOTION_TIMER);
+            KillTimer(h, SEARCH_TIMER);
             PostQuitMessage(0);
             return 0;
         }
@@ -2043,6 +2206,17 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                     return;
                 }
                 Ok(true) => {
+                    if search_host::synthetic_suggestions_enabled() {
+                        match search_smoke::advance_popout(h, &mut s) {
+                            Ok(true) => {}
+                            Ok(false) => return,
+                            Err(error) => {
+                                s.smoke_error = Some(error);
+                                PostMessageW(h, WM_CLOSE, 0, 0);
+                                return;
+                            }
+                        }
+                    }
                     if let Err(error) = visual_smoke(h, &s, l) {
                         s.smoke_error = Some(error);
                     } else {
@@ -2202,7 +2376,9 @@ fn report_resize_smoke(
        "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
        "filter_press_paints":settings.filter_press_paints,"filter_release_paints":settings.filter_release_paints,
        "filter_reflow_verified":settings.filter_reflow_verified,"search_dark_verified":search.verified_dark,
-       "search_light_verified":search.verified_light,"per_monitor_v2":true,"window_dpi":dpi});
+       "search_light_verified":search.verified_light,"search_suggestions_dark":search.suggestions_dark_verified,
+       "search_suggestions_light":search.suggestions_light_verified,"search_suggestions_open":search.suggestions_open_verified,
+       "search_suggestions_motion_frames":search.suggestions_motion_frames,"per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2303,6 +2479,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                         continue;
                     }
                     if input && message.wParam as u16 == VK_ESCAPE {
+                        s.dismiss_suggestions(win);
                         SetFocus(win);
                         continue;
                     }

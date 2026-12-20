@@ -7,9 +7,11 @@ import zlib
 
 LIVE = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late",
         "tab-early", "tab-late", "filter-before", "filter-pressed")
+QUICK_SEARCH = ("search-suggestions-early", "search-suggestions-settled",
+                "search-suggestions-light-early", "search-suggestions-light")
 SCALING = ("drive-light-96", "drive-dark-96", "drive-light-144", "drive-dark-144")
 DIALOG = ("folder-modal-early", "folder-modal-settled", "folder-modal-exit")
-ALLOWED = (*LIVE, *SCALING)
+ALLOWED = (*LIVE, *SCALING, *QUICK_SEARCH)
 LIMIT = 12 * 1024**2 + 54
 
 
@@ -81,6 +83,11 @@ def main():
           "the two rendered Settings tab-content frames are identical")
     check(frames["filter-before"][2] != frames["filter-pressed"][2],
           "the real filter press did not change the painted pixels")
+    check(all(frames[name][:2] == frames[QUICK_SEARCH[0]][:2] for name in QUICK_SEARCH),
+          "the HWND changed size during Quick Search evidence")
+    check(all(frames[QUICK_SEARCH[i]][2] != frames[QUICK_SEARCH[j]][2]
+              for i, j in ((0, 1), (2, 3), (1, 3))),
+          "Quick Search must visibly animate in both distinct themes")
     for dpi in (96, 144):
         light, dark = frames[f"drive-light-{dpi}"], frames[f"drive-dark-{dpi}"]
         check(light[:2] == dark[:2] and light[2] != dark[2],

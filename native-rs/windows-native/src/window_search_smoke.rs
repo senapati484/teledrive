@@ -22,6 +22,11 @@ pub(super) struct SearchSmoke {
     light: bool,
     pub verified_dark: bool,
     pub verified_light: bool,
+    pub suggestions_dark_verified: bool,
+    pub suggestions_light_verified: bool,
+    pub suggestions_open_verified: bool,
+    pub suggestions_motion_frames: u32,
+    popout: suggestions::PopoutSmoke,
 }
 
 unsafe fn post(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Result<(), String> {
@@ -173,3 +178,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     }
     Ok(false)
 }
+
+#[path = "window_search_suggestions_smoke.rs"]
+mod suggestions;
+pub(super) use suggestions::{advance_popout, record_suggestions_presented};

@@ -165,6 +165,12 @@ jobs:
                       raise ValueError("Moving and restoring the checkmark did not reflow the real filter buttons")
                   if report.get("search_dark_verified") is not True or report.get("search_light_verified") is not True:
                       raise ValueError("Native Search did not verify both theme backgrounds, typed input, non-selecting clicks and Tab")
+                  for check in ("search_suggestions_dark", "search_suggestions_light", "search_suggestions_open"):
+                      if report.get(check) is not True:
+                          raise ValueError(f"Native Search quick results did not verify {check}")
+                  suggest_frames = report.get("search_suggestions_motion_frames")
+                  if type(suggest_frames) is not int or suggest_frames < 2:
+                      raise ValueError("Live Search lacked a genuinely presented animated frame in each theme")
               elif sys.argv[2] == "reopen-same-profile":
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")
@@ -181,6 +187,8 @@ jobs:
               raise SystemExit(1) from None
           print("Native Windows offline library ready; resize passed: " + ", ".join(stages) + "; " +
                 ", ".join(f"{name}={report[name]}" for name in checks))
+          print("Native Search quick results: " + ", ".join(f"{name}={report[name]}" for name in
+                ("search_suggestions_dark", "search_suggestions_light", "search_suggestions_open", "search_suggestions_motion_frames")))
           print("Settings exercised: " + str(report["settings_exercised"]) +
                 "; settings persisted after reopen: " + str(report["settings_reopened"]) +
                 "; actually composited entrance frames: " + str(report["motion_paints"]) +
@@ -202,8 +210,10 @@ jobs:
             $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
             $start.Environment.Remove('RE_TELEDRIVE_VISUAL_SMOKE_DIR') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_EXPECT_DARK_REOPEN') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_SEARCH_SYNTHETIC') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
+              $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
             } else {
               $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
@@ -287,6 +297,10 @@ jobs:
             ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-early.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-settled.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-exit.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/search-suggestions-early.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/search-suggestions-settled.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/search-suggestions-light-early.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/search-suggestions-light.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-144.png
