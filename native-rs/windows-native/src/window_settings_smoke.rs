@@ -169,13 +169,98 @@ struct PaneProof {
 struct PaneTrial {
     section: Section,
     started: Instant,
+    prior_generation: Option<u64>,
     generation: Option<u64>,
+    active_presentations: usize,
     previous_present: Option<Instant>,
     first_body: Option<(f32, Vec<u32>)>,
     changed: bool,
     settled: Option<Vec<u32>>,
     stop_probe_posted: bool,
     stopped: bool,
+}
+
+impl PaneTrial {
+    fn new(section: Section, prior_generation: Option<u64>) -> Self {
+        Self {
+            section,
+            started: Instant::now(),
+            prior_generation,
+            generation: None,
+            active_presentations: 0,
+            previous_present: None,
+            first_body: None,
+            changed: false,
+            settled: None,
+            stop_probe_posted: false,
+            stopped: false,
+        }
+    }
+
+    /// `sample` was read for this exact WM_PAINT, not recalculated after the
+    /// deadline. A prior pane may still paint before the posted click arrives.
+    fn accept_present(
+        &mut self,
+        section: Section,
+        generation: Option<u64>,
+        sample: Option<Frame>,
+        composited: bool,
+        reduced: bool,
+    ) -> Result<bool, String> {
+        if section != self.section {
+            return Ok(false);
+        }
+        let describe = |reason: &str| {
+            let frame = sample.map_or_else(
+                || "static".to_owned(),
+                |f| {
+                    format!(
+                        "opacity={:.6}, offset=({:.6}, {:.6}) DIP, scale={:.6}",
+                        f.opacity, f.offset_x, f.offset_y, f.scale
+                    )
+                },
+            );
+            format!(
+                "Settings {section:?}: {reason} (generation={generation:?}, accepted={:?}, prior={:?}, composite={composited}, active_paints={}, static_seen={}, stop_probe={}, {frame}).",
+                self.generation,
+                self.prior_generation,
+                self.active_presentations,
+                self.settled.is_some(),
+                self.stop_probe_posted
+            )
+        };
+        let accepted = generation.ok_or_else(|| describe("paint had no accepted pane mount"))?;
+        if self.prior_generation == Some(accepted) {
+            return Err(describe(
+                "destination paint still belonged to the preceding mount",
+            ));
+        }
+        if self.generation.is_some_and(|prev| prev != accepted) {
+            return Err(describe("paint changed the accepted pane generation"));
+        }
+        if sample.is_some() {
+            if reduced {
+                return Err(describe(
+                    "Reduced Motion unexpectedly produced an active sample",
+                ));
+            }
+            if self.settled.is_some() {
+                return Err(describe("animation restarted after a static presentation"));
+            }
+            if !composited {
+                return Err(describe(
+                    "active sample was not presented by the compositor",
+                ));
+            }
+            self.active_presentations += 1;
+        } else if composited {
+            return Err(describe("static sample was marked as composited motion"));
+        }
+        // Both active and static reports must belong to this same mount,
+        // including the one deliberately repainted after the animation ends.
+        self.generation = Some(accepted);
+        Ok(true)
+    }
 }
 
 const ALL_SECTIONS: [Section; 9] = [
@@ -294,18 +379,15 @@ unsafe fn start_pane(h: HWND, s: &mut State, index: usize) -> Result<(), String>
     if section == s.settings.active {
         return Err("Settings suite would not mount a new destination.".into());
     }
+    let prior_generation = s.settings_entrance_generation();
+    if s.settings_body_frame().is_some() || prior_generation.is_none() {
+        return Err(format!(
+            "Settings {section:?} suite requires the preceding pane's accepted static mount (previous={:?}, generation={prior_generation:?}).",
+            s.settings.active
+        ));
+    }
     s.smoke_settings.panes.index = index;
-    s.smoke_settings.panes.trial = Some(PaneTrial {
-        section,
-        started: Instant::now(),
-        generation: None,
-        previous_present: None,
-        first_body: None,
-        changed: false,
-        settled: None,
-        stop_probe_posted: false,
-        stopped: false,
-    });
+    s.smoke_settings.panes.trial = Some(PaneTrial::new(section, prior_generation));
     s.smoke_settings.stage = Stage::AllSettings;
     click_panel(h, s, SettingsHit::Navigate(section))
 }
@@ -348,25 +430,13 @@ unsafe fn record_all_panes(
     let section = s.settings.active;
     let generation = s.settings_entrance_generation();
     let pane = &mut s.smoke_settings.panes;
-    let Some(trial) = pane.trial.as_mut().filter(|v| v.section == section) else {
-        return Ok(()); // possible queued paint of prior pane before the click.
+    let Some(trial) = pane.trial.as_mut() else {
+        return Ok(());
     };
+    if !trial.accept_present(section, generation, sample, composited, expected_reopen())? {
+        return Ok(());
+    }
     if let Some(frame) = sample {
-        if expected_reopen() {
-            return Err(format!("Reduced Motion unexpectedly animated {section:?}."));
-        }
-        if !composited || trial.settled.is_some() {
-            return Err(format!(
-                "Settings {section:?} did not present its active frame, or restarted after settling."
-            ));
-        }
-        let generation = generation.ok_or("Settings animation had no current accepted mount.")?;
-        if trial.generation.is_some_and(|prev| prev != generation) {
-            return Err(format!(
-                "Settings {section:?} presented a stale or restarted generation."
-            ));
-        }
-        trial.generation = Some(generation);
         if let Some(previous) = trial.previous_present.replace(timestamp)
             && timestamp > previous
             && pane.gaps.len() < 1024
@@ -387,9 +457,6 @@ unsafe fn record_all_panes(
             }
         }
     } else {
-        if composited {
-            return Err("A static Settings frame was marked as animated.".into());
-        }
         if trial.settled.is_none() || trial.stop_probe_posted && !trial.stopped {
             let body = burst_pixels(hwnd, pane_region(&l)?)?;
             if body.iter().all(|p| *p == body[0]) {
@@ -789,7 +856,13 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             let section = trial.section;
             if trial.started.elapsed() > Duration::from_secs(3) {
                 return Err(format!(
-                    "Native Settings motion proof timed out for {section:?}."
+                    "Native Settings motion proof timed out for {section:?} (selected={:?}, prior={:?}, accepted={:?}, active_paints={}, static_seen={}, stop_probe={}).",
+                    s.settings.active,
+                    trial.prior_generation,
+                    trial.generation,
+                    trial.active_presentations,
+                    trial.settled.is_some(),
+                    trial.stop_probe_posted
                 ));
             }
             if trial.settled.is_none() {
@@ -797,7 +870,10 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             }
             if !reopen && !trial.changed {
                 return Err(format!(
-                    "The native {section:?} Settings pane settled without two different intermediate body frames."
+                    "The native {section:?} Settings pane settled without two different intermediate body frames (generation={:?}, active_paints={}, first_nonblank_opacity={:?}).",
+                    trial.generation,
+                    trial.active_presentations,
+                    trial.first_body.as_ref().map(|(opacity, _)| opacity)
                 ));
             }
             if !trial.stop_probe_posted {
@@ -1133,6 +1209,69 @@ pub(super) unsafe fn record(
 #[cfg(test)]
 mod pane_evidence_tests {
     use super::*;
+
+    #[test]
+    fn prior_static_paint_does_not_settle_the_new_pane() {
+        let mut trial = PaneTrial::new(Section::Account, Some(7));
+        assert!(
+            !trial
+                .accept_present(Section::Appearance, Some(7), None, false, false)
+                .unwrap()
+        );
+        assert_eq!(trial.generation, None);
+        let sample = Some(Frame {
+            opacity: 0.5,
+            offset_x: 0.0,
+            offset_y: 6.0,
+            scale: 0.995,
+        });
+        assert!(
+            trial
+                .accept_present(Section::Account, Some(8), sample, true, false)
+                .unwrap()
+        );
+        assert_eq!(trial.generation, Some(8));
+        assert_eq!(trial.active_presentations, 1);
+        assert!(
+            trial
+                .accept_present(Section::Account, Some(8), None, false, false)
+                .unwrap()
+        );
+        trial.settled = Some(vec![0, 1]); // real observer stores these only after checking HWND body pixels
+        let error = trial
+            .accept_present(Section::Account, Some(8), sample, true, false)
+            .unwrap_err();
+        assert!(error.contains("restarted after a static presentation"));
+        let error = trial
+            .accept_present(Section::Account, Some(9), None, false, false)
+            .unwrap_err();
+        assert!(error.contains("changed the accepted pane generation"));
+    }
+
+    #[test]
+    fn active_composite_failure_reports_transform_not_restart() {
+        let mut trial = PaneTrial::new(Section::Account, Some(7));
+        let sample = Some(Frame {
+            opacity: 0.999,
+            offset_x: 0.0,
+            offset_y: 0.012,
+            scale: 0.99999,
+        });
+        let error = trial
+            .accept_present(Section::Account, Some(8), sample, false, false)
+            .unwrap_err();
+        assert!(error.contains("not presented by the compositor"));
+        for field in [
+            "generation=Some(8)",
+            "prior=Some(7)",
+            "static_seen=false",
+            "opacity=0.999000",
+            "offset=(0.000000, 0.012000)",
+            "scale=0.999990",
+        ] {
+            assert!(error.contains(field), "{field} in {error}");
+        }
+    }
 
     #[test]
     fn timing_report_uses_intervals_and_not_claimed_monitor_fps() {
