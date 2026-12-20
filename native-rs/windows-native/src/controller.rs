@@ -37,24 +37,76 @@ struct Mailbox {
     completed_views: usize,
     thumbnails_done: Option<u64>,
 }
-type Shared = Arc<Mutex<Mailbox>>;
-fn publish(shared: &Shared, frame: Snapshot, completed_io: bool, completed_views: usize) {
-    // Allocation and destruction of old frame rows happen outside the lock.
-    let old = {
+impl Mailbox {
+    fn has_delivery(&self) -> bool {
+        self.frame.is_some()
+            || self.progress.is_some()
+            || self.completed_io
+            || self.completed_views != 0
+            || self.thumbnails_done.is_some()
+    }
+}
+
+type MailboxWake = Arc<dyn Fn() + Send + Sync>;
+#[derive(Default)]
+struct MailSlot {
+    pending: Mailbox,
+    wake: Option<MailboxWake>,
+}
+type Shared = Arc<Mutex<MailSlot>>;
+
+fn wake_mailbox(wake: Option<MailboxWake>) {
+    if let Some(wake) = wake {
+        wake();
+    }
+}
+fn install_mailbox_wake(shared: &Shared, wake: Option<MailboxWake>) {
+    let (old, ready) = {
         let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
-        m.progress = None;
-        m.completed_io |= completed_io;
-        m.completed_views = m.completed_views.saturating_add(completed_views);
-        m.frame.replace(frame)
+        let ready = if m.pending.has_delivery() {
+            wake.clone()
+        } else {
+            None
+        };
+        (std::mem::replace(&mut m.wake, wake), ready)
     };
+    // Concurrent worker publication cannot slip between observing old mail
+    // and installing the callback: both are serialized by the same mutex.
+    drop(old);
+    wake_mailbox(ready);
+}
+fn publish(shared: &Shared, frame: Snapshot, completed_io: bool, completed_views: usize) {
+    // Move the old frame and callback out. UI notification and potentially
+    // expensive old row destruction must never hold the mailbox mutex.
+    let (old, wake) = {
+        let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
+        m.pending.progress = None;
+        m.pending.completed_io |= completed_io;
+        m.pending.completed_views = m.pending.completed_views.saturating_add(completed_views);
+        (m.pending.frame.replace(frame), m.wake.clone())
+    };
+    wake_mailbox(wake);
     drop(old);
 }
 fn progress(shared: &Shared, text: String) {
-    shared.lock().unwrap_or_else(|e| e.into_inner()).progress = Some(text);
+    let (old, wake) = {
+        let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
+        (m.pending.progress.replace(text), m.wake.clone())
+    };
+    wake_mailbox(wake);
+    drop(old);
 }
 fn thumbnails_done(shared: &Shared, serial: u64) {
-    let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
-    m.thumbnails_done = Some(m.thumbnails_done.map_or(serial, |prior| prior.max(serial)));
+    let wake = {
+        let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
+        m.pending.thumbnails_done = Some(
+            m.pending
+                .thumbnails_done
+                .map_or(serial, |prior| prior.max(serial)),
+        );
+        m.wake.clone()
+    };
+    wake_mailbox(wake);
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -121,7 +173,7 @@ impl Controller {
         let (quick_tx, quick_rx) = watch::channel(None);
         let quick_inbox = Arc::new(Mutex::new(None));
         let quick_out = Arc::clone(&quick_inbox);
-        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let mailbox = Arc::new(Mutex::new(MailSlot::default()));
         let out = Arc::clone(&mailbox);
         let worker = thread::Builder::new()
             .name("RE-TeleDrive Session".into())
@@ -323,7 +375,17 @@ impl Controller {
                 || self.snapshot.backup.running
         }
     }
-    /// Synchronous and nonblocking: call after window events or from WM_TIMER.
+    /// Optional nonblocking notification for the host's wait set. The wake
+    /// may run on either thread, repeats are harmless, and an already taken
+    /// worker callback may run after replacement or clearing. It must not
+    /// block or unwind; use a coalescing signal and keep fallback polling.
+    /// The callback carries no capabilities or payload; poll remains the
+    /// only way to receive and apply the actor's mailbox.
+    pub fn set_mailbox_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
+        install_mailbox_wake(&self.mailbox, wake);
+    }
+
+    /// Synchronous and nonblocking: call after a wake or a fallback pulse.
     pub fn poll(&mut self) -> bool {
         // A just-finished worker may have published after an earlier mailbox
         // read. Sample termination first so its final diagnostics are drained.
@@ -332,7 +394,7 @@ impl Controller {
             .mailbox
             .try_lock()
             .ok()
-            .map(|mut m| std::mem::take(&mut *m));
+            .map(|mut m| std::mem::take(&mut m.pending));
         let mailbox_read = update.is_some();
         let mut change = false;
         if let Some(Mailbox {
@@ -1576,7 +1638,7 @@ mod tests {
     }
     #[test]
     fn mail_is_latest_and_retains_completion_flag() {
-        let m = Arc::new(Mutex::new(Mailbox::default()));
+        let m = Arc::new(Mutex::new(MailSlot::default()));
         let mut a = Snapshot::starting(Mode::Offline);
         a.status = "old".into();
         publish(&m, a, true, 0);
@@ -1584,12 +1646,102 @@ mod tests {
         b.status = "new".into();
         publish(&m, b, false, 2);
         progress(&m, "progress".into());
-        let merged = std::mem::take(&mut *m.lock().unwrap());
+        let merged = std::mem::take(&mut m.lock().unwrap().pending);
         assert_eq!(merged.frame.unwrap().status, "new");
         assert!(merged.completed_io);
         assert_eq!(merged.completed_views, 2);
         assert_eq!(merged.progress.as_deref(), Some("progress"));
     }
+    #[test]
+    fn mailbox_wakes_pending_delivery_and_never_calls_the_host_under_its_lock() {
+        let slot = Arc::new(Mutex::new(MailSlot::default()));
+        let weak = Arc::downgrade(&slot);
+        let (notify, received) = std::sync::mpsc::channel();
+        let wake: MailboxWake = Arc::new(move || {
+            let slot = weak.upgrade().unwrap();
+            assert!(
+                slot.try_lock().is_ok(),
+                "notification held the mailbox lock"
+            );
+            notify.send(()).unwrap();
+        });
+
+        // Even a completion-only registration race gets a wake. Delivery
+        // and the callback are separate; polling must not consume the latter.
+        thumbnails_done(&slot, 4);
+        install_mailbox_wake(&slot, Some(Arc::clone(&wake)));
+        received.try_recv().unwrap();
+        let merged = std::mem::take(&mut slot.lock().unwrap().pending);
+        assert_eq!(merged.thumbnails_done, Some(4));
+        install_mailbox_wake(&slot, Some(wake));
+        assert!(received.try_recv().is_err());
+
+        let mut first = Snapshot::starting(Mode::Offline);
+        first.status = "first".into();
+        publish(&slot, first, true, 1);
+        progress(&slot, "coalesced interim".into());
+        let mut final_frame = Snapshot::starting(Mode::Offline);
+        final_frame.status = "final".into();
+        publish(&slot, final_frame, false, 2);
+        assert_eq!(received.try_iter().count(), 3);
+        let delivery = std::mem::take(&mut slot.lock().unwrap().pending);
+        assert_eq!(delivery.frame.unwrap().status, "final");
+        assert_eq!(delivery.completed_views, 3);
+        assert!(delivery.completed_io);
+        assert!(delivery.progress.is_none());
+
+        progress(&slot, "still attached".into());
+        received.try_recv().unwrap();
+        install_mailbox_wake(&slot, None);
+        thumbnails_done(&slot, 5);
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn actual_offline_actor_notifies_on_start_and_navigation_without_timer_polling() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().canonicalize().unwrap().join("profile");
+        let mut c = Controller::start(profile, false, false).unwrap();
+        let (signal, wakes) = std::sync::mpsc::sync_channel(1);
+        c.set_mailbox_wake(Some(Arc::new(move || {
+            // Just like an auto-reset host event: multiple actor deliveries
+            // may accumulate before one nonblocking frontend poll.
+            let _ = signal.try_send(());
+        })));
+        let adopt = |c: &mut Controller, predicate: &dyn Fn(&Snapshot) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                assert!(
+                    wakes
+                        .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                        .is_ok(),
+                    "worker did not signal ready mail; last auth={:?}, scope={:?}",
+                    c.snapshot().auth,
+                    c.snapshot().scope,
+                );
+                c.poll();
+                assert_ne!(
+                    c.snapshot().auth,
+                    Auth::Unavailable,
+                    "synthetic worker initialization failed: {}",
+                    c.snapshot().status
+                );
+                if predicate(c.snapshot()) {
+                    return;
+                }
+            }
+        };
+        adopt(&mut c, &|s| s.ready && s.catalog_loaded);
+        let start = std::time::Instant::now();
+        c.dispatch(Action::Navigate(Scope::Recent)).unwrap();
+        adopt(&mut c, &|s| s.scope == Scope::Recent);
+        eprintln!(
+            "offline synthetic navigation dispatch→mailbox adoption: {:?}",
+            start.elapsed()
+        );
+        c.set_mailbox_wake(None);
+    }
+
     fn wait_for(c: &mut Controller, test: impl Fn(&Snapshot) -> bool) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
         loop {
