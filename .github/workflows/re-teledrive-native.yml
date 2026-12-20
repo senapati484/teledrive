@@ -1,0 +1,46 @@
+name: RE-TeleDrive native checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - native-rs/**
+      - .github/workflows/re-teledrive-native.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: cargo test --locked --manifest-path native-rs/Cargo.toml --workspace --all-targets
+      - run: cargo build --locked --manifest-path native-rs/Cargo.toml -p re-teledrive
+      - if: runner.os == 'Linux'
+        run: python3 native-rs/tests/native_e2e.py native-rs/target/debug/re-teledrive
+      - if: github.event_name == 'workflow_dispatch'
+        run: cargo build --release --locked --manifest-path native-rs/Cargo.toml -p re-teledrive
+      - if: github.event_name == 'workflow_dispatch' && runner.os != 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: re-teledrive-host-${{ runner.os }}
+          path: native-rs/target/release/re-teledrive
+      - if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: re-teledrive-host-Windows
+          path: native-rs/target/release/re-teledrive.exe
+      - if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked trunk --version 0.22.2
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+          cd native-rs/ui && trunk build --release --locked
+      - if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: re-teledrive-wasm-ui
+          path: native-rs/ui/dist/

@@ -1,0 +1,10 @@
+[workspace]
+members = ["catalog","transfer","content","telegram","ui","app"]
+default-members = ["catalog","transfer","content","telegram","app"]
+exclude = ["desktop"]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

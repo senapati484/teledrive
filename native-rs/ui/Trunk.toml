@@ -1,0 +1,4 @@
+# boot.js is the only bootstrap. Never require inline script permissions in the webview.
+[build]
+filehash = false
+inject_scripts = false

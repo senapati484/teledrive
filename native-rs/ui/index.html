@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>TeleDrive</title>
+<link data-trunk rel="css" href="ui.css"><link data-trunk rel="copy-file" href="../../public/teledrive.png"><link data-trunk rel="copy-file" href="boot.js">
+<!-- Trunk.toml keeps names stable and disables the inline loader for the webview's CSP. -->
+<link data-trunk rel="rust" href="Cargo.toml" data-bin="teledrive-ui" data-type="main" data-bindgen-target="web" data-wasm-opt="0"><script type="module" src="./boot.js"></script>
+</head><body><div id="root" aria-busy="true"><p role="status">Loading TeleDrive…</p></div><noscript>WebAssembly and JavaScript must be enabled.</noscript></body></html>

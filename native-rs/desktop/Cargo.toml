@@ -1,0 +1,23 @@
+[package]
+name = "re-teledrive-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Optional desktop shell for RE-TeleDrive's native host and WASM UI"
+
+[workspace]
+
+[features]
+default = ["desktop"]
+desktop = ["dep:tauri", "dep:tauri-build", "dep:tempfile"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+directories = "6"
+url = "2"
+tauri = { version = "2.13.1", default-features = false, features = ["wry"], optional = true }
+tempfile = { version = "3", optional = true }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }

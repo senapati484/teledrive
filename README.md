@@ -1,3 +1,5 @@
+> **RE-TeleDrive Rust port (development preview).** The native port and its build instructions are in [native-rs/](native-rs/README.md). See the [parity ledger](native-rs/PARITY.md) for tested features, missing behavior and benchmark scope. The upstream application, original UI, credits and documentation below are preserved for compatibility; upstream installer links do **not** install this Rust preview.
+
 <div align="center">
 
 <img src="docs/logo.png" alt="TeleDrive logo" width="110" />

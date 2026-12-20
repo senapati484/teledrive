@@ -1,0 +1,5 @@
+target/
+/desktop/gen/
+dist/
+/ui/dist/
+**/.DS_Store
