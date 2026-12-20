@@ -114,15 +114,56 @@ pub fn draw_with_stroke(
     color: COLORREF,
     stroke: f32,
 ) {
+    render_stroke(dc, icon, hit_slot, size_dip, dpi, color, stroke, false);
+}
+
+/// Keep the original 2-unit round stroke in the 24-unit Lucide view box.
+/// The normal small-icon path snaps its pen to a whole device pixel;
+/// filter state marks use the exact stroke with bounded coverage sampling.
+#[cfg(windows)]
+pub fn draw_original_stroke(
+    dc: HDC,
+    icon: Icon,
+    hit_slot: RECT,
+    size_dip: i32,
+    dpi: u32,
+    color: COLORREF,
+) {
+    render_stroke(
+        dc,
+        icon,
+        hit_slot,
+        size_dip,
+        dpi,
+        color,
+        DEFAULT_STROKE,
+        true,
+    );
+}
+
+#[cfg(windows)]
+fn render_stroke(
+    dc: HDC,
+    icon: Icon,
+    hit_slot: RECT,
+    size_dip: i32,
+    dpi: u32,
+    color: COLORREF,
+    stroke: f32,
+    original: bool,
+) {
     let RECT {
         left,
         top,
         right,
         bottom,
     } = hit_slot;
-    let Some(pos) = placement([left, top, right, bottom], size_dip, dpi, stroke) else {
+    let Some(mut pos) = placement([left, top, right, bottom], size_dip, dpi, stroke) else {
         return;
     };
+    if original {
+        pos.pen_world = (DEFAULT_STROKE * UNIT as f32) as u32;
+    }
     if dc.is_null() {
         return;
     }

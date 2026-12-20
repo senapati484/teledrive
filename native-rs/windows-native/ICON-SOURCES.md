@@ -26,6 +26,15 @@ circle-check`, `AlertTriangle → triangle-exclamation-point`, `Edit2 → pen`,
 `Folder` remains available for actions. The brand uses the original Lucide
 `Cloud` line shape, not an extracted binary logo/font.
 
+The selected file-category chip uses the exact
+[Lucide 1.90.0 Check](https://github.com/lucide-icons/lucide/blob/1.90.0/icons/check.svg)
+contour (`M20 6 9 17l-5-5`, 24×24 view box, stroke 2, round caps and joins).
+The pinned TeleDrive chip renders it at 14 DIP, before the label at a 6 DIP
+gap, and does not allocate an icon in an inactive category. The native
+coverage mask preserves the original nominal stroke without widening it
+to a whole physical pixel. The version-matched Lucide/Feather notices
+remain applicable.
+
 ## Where the shapes belong
 
 | Surface | Upstream component(s) | Native vector mapping |
