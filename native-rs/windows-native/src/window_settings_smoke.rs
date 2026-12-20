@@ -66,6 +66,10 @@ struct BurstBody {
     moved: bool,
 }
 impl SettingsSmoke {
+    pub(super) fn phase(&self) -> String {
+        format!("{:?} / rapid index {}", self.stage, self.rapid_index)
+    }
+
     /// Seed resize evidence stays static. Only the separate real HWND route
     /// burst opts into measuring secondary empty-state entrances.
     pub fn permits_drive_empty_motion(&self) -> bool {

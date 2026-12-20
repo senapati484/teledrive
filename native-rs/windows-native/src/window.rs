@@ -447,14 +447,16 @@ impl State {
             12
         };
         if self.smoke && self.start.elapsed() > Duration::from_secs(smoke_limit) && !self.closing {
-            self.smoke_error = Some(format!(
-                "Timed out after {} completed resize steps.",
-                self.smoke_results.len()
-            ));
-            eprintln!(
-                "Native smoke watchdog: {} resize steps completed; closing fixture.",
-                self.smoke_results.len()
+            let diagnosis = format!(
+                "Timed out after {} completed resize steps; scope {:?}, settings phase {}, pending actor={}, pending Search={}",
+                self.smoke_results.len(),
+                self.ctl.snapshot().scope,
+                self.smoke_settings.phase(),
+                self.ctl.has_pending(),
+                self.suggestion_wait.is_some()
             );
+            eprintln!("Native smoke watchdog: {diagnosis}.");
+            self.smoke_error = Some(diagnosis);
             self.closing = true;
             self.ctl.request_shutdown();
         }
