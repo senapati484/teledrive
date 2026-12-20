@@ -32,6 +32,7 @@ use windows_sys::Win32::{
 const EDIT: i32 = 100;
 const CLOSE: i32 = 101;
 const TIMER: usize = 1;
+const PRESENT: u32 = WM_APP + 370;
 const LIMIT: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -284,6 +285,8 @@ struct Dialog {
     policy: Policy,
     backdrop: Option<Backdrop>,
     phase: Cell<Phase>,
+    presented: Cell<bool>,
+    animate: Cell<bool>,
     motion: Cell<(Transition, Transition)>,
     controls: Cell<Controls>,
     draw_buffer: RefCell<Option<Buffer>>,
@@ -549,6 +552,9 @@ fn update_edit(hwnd: HWND, d: &Dialog) {
     if d.can_create.replace(can) != can {
         unsafe {
             EnableWindow(controls.create, i32::from(can));
+            if can && GetFocus() == controls.edit {
+                SendMessageW(hwnd, DM_SETDEFID, IDOK as usize, 0);
+            }
             InvalidateRect(controls.create, null(), 0);
         }
     }
@@ -556,6 +562,57 @@ fn update_edit(hwnd: HWND, d: &Dialog) {
         InvalidateRect(hwnd, &d.layout.input.inset(-3).rect(), 0);
     }
 }
+unsafe fn place_on_owner(hwnd: HWND, d: &Dialog) -> bool {
+    let mut pt = POINT::default();
+    if unsafe { ClientToScreen(d.owner, &mut pt) } == 0 {
+        return false;
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            pt.x,
+            pt.y,
+            d.layout.client.w,
+            d.layout.client.h,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSENDCHANGING,
+        ) != 0
+    }
+}
+
+/// USER32 runs WM_INITDIALOG before its modal loop actually shows the window.
+/// Never expose/focus child controls against that hidden ancestor, and use
+/// the first genuine visible frame as time zero for the entrance animation.
+unsafe fn begin_visible(hwnd: HWND, d: &Dialog, now: Instant) {
+    if d.presented.get()
+        || unsafe { IsWindowVisible(hwnd) } == 0
+        || !matches!(d.phase.get(), Phase::Opening(_))
+    {
+        return;
+    }
+    d.presented.set(true); // Set before the synchronous geometry/focus messages.
+    if !unsafe { place_on_owner(hwnd, d) } {
+        unsafe {
+            EndDialog(hwnd, 0);
+        }
+        return;
+    }
+    d.phase.set(Phase::Opening(now));
+    d.motion.set((
+        Transition::enter(Effect::Dialog, now),
+        Transition::enter(Effect::Backdrop, now),
+    ));
+    unsafe {
+        if d.animate.get() {
+            SetFocus(hwnd);
+            InvalidateRect(hwnd, null(), 0);
+        } else {
+            KillTimer(hwnd, TIMER);
+            reveal(hwnd, d);
+        }
+    }
+}
+
 unsafe fn reveal(hwnd: HWND, d: &Dialog) {
     d.phase.set(Phase::Open);
     let controls = d.controls.get();
@@ -584,7 +641,7 @@ unsafe fn close(hwnd: HWND, d: &Dialog, result: Option<String>) {
         probe.closed_normally.set(true);
     }
     d.result.set(result);
-    if d.policy == Policy::Reduced {
+    if d.policy == Policy::Reduced || !d.presented.get() {
         unsafe {
             EndDialog(hwnd, 1);
         }
@@ -684,27 +741,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
             }
             return 1;
         };
+        #[cfg(test)]
+        if let Some(probe) = &d.probe {
+            probe.init.set(1);
+        }
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, l);
         }
-        let mut pt = POINT::default();
-        if unsafe { ClientToScreen(d.owner, &mut pt) } == 0
-            || unsafe {
-                SetWindowPos(
-                    hwnd,
-                    null_mut(),
-                    pt.x,
-                    pt.y,
-                    d.layout.client.w,
-                    d.layout.client.h,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
-                )
-            } == 0
-        {
+        if !unsafe { place_on_owner(hwnd, d) } {
             unsafe {
                 EndDialog(hwnd, 0);
             }
             return 1;
+        }
+        #[cfg(test)]
+        if let Some(probe) = &d.probe {
+            probe.init.set(2);
         }
         unsafe {
             SetWindowTextW(hwnd, theme::wide(d.text.title).as_ptr());
@@ -716,22 +768,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
             return 1;
         };
         d.controls.set(controls);
-        let now = Instant::now();
-        d.motion.set((
-            Transition::enter(Effect::Dialog, now),
-            Transition::enter(Effect::Backdrop, now),
-        ));
-        d.phase.set(Phase::Opening(now));
-        if d.policy == Policy::Reduced
-            || unsafe { SetTimer(hwnd, TIMER, motion::FRAME_INTERVAL_MS, None) } == 0
-        {
+        #[cfg(test)]
+        if let Some(probe) = &d.probe {
+            probe.init.set(3);
+        }
+        d.phase.set(Phase::Opening(Instant::now()));
+        let armed = unsafe { SetTimer(hwnd, TIMER, motion::FRAME_INTERVAL_MS, None) } != 0;
+        d.animate.set(d.policy == Policy::Full && armed);
+        // Normally WM_SHOWWINDOW/WM_PAINT supplies the first presentation.
+        // Keep a queued wake even on hosts that defer showing until the queue
+        // is empty; the timer validates visibility before revealing children.
+        if !armed && unsafe { PostMessageW(hwnd, PRESENT, 0, 0) } == 0 {
             unsafe {
-                reveal(hwnd, d);
+                EndDialog(hwnd, 0);
             }
-        } else {
-            unsafe {
-                SetFocus(hwnd);
-            }
+            return 1;
         }
         #[cfg(test)]
         if d.probe.is_some() {
@@ -751,10 +802,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
     else {
         return 0;
     };
+    if msg == WM_SHOWWINDOW && w != 0 {
+        unsafe {
+            PostMessageW(hwnd, PRESENT, 0, 0);
+        }
+    }
+    if msg == PRESENT {
+        unsafe {
+            begin_visible(hwnd, d, Instant::now());
+        }
+        return 1;
+    }
     if msg == WM_ERASEBKGND {
         return 1;
     }
     if msg == WM_PAINT {
+        unsafe {
+            begin_visible(hwnd, d, Instant::now());
+        }
         let mut ps = PAINTSTRUCT::default();
         let dc = unsafe { BeginPaint(hwnd, &mut ps) };
         if !dc.is_null() {
@@ -842,6 +907,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
     }
     if msg == WM_TIMER && w == TIMER {
         let now = Instant::now();
+        if !d.presented.get() && matches!(d.phase.get(), Phase::Opening(_)) {
+            unsafe {
+                begin_visible(hwnd, d, now);
+            }
+            if !d.presented.get() {
+                if matches!(d.phase.get(), Phase::Opening(start)
+                    if now.saturating_duration_since(start) > std::time::Duration::from_secs(2))
+                {
+                    unsafe {
+                        EndDialog(hwnd, 0);
+                    }
+                }
+                return 1;
+            }
+        }
         match d.phase.get() {
             Phase::Opening(start)
                 if now.saturating_duration_since(start) >= Effect::Dialog.duration() =>
@@ -876,6 +956,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
             return 1;
         }
         if matches!(id, IDOK | IDCANCEL | CLOSE) {
+            #[cfg(test)]
+            if let Some(probe) = &d.probe {
+                probe.commands.set(
+                    probe.commands.get()
+                        | if id == IDOK {
+                            1
+                        } else if id == IDCANCEL {
+                            2
+                        } else {
+                            4
+                        },
+                );
+            }
             if id != IDOK {
                 unsafe {
                     close(hwnd, d, None);
@@ -917,14 +1010,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
     #[cfg(test)]
     if let Some(probe) = &d.probe {
         if msg == WM_TIMER && w == TEST_DEADLINE {
+            probe.deadline.set(true);
             unsafe {
                 EndDialog(hwnd, 0);
             }
             return 1;
         }
-        if msg == TEST_ACTION {
-            unsafe {
-                exercise(hwnd, d, probe);
+        if msg == TEST_ACTION || (msg == WM_TIMER && w == TEST_VISIBLE) {
+            if unsafe { IsWindowVisible(hwnd) != 0 && IsWindowVisible(d.controls.get().edit) != 0 }
+            {
+                unsafe {
+                    KillTimer(hwnd, TEST_VISIBLE);
+                    exercise(hwnd, d, probe);
+                }
+            } else {
+                // Do not simulate a keyboard/click on an HWND USER32 has
+                // not presented. The independent deadline still fails the test.
+                unsafe {
+                    SetTimer(hwnd, TEST_VISIBLE, 16, None);
+                }
             }
             return 1;
         }
@@ -936,7 +1040,16 @@ fn empty_template() -> Vec<u32> {
     // DLGTEMPLATE (18 bytes) followed by no menu, default dialog class and
     // an empty title. DWORD alignment matters even with no inline controls.
     let style = WS_POPUP | WS_CLIPCHILDREN | DS_NOIDLEMSG as u32;
-    vec![style, WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT, 0, 0, 0, 0]
+    // A positive bootstrap size is immediately replaced by the owner's
+    // exact client rectangle before any controls can be visible.
+    vec![
+        style,
+        WS_EX_TOOLWINDOW | WS_EX_CONTROLPARENT,
+        0,
+        0x0001_0000,
+        1,
+        0,
+    ]
 }
 unsafe fn launch(d: &Dialog) -> Option<String> {
     let t = empty_template();
@@ -950,6 +1063,15 @@ unsafe fn launch(d: &Dialog) -> Option<String> {
             (d as *const Dialog) as isize,
         )
     };
+    #[cfg(test)]
+    if let Some(probe) = &d.probe {
+        probe.return_code.set(rc);
+        if rc == -1 {
+            probe
+                .last_error
+                .set(unsafe { windows_sys::Win32::Foundation::GetLastError() });
+        }
+    }
     if rc == 1 { d.result.take() } else { None }
 }
 fn build(
@@ -981,6 +1103,8 @@ fn build(
         policy,
         backdrop,
         phase: Cell::new(Phase::Opening(now)),
+        presented: Cell::new(false),
+        animate: Cell::new(false),
         motion: Cell::new((
             Transition::enter(Effect::Dialog, now),
             Transition::enter(Effect::Backdrop, now),
@@ -1090,7 +1214,9 @@ const TEST_ACTION: u32 = WM_APP + 371;
 #[cfg(test)]
 const TEST_DEADLINE: usize = 2;
 #[cfg(test)]
-#[derive(Clone, Copy)]
+const TEST_VISIBLE: usize = 3;
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
 enum Script {
     Enter,
     Escape,
@@ -1102,6 +1228,18 @@ enum Script {
 struct Probe {
     script: Script,
     ready: Cell<bool>,
+    modal_visible: Cell<bool>,
+    edit_visible: Cell<bool>,
+    owner_disabled: Cell<bool>,
+    exact_bounds: Cell<bool>,
+    deadline: Cell<bool>,
+    key_posted: Cell<bool>,
+    default_button: Cell<usize>,
+    edit_dialog_code: Cell<usize>,
+    commands: Cell<u8>,
+    init: Cell<u8>,
+    return_code: Cell<isize>,
+    last_error: Cell<u32>,
     entry_frames: Cell<u32>,
     exit_frames: Cell<u32>,
     blurred: Cell<bool>,
@@ -1112,11 +1250,44 @@ struct Probe {
     evidence: Option<Evidence>,
 }
 #[cfg(test)]
+unsafe fn post_hardware_key(edit: HWND, key: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
+    // Post a single pressed key with a real scan-code/repeat-count format.
+    // The system dialog loop and native EDIT still decide how to dispatch it.
+    let scan = unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) };
+    unsafe {
+        PostMessageW(
+            edit,
+            WM_KEYDOWN,
+            usize::from(key),
+            ((scan & 255) << 16 | 1) as isize,
+        ) != 0
+    }
+}
+
+#[cfg(test)]
 unsafe fn exercise(hwnd: HWND, d: &Dialog, p: &Probe) {
     let c = d.controls.get();
-    p.ready.set(unsafe {
-        IsWindowVisible(hwnd) != 0 && IsWindowVisible(c.edit) != 0 && IsWindowEnabled(d.owner) == 0
+    p.modal_visible.set(unsafe { IsWindowVisible(hwnd) } != 0);
+    p.edit_visible.set(unsafe { IsWindowVisible(c.edit) } != 0);
+    p.owner_disabled
+        .set(unsafe { IsWindowEnabled(d.owner) } == 0);
+    p.ready
+        .set(p.modal_visible.get() && p.edit_visible.get() && p.owner_disabled.get());
+    let mut pt = POINT::default();
+    let mut actual = RECT::default();
+    p.exact_bounds.set(unsafe {
+        ClientToScreen(d.owner, &mut pt) != 0
+            && GetWindowRect(hwnd, &mut actual) != 0
+            && actual.left == pt.x
+            && actual.top == pt.y
+            && actual.right - actual.left == d.layout.client.w
+            && actual.bottom - actual.top == d.layout.client.h
     });
+    p.default_button
+        .set(unsafe { SendMessageW(hwnd, DM_GETDEFID, 0, 0) } as usize);
+    p.edit_dialog_code
+        .set(unsafe { SendMessageW(c.edit, WM_GETDLGCODE, VK_RETURN as usize, 0) } as usize);
     p.blank_disabled
         .set(unsafe { IsWindowEnabled(c.create) == 0 });
     p.tab_order.set(unsafe {
@@ -1137,17 +1308,17 @@ unsafe fn exercise(hwnd: HWND, d: &Dialog, p: &Probe) {
             Script::Enter => {
                 SetWindowTextW(c.edit, theme::wide("  Новая папка  ").as_ptr());
                 p.timed.set(IsWindowEnabled(c.create) != 0);
-                PostMessageW(c.edit, WM_KEYDOWN, VK_RETURN as usize, 0);
+                p.key_posted.set(post_hardware_key(c.edit, VK_RETURN));
             }
             Script::Escape => {
-                PostMessageW(c.edit, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                p.key_posted.set(post_hardware_key(c.edit, VK_ESCAPE));
             }
             Script::Blank => {
                 SetWindowTextW(c.edit, theme::wide("     ").as_ptr());
                 SendMessageW(hwnd, WM_COMMAND, IDOK as usize, 0);
                 p.timed
                     .set(matches!(d.phase.get(), Phase::Open) && IsWindowEnabled(c.create) == 0);
-                PostMessageW(c.edit, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+                p.key_posted.set(post_hardware_key(c.edit, VK_ESCAPE));
             }
             Script::Outside => {
                 SendMessageW(hwnd, WM_LBUTTONDOWN, 0, 0);
@@ -1247,6 +1418,18 @@ mod tests {
             d.probe = Some(Probe {
                 script,
                 ready: Cell::new(false),
+                modal_visible: Cell::new(false),
+                edit_visible: Cell::new(false),
+                owner_disabled: Cell::new(false),
+                exact_bounds: Cell::new(false),
+                deadline: Cell::new(false),
+                key_posted: Cell::new(false),
+                default_button: Cell::new(0),
+                edit_dialog_code: Cell::new(0),
+                commands: Cell::new(0),
+                init: Cell::new(0),
+                return_code: Cell::new(-2),
+                last_error: Cell::new(0),
                 entry_frames: Cell::new(0),
                 exit_frames: Cell::new(0),
                 blurred: Cell::new(false),
@@ -1259,9 +1442,44 @@ mod tests {
             let start = Instant::now();
             let result = unsafe { launch(&d) };
             let p = d.probe.as_ref().unwrap();
-            assert!(p.ready.get() && p.blank_disabled.get() && p.closed_normally.get());
-            assert!(p.tab_order.get());
-            assert_ne!(unsafe { IsWindowEnabled(owner.0) }, 0);
+            let trace = format!(
+                "script={:?} elapsed_ms={} init={} presented={} modal_visible={} edit_visible={} owner_disabled={} exact_bounds={} blank_disabled={} tab_order={} normal_close={} deadline={} posted_key={} dialog_code={:#x} default_id={:#x} commands={} return_code={} win32_error={}",
+                script,
+                start.elapsed().as_millis(),
+                p.init.get(),
+                d.presented.get(),
+                p.modal_visible.get(),
+                p.edit_visible.get(),
+                p.owner_disabled.get(),
+                p.exact_bounds.get(),
+                p.blank_disabled.get(),
+                p.tab_order.get(),
+                p.closed_normally.get(),
+                p.deadline.get(),
+                p.key_posted.get(),
+                p.edit_dialog_code.get(),
+                p.default_button.get(),
+                p.commands.get(),
+                p.return_code.get(),
+                p.last_error.get(),
+            );
+            assert!(
+                p.ready.get() && p.blank_disabled.get() && p.closed_normally.get(),
+                "{trace}"
+            );
+            assert!(p.tab_order.get() && p.exact_bounds.get(), "{trace}");
+            assert_ne!(unsafe { IsWindowEnabled(owner.0) }, 0, "{trace}");
+            let expected = match script {
+                Script::Enter => 1,
+                Script::Escape => 2,
+                Script::Blank => 3,
+                Script::Outside => 0,
+                Script::Close => 4,
+            };
+            assert_eq!(p.commands.get(), expected, "{trace}");
+            if matches!(script, Script::Enter | Script::Escape | Script::Blank) {
+                assert!(p.key_posted.get(), "{trace}");
+            }
             if let Some(evidence) = &p.evidence {
                 assert!(
                     !evidence.failed.get() && evidence.written.get() == 7,
