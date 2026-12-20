@@ -555,6 +555,125 @@ jobs:
           Invoke-OfflineSmoke 'tabs-polling'
           Invoke-OfflineSmoke 'tabs-event'
 
+          function Start-OrdinaryBrandProcess(
+              [string]$brandProfile, [string]$scenario, [string]$brandReport, [bool]$atLogin) {
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $exe
+            $start.WorkingDirectory = $profileDir
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            foreach ($key in @('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEDRIVE_CHANNEL_ID',
+                'TELEDRIVE_SOCKS5', 'RE_TELEDRIVE_BRAND_STARTUP_SYNTHETIC',
+                'RE_TELEDRIVE_BRAND_STARTUP_REPORT')) {
+              $start.Environment.Remove($key) | Out-Null
+            }
+            if ($scenario) {
+              $start.Environment['RE_TELEDRIVE_BRAND_STARTUP_SYNTHETIC'] = $scenario
+              $start.Environment['RE_TELEDRIVE_BRAND_STARTUP_REPORT'] = $brandReport
+            }
+            if ($scenario -eq 'visible-light') {
+              # A launcher can request a minimized first ShowWindow.
+              $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
+            }
+            $start.ArgumentList.Add('--profile')
+            $start.ArgumentList.Add($brandProfile)
+            if ($atLogin) { $start.ArgumentList.Add('--autostart') }
+            # Intentionally no --smoke-test: this is the production startup path.
+            return [System.Diagnostics.Process]::Start($start)
+          }
+
+          function Invoke-OrdinaryBrandStartup([string]$scenario, [string]$tag, [string]$brandProfile) {
+            $brandReport = Join-Path $profileDir ($tag + '.brand-startup.json')
+            if (Test-Path -LiteralPath $brandReport) { throw "A brand/startup proof already exists for $tag." }
+            $atLogin = $scenario.StartsWith('autostart-')
+            $original = Start-OrdinaryBrandProcess $brandProfile $scenario $brandReport $atLogin
+            if ($null -eq $original) { throw "Could not launch ordinary Windows EXE for $tag." }
+            $secondaryProved = $false
+            $lines = [System.Collections.Generic.List[string]]::new()
+            try {
+              $clock = [System.Diagnostics.Stopwatch]::StartNew()
+              $read = $original.StandardError.ReadLineAsync()
+              while ($clock.ElapsedMilliseconds -lt 18000) {
+                if (-not $read.Wait(125)) { continue }
+                $line = $read.Result
+                if ($null -eq $line) { break }
+                $lines.Add($line)
+                if ($line -eq 'Native startup smoke: hidden HWND ready for ordinary reopen') {
+                  if ($scenario -ne 'autostart-restored-dark' -or $secondaryProved) {
+                    throw "Unexpected or repeated tray restore rendezvous in $tag."
+                  }
+                  $second = Start-OrdinaryBrandProcess $brandProfile '' '' $false
+                  if ($null -eq $second) { throw 'Could not reopen the running tray profile.' }
+                  try {
+                    if (-not $second.WaitForExit(6000)) { throw 'Ordinary reopen did not return after signaling the existing process.' }
+                    if ($second.ExitCode -ne 0) { throw "Ordinary reopen exited with $($second.ExitCode)." }
+                    $secondaryProved = $true
+                  } finally {
+                    if (-not $second.HasExited) { $second.Kill($true); $second.WaitForExit() }
+                    $second.Dispose()
+                  }
+                }
+                $read = $original.StandardError.ReadLineAsync()
+              }
+              if (-not $original.WaitForExit(2000)) { throw "Ordinary startup fixture did not finish: $tag." }
+              if ($original.ExitCode -ne 0) { throw "Ordinary startup exited with $($original.ExitCode): $tag." }
+              if ($scenario -eq 'autostart-restored-dark' -and -not $secondaryProved) {
+                throw 'The real second process was not used to restore the existing tray HWND.'
+              }
+            } catch {
+              $detail = $lines -join ' | '
+              Write-Host "::error title=Ordinary Win32 startup ($tag)::$($_.Exception.Message) $detail"
+              throw
+            } finally {
+              if (-not $original.HasExited) { $original.Kill($true); $original.WaitForExit() }
+              $original.Dispose()
+            }
+            $report = Get-Item -LiteralPath $brandReport -ErrorAction Stop
+            if ($report.Length -le 0 -or $report.Length -gt 16384) { throw 'Invalid ordinary startup report size.' }
+            $proof = Get-Content -Raw -LiteralPath $brandReport | ConvertFrom-Json -ErrorAction Stop
+            $expectVisible = $scenario -ne 'autostart-hidden-dark'
+            $expectSavedTray = $scenario -ne 'visible-fresh'
+            if ($proof.schema -ne 1 -or $proof.status -ne 'passed' -or $proof.scenario -ne $scenario -or
+                -not $proof.ordinary_startup_path -or $proof.auth -ne 'offline_ready' -or
+                -not $proof.startup_decided -or $proof.saved_start_minimized -ne $expectSavedTray -or
+                $proof.visible -ne $expectVisible -or $proof.minimized -or
+                $proof.hwnd_caption -ne 'RE-TeleDrive' -or $proof.hwnd_small_icon_pixels -lt 1 -or
+                $proof.hwnd_big_icon_pixels -lt 1) {
+              throw "Ordinary Win32 visibility/profile proof was incomplete: $tag."
+            }
+            if ($expectVisible -and (-not $proof.brand.presented_after_end_paint -or
+                $proof.brand.title -ne 'RE-TeleDrive' -or $proof.brand.icon_pixels_compared -lt 200 -or
+                $proof.brand.icon_ink_pixels -lt 20 -or $proof.brand.title_ink_pixels -lt 20 -or
+                $proof.brand.title_advance_px -gt $proof.brand.title_available_px -or
+                -not $proof.brand.adjacent_hitboxes_intact)) {
+              throw "Actual main-window branding did not match its embedded original resource: $tag."
+            }
+            if (-not $expectVisible -and (-not $proof.tray_installed -or $proof.visible_or_iconic_sample_observed)) {
+              throw 'Explicit saved background launch did not stay hidden with an installed tray shortcut.'
+            }
+            if ($scenario -eq 'autostart-restored-dark' -and (-not $proof.hidden_before_restore -or
+                -not $proof.same_hwnd_after_restore -or -not $proof.tray_installed)) {
+              throw 'Did not prove the same HWND was hidden before manual reopen.'
+            }
+            Write-Host ('Native ordinary brand/startup (' + $tag + '): ' + ($proof | ConvertTo-Json -Compress -Depth 10))
+          }
+
+          $freshBrand = Join-Path $profileDir 'synthetic-brand-fresh'
+          Invoke-OrdinaryBrandStartup 'visible-fresh' 'fresh-no-window-preferences' $freshBrand
+          $darkBrand = Join-Path $profileDir 'synthetic-brand-dark'
+          $lightBrand = Join-Path $profileDir 'synthetic-brand-light'
+          foreach ($entry in @(@{ path = $darkBrand; theme = 'dark' }, @{ path = $lightBrand; theme = 'light' })) {
+            New-Item -ItemType Directory -Path $entry.path -ErrorAction Stop | Out-Null
+            '{"theme":"' + $entry.theme + '","language":"en","startMinimizedToTray":true}' |
+              Set-Content -LiteralPath (Join-Path $entry.path 'settings.json') -Encoding utf8NoBOM -ErrorAction Stop
+            '[]' | Set-Content -LiteralPath (Join-Path $entry.path 'catalog.json') -Encoding utf8NoBOM -ErrorAction Stop
+          }
+          Invoke-OrdinaryBrandStartup 'visible-dark' 'manual-dark-saved-tray' $darkBrand
+          Invoke-OrdinaryBrandStartup 'visible-dark' 'manual-reopen-same-profile' $darkBrand
+          Invoke-OrdinaryBrandStartup 'visible-light' 'manual-light-saved-tray' $lightBrand
+          Invoke-OrdinaryBrandStartup 'autostart-hidden-dark' 'explicit-opt-in-tray' $darkBrand
+          Invoke-OrdinaryBrandStartup 'autostart-restored-dark' 'manual-opens-existing-tray' $darkBrand
+
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
           python native-rs/windows-native/ci/visual.py "$visualFrames" "$visualOutput" --modal-dir "$dialogEvidence"
