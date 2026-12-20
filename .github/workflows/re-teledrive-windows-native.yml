@@ -121,16 +121,19 @@ jobs:
 
           stages = ["grow", "shrink", "maximize", "restore"]
           checks = ["paint_checks", "edit_checks", "hit_checks", "pixel_checks"]
+          report_limit = 16 * 1024  # bounded JSON: Settings plus one long-list cadence trial
           try:
               path = Path(sys.argv[1])
               info = path.lstat()
               reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-              if not stat.S_ISREG(info.st_mode) or reparse or info.st_size > 4096:
-                  raise ValueError("expected a fresh regular report no larger than 4 KiB")
+              if not stat.S_ISREG(info.st_mode) or reparse:
+                  raise ValueError("expected a fresh, regular non-reparse report")
+              if not 0 < info.st_size <= report_limit:
+                  raise ValueError(f"resize smoke report is {info.st_size} bytes; expected 1–{report_limit}")
               with path.open("rb") as file:
-                  raw = file.read(4097)
-              if len(raw) > 4096:
-                  raise ValueError("resize smoke report exceeds 4 KiB")
+                  raw = file.read(report_limit + 1)
+              if len(raw) != info.st_size or len(raw) > report_limit:
+                  raise ValueError("resize smoke report changed size while reading")
               report = json.loads(raw.decode("utf-8"))
               if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
                   raise ValueError("expected resize smoke report schema 1")
