@@ -1,4 +1,5 @@
 mod win_icon_res;
+mod win_version_res;
 
 fn main() {
     println!("cargo:rerun-if-changed=re-teledrive.manifest");
@@ -14,7 +15,19 @@ fn main() {
             file.display()
         );
         let ico = include_bytes!("assets/app-icon/re-teledrive.ico");
-        let resources = win_icon_res::from_ico(ico).expect("invalid bundled application ICO");
+        let mut resources = win_icon_res::from_ico(ico).expect("invalid bundled application ICO");
+        let version = win_version_res::payload(
+            env!("CARGO_PKG_VERSION_MAJOR")
+                .parse()
+                .expect("numeric major version"),
+            env!("CARGO_PKG_VERSION_MINOR")
+                .parse()
+                .expect("numeric minor version"),
+            env!("CARGO_PKG_VERSION_PATCH")
+                .parse()
+                .expect("numeric patch version"),
+        );
+        win_icon_res::append_resource(&mut resources, 16, 1, 0x0409, &version); // RT_VERSION
         let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
             .join("re-teledrive-icon.res");
         std::fs::write(&output, resources).expect("write Windows application icon resource");

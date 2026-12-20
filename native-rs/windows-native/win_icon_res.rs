@@ -11,7 +11,13 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<usize> {
     usize::try_from(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)).ok()
 }
 
-fn append_resource(output: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
+pub(crate) fn append_resource(
+    output: &mut Vec<u8>,
+    kind: u16,
+    id: u16,
+    language: u16,
+    data: &[u8],
+) {
     // Standard 32-byte DWORD-aligned .res header with ordinal type/name.
     output.extend_from_slice(&(data.len() as u32).to_le_bytes());
     output.extend_from_slice(&32u32.to_le_bytes());
@@ -20,7 +26,7 @@ fn append_resource(output: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
     }
     output.extend_from_slice(&0u32.to_le_bytes()); // data version
     output.extend_from_slice(&0u16.to_le_bytes()); // flags
-    output.extend_from_slice(&0u16.to_le_bytes()); // language neutral
+    output.extend_from_slice(&language.to_le_bytes());
     output.extend_from_slice(&0u32.to_le_bytes()); // version
     output.extend_from_slice(&0u32.to_le_bytes()); // characteristics
     output.extend_from_slice(data);
@@ -37,7 +43,7 @@ pub fn from_ico(input: &[u8]) -> Option<Vec<u8>> {
     let mut at = 6 + 16 * SIZES.len();
     let mut res = Vec::with_capacity(input.len() + 512);
     let mut group = input.get(..6)?.to_vec();
-    append_resource(&mut res, 0, 0, &[]);
+    append_resource(&mut res, 0, 0, 0, &[]);
     for (i, size) in SIZES.into_iter().enumerate() {
         let base = 6 + 16 * i;
         let entry = input.get(base..base + 16)?;
@@ -58,7 +64,7 @@ pub fn from_ico(input: &[u8]) -> Option<Vec<u8>> {
             return None;
         }
         let id = 201 + i as u16;
-        append_resource(&mut res, 3, id, png); // RT_ICON
+        append_resource(&mut res, 3, id, 0, png); // RT_ICON
         group.extend_from_slice(&entry[..12]);
         group.extend_from_slice(&id.to_le_bytes());
         at = end;
@@ -66,6 +72,6 @@ pub fn from_ico(input: &[u8]) -> Option<Vec<u8>> {
     if at != input.len() {
         return None;
     }
-    append_resource(&mut res, 14, GROUP_ID, &group); // RT_GROUP_ICON
+    append_resource(&mut res, 14, GROUP_ID, 0, &group); // RT_GROUP_ICON
     Some(res)
 }
