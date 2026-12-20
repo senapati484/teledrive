@@ -19,9 +19,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        CreateSolidBrush, DC_BRUSH, DeleteObject, GetStockObject, HBRUSH, HDC, IntersectClipRect,
-        InvalidateRect, NULLREGION, OPAQUE, RestoreDC, SaveDC, SetBkColor, SetBkMode,
-        SetDCBrushColor, SetTextColor,
+        CreateSolidBrush, DC_BRUSH, DeleteObject, FillRect, GetStockObject, HBRUSH, HDC,
+        IntersectClipRect, InvalidateRect, NULLREGION, OPAQUE, RestoreDC, SaveDC, SetBkColor,
+        SetBkMode, SetDCBrushColor, SetTextColor,
     },
     UI::{
         Controls::WM_MOUSELEAVE,
@@ -31,7 +31,8 @@ use windows_sys::Win32::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetParent, GetWindowRect, IsWindow, IsWindowVisible,
-            PostMessageW, WM_APP, WM_ERASEBKGND, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY,
+            PRF_CHECKVISIBLE, PRF_CLIENT, PRF_ERASEBKGND, PostMessageW, SendMessageW, WM_APP,
+            WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY,
             WM_PRINTCLIENT, WM_SETFOCUS,
         },
     },
@@ -332,6 +333,10 @@ unsafe extern "system" fn search_edit_proc(
     // ordinary USER32 WM_PAINT DC. Bound them and restore the exact DC state.
     if msg == WM_PRINTCLIENT && w != 0 {
         let dc = w as HDC;
+        let flags = l as i32;
+        if flags & PRF_CHECKVISIBLE != 0 && unsafe { IsWindowVisible(edit) } == 0 {
+            return 0;
+        }
         let mut client = RECT::default();
         let saved = unsafe { SaveDC(dc) };
         if saved == 0 {
@@ -342,6 +347,21 @@ unsafe extern "system" fn search_edit_proc(
                 IntersectClipRect(dc, client.left, client.top, client.right, client.bottom)
             } > NULLREGION as i32
         {
+            // A single-line EDIT can leave a caller-owned bitmap blank when
+            // WM_PRINTCLIENT asks for background erasure. Initialize only
+            // this clipped client, with the exact brush the EDIT normally
+            // receives; the native procedure still paints its own text.
+            if flags & (PRF_CLIENT | PRF_ERASEBKGND) != 0
+                && parent != 0
+                && unsafe { GetParent(edit) } == parent as HWND
+            {
+                let brush =
+                    unsafe { SendMessageW(parent as HWND, WM_CTLCOLOREDIT, w, edit as LPARAM) }
+                        as HBRUSH;
+                if !brush.is_null() {
+                    unsafe { FillRect(dc, &client, brush) };
+                }
+            }
             unsafe { DefSubclassProc(edit, msg, w, l) }
         } else {
             0
