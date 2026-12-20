@@ -114,7 +114,6 @@ pub fn draw_with_stroke(
     color: COLORREF,
     stroke: f32,
 ) {
-    use std::ptr::{null, null_mut};
     let RECT {
         left,
         top,
@@ -127,6 +126,60 @@ pub fn draw_with_stroke(
     if dc.is_null() {
         return;
     }
+    let sample = crate::native_aa::SAMPLE;
+    let x = pos.left.floor() as i32 - 2;
+    let y = pos.top.floor() as i32 - 2;
+    let edge = pos.side + 4;
+    let fx = ((pos.left.fract() * 2.0).abs()) as u64;
+    let fy = ((pos.top.fract() * 2.0).abs()) as u64;
+    let key = icon as u64
+        | ((edge as u64) << 12)
+        | ((pos.pen_world as u64) << 24)
+        | (fx << 56)
+        | (fy << 57);
+    let hi = Placement {
+        left: (pos.left - f64::from(x)) * f64::from(sample),
+        top: (pos.top - f64::from(y)) * f64::from(sample),
+        side: pos.side * sample,
+        pen_world: pos.pen_world,
+    };
+    unsafe {
+        let saved = SavedDc {
+            dc,
+            point: SaveDC(dc),
+        };
+        if saved.point != 0
+            && IntersectClipRect(dc, left, top, right, bottom) > NULLREGION
+            && crate::native_aa::icon_mask(dc, key, x, y, edge, edge, color, |mono| {
+                raster_icon(
+                    mono,
+                    icon,
+                    RECT {
+                        left: 0,
+                        top: 0,
+                        right: edge * sample,
+                        bottom: edge * sample,
+                    },
+                    hi,
+                    0x00ffffff,
+                )
+            })
+        {
+            return;
+        }
+    }
+    raster_icon(dc, icon, hit_slot, pos, color);
+}
+
+#[cfg(windows)]
+fn raster_icon(dc: HDC, icon: Icon, clip: RECT, pos: Placement, color: COLORREF) {
+    use std::ptr::{null, null_mut};
+    let RECT {
+        left,
+        top,
+        right,
+        bottom,
+    } = clip;
     let transform = XFORM {
         eM11: pos.side as f32 / VIEW as f32,
         eM12: 0.0,

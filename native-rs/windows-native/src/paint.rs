@@ -4,9 +4,14 @@ use crate::{
     state::{Language, Row, Scope, Snapshot, Theme},
     theme::{Palette, color, wide},
 };
+use re_teledrive::native_session::Thumbnail;
 use re_teledrive_catalog::{FileCategory, ViewSort};
 use std::ptr::null_mut;
-use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
+use windows_sys::Win32::{
+    Foundation::RECT,
+    Graphics::Gdi::*,
+    UI::WindowsAndMessaging::{SPI_GETFONTSMOOTHING, SystemParametersInfoW},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -97,6 +102,8 @@ pub enum Hit {
     RowMenu(usize),
     EmptyUpload,
     EmptyCreate,
+    ScrollThumb,
+    ScrollTrack,
     SelectionAct,
     Clear,
     SetTheme(Theme),
@@ -146,6 +153,26 @@ impl GridBand {
     }
     fn covers(self, index: usize) -> bool {
         index >= self.first && index - self.first < self.count
+    }
+}
+
+/// Device-pixel scrollbar geometry; paint, capture and hit tests share it.
+#[derive(Clone, Copy, Debug)]
+pub struct Scrollbar {
+    pub track: Rect,
+    pub thumb: Rect,
+    max_scroll: i32,
+}
+impl Scrollbar {
+    pub fn offset_at(self, pointer_y: i32, grip: i32) -> i32 {
+        let travel = i64::from(self.track.h - self.thumb.h);
+        if travel <= 0 {
+            return 0;
+        }
+        let grip = grip.clamp(0, self.thumb.h - 1);
+        let pixel =
+            (i64::from(pointer_y) - i64::from(grip) - i64::from(self.track.y)).clamp(0, travel);
+        ((pixel * i64::from(self.max_scroll) + travel / 2) / travel) as i32
     }
 }
 
@@ -265,6 +292,31 @@ impl Layout {
             settings: s.scope == Scope::Settings,
             bands,
         }
+    }
+    pub fn scrollbar(self) -> Option<Scrollbar> {
+        if self.settings || self.max_scroll <= 0 || self.list.h <= self.p(24) {
+            return None;
+        }
+        // The track's physical hit column is larger than the resting thumb.
+        // It is placed completely outside the item grid/table and the sheet edge.
+        let track = Rect::new(
+            self.list.right() + self.p(3),
+            self.list.y,
+            self.p(18),
+            self.list.h,
+        );
+        let total = i64::from(self.max_scroll) + i64::from(track.h);
+        let h = ((i64::from(track.h) * i64::from(track.h)) / total) as i32;
+        let h = h.clamp(self.p(22), track.h - 1);
+        let travel = i64::from(track.h - h);
+        let y = track.y
+            + ((travel * i64::from(self.scroll) + i64::from(self.max_scroll) / 2)
+                / i64::from(self.max_scroll)) as i32;
+        Some(Scrollbar {
+            track,
+            thumb: Rect::new(track.x, y, track.w, h),
+            max_scroll: self.max_scroll,
+        })
     }
     pub fn p(self, z: i32) -> i32 {
         px(self.dpi, z)
@@ -438,6 +490,7 @@ impl Layout {
             Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) => self.cell(i),
             Hit::CheckAll => self.header_check(),
             Hit::EmptyUpload | Hit::EmptyCreate => self.list,
+            Hit::ScrollThumb | Hit::ScrollTrack => return self.scrollbar().map(|bar| bar.track),
             Hit::SelectionAct => self.selection(1),
             Hit::Clear => self.selection(0),
             _ => return Some(self.sheet),
@@ -485,7 +538,7 @@ impl Layout {
         self.list.h >= self.p(168)
     }
     fn empty_action(self, slot: i32, count: i32) -> Rect {
-        let w = self.p(145).min((self.list.w - self.p(10)) / count.max(1));
+        let w = self.p(172).min((self.list.w - self.p(10)) / count.max(1));
         let h = self.p(38);
         let gap = self.p(10);
         let total = w * count + gap * (count - 1);
@@ -559,6 +612,42 @@ impl Layout {
             g.card_h,
         )
     }
+    fn preview_well(self, cell: Rect) -> Rect {
+        Rect::new(
+            cell.x + self.p(12),
+            cell.y + self.p(40),
+            cell.w - self.p(24),
+            cell.h - self.p(40) - self.p(33),
+        )
+    }
+
+    /// Yield a small bounded batch; never read bytes or scan the whole catalog here.
+    /// Only a visible image well (not a visible header/footer alone) warrants work.
+    pub fn thumbnail_candidates<'a>(&self, s: &'a Snapshot) -> impl Iterator<Item = &'a Row> {
+        let layout = *self;
+        let enabled = layout.grid
+            && !layout.settings
+            && s.ready
+            && s.catalog_loaded
+            && matches!(s.mode, crate::state::Mode::Offline);
+        layout
+            .visible(layout.list)
+            .filter(move |_| enabled)
+            .filter_map(move |i| {
+                let row = s.rows.get(i)?;
+                if row.is_dir || !Thumbnail::may_decode(&row.name, &row.mime, row.size) {
+                    return None;
+                }
+                let well = layout.preview_well(layout.cell(i)).inset(1, 1);
+                (well.w >= layout.p(32)
+                    && well.h >= layout.p(32)
+                    && well.bottom() > layout.list.y
+                    && well.y < layout.list.bottom())
+                .then_some(row)
+            })
+            .take(12)
+    }
+
     fn row_hit(self, x: i32, y: i32) -> Option<usize> {
         if !self.list.contains(x, y) {
             return None;
@@ -691,6 +780,14 @@ impl Layout {
                     .contains(x, y)
             {
                 return Hit::EmptyCreate;
+            }
+        }
+        if let Some(bar) = self.scrollbar() {
+            if bar.thumb.contains(x, y) {
+                return Hit::ScrollThumb;
+            }
+            if bar.track.contains(x, y) {
+                return Hit::ScrollTrack;
             }
         }
         if let Some(i) = self.row_hit(x, y) {
@@ -892,13 +989,14 @@ struct Fonts {
 }
 impl Fonts {
     fn new(dpi: u32) -> Self {
+        let quality = font_quality();
         Self {
-            regular: font(dpi, 14, 400),
-            small: font(dpi, 12, 400),
-            title: font(dpi, 24, 600),
-            headline: font(dpi, 18, 600),
-            label: font(dpi, 12, 600),
-            row: font(dpi, 14, 500),
+            regular: font_with_quality(dpi, 14, 400, quality),
+            small: font_with_quality(dpi, 12, 400, quality),
+            title: font_with_quality(dpi, 24, 600, quality),
+            headline: font_with_quality(dpi, 18, 600, quality),
+            label: font_with_quality(dpi, 12, 600, quality),
+            row: font_with_quality(dpi, 14, 500, quality),
         }
     }
 }
@@ -920,7 +1018,29 @@ impl Drop for Fonts {
         }
     }
 }
+fn font_quality() -> u32 {
+    // A real user preference to disable smoothing takes precedence. When it
+    // remains on, explicitly use grayscale: no RGB-fringe subpixel hinting
+    // survives our composited GDI frame/animation/resize scale.
+    let mut smoothing = 0i32;
+    let available = unsafe {
+        SystemParametersInfoW(
+            SPI_GETFONTSMOOTHING,
+            0,
+            (&mut smoothing as *mut i32).cast(),
+            0,
+        )
+    };
+    if available != 0 && smoothing == 0 {
+        NONANTIALIASED_QUALITY as u32
+    } else {
+        ANTIALIASED_QUALITY as u32
+    }
+}
 pub fn font(dpi: u32, n: i32, weight: i32) -> HFONT {
+    font_with_quality(dpi, n, weight, font_quality())
+}
+fn font_with_quality(dpi: u32, n: i32, weight: i32, quality: u32) -> HFONT {
     unsafe {
         CreateFontW(
             -px(dpi, n),
@@ -934,7 +1054,7 @@ pub fn font(dpi: u32, n: i32, weight: i32) -> HFONT {
             DEFAULT_CHARSET as u32,
             0,
             0,
-            CLEARTYPE_QUALITY as u32,
+            quality,
             DEFAULT_PITCH as u32,
             wide("Segoe UI").as_ptr(),
         )
@@ -950,7 +1070,13 @@ unsafe fn fill(dc: HDC, r: Rect, c: u32) {
     }
 }
 unsafe fn round(dc: HDC, r: Rect, radius: i32, c: u32) {
+    if r.w <= 0 || r.h <= 0 {
+        return;
+    }
     unsafe {
+        if crate::native_aa::rounded_box(dc, r.win(), radius / 2, c, None) {
+            return;
+        }
         let b = GetStockObject(DC_BRUSH);
         let p = GetStockObject(NULL_PEN);
         let oldb = SelectObject(dc, b);
@@ -1143,7 +1269,7 @@ unsafe fn checkbox(dc: HDC, l: Layout, slot: Rect, checked: bool, mixed: bool, p
             mark,
             l.p(4),
             if checked || mixed {
-                p.primary
+                p.check_fill()
             } else {
                 p.border
             },
@@ -1151,16 +1277,16 @@ unsafe fn checkbox(dc: HDC, l: Layout, slot: Rect, checked: bool, mixed: bool, p
         if !checked && !mixed {
             round(dc, mark.inset(1, 1), l.p(3), p.surface);
         }
-        if mixed {
+        if mixed && !checked {
             fill(
                 dc,
                 Rect::new(mark.x + l.p(4), mark.y + mark.h / 2, l.p(8), l.p(2)),
-                p.primary_text,
+                p.check_ink(),
             );
         }
     }
     if checked {
-        draw(dc, Icon::Check, mark.win(), 12, l.dpi, p.primary_text);
+        draw(dc, Icon::Check, mark.win(), 12, l.dpi, p.check_ink());
     }
 }
 
@@ -1266,16 +1392,13 @@ unsafe fn render_table_row(
             l.p(30),
         );
         let (symbol, ink) = file_symbol(item, p);
-        round(
-            dc,
-            mark,
-            l.p(8),
-            if selected {
-                p.selected_row()
-            } else {
-                crate::theme::mix(p.surface, ink, 9)
-            },
-        );
+        // Bare file-type glyph: it can be blue, red, green, etc., but must not
+        // tint the surrounding pixels in visible rows across any Drive view.
+        let ink = if selected && p.high_contrast {
+            p.active_text
+        } else {
+            ink
+        };
         draw(dc, symbol, mark.win(), 18, l.dpi, ink);
         let x = mark.right() + l.p(10);
         let reserve = if item.starred { l.p(23) } else { l.p(5) };
@@ -1345,11 +1468,164 @@ unsafe fn render_table_row(
     }
 }
 
+/// Source-side center crop matches object-cover without ever making GDI stretch
+/// to an oversized temporary destination for an extreme-aspect-ratio image.
+fn thumbnail_crop(width: u32, height: u32, dest: Rect) -> Option<Rect> {
+    if !(1..=128).contains(&width) || !(1..=128).contains(&height) || dest.w <= 0 || dest.h <= 0 {
+        return None;
+    }
+    let (source_w, source_h) = (i64::from(width), i64::from(height));
+    let (dest_w, dest_h) = (i64::from(dest.w), i64::from(dest.h));
+    let mut crop = Rect::new(0, 0, width as i32, height as i32);
+    let rounded = |n, d| (n + d / 2) / d;
+    if source_w * dest_h > source_h * dest_w {
+        crop.w = rounded(source_h * dest_w, dest_h).clamp(1, source_w) as i32;
+        crop.x = (width as i32 - crop.w) / 2;
+    } else if source_w * dest_h < source_h * dest_w {
+        crop.h = rounded(source_w * dest_h, dest_w).clamp(1, source_h) as i32;
+        crop.y = (height as i32 - crop.h) / 2;
+    }
+    Some(crop)
+}
+
+struct BgraDib {
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous_bitmap: HGDIOBJ,
+    bits: *mut u8,
+}
+impl BgraDib {
+    /// The DIB allocates one bounded source surface; no decoding/conversion in paint.
+    fn new(width: u32, height: u32) -> Option<Self> {
+        if !(1..=128).contains(&width) || !(1..=128).contains(&height) {
+            return None;
+        }
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width as i32,
+                biHeight: -(height as i32), // Top-down, same order as the source.
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let mut bits = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bitmap.is_null() || bits.is_null() {
+                if !bitmap.is_null() {
+                    DeleteObject(bitmap);
+                }
+                DeleteDC(dc);
+                return None;
+            }
+            let previous_bitmap = SelectObject(dc, bitmap);
+            if previous_bitmap.is_null() || previous_bitmap as usize == usize::MAX {
+                DeleteObject(bitmap);
+                DeleteDC(dc);
+                return None;
+            }
+            Some(Self {
+                dc,
+                bitmap,
+                previous_bitmap,
+                bits: bits.cast(),
+            })
+        }
+    }
+}
+impl Drop for BgraDib {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous_bitmap);
+            DeleteDC(self.dc);
+            DeleteObject(self.bitmap);
+        }
+    }
+}
+
+/// Draw real cached pixels over the already-painted theme well via its rounded clip.
+/// Returns false on malformed dimensions / an unavailable native surface so the
+/// ordinary file icon remains truthful. The source has no paths, I/O or handles.
+fn draw_thumbnail(dc: HDC, dest: Rect, diameter: i32, thumb: &Thumbnail) -> bool {
+    let Some(crop) = thumbnail_crop(thumb.width, thumb.height, dest) else {
+        return false;
+    };
+    let expected = thumb.width as usize * thumb.height as usize * 4;
+    if thumb.bgra.len() != expected {
+        return false;
+    }
+    if dc.is_null() {
+        return false;
+    }
+    if unsafe { RectVisible(dc, &dest.win()) } == 0 {
+        return true; // This partial paint touches none of the thumbnail.
+    }
+    let Some(src) = BgraDib::new(thumb.width, thumb.height) else {
+        return false;
+    };
+    unsafe {
+        // 32-bit rows already meet the DIB's four-byte stride. Its newly
+        // allocated pointer is disjoint from the worker-owned byte vector.
+        std::ptr::copy_nonoverlapping(thumb.bgra.as_ptr(), src.bits, expected);
+        let saved = SaveDC(dc);
+        if saved == 0 {
+            return false;
+        }
+        let diameter = diameter.max(1).min(dest.w).min(dest.h);
+        let region = CreateRoundRectRgn(
+            dest.x,
+            dest.y,
+            dest.right(),
+            dest.bottom(),
+            diameter,
+            diameter,
+        );
+        let clip = if region.is_null() {
+            ERROR
+        } else {
+            let kind = ExtSelectClipRgn(dc, region, RGN_AND);
+            DeleteObject(region);
+            kind
+        };
+        let blended = clip == NULLREGION
+            || (clip != ERROR
+                && GdiAlphaBlend(
+                    dc,
+                    dest.x,
+                    dest.y,
+                    dest.w,
+                    dest.h,
+                    src.dc,
+                    crop.x,
+                    crop.y,
+                    crop.w,
+                    crop.h,
+                    BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: 255,
+                        AlphaFormat: AC_SRC_ALPHA as u8,
+                    },
+                ) != 0);
+        RestoreDC(dc, saved);
+        blended
+    }
+}
+
 unsafe fn render_grid_item(
     dc: HDC,
     l: Layout,
     r: Rect,
     item: &Row,
+    thumb: Option<&Thumbnail>,
     selected: bool,
     hot: bool,
     f: &Fonts,
@@ -1358,7 +1634,7 @@ unsafe fn render_grid_item(
     unsafe {
         let (symbol, ink) = file_symbol(item, p);
         let folder_tile = item.is_dir && r.h <= l.p(48);
-        let ink = if selected && folder_tile {
+        let ink = if selected && p.high_contrast {
             p.active_text
         } else {
             ink
@@ -1383,8 +1659,8 @@ unsafe fn render_grid_item(
             dc,
             r,
             radius,
-            if selected && !folder_tile {
-                p.primary
+            if selected {
+                p.selection_outline()
             } else if !folder_tile || hot {
                 p.sheet_border()
             } else {
@@ -1440,41 +1716,38 @@ unsafe fn render_grid_item(
         if folder_tile {
             return;
         }
-        let well = Rect::new(
-            r.x + l.p(12),
-            r.y + head_h,
-            r.w - l.p(24),
-            r.h - head_h - l.p(33),
-        );
+        let well = l.preview_well(r);
         round(dc, well, l.p(10), p.sheet_border());
         round(dc, well.inset(1, 1), l.p(9), p.preview_well());
-        // Same inert document fallback as upstream; no file read in WM_PAINT.
-        let dw = l.p(64);
-        let dh = l.p(80);
-        let doc = Rect::new(
-            well.x + (well.w - dw) / 2,
-            well.y + (well.h - dh) / 2,
-            dw,
-            dh,
-        );
-        round(dc, doc, l.p(7), p.sheet_border());
-        round(dc, doc.inset(1, 1), l.p(6), p.file_card());
-        for (y, w) in [(10, 48), (15, 38), (20, 31), (62, 48), (67, 34)] {
-            round(
+        if !thumb.is_some_and(|bits| draw_thumbnail(dc, well.inset(1, 1), l.p(9), bits)) {
+            // Same inert document fallback as upstream; no file read in WM_PAINT.
+            let dw = l.p(64);
+            let dh = l.p(80);
+            let doc = Rect::new(
+                well.x + (well.w - dw) / 2,
+                well.y + (well.h - dh) / 2,
+                dw,
+                dh,
+            );
+            round(dc, doc, l.p(7), p.sheet_border());
+            round(dc, doc.inset(1, 1), l.p(6), p.file_card());
+            for (y, w) in [(10, 48), (15, 38), (20, 31), (62, 48), (67, 34)] {
+                round(
+                    dc,
+                    Rect::new(doc.x + l.p(8), doc.y + l.p(y), l.p(w), l.p(2)),
+                    l.p(2),
+                    p.sheet_border(),
+                );
+            }
+            draw(
                 dc,
-                Rect::new(doc.x + l.p(8), doc.y + l.p(y), l.p(w), l.p(2)),
-                l.p(2),
-                p.sheet_border(),
+                symbol,
+                Rect::new(doc.x, doc.y + l.p(23), doc.w, l.p(38)).win(),
+                28,
+                l.dpi,
+                ink,
             );
         }
-        draw(
-            dc,
-            symbol,
-            Rect::new(doc.x, doc.y + l.p(23), doc.w, l.p(38)).win(),
-            28,
-            l.dpi,
-            ink,
-        );
         if item.starred {
             draw(
                 dc,
@@ -1528,22 +1801,8 @@ unsafe fn render_empty(dc: HDC, l: Layout, s: &Snapshot, h: Hit, f: &Fonts, p: P
         } else {
             empty(s)
         };
-        let halo = Rect::new(
-            tile.x - l.p(8),
-            tile.y - l.p(6),
-            tile.w + l.p(16),
-            tile.h + l.p(12),
-        );
-        if !p.high_contrast {
-            round(
-                dc,
-                halo,
-                l.p(34),
-                crate::theme::mix(p.surface, p.active, if p.dark { 12 } else { 22 }),
-            );
-        }
-        round(dc, tile, l.p(24), p.sheet_border());
-        round(dc, tile.inset(1, 1), l.p(23), p.empty_tile());
+        // Leave the folder/refresh outline on the real sheet, not a blue
+        // halo plus a nested dark badge.
         draw(
             dc,
             icon,
@@ -2247,7 +2506,10 @@ unsafe fn paint_body(
                     let hot = matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
                     let r = l.cell(i);
                     if l.grid {
-                        render_grid_item(dc, l, r, row, active, hot, &f, p);
+                        let thumb = (!row.is_dir && matches!(s.mode, crate::state::Mode::Offline))
+                            .then(|| s.thumbnail(&row.id))
+                            .flatten();
+                        render_grid_item(dc, l, r, row, thumb, active, hot, &f, p);
                     } else {
                         render_table_row(dc, l, r, row, active, hot, lang, &f, p);
                     }
@@ -2256,17 +2518,24 @@ unsafe fn paint_body(
             if saved > 0 {
                 RestoreDC(dc, saved);
             }
-            if l.max_scroll > 0 && l.list.h > 0 {
-                let total = l.max_scroll + l.list.h;
-                let thumb = (l.list.h as i64 * l.list.h as i64 / total as i64) as i32;
-                let thumb = thumb.max(l.p(20)).min(l.list.h);
-                let y = l.list.y
-                    + ((l.list.h - thumb) as i64 * l.scroll as i64 / l.max_scroll as i64) as i32;
+            if let Some(bar) = l.scrollbar() {
+                let hovering = matches!(h, Hit::ScrollThumb | Hit::ScrollTrack);
+                if hovering {
+                    let rail = bar.track.inset((bar.track.w - l.p(8)) / 2, 0);
+                    round(dc, rail, rail.w, p.table_header());
+                }
+                let width = l.p(if hovering { 8 } else { 5 });
+                let fill = Rect::new(
+                    bar.thumb.x + (bar.thumb.w - width) / 2,
+                    bar.thumb.y,
+                    width,
+                    bar.thumb.h,
+                );
                 round(
                     dc,
-                    Rect::new(l.list.right() + l.p(9), y, l.p(5), thumb),
-                    l.p(5),
-                    p.border,
+                    fill,
+                    width,
+                    if hovering { p.muted_label() } else { p.border },
                 );
             }
         }
@@ -2497,6 +2766,342 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn passive_icon_and_selection_colors_are_neutral_but_accent_is_not() {
+        fn gray(c: u32) -> bool {
+            let r = c & 0xff;
+            let g = c >> 8 & 0xff;
+            let b = c >> 16 & 0xff;
+            r == g && g == b
+        }
+        for dark in [false, true] {
+            let mut p = Palette::standard(dark);
+            for fill in [
+                p.active,
+                p.active_text,
+                p.muted,
+                p.secondary,
+                p.preview_well(),
+                p.selected_row(),
+                p.selected_card(),
+                p.selection_outline(),
+                p.check_fill(),
+                p.check_ink(),
+            ] {
+                assert!(
+                    gray(fill),
+                    "colored icon backplate or selection role: {fill:#x}"
+                );
+            }
+            assert_eq!(p.primary, color(if dark { 0xa8c7fa } else { 0x0b57d0 }));
+            assert!(!gray(p.primary));
+            assert_ne!(p.active, p.muted);
+            assert!(((p.check_fill() & 255) as i32 - (p.check_ink() & 255) as i32).abs() > 155);
+            p.high_contrast = true;
+            p.active = color(0xffee00);
+            p.active_text = color(0x000033);
+            for affordance in [
+                p.selected_row(),
+                p.selected_card(),
+                p.selection_outline(),
+                p.check_fill(),
+            ] {
+                assert_eq!(affordance, p.active);
+            }
+            assert_eq!(p.check_ink(), p.active_text);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_toolbar_sidebar_and_file_wells_do_not_paint_blue_backplates() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.rows.push(Row {
+            id: "file".into(),
+            name: "Document.rs".into(),
+            path: "/".into(),
+            is_dir: false,
+            size: 100,
+            modified: 0,
+            mime: "text/plain".into(),
+            starred: false,
+            archived: false,
+            trashed: false,
+        });
+        let client = Rect::new(0, 0, 740, 486);
+        let target = BgraDib::new(96, 96).expect("allocate an offscreen GDI sample window");
+        let sample = |layout: Layout, s: &Snapshot, p, h, x: i32, y: i32| unsafe {
+            assert_ne!(SetViewportOrgEx(target.dc, 48 - x, 48 - y, null_mut()), 0);
+            let dirty = Rect::new(x - 48, y - 48, 96, 96);
+            let result = render(target.dc, layout, dirty, s, h, p, "", "", false, false);
+            assert!(result.drawn);
+            assert_ne!(GdiFlush(), 0);
+            GetPixel(target.dc, x, y)
+        };
+        for p in [Palette::standard(false), Palette::standard(true)] {
+            for (i, scope) in NAV.into_iter().enumerate() {
+                s.scope = scope;
+                let l = Layout::new(client, 96, &s, 0);
+                let nav = l.nav_rect(i);
+                assert_eq!(
+                    sample(l, &s, p, Hit::Nothing, nav.right() - 14, nav.y + nav.h / 2),
+                    p.active
+                );
+            }
+            // All Drive contents share this chrome: folders, Search, Trash,
+            // backups and non-Drive scopes do not have separate accent paths.
+            s.scope = Scope::Search;
+            s.grid = false;
+            let l = Layout::new(client, 96, &s, 0);
+            let list = l.tool(1);
+            assert_eq!(
+                sample(l, &s, p, Hit::Nothing, list.x + 6, list.y + list.h / 2),
+                p.active
+            );
+            let refresh = l.tool(0);
+            assert_eq!(
+                sample(
+                    l,
+                    &s,
+                    p,
+                    Hit::Refresh,
+                    refresh.x + 6,
+                    refresh.y + refresh.h / 2
+                ),
+                p.muted
+            );
+            let row = l.cell(0);
+            let mark = table_cells(l, row).name.x + l.p(5);
+            assert_eq!(
+                sample(l, &s, p, Hit::Nothing, mark + 3, row.y + row.h / 2),
+                p.surface
+            );
+            s.grid = true;
+            let l = Layout::new(client, 96, &s, 0);
+            let grid = l.tool(2);
+            assert_eq!(
+                sample(l, &s, p, Hit::Nothing, grid.x + 6, grid.y + grid.h / 2),
+                p.active
+            );
+            let well = l.preview_well(l.cell(0));
+            assert_eq!(
+                sample(l, &s, p, Hit::Nothing, well.x + 12, well.y + 12),
+                p.preview_well()
+            );
+        }
+    }
+
+    #[test]
+    fn scrollbar_uses_one_physical_track_and_maps_capture_at_three_dpis() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.rows = (0..80)
+            .map(|n| Row {
+                id: n.to_string(),
+                name: format!("Row {n}"),
+                path: "/".into(),
+                is_dir: false,
+                size: 100,
+                modified: 0,
+                mime: "text/plain".into(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            })
+            .collect();
+        for dpi in [96, 120, 144] {
+            for grid in [false, true] {
+                s.grid = grid;
+                for (w, h) in [(740, 486), (1090, 719), (1920, 1080)] {
+                    let dims = Rect::new(0, 0, px(dpi, w), px(dpi, h));
+                    let first = Layout::new(dims, dpi, &s, 0);
+                    let end = Layout::new(dims, dpi, &s, i32::MAX);
+                    let bar = first.scrollbar().expect("scrollable visible file region");
+                    assert!(bar.track.x > first.list.right());
+                    assert!(bar.track.right() < first.sheet.right());
+                    assert_eq!(bar.thumb.y, bar.track.y);
+                    let end_bar = end.scrollbar().unwrap();
+                    assert_eq!(end_bar.thumb.bottom(), end_bar.track.bottom());
+                    let grip = bar.thumb.h / 2;
+                    let x = bar.track.x + bar.track.w / 2;
+                    assert_eq!(first.hit(x, bar.thumb.y + grip, &s), Hit::ScrollThumb);
+                    assert_eq!(first.hit(x, bar.track.bottom() - 1, &s), Hit::ScrollTrack);
+                    assert_eq!(first.hover_rect(Hit::ScrollTrack), Some(bar.track));
+                    assert_eq!(first.hover_rect(Hit::ScrollThumb), Some(bar.track));
+                    assert_eq!(bar.offset_at(i32::MIN, grip), 0);
+                    assert_eq!(bar.offset_at(i32::MAX, grip), first.max_scroll);
+                    assert_eq!(bar.offset_at(bar.thumb.y + grip, grip), 0);
+                    assert_eq!(
+                        end_bar.offset_at(end_bar.thumb.y + grip, grip),
+                        end.max_scroll
+                    );
+                    let half = first.max_scroll / 2;
+                    let middle = Layout::new(dims, dpi, &s, half).scrollbar().unwrap();
+                    let per_pixel = (first.max_scroll / (bar.track.h - bar.thumb.h)) + 1;
+                    assert!(
+                        (middle.offset_at(middle.thumb.y + grip, grip) - half).abs() <= per_pixel
+                    );
+                }
+            }
+        }
+        s.rows.clear();
+        let empty = Layout::new(Rect::new(0, 0, 800, 520), 96, &s, 0);
+        assert!(empty.scrollbar().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn empty_icon_paints_no_blue_or_dark_tile_under_its_outline() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        let mut l = Layout::new(Rect::new(0, 0, 800, 520), 96, &s, 0);
+        l.list = Rect::new(0, 0, 125, 165);
+        let (mark, _) = l.empty_metrics();
+        for p in [Palette::standard(false), Palette::standard(true)] {
+            let target = BgraDib::new(128, 128).expect("allocate an actual offscreen surface");
+            unsafe {
+                fill(target.dc, Rect::new(0, 0, 128, 128), p.surface);
+                render_empty(target.dc, l, &s, Hit::Nothing, &Fonts::new(96), p);
+                assert!(GdiFlush() != 0);
+            }
+            let pixel = |x, y| unsafe { GetPixel(target.dc, x, y) };
+            for (x, y) in [
+                (mark.x - 2, mark.y + mark.h / 2),
+                (mark.x + 4, mark.y + mark.h / 2),
+                (mark.x + 5, mark.y + 5),
+                (mark.x + mark.w / 2, mark.bottom() - 5),
+            ] {
+                assert_eq!(pixel(x, y), p.surface, "no backplate at {x},{y}");
+            }
+            // A bare background alone doesn't make the regression test pass.
+            assert!(
+                (mark.y + 12..mark.bottom() - 12).any(|y| {
+                    (mark.x + 12..mark.right() - 12).any(|x| pixel(x, y) != p.surface)
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn thumbnail_candidates_are_offline_and_limited_to_on_screen_grid_wells() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.grid = true;
+        s.rows = (0..90)
+            .map(|n| Row {
+                id: n.to_string(),
+                name: format!("Test {n}.JPG"),
+                path: "/".into(),
+                is_dir: n < 4,
+                size: if n % 6 == 0 { 9 * 1024 * 1024 } else { 100 },
+                modified: 0,
+                mime: match n % 4 {
+                    0 => "application/octet-stream",
+                    1 => "image/png",
+                    2 => "image/jpeg",
+                    _ => "text/plain",
+                }
+                .into(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            })
+            .collect();
+        for dpi in [96, 120, 144] {
+            let dims = Rect::new(0, 0, px(dpi, 2110), px(dpi, 1120));
+            let l = Layout::new(dims, dpi, &s, 0);
+            let visible = l.thumbnail_candidates(&s).collect::<Vec<_>>();
+            assert_eq!(visible.len(), 12);
+            for v in &visible {
+                let idx = v.id.parse::<usize>().unwrap();
+                assert!(!v.is_dir);
+                assert_ne!(v.mime, "text/plain");
+                assert!(v.size <= 8 * 1024 * 1024);
+                let well = l.preview_well(l.cell(idx)).inset(1, 1);
+                assert!(well.y < l.list.bottom());
+                assert!(well.bottom() > l.list.y);
+            }
+            let bottom = Layout::new(dims, dpi, &s, i32::MAX);
+            assert!(bottom.thumbnail_candidates(&s).count() > 0);
+            assert!(
+                !bottom
+                    .thumbnail_candidates(&s)
+                    .any(|v| visible.iter().any(|first| first.id == v.id))
+            );
+            // An onscreen heading at the bottom is not itself image content.
+            let first = l.cell(4);
+            let mut header_only = l;
+            header_only.list.h = first.y - l.list.y + l.p(39);
+            assert!(header_only.visible(header_only.list).any(|i| i == 4));
+            assert_eq!(header_only.thumbnail_candidates(&s).count(), 0);
+            let mut remote = s.clone();
+            remote.mode = crate::state::Mode::TelegramReadOnly;
+            assert_eq!(l.thumbnail_candidates(&remote).count(), 0);
+            remote.mode = crate::state::Mode::Offline;
+            remote.grid = false;
+            let list = Layout::new(dims, dpi, &remote, 0);
+            assert_eq!(list.thumbnail_candidates(&remote).count(), 0);
+        }
+    }
+
+    #[test]
+    fn thumbnail_source_crop_matches_centered_cover_without_oversized_reads() {
+        assert_eq!(
+            thumbnail_crop(128, 64, Rect::new(200, 150, 50, 50)),
+            Some(Rect::new(32, 0, 64, 64))
+        );
+        assert_eq!(
+            thumbnail_crop(45, 120, Rect::new(19, 78, 300, 200)),
+            Some(Rect::new(0, 45, 45, 30))
+        );
+        assert_eq!(
+            thumbnail_crop(1, 128, Rect::new(0, 0, i32::MAX, 1)),
+            Some(Rect::new(0, 63, 1, 1))
+        );
+        assert!(thumbnail_crop(129, 1, Rect::new(0, 0, 10, 10)).is_none());
+        assert!(thumbnail_crop(1, 1, Rect::new(0, 0, 10, 0)).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn thumbnail_gdi_blends_synthetic_bgra_over_both_themes_without_spilling() {
+        for p in [Palette::standard(false), Palette::standard(true)] {
+            let target = BgraDib::new(50, 30).expect("allocate a real offscreen GDI surface");
+            let well = Rect::new(7, 9, 36, 12);
+            let original = p.preview_well();
+            unsafe { fill(target.dc, Rect::new(0, 0, 50, 30), original) };
+            let mut thumb = Thumbnail {
+                width: 3,
+                height: 1,
+                bgra: vec![255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 128, 128],
+            };
+            assert!(draw_thumbnail(target.dc, well, 8, &thumb));
+            assert!(unsafe { GdiFlush() } != 0);
+            let pixel = |x, y| unsafe { GetPixel(target.dc, x, y) };
+            assert_eq!(pixel(well.x - 1, well.y + 6), original);
+            assert_eq!(pixel(well.x, well.y), original); // Rounded clip.
+            assert_eq!(pixel(well.x + 5, well.y + 6), color(0x0000ff));
+            assert_eq!(pixel(well.x + 16, well.y + 6), original);
+            let mixed = pixel(well.x + 28, well.y + 6);
+            let expected_red = 128 + ((original & 255) * 127 + 127) / 255;
+            assert!(((mixed & 255) as i32 - expected_red as i32).abs() <= 1);
+            assert!(
+                (((mixed >> 8) & 255) as i32 - (((original >> 8) & 255) / 2) as i32).abs() <= 1
+            );
+            assert!(
+                (((mixed >> 16) & 255) as i32 - (((original >> 16) & 255) / 2) as i32).abs() <= 1
+            );
+            // A bad cache entry must not draw, so the caller can retain its fallback.
+            thumb.bgra.pop();
+            assert!(!draw_thumbnail(target.dc, well, 8, &thumb));
+        }
+    }
+
     #[test]
     fn grid_sections_keep_compact_folders_and_full_document_tiles() {
         let mut s = Snapshot::starting(crate::state::Mode::Offline);

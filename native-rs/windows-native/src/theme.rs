@@ -30,6 +30,7 @@ pub struct Palette {
     pub secondary_text: u32,
     pub secondary: u32,
     pub muted: u32,
+    /// Neutral selected surface, not the brand accent.
     pub active: u32,
     pub active_text: u32,
     pub primary: u32,
@@ -49,9 +50,9 @@ impl Palette {
                 text: color(0xe3e3e3),
                 secondary_text: color(0xc4c7c5),
                 secondary: color(0x141414),
-                muted: color(0x161719),
-                active: color(0x004a77),
-                active_text: color(0xc2e7ff),
+                muted: color(0x202020),
+                active: color(0x303030),
+                active_text: color(0xf2f2f2),
                 primary: color(0xa8c7fa),
                 primary_text: color(0x003258),
                 border: color(0x232323),
@@ -65,13 +66,13 @@ impl Palette {
                 surface: color(0xffffff),
                 text: color(0x1f1f1f),
                 secondary_text: color(0x444746),
-                secondary: color(0xedf2fc),
-                muted: color(0xf0f4f9),
-                active: color(0xc2e7ff),
-                active_text: color(0x001d35),
+                secondary: color(0xf3f3f3),
+                muted: color(0xf1f1f1),
+                active: color(0xe7e7e7),
+                active_text: color(0x262626),
                 primary: color(0x0b57d0),
                 primary_text: color(0xffffff),
-                border: color(0xe0e3e7),
+                border: color(0xe1e1e1),
                 danger: color(0xb3261e),
                 dark,
                 high_contrast: false,
@@ -108,7 +109,7 @@ impl Palette {
         if self.high_contrast || !self.dark {
             self.surface
         } else {
-            color(0x111214)
+            color(0x121212)
         }
     }
     pub fn preview_well(self) -> u32 {
@@ -117,30 +118,43 @@ impl Palette {
         } else if self.dark {
             color(0x0a0a0a)
         } else {
-            color(0xf8fafd)
-        }
-    }
-    pub fn empty_tile(self) -> u32 {
-        if self.high_contrast {
-            self.muted
-        } else if self.dark {
-            color(0x1a1a1a)
-        } else {
-            color(0xf0f4f9)
+            color(0xf6f6f6)
         }
     }
     pub fn selected_row(self) -> u32 {
         if self.high_contrast {
             self.active
         } else {
-            mix(self.surface, self.active, if self.dark { 35 } else { 40 })
+            mix(self.surface, self.active, 74)
         }
     }
     pub fn selected_card(self) -> u32 {
         if self.high_contrast {
             self.active
         } else {
-            mix(self.file_card(), self.active, 30)
+            mix(self.file_card(), self.active, 75)
+        }
+    }
+    /// Keep check and selection affordances visible without a blue plate.
+    pub fn selection_outline(self) -> u32 {
+        if self.high_contrast {
+            self.active
+        } else {
+            color(if self.dark { 0x858585 } else { 0x787878 })
+        }
+    }
+    pub fn check_fill(self) -> u32 {
+        if self.high_contrast {
+            self.active
+        } else {
+            color(if self.dark { 0xc4c4c4 } else { 0x4d4d4d })
+        }
+    }
+    pub fn check_ink(self) -> u32 {
+        if self.high_contrast {
+            self.active_text
+        } else {
+            color(if self.dark { 0x161616 } else { 0xffffff })
         }
     }
     pub fn muted_label(self) -> u32 {
