@@ -484,7 +484,7 @@ jobs:
               $out = Get-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
               if ($out.Length -gt 16384 -or $out.Length -eq 0) { throw 'Unexpected local diagnostic report size.' }
               $diag = Get-Content -LiteralPath $diagnosticsPath -Raw | ConvertFrom-Json -ErrorAction Stop
-              if ($diag.summary.schema -ne 1 -or $diag.summary.groups.maximized_settings.wheel.inputs -lt 2) {
+              if ($diag.summary.schema -ne 1 -or $diag.summary.groups.maximized_settings.wheel.wheel_inputs -lt 2) {
                 throw 'The opt-in local diagnostic did not capture actual maximized Settings wheel input.'
               }
               Remove-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
