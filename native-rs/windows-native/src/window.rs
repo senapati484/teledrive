@@ -1839,7 +1839,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     render_base(dc, dirty)
                 };
                 let ready = frame.ready && frame.catalog_loaded;
-                drive_drawn = observed.drawn && frame.scope == Scope::Drive && ready;
+                let painted_scope = frame.scope;
+                drive_drawn = observed.drawn
+                    && painted_scope == Scope::Drive
+                    && ready
+                    && dirty.x <= layout.list.x
+                    && dirty.y <= layout.list.y
+                    && dirty.right() >= layout.list.right()
+                    && dirty.bottom() >= layout.list.bottom();
                 if a.smoke && animated && !measuring_drive {
                     if let Some(sample) = motion_sample {
                         if let Err(error) = settings_smoke::record(h, &mut a, layout, sample) {
@@ -1852,6 +1859,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     a.paint_seq = a.paint_seq.saturating_add(1);
                     a.last_full_paint = Some(PaintEvidence {
                         serial: a.paint_seq,
+                        scope: painted_scope,
                         geometry: a.geometry_seq,
                         client: layout.client,
                         dpi: layout.dpi,
@@ -2229,6 +2237,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 #[derive(Clone, Copy)]
 struct PaintEvidence {
     serial: u64,
+    scope: Scope,
     geometry: u64,
     client: Rect,
     dpi: u32,
