@@ -208,6 +208,79 @@ pub unsafe fn buffered_frame(target: HDC, client: Rect, render: impl FnOnce(HDC)
     }
 }
 
+/// One window-owned scratch bitmap for a burst of active paints. Caches
+/// allocation, never pixels: each call paints and commits a complete new
+/// frame. A static frame, output change or failure drops the backing store.
+#[derive(Default)]
+pub(crate) struct MotionBackBuffer {
+    stage: Option<(Rect, usize, Surface)>,
+}
+
+impl MotionBackBuffer {
+    pub(crate) fn clear(&mut self) {
+        self.stage = None;
+    }
+
+    /// # Safety
+    /// Same contract as `buffered_frame`. `output` identifies the current
+    /// display; the owner clears the cache when its display mode changes.
+    pub(crate) unsafe fn paint(
+        &mut self,
+        target: HDC,
+        client: Rect,
+        output: usize,
+        moving: bool,
+        render: impl FnOnce(HDC) -> bool,
+    ) -> bool {
+        unsafe {
+            if !moving {
+                let old = self.stage.take();
+                if let Some((extent, monitor, stage)) = old
+                    && extent == client
+                    && monitor == output
+                {
+                    return Self::draw(&stage, target, client, render);
+                }
+                return buffered_frame(target, client, render);
+            }
+            if self
+                .stage
+                .as_ref()
+                .is_none_or(|(extent, monitor, _)| *extent != client || *monitor != output)
+            {
+                self.clear(); // Never retain two window-sized buffers.
+                self.stage = Surface::new(target, client).map(|s| (client, output, s));
+            }
+            let good = self
+                .stage
+                .as_ref()
+                .is_some_and(|(_, _, stage)| Self::draw(stage, target, client, render));
+            if !good {
+                self.clear();
+            }
+            good
+        }
+    }
+
+    unsafe fn draw(
+        stage: &Surface,
+        target: HDC,
+        client: Rect,
+        render: impl FnOnce(HDC) -> bool,
+    ) -> bool {
+        unsafe {
+            let saved = SaveDC(stage.dc);
+            if saved == 0 {
+                return false;
+            }
+            let complete = render(stage.dc);
+            // Isolate a frame's mutable GDI state (including font and clip)
+            // before publishing or reusing the DC for the next pane.
+            RestoreDC(stage.dc, saved) != 0 && complete && stage.copy_to(target, client)
+        }
+    }
+}
+
 pub fn shift(frame: Frame, dpi: u32) -> (i32, i32) {
     let scale = dpi as f32 / 96.0;
     (
@@ -366,6 +439,43 @@ pub(crate) mod tests {
                 Rect::new(0, 0, 1 << 26, 2),
                 |_| { panic!("over-budget capture must not run") }
             ));
+        }
+    }
+
+    #[test]
+    fn motion_back_buffer_reuses_only_matching_geometry_until_settled() {
+        let target = Pixels::new(16, 12);
+        let extent = Rect::new(1, 2, 12, 8);
+        let mut cache = MotionBackBuffer::default();
+        unsafe {
+            assert!(cache.paint(target.dc, extent, 1, true, |dc| {
+                let ok = fill(dc, extent, BODY);
+                // The next frame must not inherit even an accidental clip.
+                IntersectClipRect(dc, 2, 3, 3, 4);
+                ok
+            }));
+            let matching = cache.stage.as_ref().unwrap().2.dc;
+            assert_eq!(target.pixel(10, 8), BODY);
+            assert!(cache.paint(target.dc, extent, 1, true, |dc| {
+                assert_eq!(dc, matching);
+                assert_eq!(target.pixel(10, 8), BODY);
+                fill(dc, extent, CHROME)
+            }));
+            assert_eq!(target.pixel(10, 8), CHROME);
+            assert!(!cache.paint(target.dc, extent, 2, true, |dc| {
+                assert!(fill(dc, extent, BACK));
+                false
+            }));
+            assert!(cache.stage.is_none());
+            assert_eq!(target.pixel(10, 8), CHROME);
+            let smaller = Rect::new(2, 3, 5, 5);
+            assert!(cache.paint(target.dc, smaller, 2, true, |dc| fill(dc, smaller, BODY)));
+            assert_eq!(cache.stage.as_ref().unwrap().0, smaller);
+            assert!(cache.paint(target.dc, smaller, 2, false, |dc| fill(dc, smaller, BACK)));
+            assert!(cache.stage.is_none());
+            assert_eq!(target.pixel(3, 5), BACK);
+            assert_eq!(target.pixel(10, 8), CHROME);
+            assert_eq!(target.pixel(0, 0), OLD);
         }
     }
 

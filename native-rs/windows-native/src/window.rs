@@ -75,6 +75,7 @@ struct WindowData {
     state: RefCell<State>,
     search: Rc<SearchEditColors>,
     clock: Rc<frame_clock::FrameClock>,
+    settings_back_buffer: RefCell<crate::motion_surface::MotionBackBuffer>,
     geometry_pending: Cell<bool>,
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
@@ -88,6 +89,7 @@ impl WindowData {
         Self {
             search: Rc::clone(&state.search_edit),
             clock: Rc::clone(&state.frame_clock),
+            settings_back_buffer: RefCell::default(),
             state: RefCell::new(state),
             geometry_pending: Cell::new(false),
             geometry_posted: Cell::new(false),
@@ -1524,7 +1526,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         return 0;
     }
     match msg {
+        WM_DISPLAYCHANGE | WM_SHOWWINDOW => {
+            // Settings scratch bitmaps are compatible with one output/mode
+            // only and are not needed while that window is hidden.
+            if let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut() {
+                buffer.clear();
+            }
+        }
         WM_SIZE | WM_EXITSIZEMOVE => {
+            if msg == WM_SIZE
+                && w as u32 == SIZE_MINIMIZED
+                && let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut()
+            {
+                buffer.clear();
+            }
             data.queue_geometry(h);
             if w as u32 != SIZE_MINIMIZED && IsIconic(h) == 0 {
                 InvalidateRect(h, null(), 0);
@@ -1653,10 +1668,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let mut bounds = RECT::default();
                 GetClientRect(h, &mut bounds);
                 let client = Rect::from_win(bounds);
-                if !crate::motion_surface::buffered_frame(dc, client, |buffer| {
-                    composited = a.paint_settings_frame(h, buffer, sample);
-                    true
-                }) {
+                let output = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as usize;
+                if !data.settings_back_buffer.borrow_mut().paint(
+                    dc,
+                    client,
+                    output,
+                    sample.is_some() || a.settings_scroll_pending(),
+                    |buffer| {
+                        composited = a.paint_settings_frame(h, buffer, sample);
+                        true
+                    },
+                ) {
                     // Resource exhaustion must not expose an intermediate
                     // clear/alpha overlay on a visible window.
                     a.paint_settings_frame(h, dc, None);
@@ -1684,6 +1706,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 0;
             }
+            data.settings_back_buffer.borrow_mut().clear();
             if !dc.is_null() {
                 let layout = a.layout(h);
                 let layout = if let Some(blend) = a.category_blend() {
