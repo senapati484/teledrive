@@ -23,8 +23,10 @@ circle-check`, `AlertTriangle → triangle-exclamation-point`, `Edit2 → pen`,
 `MoreHorizontal → ellipsis`, and `MoreVertical → ellipsis-vertical`.
 `FolderGlyph` is the distinct **filled** 24-unit shape from TeleDrive's
 `src/components/files/FolderIcon.tsx` (upstream GPL-3.0); the Lucide outline
-`Folder` remains available for actions. The brand uses the original Lucide
-`Cloud` line shape, not an extracted binary logo/font.
+`Folder` remains available for actions. App branding in the native startup, drive, settings, window and tray uses
+the fork author's original `assets/app-icon/re-teledrive.ico` (PE icon #101).
+Cloud and other Lucide shapes still represent functional controls, not the
+application logo.
 
 The selected file-category chip uses the exact
 [Lucide 1.90.0 Check](https://github.com/lucide-icons/lucide/blob/1.90.0/icons/check.svg)

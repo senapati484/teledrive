@@ -66,10 +66,13 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/re-teledrive-native-target
         run: |
+          $env:RE_TELEDRIVE_CI_CREDENTIAL_BOUNDARY = '1'
           $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
           New-Item -ItemType Directory -Path $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR -ErrorAction Stop | Out-Null
           cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_folder::tests
           if ($LASTEXITCODE -ne 0) { throw 'Native folder storage transaction tests failed on Windows.' }
+          cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_session::route_tests
+          if ($LASTEXITCODE -ne 0) { throw 'Native Telegram state, configuration and profile-lock tests failed on Windows.' }
           # These tests exercise real native EDIT/default-dialog focus and
           # menus on one Windows desktop. Do not steal focus between fixtures.
           cargo test --locked --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --target "$env:TARGET" -- --test-threads=1
@@ -79,13 +82,19 @@ jobs:
           $exe = Join-Path $env:CARGO_TARGET_DIR "$env:TARGET/release/re-teledrive-native.exe"
           python native-rs/windows-native/ci/audit.py pe "$exe"
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows PE audit failed.' }
+          $nativeVersion = (Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo
+          if ($nativeVersion.ProductName -ne 'RE-TeleDrive' -or
+              $nativeVersion.FileDescription -ne 'RE-TeleDrive' -or
+              $nativeVersion.OriginalFilename -ne 're-teledrive-native.exe') {
+            throw 'Windows file details do not carry the authored application name.'
+          }
           $package = Join-Path $env:RUNNER_TEMP 're-teledrive-native-package'
           python native-rs/windows-native/ci/package.py --exe "$exe" --license LICENSE --notices native-rs/windows-native/ICON-SOURCES.md --font-notices native-rs/windows-native/assets/fonts/FONT-NOTICES.txt --quickstart native-rs/windows-native/START-RU.md --out "$package" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Portable native package failed.' }
 
-      - name: Resize and reopen the packaged Win32 GUI offline
+      - name: Verify packaged Win32 resize, reopen and Telegram with isolated fixtures
         shell: pwsh
-        timeout-minutes: 4
+        timeout-minutes: 6
         run: |
           $profileDir = Join-Path $env:RUNNER_TEMP 're-teledrive-native-smoke-profile'
           New-Item -ItemType Directory -Path $profileDir -ErrorAction Stop | Out-Null
@@ -579,6 +588,7 @@ jobs:
               # A launcher can request a minimized first ShowWindow.
               $start.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Minimized
             }
+            $start.ArgumentList.Add('--offline')
             $start.ArgumentList.Add('--profile')
             $start.ArgumentList.Add($brandProfile)
             if ($atLogin) { $start.ArgumentList.Add('--autostart') }
@@ -708,6 +718,93 @@ jobs:
           }
           Write-Host ('Native ordinary welcome and offline continuation: ' + ($proof | ConvertTo-Json -Compress -Depth 10))
           Invoke-OrdinaryBrandStartup 'visible-fresh' 'offline-profile-after-welcome' $welcomeProfile
+
+          function Invoke-NativeLogin([string]$scenario, [string]$typedIssue, [int]$attempts) {
+            # Only this process sees this isolated LOCALAPPDATA. Bare invocation
+            # (no --offline, --telegram, --profile, or --smoke-test) is the user path.
+            $privateRoot = Join-Path $env:LOCALAPPDATA ('retd-login-fixture-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $privateRoot -ErrorAction Stop | Out-Null
+            $base = Join-Path $privateRoot 'RE-TeleDrive Native'
+            $local = Join-Path $base 'Offline/default'
+            $live = Join-Path $base 'Telegram/default'
+            $loginReport = Join-Path $privateRoot 'login-evidence.json'
+            $oldCatalog = $null
+            $oldPrefs = $null
+            if ($scenario -eq 'invalid-config-existing') {
+              New-Item -ItemType Directory -Path $local, $live -Force -ErrorAction Stop | Out-Null
+              '[{"id":"preserved-item","name":"keep.txt","folderPath":"/","mime":"text/plain","size":2}]' |
+                Set-Content -LiteralPath (Join-Path $local 'catalog.json') -Encoding utf8NoBOM -ErrorAction Stop
+              '{"theme":"light","language":"en","startMinimizedToTray":true}' |
+                Set-Content -LiteralPath (Join-Path $local 'settings.json') -Encoding utf8NoBOM -ErrorAction Stop
+              '{"theme":"dark","language":"ru"}' |
+                Set-Content -LiteralPath (Join-Path $live 'settings.json') -Encoding utf8NoBOM -ErrorAction Stop
+              $oldCatalog = (Get-FileHash -LiteralPath (Join-Path $local 'catalog.json')).Hash
+              $oldPrefs = (Get-FileHash -LiteralPath (Join-Path $local 'settings.json')).Hash
+            }
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $exe
+            $start.WorkingDirectory = $privateRoot
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            foreach ($key in @('TELEGRAM_API_ID','TELEGRAM_API_HASH','TELEDRIVE_CHANNEL_ID','TELEDRIVE_SOCKS5',
+                'RE_TELEDRIVE_BRAND_STARTUP_SYNTHETIC','RE_TELEDRIVE_BRAND_STARTUP_REPORT',
+                'RE_TELEDRIVE_WELCOME_SYNTHETIC','RE_TELEDRIVE_WELCOME_FIXTURE_REPORT')) {
+              $start.Environment.Remove($key) | Out-Null
+            }
+            $start.Environment['LOCALAPPDATA'] = $privateRoot
+            if ($scenario -eq 'invalid-config-existing') { $start.Environment['TELEGRAM_API_ID'] = 'fixture-not-an-api-id' }
+            $start.Environment['RE_TELEDRIVE_LOGIN_STARTUP_FIXTURE'] = $scenario
+            $start.Environment['RE_TELEDRIVE_LOGIN_STARTUP_REPORT'] = $loginReport
+            $p = [System.Diagnostics.Process]::Start($start)
+            if ($null -eq $p) { throw "Cannot start packaged Win32 login fixture: $scenario." }
+            try {
+              $stderr = $p.StandardError.ReadToEndAsync()
+              if (-not $p.WaitForExit(42000) -or $p.ExitCode -ne 0) {
+                $detail = if ($stderr.Wait(700)) { $stderr.Result } else { '' }
+                Stop-NativeGuiSmoke $scenario 'The packaged Telegram-first path failed.' $detail
+                throw "Packaged native login failure: $scenario."
+              }
+            } finally {
+              if (-not $p.HasExited) { $p.Kill($true); $p.WaitForExit() }
+              $p.Dispose()
+            }
+            $meta = Get-Item -LiteralPath $loginReport -ErrorAction Stop
+            if ($meta.Length -le 0 -or $meta.Length -gt 16384) { throw "Invalid login evidence: $scenario." }
+            $login = Get-Content -LiteralPath $loginReport -Raw | ConvertFrom-Json -ErrorAction Stop
+            $production = $scenario -in @('missing-config-fresh','invalid-config-existing')
+            $boundary = if ($production) { 'live_path_no_transport' } else { 'synthetic_no_network' }
+            if ($login.schema -ne 1 -or $login.status -ne 'passed' -or $login.scenario -ne $scenario -or
+                $login.mode -ne 'telegram_read_only' -or -not $login.ordinary_packaged_launch -or
+                -not $login.same_hwnd -or -not $login.native_end_paint -or
+                $login.transport_boundary -ne $boundary -or $login.production_configuration_gate -ne $production -or
+                $login.session_authenticated -or $login.search_edit_visible -or
+                $login.transport_attempts -ne $attempts -or $login.typed_issue -ne $typedIssue) {
+              throw "Incomplete native Telegram startup evidence ($scenario): $($login | ConvertTo-Json -Compress -Depth 12)"
+            }
+            if ($scenario -eq 'transport-failure-retry' -and
+                ($login.retry.click_pairs -ne 1 -or $login.retry.first_attempt -ne 1 -or $login.retry.second_attempt -ne 2 -or
+                 $login.retry.second_failure_paint_serial -le $login.retry.first_failure_paint_serial)) {
+              throw 'Retry did not complete the next attempt and repaint the same native window.'
+            }
+            if (Test-Path -LiteralPath (Join-Path $live 'account')) {
+              throw 'A no-network login fixture created a Telegram SDK account on disk.'
+            }
+            if ($oldCatalog) {
+              if ((Get-FileHash -LiteralPath (Join-Path $local 'catalog.json')).Hash -ne $oldCatalog -or
+                  (Get-FileHash -LiteralPath (Join-Path $local 'settings.json')).Hash -ne $oldPrefs -or
+                  (Test-Path -LiteralPath (Join-Path $local 'instance.lock'))) {
+                throw 'Bare native launch touched the older offline profile.'
+              }
+            } elseif (Test-Path -LiteralPath $local) {
+              throw 'Bare native launch implicitly created an offline profile.'
+            }
+            Write-Host ('Native packaged Telegram startup (' + $scenario + '): ' + ($login | ConvertTo-Json -Compress -Depth 12))
+          }
+
+          Invoke-NativeLogin 'missing-config-fresh' 'missing_configuration' 0
+          Invoke-NativeLogin 'invalid-config-existing' 'invalid_configuration' 0
+          Invoke-NativeLogin 'transport-failure-retry' 'connection_unavailable' 2
+          Invoke-NativeLogin 'phone-ready' 'none' 1
 
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
