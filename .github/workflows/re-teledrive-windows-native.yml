@@ -558,6 +558,22 @@ jobs:
           # original application profile, not a new/clean profile for this check.
           Invoke-OfflineSmoke 'reopen-same-profile'
 
+          # This is the exact synthetic root folder created by the real
+          # New Folder dialog in initial-launch, never a seeded fixture row.
+          $createdCatalogPath = Join-Path $profile 'catalog.json'
+          $createdCatalog = Get-Content -LiteralPath $createdCatalogPath -Raw -ErrorAction Stop |
+            ConvertFrom-Json -Depth 32 -ErrorAction Stop
+          $reopenedFolder = @($createdCatalog | Where-Object {
+            $_.name -ceq '__retd-native-create-smoke__' -and
+            $_.folderPath -ceq '/' -and $_.mime -ceq 'inode/directory' -and
+            $_.channelId -ceq 'local' -and -not $_.trashed -and
+            $_.id -like 'folder_*'
+          })
+          if ($reopenedFolder.Count -ne 1) {
+            throw 'Packaged Windows did not persist the exact root folder after exit and reopening the same offline profile.'
+          }
+          Write-Host 'Verified the exact GUI-created local root folder after reopening the same profile.'
+
           # This trial measures rendering, not disk fsync/import throughput.
           # Provision only made-up metadata before the EXE opens its ordinary
           # offline catalog, and never modify the first two launches' profile.
