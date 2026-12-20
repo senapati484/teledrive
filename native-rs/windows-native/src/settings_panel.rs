@@ -20,12 +20,13 @@ use crate::{
         settings_raster_bounds,
     },
 };
-#[cfg(windows)]
-use std::{cell::RefCell, rc::Rc};
 use std::{
+    borrow::Cow,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use std::{cell::RefCell, rc::Rc};
 #[cfg(windows)]
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
@@ -262,23 +263,28 @@ enum Item {
     Surface(Rect, i32, Tone, Option<Tone>),
     Text(Rect, String, Type, Tone, bool, bool),
     Glyph(Rect, Icon, i32, Tone),
+    AppIcon(Rect),
     Swatch(Rect, Theme),
 }
 impl Item {
     #[cfg(windows)]
     fn bounds(&self) -> Rect {
         match self {
-            Self::Surface(r, ..) | Self::Text(r, ..) | Self::Glyph(r, ..) | Self::Swatch(r, ..) => {
-                *r
-            }
+            Self::Surface(r, ..)
+            | Self::Text(r, ..)
+            | Self::Glyph(r, ..)
+            | Self::AppIcon(r)
+            | Self::Swatch(r, ..) => *r,
         }
     }
 
     fn moved_y(&mut self, dy: i32) {
         let r = match self {
-            Self::Surface(r, ..) | Self::Text(r, ..) | Self::Glyph(r, ..) | Self::Swatch(r, ..) => {
-                r
-            }
+            Self::Surface(r, ..)
+            | Self::Text(r, ..)
+            | Self::Glyph(r, ..)
+            | Self::AppIcon(r)
+            | Self::Swatch(r, ..) => r,
         };
         r.y = r.y.saturating_add(dy);
     }
@@ -308,6 +314,17 @@ impl Layer {
     }
     fn glyph(&mut self, r: Rect, i: Icon, size: i32, tone: Tone) {
         self.items.push(Item::Glyph(r, i, size, tone));
+    }
+    fn app_icon(&mut self, slot: Rect, size: i32) {
+        let side = size.min(slot.w).min(slot.h);
+        if side > 0 {
+            self.items.push(Item::AppIcon(Rect::new(
+                slot.x + (slot.w - side) / 2,
+                slot.y + (slot.h - side) / 2,
+                side,
+                side,
+            )));
+        }
     }
     fn target(&mut self, hit: Option<SettingsHit>, rect: Rect, label: impl Into<String>) {
         if let Some(hit) = hit {
@@ -528,8 +545,8 @@ impl SettingsLayout {
             back,
             label,
         );
-        let logo = Rect::new(client.x + p(68), client.y + p(18), p(28), p(28));
-        chrome.glyph(logo, Icon::Cloud, 22, Tone::AccentInk);
+        let logo = Rect::new(client.x + p(66), client.y, p(32), header);
+        chrome.app_icon(logo, p(32));
         chrome.text(
             Rect::new(
                 client.x + p(105),
@@ -937,7 +954,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             .text(self.r(0, 0, self.w, p(28)), title, Type::Title, Tone::Text);
         self.items.wrap(
             self.r(0, p(32), self.w, p(38)),
-            description(section, lang),
+            app_copy(description(section, lang)),
             Type::Body,
             Tone::Secondary,
         );
@@ -1615,7 +1632,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 ),
             )
         };
-        self.hero(Icon::Smartphone, label, desc);
+        self.hero(Some(Icon::Smartphone), label, desc);
     }
     fn open_telegram_row(&mut self) {
         // Native welcome-flow extension, not the upstream sign-in action.
@@ -1674,7 +1691,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let lang = self.s.language;
         let version = env!("CARGO_PKG_VERSION");
         self.hero(
-            Icon::Cloud,
+            None,
             "RE-TeleDrive",
             &format!(
                 "{} · v{version}",
@@ -1686,7 +1703,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let lang = self.s.language;
         if !self.s.catalog_loaded {
             self.hero(
-                Icon::HardDrive,
+                Some(Icon::HardDrive),
                 lang.text("Storage usage", "Использование хранилища"),
                 lang.text("The catalog is not ready yet.", "Каталог ещё не загружен."),
             );
@@ -1698,7 +1715,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             .map(|stats| stats.total_bytes)
             .unwrap_or(self.s.usage_bytes);
         self.hero(
-            Icon::HardDrive,
+            Some(Icon::HardDrive),
             &format_usage(total, lang),
             lang.text(
                 "Total size recorded by the current catalog",
@@ -1737,7 +1754,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.y += h + p(20);
         }
     }
-    fn hero(&mut self, i: Icon, title: &str, caption: &str) {
+    /// A functional glyph identifies a feature; None identifies the app.
+    fn hero(&mut self, i: Option<Icon>, title: &str, caption: &str) {
         let p = self.p;
         let h = p(82);
         self.items.shape(
@@ -1746,8 +1764,12 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             Tone::Surface,
             Some(Tone::Border),
         );
-        self.items
-            .glyph(self.r(p(20), p(17), p(44), p(44)), i, 26, Tone::AccentInk);
+        let symbol = self.r(p(20), p(17), p(44), p(44));
+        if let Some(icon) = i {
+            self.items.glyph(symbol, icon, 26, Tone::AccentInk);
+        } else {
+            self.items.app_icon(symbol, p(32));
+        }
         self.items.text(
             self.r(p(80), p(14), self.w - p(96), p(25)),
             title,
@@ -1800,8 +1822,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let detail = settings_text(
             lang,
             "appearance.themeMode.description",
-            "Choose how TeleDrive looks on this device.",
-            "Выберите оформление TeleDrive на этом устройстве.",
+            "Choose how RE-TeleDrive looks on this device.",
+            "Выберите оформление RE-TeleDrive на этом устройстве.",
         );
         let n = if self.w >= p(630) { 3 } else { 1 };
         let tiles = [
@@ -1833,7 +1855,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let columns = grid_columns(self.w - p(48), n, p(14));
         let tile_h = p(152);
         let total = p(87) + tiles.len().div_ceil(n) as i32 * (tile_h + p(13)) + p(11);
-        self.begin_card(title, detail, total);
+        self.begin_card(title, &app_copy(detail), total);
         let allow = self.choice_caps();
         for (i, (theme, ic, en, ru, eden, edru)) in tiles.into_iter().enumerate() {
             let x = p(24) + i.rem_euclid(n) as i32 * (columns + p(14));
@@ -1938,7 +1960,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let columns = grid_columns(self.w - p(48), n, gap);
         let tile_h = p(52);
         let h = p(86) + (all.len().div_ceil(n) as i32) * (tile_h + gap) + p(10);
-        self.begin_card(title, detail, h);
+        self.begin_card(title, &app_copy(detail), h);
         let allow = self.choice_caps();
         for (i, choice) in all.iter().enumerate() {
             let label = Language::from_wire(choice.value).endonym();
@@ -2147,7 +2169,16 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     None,
                 );
             }
-            let title = row.title.get(lang);
+            let upstream_resource =
+                matches!(row.key, "project_demo" | "project_beta" | "project_website");
+            let present = |text| {
+                if upstream_resource {
+                    Cow::Borrowed(text)
+                } else {
+                    app_copy(text)
+                }
+            };
+            let title = present(row.title.get(lang));
             let current = if row.key == "active_channel" {
                 self.confirmed_channel().map(|id| {
                     format!(
@@ -2175,14 +2206,15 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             };
             let desc = current
                 .as_deref()
-                .unwrap_or_else(|| row.description.get(lang));
+                .map(Cow::Borrowed)
+                .unwrap_or_else(|| present(row.description.get(lang)));
             let choice = matches!(&row.kind, SettingKind::Choice(_));
             let info = matches!(&row.kind, SettingKind::Information);
             let right_w = p(if self.w < p(400) { 95 } else { 132 });
             let right_pad = if choice || info { 0 } else { right_w + p(10) };
             self.items.text(
                 self.r(p(24), y + p(9), self.w - p(48) - right_pad, p(22)),
-                title,
+                title.as_ref(),
                 Type::Label,
                 Tone::Text,
             );
@@ -2265,7 +2297,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 SettingKind::Action | SettingKind::Toggle => {
                     let dest = self.r(self.w - p(24) - right_w, y + p(16), right_w, p(30));
                     if let Some((current, next)) = self.platform_toggle(row.key) {
-                        self.paint_toggle(dest, title, current, next);
+                        self.paint_toggle(dest, title.as_ref(), current, next);
                         y += h;
                         continue;
                     }
@@ -2284,7 +2316,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     self.items.shape(dest, p(15), fill, Some(Tone::Border));
                     self.items
                         .center(dest.inset(p(3), 0), label, Type::Small, ink);
-                    self.items.target(hit, dest, title);
+                    self.items.target(hit, dest, title.as_ref());
                 }
                 SettingKind::Information => {}
             }
@@ -2378,6 +2410,42 @@ fn format_usage(n: u64, lang: Language) -> String {
 fn settings_text(l: Language, key: &str, en: &'static str, ru: &'static str) -> &'static str {
     l.settings_key(key).unwrap_or_else(|| l.text(en, ru))
 }
+
+/// Some known upstream locale strings describe this application. Rebrand only
+/// that presentation copy, never locale keys, URLs, channel names or metadata.
+fn app_copy(text: &str) -> Cow<'_, str> {
+    const OLD: &str = "TeleDrive";
+    let mut replaced = None;
+    let mut cursor = 0;
+    for (index, _) in text.match_indices(OLD) {
+        let before = &text[..index];
+        let suffix = &text[index + OLD.len()..];
+        if before.ends_with("RE-")
+            || before
+                .as_bytes()
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || suffix
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || suffix.starts_with(" Storage")
+            || suffix.starts_with(" Backups")
+        {
+            continue;
+        }
+        let output = replaced.get_or_insert_with(|| String::with_capacity(text.len() + 3));
+        output.push_str(&text[cursor..index]);
+        output.push_str("RE-TeleDrive");
+        cursor = index + OLD.len();
+    }
+    if let Some(mut output) = replaced {
+        output.push_str(&text[cursor..]);
+        Cow::Owned(output)
+    } else {
+        Cow::Borrowed(text)
+    }
+}
 fn section_label(s: Section, l: Language) -> &'static str {
     l.settings_key(&format!("nav.{}", s.key()))
         .unwrap_or_else(|| s.label(l))
@@ -2407,21 +2475,21 @@ fn description(s: Section, l: Language) -> &'static str {
         ),
         Section::Backup => unreachable!("local backup description handled above"),
         Section::Security => l.text(
-            "Protect TeleDrive on this device when you step away.",
-            "Настройки защиты TeleDrive на этом устройстве.",
+            "Protect RE-TeleDrive on this device when you step away.",
+            "Настройки защиты RE-TeleDrive на этом устройстве.",
         ),
         Section::General => l.text(
-            "Manage how TeleDrive starts and when Windows sends notifications.",
-            "Настройки запуска и уведомлений TeleDrive в Windows.",
+            "Manage how RE-TeleDrive starts and when Windows sends notifications.",
+            "Настройки запуска и уведомлений RE-TeleDrive в Windows.",
         ),
         Section::Network => unreachable!("native proxy description handled above"),
         Section::Appearance => l.text(
-            "Customize the appearance of TeleDrive on this device.",
-            "Измените внешний вид TeleDrive на этом устройстве.",
+            "Customize the appearance of RE-TeleDrive on this device.",
+            "Измените внешний вид RE-TeleDrive на этом устройстве.",
         ),
         Section::Language => l.text(
-            "Choose the language used across the TeleDrive interface, menus, and notifications.",
-            "Выберите язык интерфейса TeleDrive, меню и уведомлений.",
+            "Choose the language used across the RE-TeleDrive interface, menus, and notifications.",
+            "Выберите язык интерфейса RE-TeleDrive, меню и уведомлений.",
         ),
         Section::Storage => l.text(
             "View storage usage and manage how your data is synchronized.",
@@ -2852,6 +2920,7 @@ fn same_scrolled_item(stored: &Item, live: &Item, scroll: i32) -> bool {
         (Item::Glyph(_, a, n, tone), Item::Glyph(_, b, n2, tone2)) => {
             (a, n, tone) == (b, n2, tone2)
         }
+        (Item::AppIcon(_), Item::AppIcon(_)) => true,
         (Item::Swatch(_, theme), Item::Swatch(_, theme2)) => theme == theme2,
         _ => false,
     }
@@ -3522,6 +3591,9 @@ unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
                 }
                 Item::Glyph(r, ico, n, c) => {
                     crate::icons::draw(dc, *ico, r.win(), *n, dpi, c.get(p))
+                }
+                Item::AppIcon(r) => {
+                    crate::app_icon::draw_app_icon(dc, r.win());
                 }
                 Item::Swatch(r, t) => swatch(dc, *r, *t, dpi),
             }
@@ -4503,29 +4575,39 @@ mod tests {
     }
 
     #[test]
-    fn header_and_status_glyphs_do_not_have_a_badge_behind_them() {
+    fn app_brand_icons_keep_transparent_slots_and_status_glyphs_remain_functional() {
         let s = snapshot();
         let client = Rect::new(0, 0, 1100, 740);
         for (section, status_icon) in [
-            (Section::Account, Icon::Smartphone),
-            (Section::Storage, Icon::HardDrive),
-            (Section::About, Icon::Cloud),
+            (Section::Account, Some(Icon::Smartphone)),
+            (Section::Storage, Some(Icon::HardDrive)),
+            (Section::About, None),
         ] {
             let layout = SettingsLayout::new(client, 96, section, 0, &s, PanelCaps::default());
             for (list, icon) in [
-                (&layout.static_items, Icon::Cloud),
+                (&layout.static_items, None),
                 (&layout.body_items, status_icon),
             ] {
                 let spot = list
                     .iter()
-                    .find_map(|item| match item {
-                        Item::Glyph(r, i, _, Tone::AccentInk) if *i == icon => Some(*r),
+                    .find_map(|item| match (item, icon) {
+                        (Item::AppIcon(r), None) => Some(*r),
+                        (Item::Glyph(r, glyph, _, Tone::AccentInk), Some(icon))
+                            if *glyph == icon =>
+                        {
+                            Some(*r)
+                        }
                         _ => None,
                     })
-                    .expect("flat accented glyph");
+                    .expect("authored app logo or flat functional glyph");
                 assert!(!list.iter().any(|item| matches!(
-                    item, Item::Surface(r, _, _, _) if *r == spot
+                    item, Item::Surface(r, _, _, _) if r.w <= 56 && r.h <= 56 && intersection(*r, spot) == Some(spot)
                 )));
+                assert!(
+                    !list
+                        .iter()
+                        .any(|item| matches!(item, Item::Glyph(_, Icon::Cloud, _, _)))
+                );
             }
             let rail = layout
                 .targets()
@@ -4535,6 +4617,78 @@ mod tests {
             assert!(layout.static_items.iter().any(|item| matches!(
                 item, Item::Surface(r, _, Tone::Selected, None) if *r == rail.rect
             )));
+        }
+    }
+
+    #[test]
+    fn settings_brand_slots_keep_their_physical_size_clear_of_text_and_controls() {
+        let s = snapshot();
+        for dpi in [96, 120, 144] {
+            let p = |n| px(dpi, n);
+            for width in [520, 1100] {
+                let client = Rect::new(0, 0, p(width), p(740));
+                let layout =
+                    SettingsLayout::new(client, dpi, Section::About, 0, &s, PanelCaps::default());
+                let brand = |items: &[Item]| {
+                    items
+                        .iter()
+                        .find_map(|item| match item {
+                            Item::AppIcon(r) => Some(*r),
+                            _ => None,
+                        })
+                        .expect("Settings app icon")
+                };
+                for (list, icon) in [
+                    (&layout.static_items, brand(&layout.static_items)),
+                    (&layout.body_items, brand(&layout.body_items)),
+                ] {
+                    assert_eq!((icon.w, icon.h), (p(32), p(32)));
+                    assert_eq!(intersection(client, icon), Some(icon));
+                    assert!(!list.iter().any(
+                        |item| matches!(item, Item::Text(r, ..) if intersection(*r, icon).is_some())
+                    ));
+                    assert_eq!(layout.hit(icon.x + icon.w / 2, icon.y + icon.h / 2), None);
+                }
+                assert!(layout.body_items.iter().any(|item| matches!(item, Item::Text(_, text, Type::Header, ..) if text == "RE-TeleDrive")));
+            }
+        }
+    }
+
+    #[test]
+    fn localized_product_copy_does_not_overwrite_compatibility_labels() {
+        assert_eq!(app_copy("在TeleDrive中"), "在RE-TeleDrive中");
+        assert_eq!(
+            app_copy("Start TeleDrive, then use RE-TeleDrive."),
+            "Start RE-TeleDrive, then use RE-TeleDrive."
+        );
+        assert_eq!(
+            app_copy("TeleDrive Storage / TeleDrive Backups"),
+            "TeleDrive Storage / TeleDrive Backups"
+        );
+        let mut s = snapshot();
+        for choice in LANGUAGES {
+            s.language = Language::from_wire(choice.value);
+            for section in [
+                Section::Security,
+                Section::Appearance,
+                Section::General,
+                Section::Language,
+            ] {
+                let layout = SettingsLayout::new(
+                    Rect::new(0, 0, 1100, 740),
+                    96,
+                    section,
+                    0,
+                    &s,
+                    PanelCaps::default(),
+                );
+                for item in layout.body_items {
+                    if let Item::Text(_, text, ..) = item {
+                        assert_eq!(app_copy(&text), text, "{section:?}, {}", choice.value);
+                        assert!(!text.contains("RE-RE-TeleDrive"));
+                    }
+                }
+            }
         }
     }
 
