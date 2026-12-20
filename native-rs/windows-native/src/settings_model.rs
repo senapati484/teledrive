@@ -917,13 +917,13 @@ const STORAGE: &[SettingRow] = &[
         "storage_recalculate",
         "usage",
         Action,
-        Unavailable,
+        Telegram,
         None,
         "storage.recalculate",
         "Recalculate from Telegram history",
         "Пересчитать по истории Telegram",
-        "History-based repair and orphan recovery are not exposed in this native window.",
-        "Восстановление по истории и поиск потерянных записей в этом окне недоступны."
+        "Read the channel history again and count files in the latest complete index.",
+        "Заново прочитать историю канала и пересчитать файлы по последнему полному индексу."
     ),
     row!(
         "storage_recovery",
@@ -1008,8 +1008,8 @@ const ABOUT: &[SettingRow] = &[
         "",
         "What’s new",
         "Что нового",
-        "Requires a real release notes source for this build.",
-        "Требуется реальный список изменений этой версии."
+        "See recent changes to the Windows client on GitHub.",
+        "Посмотреть последние изменения клиента Windows на GitHub."
     ),
     row!(
         "project_source",
@@ -1092,8 +1092,8 @@ const ABOUT: &[SettingRow] = &[
         "about.checkUpdates",
         "Check for updates",
         "Проверить обновления",
-        "Requires a real release checker. This action never installs an update silently.",
-        "Нужна действующая проверка выпусков. Обновление не устанавливается без вашего действия."
+        "View successful Windows builds for folio-native on GitHub Actions.",
+        "Открыть успешные сборки Windows для folio-native в GitHub Actions."
     ),
 ];
 
@@ -1163,6 +1163,12 @@ pub fn group_label(group: &str, language: Language) -> &'static str {
 /// Fixed, non-secret URLs suitable for an explicitly clicked external link.
 pub fn link_for(key: &str) -> Option<&'static str> {
     match key {
+        "whats_new" => Some(
+            "https://github.com/saymonpolicity/RE-TeleDrive/commits/folio-native/native-rs/windows-native/",
+        ),
+        "check_updates" => Some(
+            "https://github.com/saymonpolicity/RE-TeleDrive/actions/workflows/re-teledrive-windows-native.yml?query=branch%3Afolio-native+is%3Asuccess",
+        ),
         "project_source" | "project_star" => Some("https://github.com/saymonpolicity/RE-TeleDrive"),
         "project_issues" => Some("https://github.com/saymonpolicity/RE-TeleDrive/issues"),
         "project_demo" => Some("https://youtu.be/4AiMn7HSlFg"),

@@ -2125,7 +2125,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             "copy_channel" if self.c.copy_channel => {
                 self.confirmed_channel().map(SettingsHit::CopyChannelId)
             }
-            "sync_now"
+            "sync_now" | "storage_recalculate"
                 if self.c.sync_now && self.s.mode.is_telegram() && self.s.permits("sync") =>
             {
                 Some(SettingsHit::SyncNow)
@@ -2304,6 +2304,9 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     let hit = self.action(row.key);
                     let label = match hit {
                         Some(SettingsHit::TelegramSignIn) => lang.text("Connect", "Подключить"),
+                        Some(SettingsHit::SyncNow) if row.key == "storage_recalculate" => {
+                            lang.text("Recalculate", "Пересчитать")
+                        }
                         Some(SettingsHit::SyncNow) => lang.text("Sync now", "Синхр."),
                         Some(SettingsHit::ShowBackups) => lang.text("View backups", "Показать"),
                         Some(SettingsHit::LogoutConfirm) => lang.text("Log Out", "Выйти"),
