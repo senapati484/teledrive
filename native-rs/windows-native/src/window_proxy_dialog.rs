@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A real native modal that validates an anonymous SOCKS endpoint. It owns no
 //! networking or persistence; only the caller can start Test & Save.
-use crate::state::Language;
+use crate::{
+    state::Language,
+    theme::{self, Palette},
+};
 use re_teledrive_native::proxy_config::ProxyEndpoint;
-use std::{cell::Cell, ptr::null};
+use std::{
+    cell::Cell,
+    ptr::{null, null_mut},
+};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::{HWND, LPARAM, RECT, WPARAM},
+    Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{EM_SETLIMITTEXT, EM_SETSEL},
-        Input::KeyboardAndMouse::{IsWindowEnabled, SetFocus},
+        Controls::{EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETSEL, SetWindowTheme},
+        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -17,6 +25,7 @@ use windows_sys::Win32::{
 const EDIT: u16 = 100;
 const STATUS: u16 = 101;
 const MAX_INPUT_UNITS: usize = 2048;
+const FLAT_EDIT: usize = 1;
 // Predefined window class ordinals in a standard DLGTEMPLATE item.
 const CLASS_BUTTON: u16 = 0x0080;
 const CLASS_EDIT: u16 = 0x0081;
@@ -147,7 +156,13 @@ impl Template {
 
 fn template(language: Language, copy: &Labels) -> Vec<u32> {
     let mut b = Template(Vec::with_capacity(512));
-    b.dword(WS_POPUP | WS_CAPTION | WS_SYSMENU | (DS_CENTER | DS_MODALFRAME | DS_SETFONT) as u32);
+    b.dword(
+        WS_POPUP
+            | WS_CAPTION
+            | WS_SYSMENU
+            | WS_CLIPCHILDREN
+            | (DS_CENTER | DS_MODALFRAME | DS_SETFONT) as u32,
+    );
     b.dword(WS_EX_CONTROLPARENT);
     // cdit, x, y, cx, cy, no menu, default dialog class.
     b.0.extend([8, 0, 0, 350, 145, 0, 0]);
@@ -161,9 +176,9 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.label([12, 10, 326, 19], u16::MAX, copy.notice);
     b.label([12, 34, 326, 11], u16::MAX, copy.field);
     b.item(
-        WS_TABSTOP | ES_AUTOHSCROLL as u32,
-        WS_EX_CLIENTEDGE,
-        [12, 46, 326, 15],
+        WS_TABSTOP | WS_CLIPSIBLINGS | ES_AUTOHSCROLL as u32,
+        0,
+        [14, 48, 322, 11],
         EDIT,
         CLASS_EDIT,
         "",
@@ -200,12 +215,161 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.finish()
 }
 
+/// The owner paints the field outline. Keep the standard EDIT in charge of
+/// text, IME, selection, scrolling and the caret, but never give UxTheme a
+/// second, square hot/focus border outside the app's field.
+pub(super) unsafe fn flat_edit(edit: HWND) {
+    debug_assert!(!edit.is_null());
+    let empty = [0u16];
+    unsafe {
+        SetWindowTheme(edit, empty.as_ptr(), empty.as_ptr());
+        SetWindowSubclass(edit, Some(flat_edit_proc), FLAT_EDIT, 0);
+    }
+}
+
+unsafe extern "system" fn flat_edit_proc(
+    edit: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    _: usize,
+) -> isize {
+    match message {
+        // Both owners paint field chrome. A single-line EDIT fills its
+        // own client during its normal paint: suppress a separate erase.
+        WM_NCPAINT => 0,
+        WM_ERASEBKGND => 1,
+        WM_PRINT | WM_PRINTCLIENT => {
+            // A supplied DC (print/capture/etc.) does not have the system's
+            // usual HWND clip. Never let a child's erase paint outside itself.
+            let dc = w as HDC;
+            let mut client = RECT::default();
+            if dc.is_null() || unsafe { GetClientRect(edit, &mut client) } == 0 {
+                return 0;
+            }
+            let saved = unsafe { SaveDC(dc) };
+            if saved == 0 {
+                return 0;
+            }
+            let result = if unsafe {
+                IntersectClipRect(dc, client.left, client.top, client.right, client.bottom)
+            } > NULLREGION as i32
+            {
+                unsafe { DefSubclassProc(edit, message, w, l) }
+            } else {
+                0
+            };
+            unsafe { RestoreDC(dc, saved) };
+            result
+        }
+        WM_NCDESTROY => {
+            unsafe { RemoveWindowSubclass(edit, Some(flat_edit_proc), id) };
+            unsafe { DefSubclassProc(edit, message, w, l) }
+        }
+        _ => unsafe { DefSubclassProc(edit, message, w, l) },
+    }
+}
+
+pub(super) unsafe fn opaque_control_color(dc: HDC, text: u32, fill: u32, brush: HBRUSH) -> isize {
+    unsafe {
+        SetTextColor(dc, text);
+        SetBkColor(dc, fill);
+        SetBkMode(dc, OPAQUE as i32);
+        if brush.is_null() {
+            SetDCBrushColor(dc, fill);
+            GetStockObject(DC_BRUSH) as isize
+        } else {
+            brush as isize
+        }
+    }
+}
+
+struct Solid(HBRUSH);
+impl Solid {
+    fn new(color: u32) -> Self {
+        Self(unsafe { CreateSolidBrush(color) })
+    }
+}
+impl Drop for Solid {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { DeleteObject(self.0) };
+        }
+    }
+}
+
 struct Dialog {
     initial: Option<String>,
     invalid: Vec<u16>,
     result: Cell<Option<ProxyEndpoint>>,
+    palette: Palette,
+    sheet_brush: Solid,
+    field_brush: Solid,
     #[cfg(test)]
     probe: Option<Probe>,
+}
+
+impl Dialog {
+    fn new(initial: Option<String>, language: Language, palette: Palette) -> Self {
+        Self {
+            initial,
+            invalid: wide(labels(language).invalid),
+            result: Cell::new(None),
+            palette,
+            sheet_brush: Solid::new(palette.surface),
+            field_brush: Solid::new(palette.background),
+            #[cfg(test)]
+            probe: None,
+        }
+    }
+}
+
+// Convert the native edit position to the dialog's client coordinates, even
+// if the OS has rescaled its controls on a different monitor.
+unsafe fn field_rect(hwnd: HWND, edit: HWND) -> Option<RECT> {
+    let mut field = RECT::default();
+    if edit.is_null() || unsafe { GetWindowRect(edit, &mut field) } == 0 {
+        return None;
+    }
+    let mut pad = RECT {
+        right: 2,
+        bottom: 2,
+        ..Default::default()
+    };
+    unsafe {
+        MapWindowPoints(null_mut(), hwnd, (&mut field as *mut RECT).cast(), 2);
+        MapDialogRect(hwnd, &mut pad);
+    }
+    field.left -= pad.right.max(1);
+    field.right += pad.right.max(1);
+    field.top -= pad.bottom.max(1);
+    field.bottom += pad.bottom.max(1);
+    Some(field)
+}
+
+unsafe fn draw_surface(hwnd: HWND, dc: HDC, dialog: &Dialog) {
+    let mut client = RECT::default();
+    let p = dialog.palette;
+    unsafe {
+        GetClientRect(hwnd, &mut client);
+        let brush = opaque_control_color(dc, p.text, p.surface, dialog.sheet_brush.0);
+        FillRect(dc, &client, brush as HBRUSH);
+        let edit = GetDlgItem(hwnd, i32::from(EDIT));
+        if let Some(field) = field_rect(hwnd, edit) {
+            let brush = opaque_control_color(dc, p.text, p.background, dialog.field_brush.0);
+            FillRect(dc, &field, brush as HBRUSH);
+            SetDCBrushColor(
+                dc,
+                if GetFocus() == edit {
+                    p.primary
+                } else {
+                    p.border
+                },
+            );
+            FrameRect(dc, &field, GetStockObject(DC_BRUSH) as HBRUSH);
+        }
+    }
 }
 
 fn parse_utf16(input: &mut [u16], len: usize) -> Option<ProxyEndpoint> {
@@ -266,7 +430,10 @@ unsafe extern "system" fn modal_proc(
             return 1;
         }
         unsafe {
+            theme::native_frame(hwnd, dialog.palette.dark);
+            flat_edit(edit);
             SendMessageW(edit, EM_SETLIMITTEXT, MAX_INPUT_UNITS, 0);
+            SendMessageW(edit, EM_SETMARGINS, 3, 0);
             if let Some(initial) = dialog.initial.as_ref() {
                 SetWindowTextW(edit, wide(initial).as_ptr());
             }
@@ -294,6 +461,43 @@ unsafe extern "system" fn modal_proc(
         return 0;
     }
     let dialog = unsafe { &*dialog };
+    if message == WM_ERASEBKGND {
+        return 1;
+    }
+    if message == WM_PAINT {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+        if !dc.is_null() {
+            unsafe {
+                draw_surface(hwnd, dc, dialog);
+                EndPaint(hwnd, &ps);
+            }
+        }
+        return 1;
+    }
+    if message == WM_CTLCOLOREDIT
+        || (message == WM_CTLCOLORSTATIC
+            && data as HWND == unsafe { GetDlgItem(hwnd, i32::from(EDIT)) })
+    {
+        return unsafe {
+            opaque_control_color(
+                word as HDC,
+                dialog.palette.text,
+                dialog.palette.background,
+                dialog.field_brush.0,
+            )
+        };
+    }
+    if matches!(message, WM_CTLCOLORDLG | WM_CTLCOLORSTATIC) {
+        return unsafe {
+            opaque_control_color(
+                word as HDC,
+                dialog.palette.text,
+                dialog.palette.surface,
+                dialog.sheet_brush.0,
+            )
+        };
+    }
     let id = (word & 0xffff) as i32;
     #[cfg(test)]
     if let Some(probe) = &dialog.probe
@@ -325,8 +529,15 @@ unsafe extern "system" fn modal_proc(
         }
         return 1;
     }
-    if message == WM_COMMAND && id == i32::from(EDIT) && (word >> 16) as u32 == EN_CHANGE {
-        unsafe { SetDlgItemTextW(hwnd, i32::from(STATUS), [0u16].as_ptr()) };
+    if message == WM_COMMAND && id == i32::from(EDIT) {
+        let notice = (word >> 16) as u32;
+        if notice == EN_CHANGE {
+            unsafe { SetDlgItemTextW(hwnd, i32::from(STATUS), [0u16].as_ptr()) };
+        } else if matches!(notice, EN_SETFOCUS | EN_KILLFOCUS)
+            && let Some(field) = unsafe { field_rect(hwnd, data as HWND) }
+        {
+            unsafe { InvalidateRect(hwnd, &field, 0) };
+        }
         return 1;
     }
     #[cfg(test)]
@@ -335,8 +546,18 @@ unsafe extern "system" fn modal_proc(
             unsafe { finish(hwnd, 0) };
             return 1;
         }
-        if message == PROBE {
-            unsafe { exercise_modal(hwnd, probe) };
+        if message == PROBE || (message == WM_TIMER && word == PROBE_VISIBLE) {
+            if unsafe {
+                IsWindowVisible(hwnd) != 0
+                    && IsWindowVisible(GetDlgItem(hwnd, i32::from(EDIT))) != 0
+            } {
+                unsafe {
+                    KillTimer(hwnd, PROBE_VISIBLE);
+                    exercise_modal(hwnd, dialog, probe);
+                }
+            } else {
+                unsafe { SetTimer(hwnd, PROBE_VISIBLE, 16, None) };
+            }
             return 1;
         }
     }
@@ -377,14 +598,9 @@ pub(super) unsafe fn prompt(
     language: Language,
     existing: Option<&ProxyEndpoint>,
     _dpi: u32,
+    palette: Palette,
 ) -> Option<ProxyEndpoint> {
-    let dialog = Dialog {
-        initial: existing.map(ProxyEndpoint::url),
-        invalid: wide(labels(language).invalid),
-        result: Cell::new(None),
-        #[cfg(test)]
-        probe: None,
-    };
+    let dialog = Dialog::new(existing.map(ProxyEndpoint::url), language, palette);
     unsafe { show(owner, language, &dialog) }
 }
 
@@ -392,6 +608,8 @@ pub(super) unsafe fn prompt(
 const PROBE: u32 = WM_APP + 319;
 #[cfg(test)]
 const PROBE_TIMER: usize = 2;
+#[cfg(test)]
+const PROBE_VISIBLE: usize = 3;
 #[cfg(test)]
 #[derive(Clone, Copy)]
 enum Script {
@@ -407,9 +625,10 @@ struct Probe {
     prefilled: Cell<bool>,
     rejected: Cell<bool>,
     commands: Cell<u8>,
+    hover: std::cell::RefCell<Option<Result<(), String>>>,
 }
 #[cfg(test)]
-unsafe fn exercise_modal(hwnd: HWND, probe: &Probe) {
+unsafe fn exercise_modal(hwnd: HWND, dialog: &Dialog, probe: &Probe) {
     let edit = unsafe { GetDlgItem(hwnd, i32::from(EDIT)) };
     probe
         .disabled
@@ -417,6 +636,15 @@ unsafe fn exercise_modal(hwnd: HWND, probe: &Probe) {
     probe.prefilled.set(
         unsafe { read_edit(edit) }.is_some_and(|value| value.url() == "socks5://127.0.0.1:1080"),
     );
+    let hover = unsafe {
+        probe_native_edit_hover(
+            hwnd,
+            edit,
+            GetDlgItem(hwnd, IDCANCEL),
+            dialog.palette.background,
+        )
+    };
+    probe.hover.replace(Some(hover));
     let click = |id| unsafe {
         windows_sys::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow(hwnd);
         let button = GetDlgItem(hwnd, id);
@@ -442,6 +670,123 @@ unsafe fn exercise_modal(hwnd: HWND, probe: &Probe) {
             click(IDCANCEL);
         }
     }
+}
+
+/// Send pointer messages through the genuine HWND, not a fake edit model. Its
+/// caller-supplied DIB must keep the guard pixels around the control intact;
+/// sample its actual brush while both blurred (hover) and keyboard-focused.
+#[cfg(test)]
+pub(super) unsafe fn probe_native_edit_hover(
+    owner: HWND,
+    edit: HWND,
+    blur_target: HWND,
+    expected: u32,
+) -> Result<(), String> {
+    let mut bounds = RECT::default();
+    if unsafe {
+        IsWindowVisible(edit) == 0
+            || GetClientRect(edit, &mut bounds) == 0
+            || GetWindowLongPtrW(edit, GWL_STYLE) as u32 & WS_BORDER != 0
+            || GetWindowLongPtrW(edit, GWL_EXSTYLE) as u32 & WS_EX_CLIENTEDGE != 0
+    } {
+        return Err("EDIT hidden/invalid or still owns a system border".into());
+    }
+    let (w, h) = (bounds.right, bounds.bottom);
+    if w < 16 || h < 8 || w > 4096 || h > 256 {
+        return Err(format!("unexpected bounded EDIT client: {w}×{h}"));
+    }
+    const GUARD: i32 = 3;
+    let sentinel = theme::color(0x29538a);
+    let mut header = BITMAPINFO::default();
+    header.bmiHeader.biSize = core::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    header.bmiHeader.biWidth = w + 2 * GUARD;
+    header.bmiHeader.biHeight = -(h + 2 * GUARD);
+    header.bmiHeader.biPlanes = 1;
+    header.bmiHeader.biBitCount = 32;
+    let dc = unsafe { CreateCompatibleDC(null_mut()) };
+    if dc.is_null() {
+        return Err("memory DC unavailable".into());
+    }
+    let mut bits = null_mut();
+    let bitmap = unsafe { CreateDIBSection(dc, &header, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+    if bitmap.is_null() {
+        unsafe { DeleteDC(dc) };
+        return Err("synthetic app-owned DIB unavailable".into());
+    }
+    let old = unsafe { SelectObject(dc, bitmap) };
+    let check = (|| {
+        use windows_sys::Win32::UI::{
+            Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE},
+            Input::KeyboardAndMouse::SetActiveWindow,
+        };
+        unsafe { SetActiveWindow(owner) };
+        for (name, focused) in [("hover", false), ("focused-hover", true), ("leave", false)] {
+            unsafe { SetFocus(if focused { edit } else { blur_target }) };
+            if (unsafe { GetFocus() } == edit) != focused {
+                return Err(format!("{name}: native focus did not move"));
+            }
+            let at = ((h / 2) << 16 | (w / 2)) as isize;
+            unsafe {
+                if name == "leave" {
+                    SendMessageW(edit, WM_MOUSELEAVE, 0, 0);
+                } else {
+                    SendMessageW(edit, WM_MOUSEMOVE, 0, at);
+                    SendMessageW(edit, WM_MOUSEHOVER, 0, at);
+                }
+                RedrawWindow(edit, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+            }
+            for message in [WM_PRINT, WM_PRINTCLIENT] {
+                let flags = PRF_CLIENT | PRF_ERASEBKGND | PRF_NONCLIENT;
+                unsafe {
+                    SetViewportOrgEx(dc, 0, 0, null_mut());
+                    SetDCBrushColor(dc, sentinel);
+                    FillRect(
+                        dc,
+                        &RECT {
+                            left: 0,
+                            top: 0,
+                            right: w + 2 * GUARD,
+                            bottom: h + 2 * GUARD,
+                        },
+                        GetStockObject(DC_BRUSH) as HBRUSH,
+                    );
+                    SetViewportOrgEx(dc, GUARD, GUARD, null_mut());
+                    SendMessageW(edit, message, dc as usize, flags as isize);
+                    SetViewportOrgEx(dc, 0, 0, null_mut());
+                }
+                // Every strip, including those directly adjacent to the edit,
+                // must remain untouched (not merely a single distant corner).
+                for y in 0..h + 2 * GUARD {
+                    for x in 0..w + 2 * GUARD {
+                        if !(GUARD..GUARD + w).contains(&x) || !(GUARD..GUARD + h).contains(&y) {
+                            let pixel = unsafe { GetPixel(dc, x, y) };
+                            if pixel != sentinel {
+                                return Err(format!(
+                                    "{name}/{message:#x}: paint escaped at {x},{y}: {pixel:#08x}"
+                                ));
+                            }
+                        }
+                    }
+                }
+                // The actual control painted a non-text sample near the
+                // right edge, well away from short synthetic draft text.
+                let pixel = unsafe { GetPixel(dc, w + GUARD - 2, h / 2 + GUARD) };
+                if pixel != expected {
+                    return Err(format!(
+                        "{name}/{message:#x}: field color {pixel:#08x}, expected {expected:#08x}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })();
+    unsafe {
+        SelectObject(dc, old);
+        DeleteDC(dc);
+        DeleteObject(bitmap);
+        SetFocus(edit);
+    }
+    check
 }
 
 #[cfg(test)]
@@ -502,8 +847,11 @@ mod tests {
                     assert!(matches!(class, CLASS_BUTTON | CLASS_EDIT));
                 }
                 if id == EDIT {
+                    let ex = u32::from(words[at + 2]) | (u32::from(words[at + 3]) << 16);
                     assert_eq!(class, CLASS_EDIT);
-                    assert_eq!(style & ES_MULTILINE as u32, 0);
+                    assert_eq!(style & (ES_MULTILINE as u32 | WS_BORDER), 0);
+                    assert_eq!(ex & WS_EX_CLIENTEDGE, 0);
+                    assert_ne!(style & WS_CLIPSIBLINGS, 0);
                 }
                 if id == IDOK as u16 {
                     assert_ne!(style & BS_DEFPUSHBUTTON as u32, 0);
@@ -546,22 +894,33 @@ mod tests {
             }
         }
         let owner = Owner(owner);
-        for script in [Script::Cancel, Script::Submit, Script::Reject] {
-            let dialog = Dialog {
-                initial: Some("socks5://127.0.0.1:1080".into()),
-                invalid: wide(labels(Language::English).invalid),
-                result: Cell::new(None),
-                probe: Some(Probe {
-                    owner: owner.0,
-                    script,
-                    disabled: Cell::new(false),
-                    prefilled: Cell::new(false),
-                    rejected: Cell::new(false),
-                    commands: Cell::new(0),
-                }),
-            };
+        for (script, dark) in [
+            (Script::Cancel, false),
+            (Script::Submit, true),
+            (Script::Reject, true),
+        ] {
+            let mut dialog = Dialog::new(
+                Some("socks5://127.0.0.1:1080".into()),
+                Language::English,
+                Palette::standard(dark),
+            );
+            dialog.probe = Some(Probe {
+                owner: owner.0,
+                script,
+                disabled: Cell::new(false),
+                prefilled: Cell::new(false),
+                rejected: Cell::new(false),
+                commands: Cell::new(0),
+                hover: Default::default(),
+            });
             let result = unsafe { show(owner.0, Language::English, &dialog) };
             let probe = dialog.probe.as_ref().unwrap();
+            assert_eq!(
+                probe.hover.borrow().as_ref(),
+                Some(&Ok(())),
+                "native proxy EDIT hover bounds on dark={dark}: {:?}",
+                probe.hover.borrow(),
+            );
             assert!(
                 probe.disabled.get(),
                 "owner must be disabled inside real Win32 modal"

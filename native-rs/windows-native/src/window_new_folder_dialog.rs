@@ -303,6 +303,11 @@ struct Dialog {
 }
 impl Dialog {
     fn frames(&self, now: Instant) -> (Frame, Frame) {
+        if matches!(self.phase.get(), Phase::Open) {
+            // A failed Win32 animation timer must not leave a half-faded
+            // panel behind already-live native controls.
+            return (Frame::SHOWN, Frame::SHOWN);
+        }
         let (panel, back) = self.motion.get();
         (
             panel.sample(now, self.policy),
@@ -520,15 +525,18 @@ fn scene(dc: HDC, d: &Dialog, now: Instant) -> (Frame, bool) {
     let rect = l.panel.inset(-rim);
     if front.opacity < 0.999
         && let Some(buf) = Buffer::new(dc, rect.w, rect.h)
+        && unsafe { BitBlt(buf.dc, 0, 0, rect.w, rect.h, dc, rect.x, rect.y, SRCCOPY) } != 0
     {
-        unsafe {
-            BitBlt(buf.dc, 0, 0, rect.w, rect.h, dc, rect.x, rect.y, SRCCOPY);
-        }
+        // Never blend the uninitialized backing bitmap if its RGB backdrop
+        // copy failed (e.g. a DC was not compatible).
         panel(buf.dc, l, d, (rect.x, rect.y), draw_children);
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
             SourceConstantAlpha: (front.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
+            // The dialog snapshot is an opaque GDI bitmap; the RGB samples
+            // are already composited on its backdrop. Do not interpret the
+            // bitmap's unset high bytes as per-pixel alpha.
             AlphaFormat: 0,
         };
         if unsafe {
@@ -641,7 +649,7 @@ unsafe fn close(hwnd: HWND, d: &Dialog, result: Option<String>) {
         probe.closed_normally.set(true);
     }
     d.result.set(result);
-    if d.policy == Policy::Reduced || !d.presented.get() {
+    if d.policy == Policy::Reduced || !d.animate.get() || !d.presented.get() {
         unsafe {
             EndDialog(hwnd, 1);
         }
@@ -703,7 +711,13 @@ unsafe fn build_controls(hwnd: HWND, d: &Dialog) -> Option<Controls> {
         }
         child
     };
-    let edit = place("EDIT", "", EDIT, l.edit, ES_AUTOHSCROLL as u32);
+    let edit = place(
+        "EDIT",
+        "",
+        EDIT,
+        l.edit,
+        WS_CLIPSIBLINGS | ES_AUTOHSCROLL as u32,
+    );
     let cancel = place(
         "BUTTON",
         d.text.cancel,
@@ -723,6 +737,7 @@ unsafe fn build_controls(hwnd: HWND, d: &Dialog) -> Option<Controls> {
         return None;
     }
     unsafe {
+        super::proxy_dialog::flat_edit(edit);
         SendMessageW(edit, WM_SETFONT, d.input_font.0 as usize, 0);
         SendMessageW(edit, EM_SETLIMITTEXT, LIMIT, 0);
         SendMessageW(edit, EM_SETMARGINS, 3, 0);
@@ -876,13 +891,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> is
         }
         return 1;
     }
-    if msg == WM_CTLCOLOREDIT && l as HWND == d.controls.get().edit {
-        let dc = w as HDC;
-        unsafe {
-            SetBkColor(dc, d.colors.input);
-            SetTextColor(dc, d.colors.title);
-        }
-        return d.input_brush.0 as isize;
+    if matches!(msg, WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC) && l as HWND == d.controls.get().edit {
+        return unsafe {
+            super::proxy_dialog::opaque_control_color(
+                w as HDC,
+                d.colors.title,
+                d.colors.input,
+                d.input_brush.0,
+            )
+        };
     }
     if msg == WM_DRAWITEM {
         let Some(item) = (unsafe { (l as *const DRAWITEMSTRUCT).as_ref() }) else {
@@ -1248,6 +1265,7 @@ struct Probe {
     closed_normally: Cell<bool>,
     tab_order: Cell<bool>,
     evidence: Option<Evidence>,
+    hover: RefCell<Option<Result<(), String>>>,
 }
 #[cfg(test)]
 unsafe fn post_hardware_key(edit: HWND, key: u16) -> bool {
@@ -1295,6 +1313,11 @@ unsafe fn exercise(hwnd: HWND, d: &Dialog, p: &Probe) {
             && GetNextDlgTabItem(hwnd, c.cancel, 0) == c.close
             && GetNextDlgTabItem(hwnd, c.close, 1) == c.cancel
     });
+    if matches!(p.script, Script::Enter | Script::Escape) {
+        p.hover.replace(Some(unsafe {
+            super::proxy_dialog::probe_native_edit_hover(hwnd, c.edit, c.cancel, d.colors.input)
+        }));
+    }
     if let Some(evidence) = &p.evidence {
         let r = d.layout.client;
         evidence.render(hwnd, r, 2, "folder-modal-settled.bmp", |target| {
@@ -1390,7 +1413,6 @@ mod tests {
             }
         }
         let owner = Owner(owner);
-        let palette = Palette::standard(true);
         for script in [
             Script::Enter,
             Script::Escape,
@@ -1398,16 +1420,19 @@ mod tests {
             Script::Outside,
             Script::Close,
         ] {
+            let dark = !matches!(script, Script::Escape);
+            let dpi = if dark { 96 } else { 144 };
+            let palette = Palette::standard(dark);
             let policy = if matches!(script, Script::Enter) {
                 Policy::Full
             } else {
                 Policy::Reduced
             };
-            let mut d = build(owner.0, 96, palette, Language::Russian, policy, None).unwrap();
+            let mut d = build(owner.0, dpi, palette, Language::Russian, policy, None).unwrap();
             if policy == Policy::Full {
                 let r = d.layout.client;
                 d.backdrop = unsafe {
-                    Backdrop::capture(r.w, r.h, 96, palette, |dc| {
+                    Backdrop::capture(r.w, r.h, dpi, palette, |dc| {
                         fill(dc, r, color(0x333333));
                         fill(dc, BoxPx::new(0, 0, 45, r.h), color(0xfafafa));
                         true
@@ -1438,6 +1463,7 @@ mod tests {
                 closed_normally: Cell::new(false),
                 tab_order: Cell::new(false),
                 evidence: (policy == Policy::Full).then(Evidence::requested).flatten(),
+                hover: Default::default(),
             });
             let start = Instant::now();
             let result = unsafe { launch(&d) };
@@ -1479,6 +1505,14 @@ mod tests {
             assert_eq!(p.commands.get(), expected, "{trace}");
             if matches!(script, Script::Enter | Script::Escape | Script::Blank) {
                 assert!(p.key_posted.get(), "{trace}");
+            }
+            if matches!(script, Script::Enter | Script::Escape) {
+                assert_eq!(
+                    p.hover.borrow().as_ref(),
+                    Some(&Ok(())),
+                    "native folder EDIT hover bounds dark={dark} dpi={dpi}: {:?}",
+                    p.hover.borrow(),
+                );
             }
             if let Some(evidence) = &p.evidence {
                 assert!(
