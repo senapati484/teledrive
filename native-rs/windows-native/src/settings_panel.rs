@@ -7,7 +7,7 @@ use crate::{
         Availability, BACKUP_INTERVALS, LANGUAGES, SECTIONS, Section, SettingKind, SettingRow,
         link_for, rows,
     },
-    state::{Auth, Language, Snapshot, Theme},
+    state::{Auth, Language, Mode, Snapshot, Theme},
 };
 #[cfg(windows)]
 use crate::{
@@ -40,6 +40,7 @@ pub enum SettingsHit {
     SetSyncInterval(u32),
     ShowBackups,
     TelegramSignIn,
+    OpenTelegram,
     CopyChannelId(i64),
     LogoutConfirm,
     OpenLink(&'static str),
@@ -71,6 +72,7 @@ pub struct StorageStats {
 pub struct PanelCaps {
     pub preferences: bool,
     pub connect: bool,
+    pub open_telegram: bool,
     pub sign_out: bool,
     pub sync_now: bool,
     pub sync_interval_ms: Option<u32>,
@@ -93,6 +95,7 @@ impl Default for PanelCaps {
         Self {
             preferences: false,
             connect: false,
+            open_telegram: false,
             sign_out: false,
             sync_now: false,
             sync_interval_ms: None,
@@ -969,6 +972,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             _ => {
                 if section == Section::Account {
                     self.account_status();
+                    self.open_telegram_row();
                 }
                 if section == Section::About {
                     self.identity();
@@ -1612,6 +1616,59 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             )
         };
         self.hero(Icon::Smartphone, label, desc);
+    }
+    fn open_telegram_row(&mut self) {
+        // Native welcome-flow extension, not the upstream sign-in action.
+        // The owning window must opt in and revalidate before opening the
+        // separate read-only profile; the painter never signs anyone in.
+        let p = self.p;
+        if !self.c.open_telegram
+            || self.s.mode != Mode::Offline
+            || self.s.auth != Auth::Ready
+            || !self.s.ready
+            || !self.s.catalog_loaded
+            || self.s.busy
+            || self.w < p(172)
+        {
+            return;
+        }
+        let lang = self.s.language;
+        let title = lang.text("Connect Telegram", "Подключить Telegram");
+        let detail = lang.text(
+            "Separate read-only profile. Sign in if needed; local files stay here.",
+            "Отдельный профиль только для чтения. Войдите, если нужно. Локальные файлы останутся здесь.",
+        );
+        let h = p(if self.w < p(360) { 110 } else { 90 });
+        let row = self.r(0, 0, self.w, h);
+        self.items
+            .shape(row, p(16), Tone::Surface, Some(Tone::Border));
+        self.items.glyph(
+            self.r(p(16), p(12), p(30), p(30)),
+            Icon::Send,
+            20,
+            Tone::AccentInk,
+        );
+        self.items.text(
+            self.r(p(54), p(11), self.w - p(97), p(25)),
+            title,
+            Type::Label,
+            Tone::Text,
+        );
+        self.items.wrap(
+            self.r(p(54), p(41), self.w - p(97), h - p(50)),
+            detail,
+            Type::Small,
+            Tone::Secondary,
+        );
+        self.items.glyph(
+            self.r(self.w - p(35), (h - p(24)) / 2, p(22), p(24)),
+            Icon::ChevronRight,
+            16,
+            Tone::Secondary,
+        );
+        self.items
+            .target(Some(SettingsHit::OpenTelegram), row, title);
+        self.y += h + p(20);
     }
     fn identity(&mut self) {
         let lang = self.s.language;
@@ -4909,6 +4966,174 @@ mod tests {
                 .any(|t| t.hit == SettingsHit::Navigate(Section::Network))
         );
     }
+    #[test]
+    fn telegram_account_entry_requires_the_explicit_ready_offline_capability() {
+        let make = |s: &Snapshot, dpi, w, section, caps| {
+            SettingsLayout::new(
+                Rect::new(0, 0, px(dpi, w), px(dpi, 700)),
+                dpi,
+                section,
+                0,
+                s,
+                caps,
+            )
+        };
+        assert!(!PanelCaps::default().open_telegram);
+        let eligible = PanelCaps {
+            open_telegram: true,
+            ..Default::default()
+        };
+        for (dpi, width, theme, lang, exact) in [
+            (
+                96,
+                1100,
+                Theme::Light,
+                Language::English,
+                "Connect Telegram",
+            ),
+            (
+                144,
+                480,
+                Theme::Dark,
+                Language::Russian,
+                "Подключить Telegram",
+            ),
+        ] {
+            let mut s = snapshot();
+            s.theme = theme;
+            s.language = lang;
+            let default = make(&s, dpi, width, Section::Account, PanelCaps::default());
+            let enabled = make(&s, dpi, width, Section::Account, eligible);
+            assert!(
+                !default
+                    .targets()
+                    .iter()
+                    .any(|t| t.hit == SettingsHit::OpenTelegram)
+            );
+            assert!(
+                !default
+                    .body_items
+                    .iter()
+                    .any(|i| matches!(i, Item::Text(_, title, ..) if title == exact))
+            );
+            let mut entries = enabled
+                .targets()
+                .iter()
+                .filter(|t| t.hit == SettingsHit::OpenTelegram);
+            let entry = entries
+                .next()
+                .expect("enabled offline Account entry missing");
+            assert!(entries.next().is_none());
+            assert_eq!(entry.label, exact);
+            let (x, y) = (
+                entry.rect.x + entry.rect.w / 2,
+                entry.rect.y + entry.rect.h / 2,
+            );
+            assert_eq!(enabled.hit(x, y), Some(SettingsHit::OpenTelegram));
+            assert_eq!(intersection(enabled.viewport, entry.rect), Some(entry.rect));
+            assert!(
+                !enabled
+                    .targets()
+                    .iter()
+                    .any(|t| t.hit == SettingsHit::TelegramSignIn)
+            );
+            let other_default = make(&s, dpi, width, Section::Appearance, PanelCaps::default());
+            let other_enabled = make(&s, dpi, width, Section::Appearance, eligible);
+            assert!(other_default.body_items == other_enabled.body_items);
+
+            for (mode, ready, busy, loaded) in [
+                (Mode::TelegramReadOnly, true, false, true),
+                (Mode::TelegramWritable, true, false, true),
+                (Mode::Offline, false, false, true),
+                (Mode::Offline, true, true, true),
+                (Mode::Offline, true, false, false),
+            ] {
+                let mut unavailable = snapshot();
+                unavailable.mode = mode;
+                unavailable.ready = ready;
+                unavailable.busy = busy;
+                unavailable.catalog_loaded = loaded;
+                let before = make(
+                    &unavailable,
+                    dpi,
+                    width,
+                    Section::Account,
+                    PanelCaps::default(),
+                );
+                let after = make(&unavailable, dpi, width, Section::Account, eligible);
+                assert!(
+                    before.body_items == after.body_items,
+                    "{mode:?}, ready={ready}, busy={busy}, loaded={loaded}"
+                );
+                assert!(
+                    !after
+                        .targets()
+                        .iter()
+                        .any(|t| t.hit == SettingsHit::OpenTelegram)
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_opted_in_telegram_account_row_renders_in_both_native_themes() {
+        use crate::motion_surface::tests::Pixels;
+        let s = snapshot();
+        for (dark, dpi) in [(false, 96), (true, 144)] {
+            let client = Rect::new(0, 0, px(dpi, 960), px(dpi, 680));
+            let panel = |open_telegram| {
+                SettingsLayout::new(
+                    client,
+                    dpi,
+                    Section::Account,
+                    0,
+                    &s,
+                    PanelCaps {
+                        open_telegram,
+                        ..Default::default()
+                    },
+                )
+            };
+            let base = panel(false);
+            assert!(
+                base.targets()
+                    .iter()
+                    .all(|t| t.hit != SettingsHit::OpenTelegram)
+            );
+            let with_row = panel(true);
+            let row = with_row
+                .targets()
+                .iter()
+                .find(|t| t.hit == SettingsHit::OpenTelegram)
+                .unwrap()
+                .rect;
+            let normal = Pixels::new(client.w, client.h);
+            let opted = Pixels::new(client.w, client.h);
+            let colors = Palette::standard(dark);
+            unsafe {
+                assert!(SettingsPainter::new(&base, colors, None).draw_complete(normal.dc));
+                assert!(SettingsPainter::new(&with_row, colors, None).draw_complete(opted.dc));
+            }
+            let normal = exact_test_bitmap(normal.dc, client);
+            let opted = exact_test_bitmap(opted.dc, client);
+            let mut distinct = 0;
+            for y in row.y..bottom(row) {
+                let from = (y * client.w + row.x) as usize;
+                let until = (y * client.w + right(row)) as usize;
+                distinct += normal[from..until]
+                    .iter()
+                    .zip(&opted[from..until])
+                    .filter(|(a, b)| a != b)
+                    .count();
+            }
+            assert!(
+                distinct >= 40,
+                "the visible native Account surface lacks the Telegram row at {dpi} DPI"
+            );
+        }
+    }
+
     #[test]
     fn writable_preferences_never_imply_a_live_backup_or_logout() {
         let s = snapshot();

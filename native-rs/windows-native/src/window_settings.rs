@@ -368,6 +368,7 @@ impl State {
         let caps = PanelCaps {
             preferences: s.permits("settings"),
             connect: s.mode.is_telegram() && s.auth == Auth::Phone,
+            open_telegram: self.mode_navigation && !s.mode.is_telegram() && s.ready && !s.busy,
             sign_out: live && s.permits("logout"),
             sync_now: live && s.permits("refresh"),
             change_sync: live && s.permits("refresh"),
@@ -532,6 +533,24 @@ impl State {
         let frame = self.ctl.snapshot();
         let lang = frame.language;
         match hit {
+            SettingsHit::OpenTelegram
+                if self.settings.active == Section::Account
+                    && self.mode_navigation
+                    && !frame.mode.is_telegram()
+                    && frame.ready
+                    && frame.auth == Auth::Ready
+                    && frame.catalog_loaded
+                    && !frame.busy =>
+            {
+                if !self.launch_profile_mode(h, true) {
+                    self.error = lang
+                        .text(
+                            "Couldn't open the Telegram sign-in window.",
+                            "Не удалось открыть окно входа в Telegram.",
+                        )
+                        .into();
+                }
+            }
             SettingsHit::Back => self.dispatch(h, Action::Navigate(Scope::Drive)),
             SettingsHit::ShowSections => {
                 self.settings.menu = true;
