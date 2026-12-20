@@ -867,6 +867,49 @@ impl State {
                     ),
                 )
             }
+            SettingsHit::BackupMirror(channel)
+                if !frame.backup.running && !frame.busy && !self.smoke =>
+            {
+                if let Some(id) = channel {
+                    if !frame.capabilities.restore
+                        || frame.storage_summary.and_then(|s| s.channel_id) != Some(id)
+                    {
+                        return;
+                    }
+                    let text=format!("{} {id}?",lang.text("Upload the selected folders on manual and scheduled runs to private Telegram channel","При ручном запуске и по расписанию отправлять выбранные папки в закрытый канал Telegram"));
+                    // SAFETY: synchronous dialog uses the live owner and terminated UTF-16 buffers.
+                    if unsafe {
+                        MessageBoxW(
+                            h,
+                            wide(&text).as_ptr(),
+                            wide("Telegram").as_ptr(),
+                            MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                        )
+                    } != IDYES
+                    {
+                        return;
+                    }
+                }
+                self.dispatch(h, Action::Backup(BackupRequest::Mirror(channel)));
+            }
+            SettingsHit::BackupCleanup(on)
+                if !frame.backup.running && !frame.busy && !self.smoke =>
+            {
+                let text=lang.text("Delete originals from all selected folders after each verified Telegram backup, including automatic runs? Local snapshots will remain. This bypasses the Recycle Bin.","Удалять оригиналы из всех выбранных папок после проверки копии в Telegram, в том числе по расписанию? Локальные копии останутся. Удаление без корзины.");
+                // SAFETY: synchronous dialog borrows a live owner and terminated UTF-16 buffers.
+                if !on
+                    || unsafe {
+                        MessageBoxW(
+                            h,
+                            wide(text).as_ptr(),
+                            wide(lang.text("Delete originals", "Удаление оригиналов")).as_ptr(),
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                        )
+                    } == IDYES
+                {
+                    self.dispatch(h, Action::Backup(BackupRequest::Cleanup(on)));
+                }
+            }
             SettingsHit::BackupOnChange if frame.backup.view.is_some() && !frame.backup.running => {
                 self.dispatch(
                     h,

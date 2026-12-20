@@ -64,6 +64,8 @@ pub enum SettingsHit {
     BackupAddRoot,
     BackupExclusions,
     BackupRepair,
+    BackupMirror(Option<i64>),
+    BackupCleanup(bool),
     BackupOnChange,
     BackupRemoveRoot(u64),
     BackupSetSchedule(u32),
@@ -1288,6 +1290,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         if let Some(backup) = backup {
             self.backup_sources(backup);
             self.backup_destination(backup);
+            self.mirror_options(backup);
             self.backup_schedule(backup);
             self.backup_activity(backup);
             let p = self.p;
@@ -1451,6 +1454,76 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         self.y += h + p(20);
     }
 
+    fn mirror_options(&mut self, backup: &BackupPanelStatus) {
+        let Some(view) = self.s.backup.view.as_deref() else {
+            return;
+        };
+        if !self.s.mode.is_telegram() {
+            return;
+        }
+        let p = self.p;
+        let l = self.s.language;
+        let can_edit = self.backup_editable(backup);
+        let current = self
+            .confirmed_channel()
+            .filter(|_| self.s.capabilities.restore);
+        let bound = view.mirror_channel;
+        let title = bound.map_or_else(
+            || {
+                l.text("Telegram backup · Off", "Копия в Telegram · Выкл.")
+                    .to_owned()
+            },
+            |id| format!("Telegram · {id}"),
+        );
+        let message = if bound.is_some() && bound != current {
+            l.text(
+                "Return to the selected writable channel to resume.",
+                "Для продолжения откройте выбранный канал с правом записи.",
+            )
+        } else if current.is_none() {
+            l.text(
+                "Connect a writable private drive to enable uploads.",
+                "Подключите личный диск с правом записи.",
+            )
+        } else {
+            l.text(
+                "Mirror selected folders after local backup.",
+                "Отправлять выбранные папки после локального копирования.",
+            )
+        };
+        let h = if bound.is_some() { p(188) } else { p(142) };
+        self.begin_card(&title, message, h);
+        let target = if bound.is_some() {
+            Some(SettingsHit::BackupMirror(None))
+        } else {
+            current.map(|id| SettingsHit::BackupMirror(Some(id)))
+        };
+        self.action_button(
+            self.r(p(24), p(88), self.w - p(48), p(33)),
+            if bound.is_some() {
+                l.text("Keep local copies only", "Только локальные копии")
+            } else {
+                l.text("Enable Telegram backup", "Копировать в Telegram")
+            },
+            target.filter(|_| can_edit),
+            false,
+        );
+        if bound.is_some() {
+            let label = if view.cleanup {
+                l.text("Delete originals: On", "Удалять оригиналы: Вкл.")
+            } else {
+                l.text("Delete originals: Off", "Удалять оригиналы: Выкл.")
+            };
+            self.action_button(
+                self.r(p(24), p(132), self.w - p(48), p(33)),
+                label,
+                (can_edit && (view.cleanup || (bound == current && !view.sources.is_empty())))
+                    .then_some(SettingsHit::BackupCleanup(!view.cleanup)),
+                view.cleanup,
+            );
+        }
+        self.y += h + p(20);
+    }
     fn backup_destination(&mut self, backup: &BackupPanelStatus) {
         let p = self.p;
         let lang = self.s.language;
@@ -1458,8 +1531,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         self.begin_card(
             lang.text("Local backup folder", "Локальная папка копий"),
             lang.text(
-                "Destination: this device, inside the current profile. Not Telegram.",
-                "Назначение: это устройство, внутри текущего профиля. Не Telegram.",
+                "Local snapshots are kept inside this profile.",
+                "Локальные копии сохраняются внутри этого профиля.",
             ),
             h,
         );
@@ -1510,8 +1583,16 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let rows_h = BACKUP_INTERVALS.len().div_ceil(columns) as i32 * (chip_h + gap);
         let h = choices_y + rows_h + p(73);
         self.begin_card(
-            settings_text(lang,"backup.cadence.title","Backup cadence","Расписание копирования"),
-            lang.text("Choose a schedule for this local adapter. An automatic run never uploads files.","Выберите расписание для локального копирования. Автоматический запуск не отправляет файлы в сеть."),
+            settings_text(
+                lang,
+                "backup.cadence.title",
+                "Backup cadence",
+                "Расписание копирования",
+            ),
+            lang.text(
+                "Runs while the app is open, using the selected destinations.",
+                "Копирование в выбранные места, пока открыто приложение.",
+            ),
             h,
         );
         for (i, choice) in BACKUP_INTERVALS.iter().enumerate() {
@@ -1638,7 +1719,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let status = if backup.cancelling {
             lang.text("Cancellation requested…", "Запрошена остановка…")
         } else if active {
-            lang.text("Local backup running…", "Идёт локальное копирование…")
+            lang.text("Backing up…", "Идёт копирование…")
         } else if result.is_some() {
             lang.text(
                 "No local backup is running.",
@@ -2678,8 +2759,8 @@ fn section_label(s: Section, l: Language) -> &'static str {
 }
 fn description(s: Section, l: Language) -> &'static str {
     if s == Section::Backup {
-        return l.text("Copy selected folders to this device’s local backup folder. No backup data is sent to Telegram.",
-                      "Копируйте выбранные папки в локальное хранилище этого устройства. Копии не отправляются в Telegram.");
+        return l.text("Keep local copies and optionally mirror them to your private Telegram channel.",
+                      "Создавайте локальные копии и при желании отправляйте их в свой закрытый канал Telegram.");
     }
     if s == Section::Network {
         // Upstream's translated descriptions advertise MTProto, HTTP and

@@ -544,13 +544,13 @@ const BACKUP: &[SettingRow] = &[
         "backup_delete_originals",
         "maintenance",
         Toggle,
-        Unavailable,
+        Telegram,
         Some("false"),
         "backup.autoDelete.title",
         "Delete originals after backup",
         "Удалять оригиналы после копирования",
-        "This client does not enable automatic deletion of source data.",
-        "Эта версия не включает автоматическое удаление исходных файлов."
+        "Only after the Telegram copy is downloaded and verified.",
+        "Только после скачивания и проверки копии из Telegram."
     ),
     row!(
         "backup_rebuild_manifest",
