@@ -295,7 +295,7 @@ fn watch_preview(owner: HWND) -> Result<(), String> {
     })
 }
 
-unsafe fn is_owned_prompt(owner: HWND, dialog: HWND) -> bool {
+unsafe fn is_owned_file_preview(owner: HWND, dialog: HWND) -> bool {
     if owner.is_null()
         || dialog.is_null()
         || dialog == owner
@@ -305,7 +305,9 @@ unsafe fn is_owned_prompt(owner: HWND, dialog: HWND) -> bool {
     }
     let mut classname = [0u16; 64];
     let n = GetClassNameW(dialog, classname.as_mut_ptr(), classname.len() as i32);
-    n > 0 && String::from_utf16_lossy(&classname[..n as usize]) == "RETeleDriveNative.Prompt"
+    n > 0
+        && String::from_utf16_lossy(&classname[..n as usize])
+            == crate::window::preview_dialog::CLASS
 }
 
 /// The synthetic read-only preview's visible boundary, before its nested
@@ -319,11 +321,23 @@ pub(in crate::window) unsafe fn observe_preview_open(owner: HWND, dialog: HWND, 
             slot.set(PreviewWatch::Failed(reason));
             eprintln!("[search-popup-smoke] preview failed: {reason}");
         };
-        if !is_owned_prompt(owner, dialog) {
-            record_failure("The shown preview is not the synthetic app's owned native prompt.");
+        if !is_owned_file_preview(owner, dialog) {
+            record_failure(
+                "The shown preview is not the synthetic app's owned FilePreview window.",
+            );
             return;
         }
 
+        let mut owner_rect = RECT::default();
+        let mut preview_rect = RECT::default();
+        let mut client_origin = POINT::default();
+        let full_client = GetClientRect(owner, &mut owner_rect) != 0
+            && GetWindowRect(dialog, &mut preview_rect) != 0
+            && ClientToScreen(owner, &mut client_origin) != 0
+            && preview_rect.left == client_origin.x
+            && preview_rect.top == client_origin.y
+            && preview_rect.right - preview_rect.left == owner_rect.right
+            && preview_rect.bottom - preview_rect.top == owner_rect.bottom;
         let valid_edit = !edit.is_null()
             && GetParent(edit) == dialog
             && IsWindowVisible(edit) != 0
@@ -336,18 +350,20 @@ pub(in crate::window) unsafe fn observe_preview_open(owner: HWND, dialog: HWND, 
         }
         if IsWindowVisible(dialog) != 0
             && valid_edit
+            && full_client
             && read_edit(dialog, 120) == TEXT
             && read_edit(edit, 1024) == MARKER
         {
             slot.set(PreviewWatch::Opened);
             eprintln!("[search-popup-smoke] real preview EDIT and title verified");
         } else {
-            record_failure("The native viewer did not show the expected fixture text.");
+            record_failure(
+                "The full-client native preview did not show the expected fixture text.",
+            );
         }
 
-        // Use this exact owned Prompt's normal Close handler synchronously,
-        // even on a failed assertion. Its done bit then prevents entry into
-        // an undeliverable inner GetMessage; normal teardown stays in Prompt.
+        // Use this exact owned FilePreview's normal Close handler before
+        // entering its nested GetMessage loop; normal teardown stays in it.
         SendMessageW(dialog, WM_CLOSE, 0, 0);
         eprintln!("[search-popup-smoke] native preview Close delivered");
     });

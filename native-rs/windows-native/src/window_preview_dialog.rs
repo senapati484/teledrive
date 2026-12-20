@@ -49,7 +49,7 @@ pub(super) enum Exit {
     Download,
 }
 
-const CLASS: &str = "RETeleDriveNative.FilePreview";
+pub(super) const CLASS: &str = "RETeleDriveNative.FilePreview";
 const TIMER: usize = 3931;
 const FADE: Duration = Duration::from_millis(150);
 const MAX_TEXT: usize = 256 * 1024;
