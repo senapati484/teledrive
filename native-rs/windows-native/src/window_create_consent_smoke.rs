@@ -516,6 +516,8 @@ fn every_native_create_route_keeps_exact_scope_and_capability_semantics() {
     let file = ready(Mode::TelegramWritable, Some(signed()), false, true);
     operations(&file, [false, true, false]);
 
+    let writable = ready(Mode::TelegramWritable, Some(signed()), true, true);
+    operations(&writable, [true, true, true]);
     let local = ready(Mode::Offline, None, true, true);
     assert!(paint::can_new(&local) && !local.can_request_native_write());
     operations(&local, [true, true, true]);
@@ -752,6 +754,12 @@ fn create_consent_and_enabled_operations_run_through_the_genuine_native_popup() 
                 id: 0,
             },
         );
+    }
+    {
+        let frame = ready(Mode::TelegramWritable, Some(signed()), true, true);
+        let rows = operations(&frame, [true, true, true]);
+        let owner = Owner::new(frame, Palette::standard(true), 96);
+        run_native_popup(&owner, &rows, Script::Keyboard { key: VK_END, row: 2, id: 2 });
     }
     {
         let frame = ready(Mode::Offline, None, true, true);

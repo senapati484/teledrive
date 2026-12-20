@@ -40,7 +40,7 @@ fn open_offline(profile: &Path) -> Controller {
         let s = c.snapshot();
         s.mode == Mode::Offline && s.auth == Auth::Ready && s.ready && s.catalog_loaded && !s.busy
     });
-    assert!(controller.snapshot().can_import_local_folder());
+    assert!(controller.snapshot().can_upload_folder());
     controller
 }
 
@@ -596,7 +596,7 @@ fn read_only_unavailable_live_profile_refuses_local_folder_before_account_open()
         c.snapshot().auth == Auth::Unavailable && !c.snapshot().busy
     });
     assert_eq!(actor.snapshot().mode, Mode::TelegramReadOnly);
-    assert!(!actor.snapshot().can_import_local_folder());
+    assert!(!actor.snapshot().can_upload_folder());
     assert!(!profile.join("account").exists());
     if actor.dispatch(Action::UploadFolder(selected)).is_ok() {
         complete(&mut actor);

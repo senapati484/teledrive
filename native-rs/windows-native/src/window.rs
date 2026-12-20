@@ -1244,18 +1244,18 @@ impl State {
         let anchor = self.popup_anchor(h, Hit::New, pos);
         match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options) {
             Some(0) => self.new_folder(h),
-            Some(1) => {
+            Some(1) if self.ctl.snapshot().permits("upload") => {
                 let paths = file_dialog(h, false, None);
                 if !paths.is_empty() {
                     self.dispatch(h, Action::Upload(paths));
                 }
             }
-            Some(2) if self.ctl.snapshot().can_import_local_folder() => {
+            Some(2) if self.ctl.snapshot().can_upload_folder() => {
                 if let Some(path) = settings_host::choose_local_upload_folder(
                     h,
                     lang.text(
-                        "Choose a folder to upload to the local Drive",
-                        "Выберите папку для загрузки на локальный диск",
+                        "Choose a folder to upload",
+                        "Выберите папку для загрузки",
                     ),
                 ) {
                     self.dispatch(h, Action::UploadFolder(path));
@@ -4091,7 +4091,7 @@ fn new_menu_entries(frame: &Snapshot) -> NewMenu {
             Icon::Folder,
             false,
             false,
-            frame.can_import_local_folder(),
+            frame.can_upload_folder(),
         ),
     ])
 }

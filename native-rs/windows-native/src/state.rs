@@ -652,8 +652,8 @@ impl Snapshot {
                 .and_then(|storage| storage.channel_id)
                 .is_some()
     }
-    pub fn can_import_local_folder(&self) -> bool {
-        self.mode == Mode::Offline
+    pub fn can_upload_folder(&self) -> bool {
+        self.mode.can_write()
             && self.ready
             && !self.busy
             && self.permits("create_folder")
@@ -1091,6 +1091,30 @@ mod tests {
         assert!(m.frame.selected.is_empty());
         assert_eq!(m.frame.rows[0].name, "Work");
     }
+    #[test]
+    fn verified_telegram_drive_supports_both_uploads_but_not_existing_item_edits() {
+        let mut model = Model::new(Mode::TelegramWritable);
+        model.refresh_state(&serde_json::json!({
+            "auth":"ready","capabilities":["create_folder","upload"]
+        }));
+        let f = &mut model.frame;
+        f.busy = false;
+        f.catalog_loaded = true;
+        assert!(f.permits("upload") && f.can_upload_folder());
+        assert!(!f.permits("rename"));
+        f.busy = true;
+        assert!(!f.can_upload_folder());
+        f.busy = false;
+        f.scope = Scope::Backups;
+        assert!(!f.can_upload_folder());
+        f.scope = Scope::Drive;
+        f.mode = Mode::TelegramReadOnly;
+        assert!(!f.can_upload_folder());
+        f.mode = Mode::TelegramWritable;
+        f.catalog_loaded = false;
+        assert!(!f.can_upload_folder());
+    }
+
     #[test]
     fn signed_storage_id_keeps_write_request_available_without_default_write_access() {
         let id = -1_123_456_789_012i64;

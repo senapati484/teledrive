@@ -1595,6 +1595,10 @@ fn ready_text(m: &Model) -> String {
         Auth::Ready if m.frame.mode == Mode::TelegramReadOnly => {
             l.text("Telegram · read only", "Telegram · только чтение")
         }
+        Auth::Ready if m.frame.permits("create_folder") && !m.frame.permits("upload") => l.text(
+            "Only folders are available. Use the original client for encrypted uploads.",
+            "Можно создавать папки. Для загрузки с шифрованием нужен оригинальный клиент.",
+        ),
         Auth::Ready => l.text("Telegram · write enabled", "Telegram · запись разрешена"),
         Auth::Unavailable
             if m.frame
@@ -2131,11 +2135,11 @@ async fn io_action(
             ))
         }
         Action::UploadFolder(source) => {
-            if !m.frame.can_import_local_folder() {
+            if !m.frame.can_upload_folder() {
                 return Err(l
                     .text(
-                        "Folder upload is available only in the local Drive.",
-                        "Загрузка папки доступна только на локальном диске.",
+                        "Folder upload is unavailable in this view.",
+                        "Загрузка папки недоступна в этом разделе.",
                     )
                     .into());
             }
@@ -2173,14 +2177,31 @@ async fn io_action(
                     ).into());
                 }
             };
-            progress(out, l.text("Copying the folder…", "Копируем папку…").into());
-            let report = session.import_local_folder(tree, folder.as_deref()).await.map_err(|err| {
+            let result = if m.frame.mode.is_telegram() {
+                progress(out, l.text("Uploading folder…", "Загружаем папку…").into());
+                session.upload_folder(tree, folder.as_deref()).await
+            } else {
+                progress(out, l.text("Copying the folder…", "Копируем папку…").into());
+                session.import_local_folder(tree, folder.as_deref()).await
+            };
+            let report = result.map_err(|err| {
                 #[cfg(test)]
                 eprintln!("synthetic folder transaction error: {err:?}");
                 match err.downcast_ref::<LocalFolderImportError>() {
                     Some(LocalFolderImportError::DestinationConflict) => l.text(
                         "The destination already has a folder or file with this name. Nothing was replaced.",
                         "В месте назначения уже есть папка или файл с таким именем. Ничего не заменено.",
+                    ),
+                    Some(LocalFolderImportError::RemoteUnverified) => {
+                        m.frame.catalog_loaded = false;
+                        l.text(
+                            "Some documents may already be in Telegram. Check the channel and refresh before retrying.",
+                            "Часть документов уже может быть в Telegram. Проверьте канал и обновите диск перед повтором.",
+                        )
+                    }
+                    Some(LocalFolderImportError::RemoteFileLimit) => l.text(
+                        "Telegram requires nonempty files up to 2 GiB each. Nothing was sent.",
+                        "Для Telegram нужны непустые файлы до 2 ГиБ каждый. Ничего не отправлено.",
                     ),
                     Some(LocalFolderImportError::PublicationUnverified) => l.text(
                         "Could not confirm the catalog update. Reopen the Drive before retrying.",
