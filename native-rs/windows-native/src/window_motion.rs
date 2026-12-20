@@ -89,12 +89,267 @@ fn is_scrolling_hit(hit: Hit) -> bool {
     )
 }
 
+const SCROLL_HISTORY_LIMIT: usize = 64;
+const SCROLL_HISTORY_MAX_PATH: usize = 4096;
+
+/// Exact logical offset as a rational physical-pixels/device-DPI pair.
+/// Conversion rounds just once at the destination monitor; the stored value
+/// doesn't drift when geometry changes before the next visible paint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScrollOffset {
+    physical: u32,
+    dpi: u32,
+}
+impl ScrollOffset {
+    const TOP: Self = Self {
+        physical: 0,
+        dpi: 96,
+    };
+
+    fn from_pixels(physical: i32, dpi: u32) -> Self {
+        Self {
+            physical: physical.max(0) as u32,
+            dpi: dpi.max(1),
+        }
+    }
+
+    fn at_dpi(self, dpi: u32) -> i32 {
+        let old = u64::from(self.dpi);
+        let size = (u64::from(self.physical) * u64::from(dpi.max(1)) + old / 2) / old;
+        size.min(i32::MAX as u64) as i32
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScrollProjection {
+    Keep,
+    Jump(i32),
+}
+
+/// Geometry accepted by the route reducer is not proof of a displayed
+/// scroll sample. Only a successful full-viewport paint publishes this.
+#[derive(Default)]
+struct ViewportScroll {
+    generation: u64,
+    dpi: Option<u32>,
+    shown: Option<ScrollOffset>,
+}
+impl ViewportScroll {
+    fn remount(&mut self) -> Option<ScrollOffset> {
+        self.revise();
+        self.dpi = None;
+        self.shown.take()
+    }
+
+    fn revise(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn adopt_dpi(&mut self, dpi: u32, provisional: i32) -> Option<i32> {
+        let dpi = dpi.max(1);
+        let old = self.dpi.replace(dpi)?;
+        if old == dpi {
+            return None;
+        }
+        self.revise();
+        Some(
+            self.shown
+                .unwrap_or_else(|| ScrollOffset::from_pixels(provisional, old))
+                .at_dpi(dpi),
+        )
+    }
+
+    fn shown_at(&self, dpi: u32, provisional: i32) -> i32 {
+        self.shown
+            .or_else(|| {
+                self.dpi
+                    .map(|before| ScrollOffset::from_pixels(provisional, before))
+            })
+            .map_or(provisional, |offset| offset.at_dpi(dpi))
+    }
+
+    fn present(&mut self, generation: u64, offset: ScrollOffset) {
+        // WM_PAINT can run between a native DPI change and its deferred
+        // accepted geometry update. Its old pixel offset isn't yet scaled.
+        if generation == self.generation && self.dpi == Some(offset.dpi) {
+            self.shown = Some(offset);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DriveScrollKey {
+    scope: Scope,
+    path: String,
+}
+impl DriveScrollKey {
+    fn path(scope: Scope, path: &str) -> &str {
+        // The upstream Search (and each fixed category) uses the default
+        // folderPath "/"; its query is never part of the restoration key.
+        if matches!(scope, Scope::Drive | Scope::Backups) {
+            path
+        } else {
+            "/"
+        }
+    }
+
+    fn matches(&self, scope: Scope, path: &str) -> bool {
+        self.scope == scope && self.path == Self::path(scope, path)
+    }
+}
+
+#[derive(Default)]
+struct DriveScrollMemory {
+    active: Option<DriveScrollKey>,
+    visible: ViewportScroll,
+    pending: Option<ScrollOffset>,
+    history: std::collections::VecDeque<(DriveScrollKey, ScrollOffset)>,
+}
+impl DriveScrollMemory {
+    fn observe(&mut self, next: Option<(Scope, &str)>) -> bool {
+        if match (&self.active, next) {
+            (None, None) => true,
+            (Some(old), Some((scope, path))) => old.matches(scope, path),
+            _ => false,
+        } {
+            return false;
+        }
+        let shown = self.visible.remount();
+        if let (Some(old), Some(shown)) = (self.active.take(), shown) {
+            self.remember(old, shown);
+        }
+        self.active = next.map(|(scope, path)| DriveScrollKey {
+            scope,
+            path: DriveScrollKey::path(scope, path).to_owned(),
+        });
+        self.pending = self.active.as_ref().map(|key| {
+            let index = self.history.iter().position(|(old, _)| old == key);
+            if let Some(entry) = index.and_then(|i| self.history.remove(i)) {
+                let position = entry.1;
+                self.history.push_back(entry);
+                position
+            } else {
+                ScrollOffset::TOP
+            }
+        });
+        true
+    }
+
+    fn remember(&mut self, key: DriveScrollKey, shown: ScrollOffset) {
+        if key.path.len() > SCROLL_HISTORY_MAX_PATH {
+            return;
+        }
+        if let Some(index) = self.history.iter().position(|(old, _)| *old == key) {
+            self.history.remove(index);
+        }
+        if shown.physical == 0 {
+            return;
+        }
+        if self.history.len() == SCROLL_HISTORY_LIMIT {
+            self.history.pop_front();
+        }
+        self.history.push_back((key, shown));
+    }
+
+    fn project(&mut self, catalog_loaded: bool, dpi: u32, provisional: i32) -> ScrollProjection {
+        let scaled = self.visible.adopt_dpi(dpi, provisional);
+        if !catalog_loaded || self.active.is_none() {
+            if self.active.is_some() && self.pending.is_none() {
+                self.pending = self.visible.shown;
+            }
+            return ScrollProjection::Jump(0);
+        }
+        if let Some(saved) = self.pending.take() {
+            ScrollProjection::Jump(saved.at_dpi(dpi))
+        } else if let Some(scaled) = scaled {
+            ScrollProjection::Jump(scaled)
+        } else {
+            ScrollProjection::Keep
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsScrollScreen {
+    Desktop,
+    CompactSections,
+    CompactPane(Section),
+}
+#[derive(Default)]
+struct SettingsScrollMemory {
+    screen: Option<SettingsScrollScreen>,
+    section: Option<Section>,
+    visible: ViewportScroll,
+}
+impl SettingsScrollMemory {
+    fn leave(&mut self) {
+        if self.screen.take().is_some() {
+            self.section = None;
+            self.visible.remount();
+        }
+    }
+
+    fn project(
+        &mut self,
+        screen: SettingsScrollScreen,
+        section: Section,
+        dpi: u32,
+        provisional: i32,
+    ) -> (ScrollProjection, bool) {
+        let moved_screen = self.screen.replace(screen) != Some(screen);
+        let moved_section = self.section.replace(section) != Some(section);
+        if moved_screen {
+            self.visible.remount();
+            self.visible.adopt_dpi(dpi, 0);
+            return (ScrollProjection::Jump(0), true);
+        }
+        // Desktop keeps its actual scroller while React replaces the inner
+        // section. A published offset is carried across and then clamped to
+        // the new section, without an old input easing targeting new controls.
+        if screen == SettingsScrollScreen::Desktop && moved_section {
+            let shown = self.visible.shown_at(dpi, provisional);
+            self.visible.revise();
+            self.visible.adopt_dpi(dpi, shown);
+            return (ScrollProjection::Jump(shown), true);
+        }
+        let projection = self
+            .visible
+            .adopt_dpi(dpi, provisional)
+            .map_or(ScrollProjection::Keep, ScrollProjection::Jump);
+        (projection, false)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ScrollPresentationPane {
+    Drive,
+    Settings,
+}
+#[derive(Clone, Copy)]
+pub(super) struct ScrollPresentation {
+    pane: ScrollPresentationPane,
+    stamp: u64,
+    offset: ScrollOffset,
+    viewport: Rect,
+}
+
+fn fully_covers(dirty: Rect, viewport: Rect) -> bool {
+    viewport.w > 0
+        && viewport.h > 0
+        && dirty.x <= viewport.x
+        && dirty.y <= viewport.y
+        && dirty.right() >= viewport.right()
+        && dirty.bottom() >= viewport.bottom()
+}
+
 #[derive(Default)]
 pub(super) struct ContentMotion {
     drive: ScrollEase,
     drive_layout: Option<Layout>,
     drive_damage: DrivePaintSchedule,
+    drive_memory: DriveScrollMemory,
     settings: ScrollEase,
+    settings_memory: SettingsScrollMemory,
     drag: Option<ScrollDrag>,
     settings_tab: MountedEntrance<Section>,
     settings_geometry: Option<SettingsScrollGeometry>,
@@ -104,7 +359,6 @@ pub(super) struct ContentMotion {
     category_visible: bool,
     filter_press: FilterPress<Hit>,
     last_scope: Option<Scope>,
-    last_path: String,
 }
 
 // React's own mounted element, not a global transition timestamp. Multiple
@@ -239,7 +493,14 @@ impl State {
         }
         let s = self.ctl.snapshot();
         let scope = s.scope;
-        let path = s.path();
+        let catalog_loaded = s.catalog_loaded;
+        let location = (s.ready && scope != Scope::Settings).then(|| (scope, s.path()));
+        let changed_drive = self.content_motion.drive_memory.observe(location);
+        if !s.ready {
+            // Do not inherit a previous authenticated view's offsets after
+            // the window returns to the login/credential-challenge screens.
+            self.content_motion.drive_memory.history.clear();
+        }
         let category = (s.ready && scope != Scope::Settings)
             .then(|| {
                 paint::CATEGORIES
@@ -247,17 +508,16 @@ impl State {
                     .position(|&kind| kind == s.category)
             })
             .flatten();
-        let changed =
-            self.content_motion.last_scope != Some(scope) || self.content_motion.last_path != path;
+        let changed = self.content_motion.last_scope.replace(scope) != Some(scope) || changed_drive;
         if changed {
-            self.content_motion.last_path = path.to_owned();
             self.seal_scroll_drag();
-            self.content_motion.last_scope = Some(scope);
             self.content_motion.filter_press = FilterPress::default();
-            self.scroll = 0;
+        }
+        if changed_drive {
+            // The corresponding real entry offset is restored only after
+            // this accepted location has a loaded visible catalog.
             self.content_motion.drive.reset(0, 0);
-            self.settings.scroll = 0;
-            self.content_motion.settings.reset(0, 0);
+            self.scroll = 0;
         }
         let category_visible = category.is_some();
         if changed || self.content_motion.category_visible != category_visible {
@@ -273,12 +533,37 @@ impl State {
         let page = if scope == Scope::Settings {
             let settings = self.settings_layout(h);
             let clip = Self::settings_body_rect(&settings);
+            let screen = if !settings.compact {
+                SettingsScrollScreen::Desktop
+            } else if self.settings.menu {
+                SettingsScrollScreen::CompactSections
+            } else {
+                SettingsScrollScreen::CompactPane(settings.section)
+            };
+            let (projection, changed_panel) = self.content_motion.settings_memory.project(
+                screen,
+                settings.section,
+                settings.dpi,
+                self.settings.scroll,
+            );
+            if changed_panel {
+                self.seal_scroll_drag();
+            }
             self.content_motion.settings_geometry = Some((&settings).into());
             self.content_motion.drive_layout = None;
             self.content_motion.drive_damage = DrivePaintSchedule::default();
-            self.content_motion
-                .settings
-                .resize(settings.max_scroll, now, policy);
+            match projection {
+                ScrollProjection::Keep => {
+                    self.content_motion
+                        .settings
+                        .resize(settings.max_scroll, now, policy);
+                }
+                ScrollProjection::Jump(offset) => {
+                    self.content_motion
+                        .settings
+                        .reset(offset, settings.max_scroll);
+                }
+            }
             self.settings.scroll = self.content_motion.settings.position(now, policy);
             if clip.w > 0 && clip.h > 0 {
                 settings.motion_content().map(|_| settings.section)
@@ -286,12 +571,26 @@ impl State {
                 None
             }
         } else {
+            self.content_motion.settings_memory.leave();
             self.content_motion.settings_geometry = None;
+            self.content_motion.settings.reset(0, 0);
+            self.settings.scroll = 0;
             let drive = self.layout(h);
             self.content_motion.drive_layout = Some(drive);
-            self.content_motion
-                .drive
-                .resize(drive.max_scroll, now, policy);
+            match self
+                .content_motion
+                .drive_memory
+                .project(catalog_loaded, drive.dpi, self.scroll)
+            {
+                ScrollProjection::Keep => {
+                    self.content_motion
+                        .drive
+                        .resize(drive.max_scroll, now, policy);
+                }
+                ScrollProjection::Jump(offset) => {
+                    self.content_motion.drive.reset(offset, drive.max_scroll);
+                }
+            }
             self.scroll = self.content_motion.drive.position(now, policy);
             None
         };
@@ -308,7 +607,9 @@ impl State {
             .flatten();
         let previous_page = self.content_motion.drive_family;
         self.content_motion.drive_family = active_page;
-        let should_animate_empty = !self.smoke || self.smoke_settings.permits_drive_empty_motion();
+        let should_animate_empty = !self.smoke
+            || self.smoke_settings.permits_drive_empty_motion()
+            || self.smoke_tab_latency.wants_drive_motion();
         let empty_page = active_page
             .filter(|_| frame.catalog_loaded && frame.rows.is_empty() && should_animate_empty);
         if let Some(empty) = empty_page
@@ -630,13 +931,52 @@ impl State {
         self.seal_scroll_drag();
         self.settings.scroll = 0;
         self.content_motion.settings.reset(0, 0);
+        let visible = &mut self.content_motion.settings_memory.visible;
+        visible.revise();
+        visible.shown = None;
     }
 
-    pub(super) fn reset_drive_scroll(&mut self) {
-        self.seal_scroll_drag();
-        self.scroll = 0;
-        let max = self.content_motion.drive_layout.map_or(0, |l| l.max_scroll);
-        self.content_motion.drive.reset(0, max);
+    /// Stamp the actual clamped layout, not an in-flight scroll target.
+    /// The window only confirms this after a successful visible paint.
+    pub(super) fn drive_scroll_presentation(&self, layout: Layout) -> Option<ScrollPresentation> {
+        let memory = &self.content_motion.drive_memory;
+        let frame = self.ctl.snapshot();
+        if !frame.ready || !frame.catalog_loaded || memory.active.is_none() {
+            return None;
+        }
+        Some(ScrollPresentation {
+            pane: ScrollPresentationPane::Drive,
+            stamp: memory.visible.generation,
+            offset: ScrollOffset::from_pixels(layout.scroll, layout.dpi),
+            viewport: layout.list,
+        })
+    }
+
+    pub(super) fn settings_scroll_presentation(
+        &self,
+        l: &SettingsLayout,
+    ) -> Option<ScrollPresentation> {
+        let memory = &self.content_motion.settings_memory;
+        if self.ctl.snapshot().scope != Scope::Settings || memory.screen.is_none() {
+            return None;
+        }
+        Some(ScrollPresentation {
+            pane: ScrollPresentationPane::Settings,
+            stamp: memory.visible.generation,
+            offset: ScrollOffset::from_pixels(l.scroll, l.dpi),
+            viewport: l.viewport,
+        })
+    }
+
+    pub(super) fn confirm_scroll_presented(&mut self, sample: ScrollPresentation, dirty: Rect) {
+        if !fully_covers(dirty, sample.viewport) {
+            return;
+        }
+        let visible = match sample.pane {
+            ScrollPresentationPane::Drive => &mut self.content_motion.drive_memory.visible,
+            ScrollPresentationPane::Settings => &mut self.content_motion.settings_memory.visible,
+        };
+        visible.present(sample.stamp, sample.offset);
     }
 
     pub(super) unsafe fn scroll_delta(&mut self, h: HWND, delta: i32) {
@@ -750,6 +1090,159 @@ mod mounted_tests {
 
     fn at(t: Instant, ms: u64) -> Instant {
         t + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn drive_restores_only_a_painted_accepted_location_and_defers_until_catalog() {
+        let mut history = DriveScrollMemory::default();
+        assert!(history.observe(Some((Scope::Drive, "/Folder A"))));
+        assert_eq!(history.project(true, 96, 0), ScrollProjection::Jump(0));
+
+        let mut unused_easing = ScrollEase::default();
+        assert!(unused_easing.by(790, 1400, Instant::now(), Policy::Full));
+        let old = history.visible.generation;
+        history
+            .visible
+            .present(old, ScrollOffset::from_pixels(177, 96));
+        // Filter/sort/grid/no-op/preview changes do not replace this key.
+        assert!(!history.observe(Some((Scope::Drive, "/Folder A"))));
+        assert_eq!(
+            history.project(true, 96, unused_easing.target()),
+            ScrollProjection::Keep
+        );
+
+        assert!(history.observe(Some((Scope::Drive, "/Folder B"))));
+        history
+            .visible
+            .present(old, ScrollOffset::from_pixels(790, 96)); // stale paint
+        assert_eq!(history.project(true, 120, 0), ScrollProjection::Jump(0));
+        assert_eq!(history.visible.shown, None);
+        let second = history.visible.generation;
+        history
+            .visible
+            .present(second, ScrollOffset::from_pixels(240, 120));
+
+        assert!(history.observe(None)); // Settings is not a Drive folder
+        assert!(history.observe(Some((Scope::Drive, "/Folder A"))));
+        assert_eq!(history.project(false, 144, 0), ScrollProjection::Jump(0));
+        assert_eq!(history.project(true, 144, 0), ScrollProjection::Jump(266));
+        assert!(history.observe(Some((Scope::Drive, "/Folder B"))));
+        assert_eq!(history.project(true, 96, 0), ScrollProjection::Jump(192));
+        // Returning to A again after it was accepted but never painted
+        // cannot replace 177px with its unpresented restoration candidate.
+        assert!(history.observe(Some((Scope::Drive, "/Folder A"))));
+        assert_eq!(history.project(true, 96, 0), ScrollProjection::Jump(177));
+    }
+
+    #[test]
+    fn historical_offsets_are_view_scoped_lru_bounded_and_top_clears_old_positions() {
+        let mut history = DriveScrollMemory::default();
+        assert!(history.observe(Some((Scope::Search, "/temporary query A"))));
+        assert!(!history.observe(Some((Scope::Search, "/temporary query B"))));
+        assert!(history.observe(Some((Scope::Backups, "/TeleDrive Backups/laptop"))));
+        assert!(history.observe(Some((Scope::Backups, "/TeleDrive Backups/phone"))));
+        assert!(history.observe(Some((Scope::Drive, "/TeleDrive Backups/phone"))));
+        let key = |i| DriveScrollKey {
+            scope: Scope::Drive,
+            path: format!("/folder-{i}"),
+        };
+        for i in 0..(SCROLL_HISTORY_LIMIT + 5) {
+            history.remember(key(i), ScrollOffset::from_pixels(75, 96));
+        }
+        assert_eq!(history.history.len(), SCROLL_HISTORY_LIMIT);
+        assert_eq!(history.history.front().unwrap().0, key(5));
+        assert!(history.observe(Some((Scope::Drive, "/folder-5")))); // promotes the entry
+        history.remember(key(999), ScrollOffset::from_pixels(33, 96));
+        assert!(history.history.iter().any(|(item, _)| item == &key(5)));
+        assert!(!history.history.iter().any(|(item, _)| item == &key(6)));
+        history.remember(key(5), ScrollOffset::TOP);
+        assert!(!history.history.iter().any(|(item, _)| item == &key(5)));
+        let count = history.history.len();
+        history.remember(
+            DriveScrollKey {
+                scope: Scope::Drive,
+                path: "a".repeat(SCROLL_HISTORY_MAX_PATH + 1),
+            },
+            ScrollOffset::from_pixels(50, 96),
+        );
+        assert_eq!(history.history.len(), count);
+    }
+
+    #[test]
+    fn monitor_change_scales_last_painted_logical_offset_only() {
+        let mut view = ViewportScroll::default();
+        assert_eq!(view.adopt_dpi(96, 0), None);
+        let old = view.generation;
+        view.present(old, ScrollOffset::from_pixels(137, 96));
+        view.present(old, ScrollOffset::from_pixels(137, 120)); // early WM_PAINT before DPI acceptance
+        assert_eq!(view.adopt_dpi(120, 900), Some(171));
+        view.present(old, ScrollOffset::from_pixels(900, 96)); // earlier DPI paint token
+        assert_eq!(view.adopt_dpi(144, 900), Some(206));
+        assert_eq!(view.adopt_dpi(96, 900), Some(137));
+        assert_eq!(
+            ScrollOffset::from_pixels(i32::MAX, 1).at_dpi(u32::MAX),
+            i32::MAX
+        );
+        let viewport = Rect::new(300, 200, 600, 500);
+        assert!(fully_covers(Rect::new(0, 0, 925, 800), viewport));
+        assert!(fully_covers(viewport, viewport));
+        assert!(!fully_covers(Rect::new(0, 0, 925, 150), viewport));
+        assert!(!fully_covers(Rect::new(300, 200, 600, 499), viewport));
+    }
+
+    #[test]
+    fn desktop_settings_keeps_the_scroller_but_compact_views_remount_at_top() {
+        use SettingsScrollScreen::{CompactPane, CompactSections, Desktop};
+
+        let mut settings = SettingsScrollMemory::default();
+        assert_eq!(
+            settings.project(Desktop, Section::Language, 96, 0),
+            (ScrollProjection::Jump(0), true)
+        );
+        let old = settings.visible.generation;
+        settings
+            .visible
+            .present(old, ScrollOffset::from_pixels(201, 96));
+        assert_eq!(
+            settings.project(Desktop, Section::Backup, 144, 400),
+            (ScrollProjection::Jump(302), true)
+        );
+        settings
+            .visible
+            .present(old, ScrollOffset::from_pixels(400, 96)); // retired section
+        let mut ease = ScrollEase::default();
+        ease.reset(302, 90); // new shorter desktop section clamps
+        assert_eq!(ease.position(Instant::now(), Policy::Reduced), 90);
+        let current = settings.visible.generation;
+        settings
+            .visible
+            .present(current, ScrollOffset::from_pixels(90, 144));
+        assert_eq!(
+            settings.project(Desktop, Section::About, 144, 90),
+            (ScrollProjection::Jump(90), true)
+        );
+        assert_eq!(
+            settings.project(Desktop, Section::About, 144, 90),
+            (ScrollProjection::Keep, false)
+        );
+
+        assert_eq!(
+            settings.project(CompactSections, Section::About, 144, 90),
+            (ScrollProjection::Jump(0), true)
+        );
+        assert_eq!(
+            settings.project(CompactPane(Section::Storage), Section::Storage, 144, 88),
+            (ScrollProjection::Jump(0), true)
+        );
+        assert_eq!(
+            settings.project(CompactSections, Section::Storage, 144, 27),
+            (ScrollProjection::Jump(0), true)
+        );
+        settings.leave();
+        assert_eq!(
+            settings.project(Desktop, Section::Account, 96, 27),
+            (ScrollProjection::Jump(0), true)
+        );
     }
 
     #[test]
