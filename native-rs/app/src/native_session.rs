@@ -1,6 +1,11 @@
 //! Direct desktop session. No listener, URL, WebView, or runtime asset bundle.
 pub use crate::storage::SyncInterval;
+#[cfg(feature = "native-thumbnails")]
+#[path = "native_thumbnail.rs"]
+mod native_thumbnail;
 use crate::{host::App, storage};
+#[cfg(feature = "native-thumbnails")]
+pub use native_thumbnail::Thumbnail;
 use re_teledrive_catalog::TeleFile;
 use re_teledrive_content::preview::{self, Preview};
 use serde_json::{Value, json};
@@ -47,7 +52,11 @@ pub fn classify_profile_open(error: &(dyn std::error::Error + 'static)) -> Profi
 }
 /// An exclusive view of a dedicated local or Telegram profile. Call on an
 /// application-owned Tokio runtime, never on the Windows drawing thread.
-pub struct Session(App);
+pub struct Session {
+    app: App,
+    #[cfg(feature = "native-thumbnails")]
+    offline: bool,
+}
 
 impl Session {
     /// Offline never consults Telegram configuration or contacts a remote service.
@@ -61,21 +70,27 @@ impl Session {
                 Ok(_) => {}
             }
         }
-        Ok(Self(App::open(profile, live, writable).await?))
+        Ok(Self {
+            app: App::open(profile, live, writable).await?,
+            #[cfg(feature = "native-thumbnails")]
+            offline: !live && !writable,
+        })
     }
 
     /// Snapshot of the current catalog. Until an explicit live sync, it may be empty.
     pub fn files(&self) -> &[TeleFile] {
-        self.0.native_files()
+        self.app.native_files()
     }
 
     /// Shared core actions for auth, snapshot, listing, operations and preferences.
     /// No web tickets are created and no browser URLs are returned.
     pub async fn command(&mut self, request: Value) -> Result<Value, SessionError> {
         match request["action"].as_str() {
-            Some("windows_settings") => return self.0.native_windows_settings(),
-            Some("set_windows_setting") => return self.0.native_set_windows_setting(&request),
-            Some("windows_storage_summary") => return Ok(self.0.native_windows_storage_summary()),
+            Some("windows_settings") => return self.app.native_windows_settings(),
+            Some("set_windows_setting") => return self.app.native_set_windows_setting(&request),
+            Some("windows_storage_summary") => {
+                return Ok(self.app.native_windows_storage_summary());
+            }
             Some("preview") => {
                 let id = request["id"]
                     .as_str()
@@ -88,7 +103,7 @@ impl Session {
             }
             _ => {}
         }
-        let mut out = self.0.run(&request).await?;
+        let mut out = self.app.run(&request).await?;
         if let Some(caps) = out.get_mut("capabilities").and_then(Value::as_array_mut) {
             for c in caps.iter_mut() {
                 if c.as_str() == Some("download_url") {
@@ -106,7 +121,7 @@ impl Session {
         local_read_path: &Path,
         folder_id: Option<&str>,
     ) -> Result<Value, SessionError> {
-        self.0.native_upload(local_read_path, folder_id).await
+        self.app.native_upload(local_read_path, folder_id).await
     }
 
     /// Streams to a disposable file in the chosen directory then publishes
@@ -124,7 +139,7 @@ impl Session {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
             .canonicalize()?;
-        if dir.starts_with(self.0.native_profile().canonicalize()?) {
+        if dir.starts_with(self.app.native_profile().canonicalize()?) {
             return Err("select a destination outside the private drive profile".into());
         }
         let destination = dir.join(name);
@@ -133,10 +148,10 @@ impl Session {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
-        let item = self.0.native_file(id).await?;
+        let item = self.app.native_file(id).await?;
         let tmp = tempfile::NamedTempFile::new_in(&dir)?;
         let mut output = tokio::fs::File::from_std(tmp.reopen()?);
-        self.0.native_copy(&item, &mut output, None).await?;
+        self.app.native_copy(&item, &mut output, None).await?;
         output.flush().await?;
         output.sync_all().await?;
         drop(output);
@@ -146,13 +161,43 @@ impl Session {
         Ok(())
     }
 
+    /// Decode a small still thumbnail of a protected, already-local object.
+    ///
+    /// Deliberately unavailable in every live mode, before any catalog lookup
+    /// or file read. This API never accepts paths, URLs, Telegram files or keys.
+    /// A failed/unsupported decode produces no thumbnail and no side effects.
+    #[cfg(feature = "native-thumbnails")]
+    pub async fn thumbnail(&mut self, id: &str) -> Option<Thumbnail> {
+        if !self.offline || id.is_empty() || id.len() > 4096 {
+            return None;
+        }
+        let item = self.app.native_file(id).await.ok()?;
+        let format = native_thumbnail::eligible(&item)?;
+        let size = item.number("size");
+        let expected = usize::try_from(size).ok()?;
+        let mut encoded = Vec::new();
+        encoded.try_reserve_exact(expected).ok()?;
+        let actual = self
+            .app
+            .native_copy(&item, &mut encoded, Some(size))
+            .await
+            .ok()?;
+        if actual != size || encoded.len() != expected {
+            return None;
+        }
+        tokio::task::spawn_blocking(move || native_thumbnail::decode(&encoded, format))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Allows bounded inert text and document summaries, or file metadata for
     /// unsupported formats. Does not render a document, request remote assets,
     /// construct a media URL, execute formulas, or open an external application.
     pub async fn preview(&mut self, id: &str) -> Result<Value, SessionError> {
         const TEXT_BYTES: u64 = 256 * 1024;
         const DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
-        let item = self.0.native_file(id).await?;
+        let item = self.app.native_file(id).await?;
         let size = item.number("size");
         let metadata = |reason: &str| json!({"kind":"metadata","name":item.name(),"mime":item.mime(),"size":size,"reason":reason});
         if item.is_encrypted() {
@@ -194,7 +239,7 @@ impl Session {
         }
         let limit = if rich { DOCUMENT_BYTES } else { TEXT_BYTES };
         let mut data = Vec::new();
-        self.0.native_copy(&item, &mut data, Some(limit)).await?;
+        self.app.native_copy(&item, &mut data, Some(limit)).await?;
         let partial = size > data.len() as u64;
         let info = if rich {
             let name = item.name().to_owned();
@@ -320,5 +365,47 @@ fn document_text(name: &str, data: &[u8]) -> Result<(&'static str, String, bool)
             }
             Ok(("documentText", text, limited))
         }
+    }
+}
+
+#[cfg(all(test, feature = "native-thumbnails"))]
+mod thumbnail_session_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn thumbnail_session_reads_only_the_stored_offline_image() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let mut session = Session::open(profile, false, false).await.unwrap();
+        let picture = root.path().join("synthetic.png");
+        let mut encoded = Vec::new();
+        use image::ImageEncoder;
+        image::codecs::png::PngEncoder::new(&mut encoded)
+            .write_image(&[50, 100, 150, 255], 1, 1, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        std::fs::write(&picture, &encoded).unwrap();
+        let item = session.upload_path(&picture, None).await.unwrap();
+        assert_eq!(std::fs::read(&picture).unwrap(), encoded);
+        let id = item["id"].as_str().unwrap();
+        std::fs::write(&picture, b"the original is not the stored payload").unwrap();
+        assert_eq!(
+            session.thumbnail(id).await,
+            Some(Thumbnail {
+                width: 1,
+                height: 1,
+                bgra: vec![150, 100, 50, 255]
+            }),
+        );
+        assert!(session.thumbnail("").await.is_none());
+        assert!(session.thumbnail("missing").await.is_none());
+        assert_eq!(
+            std::fs::read(&picture).unwrap(),
+            b"the original is not the stored payload"
+        );
+
+        // Exercise the live-mode gate without opening any live session,
+        // network connection, application ID, or real account.
+        session.offline = false;
+        assert!(session.thumbnail(id).await.is_none());
     }
 }
