@@ -884,7 +884,7 @@ fn select_login(
     let selected = match &route {
         ProxyRoute::Environment => OwnedConnectionRoute::Environment,
         ProxyRoute::Direct => OwnedConnectionRoute::Direct,
-        ProxyRoute::Socks5(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
+        ProxyRoute::Custom(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
     };
     *loaded = Some(route);
     let application = crate::telegram_setup::load(path)?;
@@ -1014,7 +1014,7 @@ async fn change_proxy(
             crate::proxy_probe::probe_socks5(&endpoint)
                 .await
                 .map_err(|_| ProxyFeedback::ProbeFailed)?;
-            ProxyRoute::Socks5(endpoint)
+            ProxyRoute::Custom(endpoint)
         }
     };
     let saved = route.clone();
@@ -3036,7 +3036,7 @@ mod tests {
             }
             let mut model = Model::new(Mode::TelegramReadOnly);
             let sentinel =
-                ProxyRoute::Socks5(ProxyEndpoint::parse("socks5://127.0.0.1:1080").unwrap());
+                ProxyRoute::Custom(ProxyEndpoint::parse("socks5://127.0.0.1:1080").unwrap());
             sentinel.save(profile).unwrap();
             model.frame.proxy.running = Some(sentinel.clone());
             model.frame.proxy.saved = Some(sentinel.clone());
@@ -3062,7 +3062,7 @@ mod tests {
                         .await
                         .unwrap();
                 });
-                let expected = ProxyRoute::Socks5(endpoint.clone());
+                let expected = ProxyRoute::Custom(endpoint.clone());
                 let got =
                     change_proxy(profile, &mut model, ProxyChange::TestAndSave(endpoint)).await;
                 tokio::time::timeout(Duration::from_secs(3), fixture)

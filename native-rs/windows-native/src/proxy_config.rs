@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Strict, local configuration for native Telegram routes.
 mod endpoint;
+mod protected;
 use cap_primitives::fs::{FollowSymlinks, OpenOptions, open_dir_nofollow};
 use cap_std::{ambient_authority, fs::Dir};
 pub use endpoint::{ProxyEndpoint, ProxyKind};
@@ -14,14 +15,14 @@ use std::{
 };
 
 const FILE_NAME: &str = "telegram-proxy.json";
-const MAX_FILE_BYTES: u64 = 2_048;
+const MAX_FILE_BYTES: u64 = 16_384;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ProxyRoute {
     #[default]
     Environment,
     Direct,
-    Socks5(ProxyEndpoint),
+    Custom(ProxyEndpoint),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,6 +64,7 @@ enum Stored {
     Environment { version: u8 },
     Direct { version: u8 },
     Socks5 { version: u8, endpoint: String },
+    Protected { version: u8, data: String },
 }
 impl Stored {
     fn route(self) -> Result<ProxyRoute, ProxyError> {
@@ -78,22 +80,32 @@ impl Stored {
                 if parsed.kind() != ProxyKind::Socks5 || parsed.url() != endpoint {
                     return Err(ProxyError::InvalidConfig);
                 }
-                Ok(ProxyRoute::Socks5(parsed))
+                Ok(ProxyRoute::Custom(parsed))
             }
+            Self::Protected { version: 2, data } => protected::open(&data).map(ProxyRoute::Custom),
             _ => Err(ProxyError::InvalidConfig),
         }
     }
 }
-impl From<&ProxyRoute> for Stored {
-    fn from(route: &ProxyRoute) -> Self {
-        match route {
+impl TryFrom<&ProxyRoute> for Stored {
+    type Error = ProxyError;
+    fn try_from(route: &ProxyRoute) -> Result<Self, ProxyError> {
+        Ok(match route {
             ProxyRoute::Environment => Self::Environment { version: 1 },
             ProxyRoute::Direct => Self::Direct { version: 1 },
-            ProxyRoute::Socks5(endpoint) => Self::Socks5 {
-                version: 1,
-                endpoint: endpoint.url(),
+            ProxyRoute::Custom(ep)
+                if ep.kind() == ProxyKind::Socks5 && ep.username().is_empty() =>
+            {
+                Self::Socks5 {
+                    version: 1,
+                    endpoint: ep.url(),
+                }
+            }
+            ProxyRoute::Custom(ep) => Self::Protected {
+                version: 2,
+                data: protected::seal(ep)?,
             },
-        }
+        })
     }
 }
 
@@ -112,14 +124,10 @@ impl ProxyRoute {
     /// The caller holds the application's profile lock. Corrupt/unsafe prior
     /// state is preserved for explicit recovery, not silently replaced.
     pub fn save(&self, profile: &Path) -> Result<(), ProxyError> {
-        if let Self::Socks5(ep) = self
-            && (ep.kind() != ProxyKind::Socks5 || !ep.username().is_empty())
-        {
-            return Err(ProxyError::CannotWrite);
-        }
         let dir = open_profile(profile, false)?.ok_or(ProxyError::UnsafeProfile)?;
         read_existing(&dir)?;
-        let bytes = serde_json::to_vec(&Stored::from(self)).map_err(|_| ProxyError::CannotWrite)?;
+        let bytes =
+            serde_json::to_vec(&Stored::try_from(self)?).map_err(|_| ProxyError::CannotWrite)?;
         if bytes.len() as u64 > MAX_FILE_BYTES {
             return Err(ProxyError::CannotWrite);
         }
@@ -516,7 +524,7 @@ mod tests {
         assert!(!profile.join(FILE_NAME).exists());
         for route in [
             ProxyRoute::Direct,
-            ProxyRoute::Socks5(
+            ProxyRoute::Custom(
                 ProxyEndpoint::parse("tg://socks?server=a.example&port=1080").unwrap(),
             ),
             ProxyRoute::Environment,
@@ -525,6 +533,41 @@ mod tests {
             assert_eq!(ProxyRoute::load(&profile), Ok(route));
             assert_eq!(profile.read_dir().unwrap().count(), 1);
         }
+    }
+
+    #[test]
+    fn protected_routes_never_write_plaintext_or_fall_back() {
+        let (_temp, profile) = profile();
+        for link in [
+            "socks5://alice:sentinel@proxy.test",
+            "http://alice:sentinel@proxy.test",
+            "https://proxy.test",
+            "tg://proxy?server=proxy.test&secret=00112233445566778899aabbccddeeff",
+        ] {
+            let route = ProxyRoute::Custom(ProxyEndpoint::parse(link).unwrap());
+            #[cfg(windows)]
+            {
+                route.save(&profile).unwrap();
+                let wire = fs::read_to_string(profile.join(FILE_NAME)).unwrap();
+                assert!(wire.contains("protected"));
+                for raw in ["alice", "sentinel", "proxy.test", "0011223344556677"] {
+                    assert!(!wire.contains(raw));
+                }
+                assert_eq!(ProxyRoute::load(&profile).unwrap(), route);
+            }
+            #[cfg(not(windows))]
+            assert_eq!(route.save(&profile), Err(ProxyError::CannotWrite));
+        }
+        fs::write(
+            profile.join(FILE_NAME),
+            br#"{"version":2,"mode":"protected","data":"YWJj"}"#,
+        )
+        .unwrap();
+        assert_eq!(ProxyRoute::load(&profile), Err(ProxyError::InvalidConfig));
+        assert_eq!(
+            ProxyRoute::Direct.save(&profile),
+            Err(ProxyError::InvalidConfig)
+        );
     }
 
     #[test]

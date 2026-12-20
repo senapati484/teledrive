@@ -98,7 +98,7 @@ fn proxy_route_display(route: &ProxyRoute) -> ProxyRouteStatus {
     match route {
         ProxyRoute::Environment => ProxyRouteStatus::Environment,
         ProxyRoute::Direct => ProxyRouteStatus::Direct,
-        ProxyRoute::Socks5(endpoint) => ProxyRouteStatus::Socks5 {
+        ProxyRoute::Custom(endpoint) => ProxyRouteStatus::Socks5 {
             host: endpoint.host().to_owned(),
             port: endpoint.port(),
         },
@@ -702,7 +702,7 @@ impl State {
                     && !self.smoke =>
             {
                 let suggestion = match &frame.proxy.saved {
-                    Some(ProxyRoute::Socks5(endpoint)) => Some(endpoint.clone()),
+                    Some(ProxyRoute::Custom(endpoint)) => Some(endpoint.clone()),
                     _ => None,
                 };
                 let dpi = self.layout(h).dpi;
