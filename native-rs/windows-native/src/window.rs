@@ -20,6 +20,8 @@ mod frame_clock;
 mod frame_diagnostics;
 #[path = "window_inactive_backdrop.rs"]
 mod inactive_backdrop;
+#[path = "window_multiselect_smoke.rs"]
+mod multiselect_smoke;
 #[path = "window_new_folder_dialog.rs"]
 mod new_folder_form;
 #[path = "window_preview_dialog.rs"]
@@ -108,7 +110,7 @@ const PRIVACY_SHIELD_TIMER: usize = 0x5254_5348;
 
 enum DriveModal {
     NewFolder(crate::controller::FolderCreateTarget),
-    Info(String),
+    Info(re_teledrive_native::file_info_model::FileInfo),
     Logout,
     WriteConsent(crate::state::NativeWriteOffer),
 }
@@ -355,6 +357,8 @@ struct State {
     smoke_settings: settings_smoke::SettingsSmoke,
     smoke_search: search_smoke::SearchSmoke,
     smoke_create: create_smoke::CreateSmoke,
+    smoke_multiselect: multiselect_smoke::MultiselectSmoke,
+    smoke_multiselect_only: bool,
     smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke,
     smoke_scroll_vblank_start: Option<u64>,
     smoke_visual_done: bool,
@@ -386,6 +390,8 @@ struct State {
     error: String,
     shown_preview: bool,
     drive_modal: Option<DriveModal>,
+    info_serial: u64,
+    awaiting_info: Option<(String, u64)>,
     shown_write_offer: Option<u64>,
     worker_stop_reported: bool,
     inactive_backdrop: Option<inactive_backdrop::InactiveBackdrop>,
@@ -437,6 +443,8 @@ impl State {
             smoke_settings: settings_smoke::SettingsSmoke::default(),
             smoke_search: search_smoke::SearchSmoke::default(),
             smoke_create: create_smoke::CreateSmoke::default(),
+            smoke_multiselect: multiselect_smoke::MultiselectSmoke::default(),
+            smoke_multiselect_only: smoke && multiselect_smoke::enabled(),
             smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke::default(),
             smoke_scroll_vblank_start: None,
             smoke_visual_done: false,
@@ -477,6 +485,8 @@ impl State {
             error: String::new(),
             shown_preview: false,
             drive_modal: None,
+            info_serial: 0,
+            awaiting_info: None,
             shown_write_offer: None,
             worker_stop_reported: false,
             inactive_backdrop: None,
@@ -624,6 +634,9 @@ impl State {
             return;
         }
         let clear_query = matches!(a, Action::Navigate(_) | Action::Breadcrumb(_));
+        if clear_query || matches!(a, Action::Logout) {
+            self.awaiting_info = None;
+        }
         let open_folder = matches!(a, Action::Open(ref id) if self.ctl.snapshot().row(id).is_some_and(|row| row.is_dir));
         let diagnostic_tab = self.frame_diagnostics.as_ref().and_then(|_| match &a {
             Action::Navigate(Scope::Settings) => Some((
@@ -671,6 +684,37 @@ impl State {
             self.update_content_motion(h);
             self.transfer_notice(h);
             self.invalidate(h);
+            let inspected = self
+                .ctl
+                .snapshot()
+                .file_info
+                .as_ref()
+                .filter(|reply| {
+                    self.awaiting_info
+                        .as_ref()
+                        .is_some_and(|(id, serial)| reply.id == *id && reply.serial == *serial)
+                })
+                .cloned();
+            if let Some(reply) = inspected {
+                self.awaiting_info = None;
+                if !self.closing {
+                    match reply.result {
+                        Ok(info) => self.queue_drive_modal(h, DriveModal::Info(info)),
+                        Err(_) => {
+                            self.error = self
+                                .ctl
+                                .snapshot()
+                                .language
+                                .text(
+                                    "The current file information is unavailable.",
+                                    "Сведения об этом файле сейчас недоступны.",
+                                )
+                                .into();
+                            self.invalidate(h);
+                        }
+                    }
+                }
+            }
             let offer = self.ctl.snapshot().native_write_offer.as_ref();
             let serial = offer.map(|offer| offer.serial);
             if !self.closing && self.shown_write_offer != serial {
@@ -686,7 +730,10 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        let smoke_limit = if self.smoke_tabs_only || self.smoke_settings_scroll_only {
+        let smoke_limit = if self.smoke_tabs_only
+            || self.smoke_settings_scroll_only
+            || self.smoke_multiselect_only
+        {
             42
         } else if self.smoke_drive_only {
             24
@@ -949,7 +996,7 @@ impl State {
                         PointerIntent::Open if frame.permits("preview") => {
                             self.dispatch(h, Action::Preview(id))
                         }
-                        PointerIntent::Open => self.queue_drive_modal(h, DriveModal::Info(id)),
+                        PointerIntent::Open => self.request_file_info(h, id),
                         PointerIntent::Select { toggle, extend } => {
                             self.dispatch(h, Action::Select { id, toggle, extend });
                         }
@@ -1256,6 +1303,21 @@ impl State {
         }
     }
 
+    unsafe fn request_file_info(&mut self, h: HWND, id: String) {
+        if self.closing || self.ctl.snapshot().row(&id).is_none() {
+            return;
+        }
+        let Some(serial) = self.info_serial.checked_add(1) else {
+            return;
+        };
+        self.info_serial = serial;
+        self.awaiting_info = Some((id.clone(), serial));
+        self.dispatch(h, Action::InspectFileInfo { id, serial });
+        if !self.error.is_empty() {
+            self.awaiting_info = None;
+        }
+    }
+
     unsafe fn queue_drive_modal(&mut self, h: HWND, modal: DriveModal) {
         if self.closing || self.drive_modal.is_some() {
             return;
@@ -1451,7 +1513,7 @@ impl State {
             }
             Info => {
                 if let Some(row) = item {
-                    self.queue_drive_modal(h, DriveModal::Info(row.id));
+                    self.request_file_info(h, row.id);
                 }
             }
             Archive(archived) => self.dispatch(h, Action::Archive { ids, archived }),
@@ -1577,6 +1639,16 @@ impl State {
         let cmd = down(VK_CONTROL);
         let shift = down(VK_SHIFT);
         let a = self.ctl.snapshot();
+        // Equivalent to selecting the ZIP chip, while Drive owns keyboard
+        // focus. Native EDITs keep their own Undo/Redo shortcut behavior.
+        if cmd && shift && k == u16::from(b'Z') && a.ready && a.scope != Scope::Settings {
+            let zip = re_teledrive_catalog::FileCategory::Zip;
+            self.dispatch(
+                h,
+                Action::SetCategory((a.category != Some(zip)).then_some(zip)),
+            );
+            return true;
+        }
         if cmd && shift && k == u16::from(b'N') && a.scope == Scope::Drive && a.ready {
             if a.can_request_native_write() {
                 self.dispatch(h, Action::PrepareRemoteWrites);
@@ -1863,19 +1935,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return None;
                 }
                 let frame = state.ctl.snapshot();
-                let info = if let DriveModal::Info(id) = &task {
-                    let row = frame.row(id)?;
-                    Some(window_file_info_dialog::FileInfo::from_row(row))
-                } else {
-                    None
-                };
                 let backdrop = match task {
                     DriveModal::WriteConsent(_) => None,
                     _ => state.app_backdrop(h),
                 };
                 Some((
                     task,
-                    info,
                     state.depth,
                     state.colors,
                     frame.language,
@@ -1883,7 +1948,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     backdrop,
                 ))
             });
-            if let Some((task, info, dpi, colors, language, policy, backdrop)) = next {
+            if let Some((task, dpi, colors, language, policy, backdrop)) = next {
                 // Modal creation, Enter/focus and repaint can re-enter the HWND.
                 // Never keep the UI state borrowed until the dialog returns.
                 let mut action = None;
@@ -1896,12 +1961,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             folder = Some((target, name));
                         }
                     }
-                    DriveModal::Info(_) => {
-                        if let Some(info) = info.as_ref() {
-                            window_file_info_dialog::show(
-                                h, dpi, colors, language, policy, backdrop, info,
-                            );
-                        }
+                    DriveModal::Info(info) => {
+                        window_file_info_dialog::show(
+                            h, dpi, colors, language, policy, backdrop, &info,
+                        );
                     }
                     DriveModal::Logout => {
                         if window_logout_dialog::prompt(h, dpi, colors, language, policy, backdrop)
@@ -3174,6 +3237,23 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
         if !offline_ready || s.ctl.has_pending() {
             return;
         }
+        if s.smoke_multiselect_only {
+            if IsZoomed(h) == 0 {
+                s.smoke_error =
+                    Some("Native multi-selection smoke did not get a maximized window.".into());
+            } else {
+                match multiselect_smoke::advance(h, &mut s) {
+                    Ok(false) => return,
+                    Ok(true) => {
+                        s.confirmed_smoke = true;
+                        s.smoke_offline_ready = offline_ready;
+                    }
+                    Err(error) => s.smoke_error = Some(error),
+                }
+            }
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return;
+        }
         if s.smoke_settings_scroll_only {
             match settings_scroll_perf_smoke::advance(h, &mut s) {
                 Ok(false) => return,
@@ -3407,12 +3487,21 @@ fn report_resize_smoke(
         return Err("Resize smoke report path must be absolute.".into());
     }
     let expected = SMOKE_STEPS.as_slice();
-    let isolated =
-        state.smoke_drive_only || state.smoke_tabs_only || state.smoke_settings_scroll_only;
+    let isolated = state.smoke_drive_only
+        || state.smoke_tabs_only
+        || state.smoke_settings_scroll_only
+        || state.smoke_multiselect_only;
     if !offline_ready || (isolated && !steps.is_empty()) || (!isolated && steps != expected) {
         return Err("Native offline smoke did not complete its expected stage sequence.".into());
     }
-    let mut report = if state.smoke_settings_scroll_only {
+    let mut report = if state.smoke_multiselect_only {
+        serde_json::json!({
+            "schema":1,"status":"passed","multiselect_only":true,
+            "offline_ready":offline_ready,"per_monitor_v2":true,"window_dpi":dpi,
+            "motion_clock":state.frame_clock.evidence_mode(),
+            "multiselect":state.smoke_multiselect.report()
+        })
+    } else if state.smoke_settings_scroll_only {
         serde_json::json!({
             "schema":1,"status":"passed","settings_scroll_only":true,
             "offline_ready":offline_ready,"per_monitor_v2":true,"window_dpi":dpi,
@@ -3637,7 +3726,10 @@ pub fn run(
             }
         }
         if smoke_test {
-            let scroll_workload = data.state.borrow().smoke_drive_only;
+            let scroll_workload = {
+                let state = data.state.borrow();
+                state.smoke_drive_only || state.smoke_multiselect_only
+            };
             ShowWindow(
                 win,
                 if scroll_workload {

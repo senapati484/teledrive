@@ -504,6 +504,18 @@ pub enum ProxyChange {
     Direct,
 }
 
+/// Process-local verified self identity for native display only; the wrapper
+/// intentionally does not expose private metadata or picture bytes in Debug.
+#[derive(Clone)]
+pub struct AccountPresentation(pub std::sync::Arc<re_teledrive::native_avatar::CurrentAccount>);
+impl std::fmt::Debug for AccountPresentation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountPresentation")
+            .field("portrait_available", &self.0.portrait().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub scope: Scope,
@@ -540,6 +552,8 @@ pub struct Snapshot {
     pub filters: SearchFilters,
     pub sort: ViewSort,
     pub preview: Option<Preview>,
+    pub file_info: Option<crate::file_info_model::FileInfoReply>,
+    pub account: Option<AccountPresentation>,
     pub qr: Option<QrCode>,
 }
 impl Snapshot {
@@ -581,6 +595,8 @@ impl Snapshot {
             filters: SearchFilters::default(),
             sort: ViewSort::NameAsc,
             preview: None,
+            file_info: None,
+            account: None,
             qr: None,
         }
     }
@@ -731,6 +747,11 @@ pub enum Action {
         path: PathBuf,
     },
     Preview(String),
+    /// Read the complete in-memory catalog; never ask a transport to refresh.
+    InspectFileInfo {
+        id: String,
+        serial: u64,
+    },
     DismissPreview,
     SetTheme(Theme),
     SetLanguage(Language),
@@ -840,6 +861,7 @@ impl Model {
         self.frame.scope = scope;
         self.frame.query.clear();
         self.frame.preview = None;
+        self.frame.file_info = None;
         self.frame.category = None;
         self.frame.filters = SearchFilters::default();
         self.frame.sort = if scope == Scope::Recent {
@@ -868,6 +890,7 @@ impl Model {
     pub(crate) fn visit(&mut self, path: &str) {
         self.frame.breadcrumbs = crumbs(self.frame.scope, path, self.frame.language);
         self.frame.preview = None;
+        self.frame.file_info = None;
         self.clear_selection();
     }
     pub(crate) fn crumb(&mut self, i: usize) -> Result<(), String> {

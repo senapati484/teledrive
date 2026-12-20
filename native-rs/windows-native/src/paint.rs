@@ -78,9 +78,10 @@ pub const NAV: [Scope; 7] = [
     Scope::Backups,
     Scope::Settings,
 ];
-pub const CATEGORIES: [Option<FileCategory>; 5] = [
+pub const CATEGORIES: [Option<FileCategory>; 6] = [
     None,
     Some(FileCategory::Documents),
+    Some(FileCategory::Zip),
     Some(FileCategory::Images),
     Some(FileCategory::Videos),
     Some(FileCategory::Audio),
@@ -88,6 +89,7 @@ pub const CATEGORIES: [Option<FileCategory>; 5] = [
 const CATEGORY_CAPTIONS: [(&str, &str); CATEGORIES.len()] = [
     ("All", "Все"),
     ("Documents", "Документы"),
+    ("ZIP", "ZIP"),
     ("Images", "Изображения"),
     ("Videos", "Видео"),
     ("Audio", "Аудио"),
@@ -3455,11 +3457,77 @@ fn avatar_pixel(x: i32, y: i32, side: i32, border: u32) -> [u8; 4] {
     ]
 }
 
-unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool) {
+fn avatar_initials(display_name: &str) -> String {
+    display_name
+        .split_whitespace()
+        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .filter_map(|c| c.to_uppercase().next())
+        .collect()
+}
+
+fn portrait_pixel(
+    x: i32,
+    y: i32,
+    side: i32,
+    photo: &re_teledrive::native_avatar::AvatarRaster,
+    mut dest: [u8; 4],
+) -> [u8; 4] {
+    let axis = photo.side() as usize;
+    if side < 1 || axis < 1 {
+        return dest;
+    }
+    let radius = (side as f32 * 0.5 - 1.5).max(0.0);
+    let center = side as f32 * 0.5;
+    let mut samples = 0;
+    for oy in [0.125, 0.375, 0.625, 0.875] {
+        for ox in [0.125, 0.375, 0.625, 0.875] {
+            let dx = x as f32 + ox - center;
+            let dy = y as f32 + oy - center;
+            samples += u16::from(dx * dx + dy * dy <= radius * radius);
+        }
+    }
+    if samples == 0 {
+        return dest;
+    }
+    let pos = |n: i32| {
+        ((n as f32 + 0.5) * axis as f32 / side as f32 - 0.5)
+            .clamp(0.0, axis.saturating_sub(1) as f32)
+    };
+    let (px, py) = (pos(x), pos(y));
+    let (ix, iy) = (px as usize, py as usize);
+    let (jx, jy) = ((ix + 1).min(axis - 1), (iy + 1).min(axis - 1));
+    let (fx, fy) = (px.fract(), py.fract());
+    let raw = photo.premultiplied_bgra();
+    let pixel = |col, row, ch| {
+        raw.get(4 * (row * axis + col) + ch)
+            .copied()
+            .unwrap_or_default() as f32
+    };
+    let sample = |ch| {
+        let top = pixel(ix, iy, ch) * (1.0 - fx) + pixel(jx, iy, ch) * fx;
+        let bottom = pixel(ix, jy, ch) * (1.0 - fx) + pixel(jx, jy, ch) * fx;
+        ((top * (1.0 - fy) + bottom * fy) * f32::from(samples) * 0.0625).round() as u16
+    };
+    let alpha = sample(3);
+    for (i, c) in dest.iter_mut().enumerate() {
+        *c = (sample(i) + (u16::from(*c) * (255 - alpha) + 127) / 255).min(255) as u8;
+    }
+    dest
+}
+
+unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool, s: &Snapshot) {
     let r = l.header_tools.avatar;
     if unsafe { RectVisible(dc, &r.win()) } == 0 {
         return;
     }
+    let account = s
+        .account
+        .as_ref()
+        .filter(|_| s.ready && s.mode.is_telegram());
+    let portrait = account
+        .and_then(|account| account.0.portrait())
+        .filter(|_| !p.high_contrast);
     unsafe {
         let mut drawn = false;
         if !p.high_contrast
@@ -3468,7 +3536,11 @@ unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool) {
             let bytes = std::slice::from_raw_parts_mut(layer.bits, (r.w * r.h * 4) as usize);
             for (i, q) in bytes.chunks_exact_mut(4).enumerate() {
                 let i = i as i32;
-                q.copy_from_slice(&avatar_pixel(i % r.w, i / r.w, r.w, p.sheet_border()));
+                let (x, y) = (i % r.w, i / r.w);
+                let base = avatar_pixel(x, y, r.w, p.sheet_border());
+                q.copy_from_slice(
+                    &portrait.map_or(base, |photo| portrait_pixel(x, y, r.w, photo, base)),
+                );
             }
             drawn = GdiAlphaBlend(
                 dc,
@@ -3501,20 +3573,21 @@ unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool) {
                 },
             );
         }
-        // No verified Telegram identity is exposed by Snapshot. This is the
-        // original TeleDrive initials fallback, never the screenshot's user.
-        text(
-            dc,
-            r,
-            "TD",
-            f.label,
-            if p.high_contrast {
+        if !drawn || portrait.is_none() {
+            let ink = if p.high_contrast {
                 p.active_text
             } else {
                 color(0xffffff)
-            },
-            true,
-        );
+            };
+            let initials = account
+                .map(|it| avatar_initials(it.0.display_name()))
+                .unwrap_or_default();
+            if initials.is_empty() {
+                draw(dc, Icon::Users, r.win(), 17, l.dpi, ink);
+            } else {
+                text(dc, r, &initials, f.label, ink, true);
+            }
+        }
     }
 }
 
@@ -3797,7 +3870,7 @@ unsafe fn paint_body(
             p,
             h == Hit::Settings,
         );
-        account_avatar(dc, l, &f, p, h == Hit::AccountAvatar);
+        account_avatar(dc, l, &f, p, h == Hit::AccountAvatar, s);
         if l.new_visible {
             let enabled = can_new(s) || s.can_request_native_write();
             let r = l.new_rect();
@@ -4848,6 +4921,13 @@ mod tests {
     }
 
     #[test]
+    fn avatar_fallback_uses_plain_initials_and_keeps_empty_state_neutral() {
+        assert_eq!(avatar_initials("Анна Петрова"), "АП");
+        assert_eq!(avatar_initials("  -  alice   Bob"), "AB");
+        assert!(avatar_initials("…").is_empty());
+    }
+
+    #[test]
     fn account_avatar_pixels_are_circular_and_follow_the_original_gradient() {
         let border = color(0x323232);
         assert_eq!(avatar_pixel(0, 0, 36, border), [0; 4]);
@@ -4916,7 +4996,12 @@ mod tests {
                 }
                 assert!(l.list.y >= size.bottom());
                 assert_eq!(
-                    l.with_category_blend([26, 74, 0, 0, 0]).category_band(),
+                    l.with_category_blend(std::array::from_fn(|i| match i {
+                        0 => 26,
+                        1 => 74,
+                        _ => 0,
+                    }))
+                    .category_band(),
                     l.category_band()
                 );
             }
@@ -4973,8 +5058,8 @@ mod tests {
                 }
 
                 let captions = chip_captions(&s);
-                assert_eq!(captions[5].label, "Last 30 days");
-                assert_eq!(captions[6].label, "1 – 100 MB");
+                assert_eq!(captions[CATEGORIES.len()].label, "Last 30 days");
+                assert_eq!(captions[CATEGORIES.len() + 1].label, "1 – 100 MB");
                 let fonts = Fonts::new(dpi);
                 unsafe {
                     let dc = CreateCompatibleDC(null_mut());
@@ -5009,6 +5094,35 @@ mod tests {
                     }
                     DeleteDC(dc);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn zip_is_next_to_documents_and_keeps_its_real_hit_when_compact() {
+        assert_eq!(
+            (CATEGORIES[1], CATEGORIES[2]),
+            (Some(FileCategory::Documents), Some(FileCategory::Zip))
+        );
+        for dpi in [96, 144, 192] {
+            for width in [756, 920] {
+                let mut state = Snapshot::starting(crate::state::Mode::Offline);
+                state.ready = true;
+                state.category = Some(FileCategory::Zip);
+                let dims = Layout::new(
+                    Rect::new(0, 0, px(dpi, width), px(dpi, 526)),
+                    dpi,
+                    &state,
+                    0,
+                );
+                let zip = dims.filter_press_rect(Hit::Category(2)).unwrap();
+                let docs = dims.filter_press_rect(Hit::Category(1)).unwrap();
+                assert!(!zip.overlap(docs).is_some());
+                assert_eq!(
+                    dims.hit(zip.x + zip.w / 2, zip.y + zip.h / 2, &state),
+                    Hit::Category(2)
+                );
+                assert!(dims.list.y > zip.bottom());
             }
         }
     }
@@ -5073,7 +5187,7 @@ mod tests {
                         visual
                     );
                 }
-                assert_eq!(l.filter_press_rect(Hit::Category(5)), None);
+                assert_eq!(l.filter_press_rect(Hit::Category(CATEGORIES.len())), None);
                 assert_eq!(l.filter_press_rect(Hit::Sort), None);
                 assert_eq!(l.filter_press_rect(Hit::New), None);
             }

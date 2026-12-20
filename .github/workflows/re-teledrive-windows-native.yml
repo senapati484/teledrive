@@ -162,6 +162,18 @@ jobs:
                       raise ValueError("compositor fallback did not retain the output-clock diagnostic")
 
               check_compositor()
+              if launch == "synthetic-multiselect":
+                  if any(report.get(k) is not True for k in ("multiselect_only", "offline_ready", "per_monitor_v2")) or report.get("status") != "passed":
+                      raise ValueError("wrong disposable offline multi-selection fixture")
+                  proof = report.get("multiselect", {})
+                  expected = ("plain_clicks_accumulate", "repeat_removes_only_target", "shift_exact_range",
+                              "ctrl_shift_additive", "checkbox_toggle", "stable_row_layout", "context_popup_opened",
+                              "context_escape_preserved_selection", "hidden_item_unchanged")
+                  if (proof.get("status") != "passed" or any(proof.get(k) is not True for k in expected)
+                      or proof.get("queued_button_pairs") != 11 or proof.get("row_pixel_checks", 0) < 30):
+                      raise ValueError("missing exact native click, selected pixels, or context evidence")
+                  print("Native multiselect evidence: " + json.dumps(proof, sort_keys=True))
+                  raise SystemExit(0)
               if settings_scroll_run:
                   if (report.get("settings_scroll_only") is not True or report.get("status") != "passed"
                       or report.get("offline_ready") is not True or report.get("per_monitor_v2") is not True
@@ -433,6 +445,7 @@ jobs:
             $start.Environment.Remove('RE_TELEDRIVE_SEARCH_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_CREATE_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_MULTISELECT_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_SETTINGS_SCROLL_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_SETTINGS_COLD_SYNTHETIC') | Out-Null
@@ -441,6 +454,8 @@ jobs:
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
               $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
               $start.Environment['RE_TELEDRIVE_CREATE_SYNTHETIC'] = '1'
+            } elseif ($launchName -eq 'synthetic-multiselect') {
+              $start.Environment['RE_TELEDRIVE_MULTISELECT_SYNTHETIC'] = '1'
             } elseif ($launchName -in @('long-drive-scroll', 'long-drive-scroll-reference')) {
               $start.Environment['RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC'] = '1'
             } elseif ($launchName -in @('settings-scroll', 'settings-scroll-reference', 'settings-scroll-cold')) {
@@ -466,6 +481,7 @@ jobs:
             $start.ArgumentList.Add('--profile')
             $launchProfile = if ($launchName -eq 'long-drive-scroll') { $scrollProfile }
               elseif ($launchName -eq 'long-drive-scroll-reference') { $scrollReference }
+              elseif ($launchName -eq 'synthetic-multiselect') { Join-Path $profileDir 'synthetic-multiselect-profile' }
               elseif ($launchName -in @('tabs-polling', 'tabs-event', 'settings-scroll', 'settings-scroll-reference', 'settings-scroll-cold')) {
                 Join-Path $profileDir ($launchName + '-profile')
               } else { $profile }
@@ -566,6 +582,7 @@ jobs:
           Invoke-OfflineSmoke 'settings-scroll'
           Invoke-OfflineSmoke 'tabs-polling'
           Invoke-OfflineSmoke 'tabs-event'
+          Invoke-OfflineSmoke 'synthetic-multiselect'
 
           function Start-OrdinaryBrandProcess(
               [string]$brandProfile, [string]$scenario, [string]$brandReport, [bool]$atLogin) {

@@ -1,161 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native Get Info from the pinned FileInfoDialog, not a generic message box.
-//! Bounded read-only metadata; missing full-profile totals are never fabricated.
+//! Presents only sanitized read-only actor metadata, never a paginated guess.
 use super::window_modal_dialog_shell as shell;
 use crate::{
     dialog_backdrop::Backdrop,
     icons::{self, Icon},
     motion::Policy,
     paint::{self, Rect},
-    state::{Language, Row},
+    state::Language,
     theme::{self, Palette, color},
 };
-use cat::{FileCategory, TeleFile};
-use re_teledrive_catalog as cat;
+use re_teledrive_catalog::FileCategory;
+use re_teledrive_native::file_info_model::Breakdown;
+pub(super) use re_teledrive_native::file_info_model::FileInfo;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::{FILETIME, HWND, POINT, SYSTEMTIME},
     Graphics::Gdi::*,
 };
-
-#[derive(Clone)]
-pub(super) struct FileInfo {
-    pub name: String,
-    pub mime: String,
-    pub parent: String,
-    pub is_directory: bool,
-    pub total_bytes: Option<u64>,
-    pub modified_ms: Option<u64>,
-    pub encrypted: bool,
-    pub offline: bool,
-    pub starred: bool,
-    pub folder: Option<FolderTotals>,
-}
-#[derive(Clone)]
-pub(super) struct FolderTotals {
-    pub files: u64,
-    pub folders: u64,
-    pub breakdown: Vec<Breakdown>,
-}
-#[derive(Clone, Copy)]
-pub(super) struct Breakdown {
-    pub category: FileCategory,
-    pub count: u64,
-    pub bytes: u64,
-    /// Fraction in tenths of one percent, matching upstream Math.round.
-    pub percent_tenths: u16,
-}
-
-impl FileInfo {
-    /// Use only known ordinary navigation fields when the action has not
-    /// opened the full account catalog. A directory Row size is not a sum.
-    pub(super) fn from_row(row: &Row) -> Self {
-        let parent = if row.is_dir {
-            row.path.rsplit_once('/').map_or(
-                "/",
-                |(parent, _)| if parent.is_empty() { "/" } else { parent },
-            )
-        } else if row.path.is_empty() {
-            "/"
-        } else {
-            &row.path
-        };
-        Self {
-            name: row.name.clone(),
-            mime: row.mime.clone(),
-            parent: parent.into(),
-            is_directory: row.is_dir,
-            total_bytes: (!row.is_dir).then_some(row.size),
-            modified_ms: (row.modified > 0 && !row.is_dir).then_some(row.modified),
-            encrypted: false,
-            offline: false,
-            starred: row.starred,
-            folder: None,
-        }
-    }
-    /// Caller supplies the actual in-profile catalog, not a page or filter.
-    /// No network query is made here; use None when a full index is unknown.
-    pub(super) fn from_catalog(item: &TeleFile, all: &[TeleFile]) -> Self {
-        let modified = |f: &TeleFile| f.number("uploadedAt").max(f.number("lastOpenedAt"));
-        let is_directory = item.is_dir();
-        let mut newest = modified(item);
-        let mut bytes = (!is_directory).then_some(item.number("size"));
-        let mut folder = None;
-        if is_directory {
-            let root = item.full_path();
-            let prefix = format!("{root}/");
-            let mut parts: Vec<Breakdown> = Vec::with_capacity(6);
-            let (mut files, mut folders, mut total) = (0u64, 0u64, 0u64);
-            for f in all {
-                if f.id() == item.id() || f.flag("trashed") != item.flag("trashed") {
-                    continue;
-                }
-                let parent = cat::normalize_path(f.folder_path());
-                if parent != root && !parent.starts_with(&prefix) {
-                    continue;
-                }
-                newest = newest.max(modified(f));
-                if f.is_dir() {
-                    folders = folders.saturating_add(1);
-                    continue;
-                }
-                let n = f.number("size");
-                files = files.saturating_add(1);
-                total = total.saturating_add(n);
-                let kind = cat::file_category(f);
-                if let Some(p) = parts.iter_mut().find(|p| p.category == kind) {
-                    p.count = p.count.saturating_add(1);
-                    p.bytes = p.bytes.saturating_add(n);
-                } else {
-                    parts.push(Breakdown {
-                        category: kind,
-                        count: 1,
-                        bytes: n,
-                        percent_tenths: 0,
-                    });
-                }
-            }
-            for p in &mut parts {
-                let (num, den) = if total > 0 {
-                    (p.bytes, total)
-                } else {
-                    (p.count, files)
-                };
-                p.percent_tenths = if den == 0 {
-                    0
-                } else {
-                    ((u128::from(num) * 1000 + u128::from(den) / 2) / u128::from(den)).min(1000)
-                        as u16
-                };
-            }
-            parts.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| b.count.cmp(&a.count)));
-            bytes = Some(total);
-            folder = Some(FolderTotals {
-                files,
-                folders,
-                breakdown: parts,
-            });
-        }
-        let encrypted = item.0.get("enc").is_some_and(|v| {
-            !v.is_null()
-                && v.as_bool() != Some(false)
-                && v.as_str() != Some("")
-                && v.as_u64() != Some(0)
-        });
-        Self {
-            name: item.name().into(),
-            mime: item.mime().into(),
-            parent: cat::normalize_path(item.folder_path()),
-            is_directory,
-            total_bytes: bytes,
-            modified_ms: (newest > 0).then_some(newest),
-            encrypted,
-            offline: item.flag("offline"),
-            starred: item.flag("starred"),
-            folder,
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Badge {
@@ -259,7 +121,7 @@ impl<'a> Info<'a> {
             } else {
                 "Size"
             },
-            value: source.total_bytes.map_or_else(|| "—".into(), bytes_label),
+            value: optional_bytes_label(source.total_bytes),
         });
         if source.is_directory {
             rows.push(Meta {
@@ -688,7 +550,7 @@ fn category(c: FileCategory) -> (&'static str, u32) {
         FileCategory::Videos => ("Videos", color(0x8b5cf6)),
         FileCategory::Audio => ("Audio", color(0xf59e0b)),
         FileCategory::Documents => ("Documents", color(0x10b981)),
-        FileCategory::Archives => ("Archives", color(0xf43f5e)),
+        FileCategory::Archives | FileCategory::Zip => ("Archives", color(0xf43f5e)),
         FileCategory::Other => ("Other", color(0x94a3b8)),
     }
 }
@@ -696,20 +558,22 @@ fn part_widths(parts: &[Breakdown], width: i32) -> Vec<i32> {
     if width <= 0 || parts.is_empty() {
         return vec![];
     }
-    // CSS keeps a 2%-wide marker for tiny categories, then flex-shrinks
-    // the full row proportionally. A normalized cumulative layout avoids
-    // rounding gaps and the final segment reaches the right edge exactly.
-    let weights: Vec<u64> = parts
-        .iter()
-        .map(|s| u64::from(s.percent_tenths.clamp(20, 1000)))
-        .collect();
-    let sum: u64 = weights.iter().sum();
+    // CSS keeps a 2%-wide marker for each measured tiny category, then
+    // flex-shrinks a complete row. Unknown shares leave the track neutral:
+    // never stretch a partially known percentage into a claim of 100%.
+    let weight = |s: &Breakdown| s.percent_tenths.map_or(0, |n| u64::from(n.clamp(20, 1000)));
+    let sum: u64 = parts.iter().map(weight).sum();
+    let denominator = if parts.iter().any(|p| p.percent_tenths.is_none()) {
+        sum.max(1000)
+    } else {
+        sum
+    };
     let (mut so_far, mut last) = (0u64, 0i32);
-    weights
-        .into_iter()
-        .map(|w| {
-            so_far += w;
-            let right = (so_far * u64::from(width as u32) / sum) as i32;
+    parts
+        .iter()
+        .map(|part| {
+            so_far += weight(part);
+            let right = (so_far * u64::from(width as u32) / denominator) as i32;
             let result = right - last;
             last = right;
             result
@@ -818,7 +682,7 @@ fn draw_breakdown(dc: HDC, l: &LayoutBreakdown, pose: shell::Pose) {
         shell::label(
             dc,
             right,
-            &bytes_label(part.bytes),
+            &optional_bytes_label(part.bytes),
             pose.dpi,
             12,
             500,
@@ -833,6 +697,10 @@ fn secondary_or_text(p: Palette) -> u32 {
     } else {
         p.by_theme(0x444746, 0xc4c7c5)
     }
+}
+
+fn optional_bytes_label(bytes: Option<u64>) -> String {
+    bytes.map_or_else(|| "—".into(), bytes_label)
 }
 
 fn bytes_label(bytes: u64) -> String {
@@ -1001,55 +869,78 @@ pub(super) unsafe fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-    fn item(value: serde_json::Value) -> TeleFile {
-        TeleFile(value.as_object().unwrap().clone())
-    }
+    use re_teledrive_native::file_info_model::FolderTotals;
+
     #[test]
-    fn counts_recursive_same_trash_descendants_without_prefix_collisions() {
-        let root = item(
-            json!({"id":"1","name":"A","folderPath":"/","mime":"inode/directory","uploadedAt":1000}),
-        );
-        let set = [
-            root.clone(),
-            item(
-                json!({"id":"2","name":"doc.txt","mime":"text/plain","folderPath":"/A/b","size":1024,"uploadedAt":5000,"lastOpenedAt":1500}),
-            ),
-            item(
-                json!({"id":"3","name":"b","mime":"inode/directory","folderPath":"/A","lastOpenedAt":2000}),
-            ),
-            item(json!({"id":"4","name":"other","folderPath":"/AB","size":1024})),
-            item(json!({"id":"5","name":"old","folderPath":"/A","size":4096,"trashed":true})),
-        ];
-        let info = FileInfo::from_catalog(&root, &set);
-        assert_eq!(info.total_bytes, Some(1024));
-        assert_eq!(info.modified_ms, Some(5000));
-        let stats = info.folder.unwrap();
-        assert_eq!((stats.files, stats.folders), (1, 1));
-        assert_eq!(stats.breakdown[0].percent_tenths, 1000);
+    fn folder_display_keeps_exact_counts_when_sizes_are_unknown() {
+        let info = FileInfo {
+            name: "Synthetic folder".into(),
+            mime: "inode/directory".into(),
+            parent: "/".into(),
+            is_directory: true,
+            category: None,
+            total_bytes: None,
+            modified_ms: None,
+            encrypted: false,
+            offline: false,
+            starred: false,
+            folder: Some(FolderTotals {
+                files: 2,
+                folders: 1,
+                breakdown: vec![
+                    Breakdown {
+                        category: FileCategory::Images,
+                        count: 1,
+                        bytes: None,
+                        percent_tenths: None,
+                    },
+                    Breakdown {
+                        category: FileCategory::Other,
+                        count: 1,
+                        bytes: Some(0),
+                        percent_tenths: None,
+                    },
+                ],
+            }),
+        };
+        let layout = Info::new(Rect::new(0, 0, 800, 600), 96, Language::English, &info).unwrap();
+        assert_eq!(layout.rows[0].value, "—");
+        assert_eq!(layout.rows[1].value, "2 files, 1 folders");
+        let parts = &layout.breakdown.unwrap().parts;
+        assert_eq!(optional_bytes_label(parts[0].bytes), "—");
+        assert_eq!(optional_bytes_label(parts[1].bytes), "0 B");
+        assert_eq!(part_widths(parts, 300), [0, 0]);
     }
+
     #[test]
-    fn size_and_storage_bar_use_pinned_units_and_exact_extent() {
+    fn size_and_storage_bar_use_pinned_units_and_known_extent_only() {
         assert_eq!(bytes_label(0), "0 B");
         assert_eq!(bytes_label(1024), "1.0 KB");
         assert_eq!(bytes_label(128 * 1024), "128 KB");
-        let parts = [
+        let mut parts = [
             Breakdown {
                 category: FileCategory::Images,
                 count: 2,
-                bytes: 1000,
-                percent_tenths: 999,
+                bytes: Some(1000),
+                percent_tenths: Some(999),
             },
             Breakdown {
-                category: FileCategory::Other,
+                category: FileCategory::Zip,
                 count: 1,
-                bytes: 1,
-                percent_tenths: 1,
+                bytes: Some(1),
+                percent_tenths: Some(1),
             },
         ];
         let widths = part_widths(&parts, 300);
         assert_eq!(widths.iter().sum::<i32>(), 300);
         assert!(widths[1] > 1);
+        assert_eq!(
+            category(FileCategory::Zip),
+            category(FileCategory::Archives)
+        );
+        parts[0].percent_tenths = Some(400);
+        parts[1].percent_tenths = None;
+        assert_eq!(part_widths(&parts, 300), [120, 0]);
         assert_eq!(datetime(0), "—");
     }
 }

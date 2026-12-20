@@ -2,13 +2,16 @@
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
 use crate::backup_runtime::{BackupRuntime, wait_tick};
+use crate::file_info_model::{FileInfo, FileInfoIssue, FileInfoReply, project_file_info};
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
-    Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model, NativeWriteOffer, Preview,
-    ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions, Snapshot,
+    AccountPresentation, Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model,
+    NativeWriteOffer, Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions,
+    Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
+use re_teledrive::native_avatar::CurrentAccount;
 use re_teledrive::native_session::{
     LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, NativeWriteAccess,
     NativeWriteIssue, OwnedConnectionRoute, ProfileOpenIssue, Session, TelegramApplication,
@@ -171,11 +174,13 @@ pub struct Controller {
     quick_current: Option<Arc<QuickRequest>>,
     quick_displayed: Option<Arc<QuickOffer>>,
     quick_pending: bool,
+    info_request: Option<(u64, String)>,
     stop: watch::Sender<bool>,
     mailbox: Shared,
     worker: Option<JoinHandle<()>>,
     worker_failed: bool,
     pending_io: bool,
+    pending_logout: bool,
     pending_views: usize,
     visible_thumbnails: Vec<String>,
     thumbnail_serial: u64,
@@ -240,11 +245,13 @@ impl Controller {
             quick_current: None,
             quick_displayed: None,
             quick_pending: false,
+            info_request: None,
             stop,
             mailbox,
             worker: Some(worker),
             worker_failed: false,
             pending_io: true,
+            pending_logout: false,
             pending_views: 0,
             visible_thumbnails: Vec::new(),
             thumbnail_serial: 0,
@@ -358,6 +365,25 @@ impl Controller {
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
         }
+        if let Action::InspectFileInfo { id, serial } = &action {
+            let l = self.snapshot.language;
+            if !self.snapshot.ready || !self.snapshot.catalog_loaded {
+                return Err(l
+                    .text(
+                        "Information is not available until the catalog is loaded.",
+                        "Сведения недоступны, пока каталог не загружен.",
+                    )
+                    .into());
+            }
+            if *serial == 0 || id.is_empty() || id.len() > 4096 || self.snapshot.row(id).is_none() {
+                return Err(l
+                    .text(
+                        "This item is no longer visible.",
+                        "Этот элемент больше не виден.",
+                    )
+                    .into());
+            }
+        }
         if matches!(&action, Action::PrepareRemoteWrites)
             && !self.snapshot.can_request_native_write()
         {
@@ -444,6 +470,14 @@ impl Controller {
             return Err("RE-TeleDrive is closing".into());
         }
         let proxy_change = matches!(&queued, QueueItem::Action(Action::SetProxy(_)));
+        let logout = matches!(&queued, QueueItem::Action(Action::Logout));
+        let clear_info = !matches!(&queued, QueueItem::Action(Action::RequestThumbnails { .. }));
+        let info_request = match &queued {
+            QueueItem::Action(Action::InspectFileInfo { serial, id }) => {
+                Some((*serial, id.clone()))
+            }
+            _ => None,
+        };
         let used_offer = matches!(&queued, QueueItem::OpenSuggested { .. });
         let io = queued.is_io();
         if io && self.pending_io {
@@ -461,6 +495,14 @@ impl Controller {
             })?;
         if used_offer {
             self.quick_displayed = None;
+        }
+        if clear_info {
+            self.info_request = info_request;
+            self.snapshot.file_info = None;
+        }
+        if logout {
+            self.pending_logout = true;
+            self.snapshot.account = None;
         }
         if io {
             self.pending_io = true;
@@ -520,14 +562,31 @@ impl Controller {
             thumbnails_done,
         }) = update
         {
+            let suppress_account = self.pending_logout || self.closing;
             if completed_io {
                 self.pending_io = false;
+                self.pending_logout = false;
             }
             self.pending_views = self.pending_views.saturating_sub(completed_views);
             if thumbnails_done == Some(self.thumbnail_serial) {
                 self.pending_thumbnails = false;
             }
-            if let Some(frame) = frame {
+            if let Some(mut frame) = frame {
+                // An older actor reply may already have been published before
+                // the UI's newer navigation reached the worker. Never adopt it
+                // once the requesting view/action has been superseded locally.
+                if !frame.file_info.as_ref().is_some_and(|reply| {
+                    self.info_request
+                        .as_ref()
+                        .is_some_and(|(serial, id)| *serial == reply.serial && id == &reply.id)
+                }) {
+                    frame.file_info = None;
+                }
+                // A photo delivered just before the actor services an accepted
+                // logout must not reappear in the already-cleared native UI.
+                if suppress_account {
+                    frame.account = None;
+                }
                 self.snapshot = frame;
                 change = true;
             }
@@ -556,6 +615,10 @@ impl Controller {
             self.sender = None;
             self.snapshot.login_recovery = false;
             self.snapshot.native_write_offer = None;
+            self.snapshot.file_info = None;
+            self.snapshot.account = None;
+            self.info_request = None;
+            self.pending_logout = false;
             self.pending_views = 0;
             self.pending_thumbnails = false;
             self.quick_pending = false;
@@ -599,6 +662,9 @@ impl Controller {
             self.quick_displayed = None;
             self.quick_current = None;
             self.quick_tx.send_replace(None);
+            self.snapshot.file_info = None;
+            self.snapshot.account = None;
+            self.info_request = None;
             self.stop.send_replace(true);
             self.snapshot.status = self
                 .snapshot
@@ -967,6 +1033,71 @@ async fn change_proxy(
     m.frame.proxy.saved = Some(route);
     Ok(())
 }
+const CURRENT_ACCOUNT_LIMIT: Duration = Duration::from_secs(9);
+type CurrentAccountFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<CurrentAccount>> + Send>>;
+
+#[derive(Default)]
+struct CurrentAccountFlow {
+    attempted: bool,
+    pending: Option<CurrentAccountFuture>,
+}
+impl CurrentAccountFlow {
+    fn reconcile(&mut self, session: &Session, frame: &mut Snapshot) {
+        if !frame.ready || frame.auth != Auth::Ready || !frame.mode.is_telegram() {
+            self.reset();
+            frame.account = None;
+            return;
+        }
+        if frame
+            .account
+            .as_ref()
+            .is_some_and(|account| !session.current_account_matches(&account.0))
+        {
+            self.reset();
+            frame.account = None;
+        }
+        self.arm(|| {
+            let read = session.current_account_read()?;
+            Some(Box::pin(async move {
+                tokio::time::timeout(CURRENT_ACCOUNT_LIMIT, read.fetch())
+                    .await
+                    .ok()
+                    .flatten()
+            }))
+        });
+    }
+
+    fn arm(&mut self, make: impl FnOnce() -> Option<CurrentAccountFuture>) {
+        if !self.attempted {
+            self.attempted = true;
+            self.pending = make();
+        }
+    }
+
+    async fn result(&mut self) -> Option<CurrentAccount> {
+        let Some(job) = self.pending.as_mut() else {
+            return std::future::pending().await;
+        };
+        let value = job.as_mut().await;
+        self.pending = None;
+        value
+    }
+
+    fn reset(&mut self) {
+        self.pending = None;
+        self.attempted = false;
+    }
+
+    fn logout(&mut self, frame: &mut Snapshot) {
+        frame.account = None;
+        self.pending = None;
+        // Failing/canceling sign-out does not initiate another network read
+        // unless a subsequent ready authorization is actually established.
+        self.attempted = true;
+    }
+}
+
 async fn run_actor(
     profile: PathBuf,
     mode: Mode,
@@ -1019,7 +1150,10 @@ async fn run_actor(
     let mut thumbnails = ThumbnailQueue::default();
     let mut thumbnail_serial = 0;
     let mut native_write = NativeWriteFlow::default();
+    let mut self_account = CurrentAccountFlow::default();
+    // Initial catalog publication above never waits on optional identity/photo.
     while !*stop.borrow() {
+        self_account.reconcile(&session, &mut m.frame);
         sync.configure(&m.frame, tokio::time::Instant::now());
         let backup_delay = backup.delay();
         let next = if let Some(a) = deferred.take() {
@@ -1044,6 +1178,7 @@ async fn run_actor(
                 },
                 _=wait_for_sync(sync.next)=>{
                     let previous_catalog = m.frame.catalog_loaded;
+                    m.frame.file_info = None;
                     let result = tokio::select! {
                         biased;
                         _=stop.changed()=>break,
@@ -1062,6 +1197,7 @@ async fn run_actor(
                         m.clear_selection();
                     }
                     native_write.reconcile(&mut m.frame);
+                    self_account.reconcile(&session, &mut m.frame);
                     publish(out, m.frame.clone(), false, 0);
                     continue;
                 },
@@ -1083,6 +1219,23 @@ async fn run_actor(
                         let previous = quick_out.lock().unwrap_or_else(|p| p.into_inner()).take();
                         drop(previous);
                     }
+                    continue;
+                },
+                result=self_account.result()=>{
+                    if let Some(account) = result {
+                        // App verifies both the exact current transport's weak
+                        // pointer and the authorization scope before adoption.
+                        if m.frame.ready && m.frame.auth == Auth::Ready && session.current_account_matches(&account) {
+                            m.frame.account = Some(AccountPresentation(Arc::new(account)));
+                            publish(out, m.frame.clone(), false, 0);
+                        } else {
+                            // A genuine authorization change may have happened
+                            // while this result was pending. Only it may rearm.
+                            self_account.reset();
+                        }
+                    }
+                    // Missing/unreadable identity or a valid account without
+                    // a photo are terminal for the current ready authorization.
                     continue;
                 },
                 _=std::future::ready(()), if thumbnails.has_pending()=>{
@@ -1109,6 +1262,12 @@ async fn run_actor(
         };
         if *stop.borrow() {
             break;
+        }
+        if matches!(&item, QueueItem::Action(Action::Logout)) {
+            self_account.logout(&mut m.frame);
+        }
+        if !matches!(&item, QueueItem::Action(Action::RequestThumbnails { .. })) {
+            m.frame.file_info = None;
         }
         let (mut action, folder_target) = match item {
             QueueItem::OpenSuggested { offer, id, preview } => {
@@ -1147,6 +1306,14 @@ async fn run_actor(
             }
         };
         action = match action {
+            Action::InspectFileInfo { id, serial } => {
+                let result = inspect_file_info(&m.frame, session.files(), &id);
+                m.frame.file_info = Some(FileInfoReply { id, serial, result });
+                // Local metadata projection only: no ready/busy change or
+                // Session command, detail request, refresh, preview, or I/O.
+                publish(out, m.frame.clone(), false, 1);
+                continue;
+            }
             Action::RetryTelegram | Action::ConfigureTelegram { .. } => {
                 if !m.frame.login_recovery || m.frame.auth != Auth::Unavailable {
                     publish(out, m.frame.clone(), true, 0);
@@ -1297,6 +1464,7 @@ async fn run_actor(
         }
         m.frame.busy = false;
         native_write.reconcile(&mut m.frame);
+        self_account.reconcile(&session, &mut m.frame);
         publish(out, m.frame.clone(), io, if io { 0 } else { count });
     }
     backup.shutdown().await;
@@ -1540,6 +1708,23 @@ fn permits(m: &Model, key: &str) -> Result<(), String> {
             .into())
     }
 }
+fn inspect_file_info(
+    frame: &Snapshot,
+    files: &[TeleFile],
+    id: &str,
+) -> Result<FileInfo, FileInfoIssue> {
+    if !frame.ready || !frame.catalog_loaded || frame.scope == Scope::Settings {
+        return Err(FileInfoIssue::Unavailable);
+    }
+    let row = frame.row(id).ok_or(FileInfoIssue::Missing)?;
+    let mut matching = files.iter().filter(|f| f.id() == id);
+    let item = matching.next().ok_or(FileInfoIssue::Missing)?;
+    if id.is_empty() || matching.next().is_some() || Row::from_file(item) != *row {
+        return Err(FileInfoIssue::Missing);
+    }
+    Ok(project_file_info(item, files))
+}
+
 fn visible(m: &Model, id: &str) -> Result<(), String> {
     if m.frame.row(id).is_some() {
         Ok(())
@@ -2250,6 +2435,164 @@ mod tests {
         assert_eq!(result.matrix.len(), 21);
         assert_eq!(result.expires_at, 42);
     }
+    #[test]
+    fn real_offline_actor_reads_exact_file_and_recursive_folder_info_without_mutation() {
+        let work = tempfile::tempdir().unwrap();
+        let profile = work.path().join("profile");
+        let source = work.path().join("actor-info.txt");
+        let payload = b"synthetic data must never appear in a metadata reply";
+        std::fs::write(&source, payload).unwrap();
+        let mut c = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut c, |s| s.catalog_loaded && !s.busy);
+        c.dispatch(Action::CreateFolder("Parent".into())).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "Parent")
+        });
+        let folder_id = c.snapshot().rows[0].id.clone();
+        c.dispatch(Action::Open(folder_id.clone())).unwrap();
+        wait_for(&mut c, |s| s.path() == "/Parent");
+        c.dispatch(Action::CreateFolder("Nested".into())).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "Nested")
+        });
+        let nested_id = c.snapshot().rows[0].id.clone();
+        c.dispatch(Action::Open(nested_id)).unwrap();
+        wait_for(&mut c, |s| s.path() == "/Parent/Nested");
+        c.dispatch(Action::Upload(vec![source])).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "actor-info.txt")
+        });
+        let before = std::fs::read(profile.join("catalog.json")).unwrap();
+        let file_id = c.snapshot().rows[0].id.clone();
+        c.dispatch(Action::InspectFileInfo {
+            id: file_id.clone(),
+            serial: 1,
+        })
+        .unwrap();
+        assert!(!c.snapshot().busy);
+        wait_for(&mut c, |s| {
+            s.file_info.as_ref().is_some_and(|r| r.serial == 1)
+        });
+        let file = c
+            .snapshot()
+            .file_info
+            .as_ref()
+            .unwrap()
+            .result
+            .as_ref()
+            .unwrap();
+        assert_eq!(file.name, "actor-info.txt");
+        assert_eq!(file.parent, "/Parent/Nested");
+        assert_eq!(file.total_bytes, Some(payload.len() as u64));
+        assert!(file.modified_ms.is_some() && !file.encrypted && file.folder.is_none());
+        assert!(!format!("{file:?}").contains("never appear"));
+
+        c.dispatch(Action::Navigate(Scope::Drive)).unwrap();
+        wait_for(&mut c, |s| s.path() == "/" && s.file_info.is_none());
+        c.dispatch(Action::InspectFileInfo {
+            id: folder_id.clone(),
+            serial: 2,
+        })
+        .unwrap();
+        wait_for(&mut c, |s| {
+            s.file_info.as_ref().is_some_and(|r| r.serial == 2)
+        });
+        let folder = c
+            .snapshot()
+            .file_info
+            .as_ref()
+            .unwrap()
+            .result
+            .as_ref()
+            .unwrap();
+        assert_eq!(folder.total_bytes, Some(payload.len() as u64));
+        let contents = folder.folder.as_ref().unwrap();
+        assert_eq!((contents.files, contents.folders), (1, 1));
+        assert_eq!(contents.breakdown[0].percent_tenths, Some(1000));
+        assert_eq!(std::fs::read(profile.join("catalog.json")).unwrap(), before);
+
+        // Controller still sees Drive, but queued Archive navigation wins at
+        // the actor. Its exact row lookup must refuse the obsolete id.
+        c.dispatch(Action::Navigate(Scope::Archived)).unwrap();
+        c.dispatch(Action::InspectFileInfo {
+            id: folder_id.clone(),
+            serial: 3,
+        })
+        .unwrap();
+        wait_for(&mut c, |s| {
+            s.scope == Scope::Archived && s.file_info.as_ref().is_some_and(|r| r.serial == 3)
+        });
+        assert_eq!(
+            c.snapshot().file_info.as_ref().unwrap().result,
+            Err(FileInfoIssue::Missing)
+        );
+        assert!(
+            c.dispatch(Action::InspectFileInfo {
+                id: file_id,
+                serial: 4
+            })
+            .is_err()
+        );
+        c.dispatch(Action::Navigate(Scope::Drive)).unwrap();
+        wait_for(&mut c, |s| {
+            s.scope == Scope::Drive && s.row(&folder_id).is_some()
+        });
+        c.dispatch(Action::InspectFileInfo {
+            id: folder_id,
+            serial: 5,
+        })
+        .unwrap();
+        c.dispatch(Action::Navigate(Scope::Archived)).unwrap();
+        wait_for(&mut c, |s| {
+            assert!(
+                s.file_info.is_none(),
+                "an obsolete reply was adopted during navigation"
+            );
+            s.scope == Scope::Archived
+        });
+        c.request_shutdown();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while !c.shutdown_ready() && std::time::Instant::now() < until {
+            c.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(c.shutdown_ready());
+    }
+
+    #[tokio::test]
+    async fn self_account_attempt_is_terminal_until_a_new_ready_generation() {
+        let mut flow = CurrentAccountFlow::default();
+        flow.arm(|| Some(Box::pin(async { None })));
+        assert!(flow.result().await.is_none());
+        assert!(flow.pending.is_none());
+        flow.arm(|| panic!("a missing photo or failed identity must not retry"));
+        let mut frame = Snapshot::starting(Mode::TelegramReadOnly);
+        flow.logout(&mut frame);
+        flow.arm(|| panic!("do not rearm while processing logout"));
+        assert!(frame.account.is_none());
+        flow.reset();
+        flow.arm(|| Some(Box::pin(async { None })));
+        assert!(flow.result().await.is_none());
+    }
+
+    #[test]
+    fn info_lookup_fails_closed_for_unloaded_or_ambiguous_records() {
+        let f = cat::folder_record("/", "Synthetic", "local", 13);
+        let mut m = Model::new(Mode::Offline);
+        m.refresh_state(&json!({"auth":"ready","language":"en"}));
+        assert_eq!(
+            inspect_file_info(&m.frame, std::slice::from_ref(&f), f.id()),
+            Err(FileInfoIssue::Unavailable)
+        );
+        m.frame.catalog_loaded = true;
+        m.project(std::slice::from_ref(&f), 13).unwrap();
+        assert!(inspect_file_info(&m.frame, std::slice::from_ref(&f), f.id()).is_ok());
+        assert_eq!(
+            inspect_file_info(&m.frame, &[f.clone(), f.clone()], f.id()),
+            Err(FileInfoIssue::Missing)
+        );
+    }
+
     #[test]
     fn mail_is_latest_and_retains_completion_flag() {
         let m = Arc::new(Mutex::new(MailSlot::default()));

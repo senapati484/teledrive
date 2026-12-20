@@ -1,13 +1,13 @@
 use crate::{
-    folder_record, join_path, normalize_path, normalized_name, under_backup, within, Error,
-    TeleFile, BACKUP_ROOT,
+    BACKUP_ROOT, Error, TeleFile, folder_record, join_path, normalize_path, normalized_name,
+    under_backup, within,
 };
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
     str::FromStr,
 };
-use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 fn validated_name(name: &str) -> Result<String, Error> {
     let n = normalized_name(name);
@@ -637,9 +637,11 @@ pub enum FileCategory {
     Videos,
     Audio,
     Archives,
+    /// Filter-only subtype: does not change storage breakdown classification.
+    Zip,
     Other,
 }
-tags!(FileCategory,"unknown category","documents"=>FileCategory::Documents,"images"=>FileCategory::Images,"videos"=>FileCategory::Videos,"audio"=>FileCategory::Audio,"archives"=>FileCategory::Archives,"other"=>FileCategory::Other);
+tags!(FileCategory,"unknown category","documents"=>FileCategory::Documents,"images"=>FileCategory::Images,"videos"=>FileCategory::Videos,"audio"=>FileCategory::Audio,"archives"=>FileCategory::Archives,"zip"=>FileCategory::Zip,"other"=>FileCategory::Other);
 impl FileCategory {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -648,21 +650,22 @@ impl FileCategory {
             Self::Videos => "videos",
             Self::Audio => "audio",
             Self::Archives => "archives",
+            Self::Zip => "zip",
             Self::Other => "other",
         }
     }
 }
 
 // Matches the extension families and precedence from upstream fileUtils.ts.
-const IMAGE_EXT:&str="jpg jpeg png gif bmp webp svg tiff tif heic heif ico psd ai raw cr2 nef orf arw dng avif jxl xbm ppm pgm pbm tga";
+const IMAGE_EXT: &str = "jpg jpeg png gif bmp webp svg tiff tif heic heif ico psd ai raw cr2 nef orf arw dng avif jxl xbm ppm pgm pbm tga";
 const VIDEO_EXT: &str =
     "mp4 mkv avi mov wmv flv webm m4v 3gp mpeg mpg ogv ts mts m2ts vob divx xvid rmvb rm asf amv";
 const AUDIO_EXT: &str =
     "mp3 wav ogg m4a flac aac wma opus amr mpga aiff aif mid midi ra au voc oga spx caf mka";
 const ARCHIVE_EXT: &str =
     "zip rar 7z tar gz bz2 xz zipx iso dmg cab pkg deb rpm apk ipa jar war ear tgz";
-const DOC_EXT:&str="pdf txt md doc docx xls xlsx ppt pptx csv rtf odt ods odp epub pages numbers key abw wpd wps tex latex bib ris enl djvu xps oxps";
-const CODE_EXT:&str="js ts jsx tsx html htm css scss sass less vue svelte json xml yaml yml toml ini conf cfg env properties plist lock py go rs c cpp cc cxx c++ h hpp hh cs java kt kts scala groovy clj cljs erl ex exs hs lhs ml mli fs fsx fsi v sv vhd vhdl swift m mm dart gradle sh bash zsh fish ps1 psm1 psd1 bat cmd vbs rb pl pm lua r rmd jl matlab awk sed sql ddl dml graphql gql tf tfvars hcl dockerfile makefile cmake mak mk proto thrift avsc wsdl xsd asm s lisp scm clojure coffee elm nim zig odin php phtml asp aspx jsp erb haml jade pug mustache hbs";
+const DOC_EXT: &str = "pdf txt md doc docx xls xlsx ppt pptx csv rtf odt ods odp epub pages numbers key abw wpd wps tex latex bib ris enl djvu xps oxps";
+const CODE_EXT: &str = "js ts jsx tsx html htm css scss sass less vue svelte json xml yaml yml toml ini conf cfg env properties plist lock py go rs c cpp cc cxx c++ h hpp hh cs java kt kts scala groovy clj cljs erl ex exs hs lhs ml mli fs fsx fsi v sv vhd vhdl swift m mm dart gradle sh bash zsh fish ps1 psm1 psd1 bat cmd vbs rb pl pm lua r rmd jl matlab awk sed sql ddl dml graphql gql tf tfvars hcl dockerfile makefile cmake mak mk proto thrift avsc wsdl xsd asm s lisp scm clojure coffee elm nim zig odin php phtml asp aspx jsp erb haml jade pug mustache hbs";
 pub fn file_category(f: &TeleFile) -> FileCategory {
     let mime = f.mime().trim().to_ascii_lowercase();
     if matches!(mime.as_str(), "inode/directory" | "application/x-directory") {
@@ -826,7 +829,17 @@ pub fn list_view<'a>(
     if let Some(c) = options.category {
         // Upstream applies this predicate after the fuzzy result cap and does
         // not let a folder pass a file category regardless of its suffix.
-        rows.retain(|f| !f.is_dir() && file_category(f) == c);
+        rows.retain(|f| {
+            !f.is_dir()
+                && match c {
+                    FileCategory::Zip => {
+                        f.name().rsplit_once('.').is_some_and(|(stem, extension)| {
+                            !stem.is_empty() && extension.eq_ignore_ascii_case("zip")
+                        })
+                    }
+                    _ => file_category(f) == c,
+                }
+        });
     }
     let sort = match (scope, options.sort) {
         (ViewScope::Recent, ViewSort::NameAsc) => ViewSort::DateDesc,
@@ -990,4 +1003,44 @@ pub fn partition_empty_trash(
         .collect::<Vec<_>>();
     validate_mask_ids(&files, &mask)?;
     Ok(split_records(files, mask))
+}
+
+#[cfg(test)]
+mod zip_filter_tests {
+    use super::*;
+
+    #[test]
+    fn zip_matches_final_case_insensitive_suffix_not_other_archives_or_folders() {
+        let inputs = [
+            ("summer.zip", "application/octet-stream"),
+            ("docs.ZIP", "application/octet-stream"),
+            ("foo.zip.rar", "application/vnd.rar"),
+            ("seven.7z", "application/x-7z-compressed"),
+            ("folder.zip", "inode/directory"),
+            ("noext", "application/zip"),
+            ("fake.zip.tmp", "application/zip"),
+            ("name.zipx", "application/zip"),
+            (".zip", "application/zip"),
+        ];
+        let files: Vec<_> = inputs.iter().enumerate().map(|(i, (name,mime))|
+            TeleFile(serde_json::json!({"id":i.to_string(),"name":name,"mime":mime,"folderPath":"/"}).as_object().unwrap().clone())
+        ).collect();
+        let options = ViewOptions {
+            scope: ViewScope::Drive,
+            path: "/",
+            category: Some(FileCategory::Zip),
+            query: "",
+            filters: SearchFilters::default(),
+            sort: ViewSort::NameAsc,
+        };
+        let selected = list_view(&files, options, 0).unwrap();
+        assert_eq!(
+            selected.iter().map(|it| it.name()).collect::<Vec<_>>(),
+            vec!["docs.ZIP", "summer.zip"]
+        );
+        assert_eq!(file_category(&files[0]), FileCategory::Archives);
+        assert_eq!(file_category(&files[3]), FileCategory::Archives);
+        assert_eq!(FileCategory::Zip.as_str(), "zip");
+        assert_eq!("zip".parse::<FileCategory>().unwrap(), FileCategory::Zip);
+    }
 }
