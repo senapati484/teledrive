@@ -1,6 +1,11 @@
 //! Native physical-pixel coverage. Only small vector masks/corners are
 //! oversampled; the window, text layout, and thumbnails are never upscaled.
-use std::{cell::RefCell, collections::VecDeque, ptr::null_mut};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+    ptr::null_mut,
+};
 use windows_sys::Win32::{
     Foundation::{COLORREF, POINT, RECT},
     Graphics::Gdi::*,
@@ -8,10 +13,120 @@ use windows_sys::Win32::{
 
 pub const SAMPLE: i32 = 4;
 const MAX_SIDE: i32 = 384;
-const CACHE: usize = 160;
+const MASK_CACHE_COUNT: usize = 160;
+// Bounds retained source bitmaps (and their associated GDI memory DCs) on
+// every UI thread. Raster hits never allocate, recolor, or write these pixels.
+const RASTER_CACHE_COUNT: usize = 256;
+const RASTER_CACHE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct IconKey {
+    mask: u64,
+    w: i32,
+    h: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Geometry {
+    Icon(IconKey),
+    Corner { radius: i32, orientation: u8 },
+}
+impl Geometry {
+    fn dimensions(self) -> (i32, i32) {
+        match self {
+            Self::Icon(icon) => (icon.w, icon.h),
+            Self::Corner { radius, .. } => (radius, radius),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct RasterKey {
+    geometry: Geometry,
+    rgb: COLORREF,
+}
+impl RasterKey {
+    fn new(geometry: Geometry, color: COLORREF) -> Self {
+        Self {
+            geometry,
+            rgb: color & 0x00ff_ffff,
+        }
+    }
+}
+
+struct Entry<V> {
+    value: V,
+    bytes: usize,
+    last_use: u64,
+}
+struct Lru<K, V> {
+    map: HashMap<K, Entry<V>>,
+    clock: u64,
+    bytes: usize,
+}
+impl<K: Copy + Eq + Hash, V> Lru<K, V> {
+    fn new() -> Self {
+        Self {
+            map: HashMap::new(),
+            clock: 0,
+            bytes: 0,
+        }
+    }
+    fn stamp(&mut self) -> u64 {
+        if self.clock == u64::MAX {
+            // Serialize by existing order on counter wrap (not merely
+            // remove a possibly recent tile due to a numeric discontinuity).
+            let mut entries = self.map.values_mut().collect::<Vec<_>>();
+            entries.sort_unstable_by_key(|entry| entry.last_use);
+            for (index, entry) in entries.into_iter().enumerate() {
+                entry.last_use = index as u64;
+            }
+            self.clock = self.map.len() as u64;
+        }
+        self.clock += 1;
+        self.clock
+    }
+    fn get(&mut self, key: K) -> Option<&V> {
+        let stamp = self.stamp();
+        let entry = self.map.get_mut(&key)?;
+        entry.last_use = stamp;
+        Some(&entry.value)
+    }
+    fn remove(&mut self, key: K) {
+        if let Some(entry) = self.map.remove(&key) {
+            self.bytes -= entry.bytes;
+        }
+    }
+    fn insert(&mut self, key: K, value: V, bytes: usize) {
+        if bytes > RASTER_CACHE_BYTES {
+            return;
+        }
+        self.remove(key);
+        while self.map.len() >= RASTER_CACHE_COUNT || self.bytes > RASTER_CACHE_BYTES - bytes {
+            let Some(oldest) = self
+                .map
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_use)
+                .map(|(&k, _)| k)
+            else {
+                break;
+            };
+            self.remove(oldest);
+        }
+        let last_use = self.stamp();
+        self.map.insert(
+            key,
+            Entry {
+                value,
+                bytes,
+                last_use,
+            },
+        );
+        self.bytes += bytes;
+    }
+}
 thread_local! {
-    static ICONS: RefCell<VecDeque<(u64, Vec<u8>)>> = const { RefCell::new(VecDeque::new()) };
+    static ICONS: RefCell<VecDeque<(IconKey, Vec<u8>)>> = const { RefCell::new(VecDeque::new()) };
     static CORNERS: RefCell<VecDeque<(i32, Vec<u8>)>> = const { RefCell::new(VecDeque::new()) };
+    static RASTERS: RefCell<Lru<RasterKey, Dib>> = RefCell::new(Lru::new());
 }
 
 struct Dib {
@@ -162,43 +277,129 @@ unsafe fn drawable_clip(target: HDC) -> Result<Option<RECT>, ()> {
     Ok((rect.left < rect.right && rect.top < rect.bottom).then_some(rect))
 }
 
-unsafe fn blend(
-    target: HDC,
-    clip: RECT,
-    tile: RECT,
-    color: COLORREF,
-    sample: impl Fn(usize, usize) -> u8,
-) -> bool {
-    let Some(crop) = intersect(tile, clip) else {
-        return true; // wholly outside this dirty backing bitmap
-    };
-    let (w, h) = (crop.right - crop.left, crop.bottom - crop.top);
-    let (sx, sy) = (
-        (crop.left - tile.left) as usize,
-        (crop.top - tile.top) as usize,
-    );
-    let Some(mut out) = (unsafe { Dib::new(target, w, h) }) else {
-        return false;
-    };
+#[derive(Clone, Copy)]
+struct Crop {
+    dst: RECT,
+    sx: i32,
+    sy: i32,
+}
+impl Crop {
+    fn new(tile: RECT, clip: RECT) -> Option<Self> {
+        let dst = intersect(tile, clip)?;
+        Some(Self {
+            dst,
+            sx: dst.left - tile.left,
+            sy: dst.top - tile.top,
+        })
+    }
+    fn size(self) -> (i32, i32) {
+        (
+            self.dst.right - self.dst.left,
+            self.dst.bottom - self.dst.top,
+        )
+    }
+    unsafe fn paint(self, target: HDC, source: &Dib, sx: i32, sy: i32) -> bool {
+        let (w, h) = self.size();
+        let mode = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        // Rectangle clipping bounds work, but complex holes remain enforced
+        // by the target DC. Equal source/destination extents never resample.
+        unsafe {
+            GdiAlphaBlend(
+                target,
+                self.dst.left,
+                self.dst.top,
+                w,
+                h,
+                source.dc,
+                sx,
+                sy,
+                w,
+                h,
+                mode,
+            ) != 0
+        }
+    }
+}
+
+fn colorize(dst: &mut [u8], w: i32, color: COLORREF, sample: impl Fn(usize, usize) -> u8) {
     let [r, g, b, _] = color.to_le_bytes();
-    // Both destination and source extent shrink by the same pixel amounts.
-    // The bitmap stores the original mask samples, not a scaled sub-image.
-    for (v, row) in unsafe { out.bytes() }
-        .chunks_exact_mut(w as usize * 4)
-        .enumerate()
-    {
+    for (v, row) in dst.chunks_exact_mut(w as usize * 4).enumerate() {
         for (u, pixel) in row.chunks_exact_mut(4).enumerate() {
-            let a = sample(sx + u, sy + v);
+            let a = sample(u, v);
             pixel.copy_from_slice(&[multiply(b, a), multiply(g, a), multiply(r, a), a]);
         }
     }
-    let mode = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: 255,
-        AlphaFormat: AC_SRC_ALPHA as u8,
+}
+
+enum Lookup {
+    Hit,
+    Miss,
+    Unavailable,
+}
+unsafe fn cached_tile(target: HDC, crop: Crop, key: RasterKey) -> Lookup {
+    RASTERS
+        .try_with(|cell| {
+            let Ok(mut cache) = cell.try_borrow_mut() else {
+                return Lookup::Unavailable;
+            };
+            if let Some(source) = cache.get(key) {
+                if unsafe { crop.paint(target, source, crop.sx, crop.sy) } {
+                    Lookup::Hit
+                } else {
+                    // A changed display/exceptional device might reject an old
+                    // DC. Discard it, and use a new target-compatible crop.
+                    cache.remove(key);
+                    Lookup::Unavailable
+                }
+            } else {
+                Lookup::Miss
+            }
+        })
+        .unwrap_or(Lookup::Unavailable)
+}
+
+unsafe fn new_tile(
+    target: HDC,
+    crop: Crop,
+    key: RasterKey,
+    allow_cache: bool,
+    sample: impl Fn(usize, usize) -> u8,
+) -> bool {
+    let (w, h) = crop.size();
+    let (full_w, full_h) = key.geometry.dimensions();
+    let entire = (crop.sx, crop.sy) == (0, 0) && (w, h) == (full_w, full_h);
+    if allow_cache && let Some(mut source) = unsafe { Dib::new(target, full_w, full_h) } {
+        colorize(unsafe { source.bytes() }, full_w, key.rgb, &sample);
+        if unsafe { crop.paint(target, &source, crop.sx, crop.sy) } {
+            let bytes = source.len;
+            let _ = RASTERS.try_with(move |cell| {
+                if let Ok(mut cache) = cell.try_borrow_mut() {
+                    cache.insert(key, source, bytes);
+                }
+            });
+            return true;
+        }
+        if entire {
+            // This source was already equivalent to the target-compatible
+            // fallback. Don't repeat the same attempted blend.
+            return false;
+        }
+    }
+
+    // Preserve the original bounded code path for exceptional allocation or
+    // device/display changes. A narrow dirty rectangle may still be drawable.
+    let Some(mut source) = (unsafe { Dib::new(target, w, h) }) else {
+        return false;
     };
-    unsafe { GdiAlphaBlend(target, crop.left, crop.top, w, h, out.dc, 0, 0, w, h, mode) != 0 }
+    colorize(unsafe { source.bytes() }, w, key.rgb, |u, v| {
+        sample(crop.sx as usize + u, crop.sy as usize + v)
+    });
+    unsafe { crop.paint(target, &source, 0, 0) }
 }
 
 /// Rasterize an icon with exact subpixel position into a small coverage cache.
@@ -225,18 +426,30 @@ pub unsafe fn icon_mask(
         right,
         bottom,
     };
-    let clip = match unsafe { drawable_clip(target) } {
-        Ok(Some(clip)) if intersect(tile, clip).is_some() => clip,
-        Ok(_) => return true,
+    let Some(crop) = (match unsafe { drawable_clip(target) } {
+        Ok(Some(clip)) => Crop::new(tile, clip),
+        Ok(None) => None,
         Err(()) => return false,
+    }) else {
+        return true; // wholly outside this dirty backing bitmap
     };
-    let paint =
-        |mask: &[u8]| unsafe { blend(target, clip, tile, color, |x, y| mask[y * w as usize + x]) };
+    let mask_key = IconKey { mask: key, w, h };
+    let raster_key = RasterKey::new(Geometry::Icon(mask_key), color);
+    let allow_cache = match unsafe { cached_tile(target, crop, raster_key) } {
+        Lookup::Hit => return true,
+        Lookup::Miss => true,
+        Lookup::Unavailable => false,
+    };
+    let paint = |mask: &[u8]| unsafe {
+        new_tile(target, crop, raster_key, allow_cache, |x, y| {
+            mask[y * w as usize + x]
+        })
+    };
     ICONS.with(|cells| {
         let Ok(mut entries) = cells.try_borrow_mut() else {
             return false;
         };
-        if let Some(i) = entries.iter().position(|(k, _)| *k == key) {
+        if let Some(i) = entries.iter().position(|(k, _)| *k == mask_key) {
             if let Some((k, mask)) = entries.remove(i) {
                 let ok = paint(&mask);
                 entries.push_back((k, mask));
@@ -257,10 +470,10 @@ pub unsafe fn icon_mask(
         }
         let ok = paint(&mask);
         if ok {
-            if entries.len() >= CACHE {
+            if entries.len() >= MASK_CACHE_COUNT {
                 entries.pop_front();
             }
-            entries.push_back((key, mask));
+            entries.push_back((mask_key, mask));
         }
         ok
     })
@@ -330,12 +543,23 @@ unsafe fn rounded_fill(target: HDC, clip: RECT, r: RECT, radius: i32, c: COLORRE
             bottom: r.bottom - a,
         },
     ];
-    if !strips
+    let mut strips = strips
         .into_iter()
-        .filter_map(|strip| intersect(strip, visible))
-        .all(|strip| unsafe { fill(target, strip, c) })
-    {
-        return false;
+        .filter_map(|strip| intersect(strip, visible));
+    if let Some(first) = strips.next() {
+        // A shape's straight interior is solid; its three fills can share
+        // the same brush, regardless of which strips are inside the clip.
+        let brush = unsafe { CreateSolidBrush(c) };
+        if brush.is_null() {
+            return false;
+        }
+        let filled = std::iter::once(first)
+            .chain(strips)
+            .all(|strip| unsafe { FillRect(target, &strip, brush) != 0 });
+        unsafe { DeleteObject(brush) };
+        if !filled {
+            return false;
+        }
     }
     CORNERS.with(|entries| {
         let Ok(mut entries) = entries.try_borrow_mut() else {
@@ -355,7 +579,8 @@ unsafe fn rounded_fill(target: HDC, clip: RECT, r: RECT, radius: i32, c: COLORRE
         let n = a as usize;
         [(false, false), (true, false), (false, true), (true, true)]
             .into_iter()
-            .all(|(flip_x, flip_y)| {
+            .enumerate()
+            .all(|(orientation, (flip_x, flip_y))| {
                 let x = if flip_x { r.right - a } else { r.left };
                 let y = if flip_y { r.bottom - a } else { r.top };
                 let tile = RECT {
@@ -364,8 +589,23 @@ unsafe fn rounded_fill(target: HDC, clip: RECT, r: RECT, radius: i32, c: COLORRE
                     right: x + a,
                     bottom: y + a,
                 };
+                let Some(crop) = Crop::new(tile, visible) else {
+                    return true;
+                };
+                let key = RasterKey::new(
+                    Geometry::Corner {
+                        radius: a,
+                        orientation: orientation as u8,
+                    },
+                    c,
+                );
+                let allow_cache = match unsafe { cached_tile(target, crop, key) } {
+                    Lookup::Hit => return true,
+                    Lookup::Miss => true,
+                    Lookup::Unavailable => false,
+                };
                 unsafe {
-                    blend(target, visible, tile, c, |u, v| {
+                    new_tile(target, crop, key, allow_cache, |u, v| {
                         let sx = if flip_x { n - 1 - u } else { u };
                         let sy = if flip_y { n - 1 - v } else { v };
                         mask[sy * n + sx]
@@ -421,6 +661,161 @@ mod tests {
         assert_eq!(multiply(180, 128), 90);
     }
     #[test]
+    fn raster_lru_counts_pixels_and_bytes_and_reuses_recent_tiles() {
+        let mut count = Lru::new();
+        for key in 0..RASTER_CACHE_COUNT {
+            count.insert(key, key, 128);
+        }
+        assert_eq!(count.get(0), Some(&0));
+        count.insert(RASTER_CACHE_COUNT, RASTER_CACHE_COUNT, 128);
+        assert_eq!(count.map.len(), RASTER_CACHE_COUNT);
+        assert_eq!(count.bytes, 128 * RASTER_CACHE_COUNT);
+        assert!(count.get(1).is_none());
+        assert_eq!(count.get(0), Some(&0));
+
+        let mut bytes = Lru::new();
+        let cost = RASTER_CACHE_BYTES / 2;
+        bytes.insert(1, "cold", cost);
+        bytes.insert(2, "hot", cost);
+        assert_eq!(bytes.get(2), Some(&"hot"));
+        bytes.insert(3, "new", 64);
+        assert!(bytes.get(1).is_none());
+        assert_eq!(bytes.get(2), Some(&"hot"));
+        assert_eq!(bytes.bytes, cost + 64);
+        bytes.insert(2, "replace", 64);
+        bytes.insert(4, "oversize", RASTER_CACHE_BYTES + 1);
+        assert_eq!(bytes.bytes, 128);
+        assert_eq!(bytes.map.len(), 2);
+        assert!(bytes.get(4).is_none());
+    }
+
+    #[test]
+    fn raster_key_distinguishes_coverage_dimensions_tint_and_orientation() {
+        let mut tiles = Lru::new();
+        let icon = |w, h, color| RasterKey::new(Geometry::Icon(IconKey { mask: 123, w, h }), color);
+        let corner = |orientation| {
+            RasterKey::new(
+                Geometry::Corner {
+                    radius: 18,
+                    orientation,
+                },
+                0x005cbcdb,
+            )
+        };
+        tiles.insert(icon(17, 19, 0x005cbcdb), 1, 17 * 19 * 4);
+        assert_eq!(tiles.get(icon(17, 19, 0x005cbcdb)), Some(&1));
+        assert!(tiles.get(icon(19, 17, 0x005cbcdb)).is_none());
+        assert!(tiles.get(icon(17, 19, 0x00ffffff)).is_none());
+        for orientation in 0..4 {
+            tiles.insert(corner(orientation), orientation + 2, 18 * 18 * 4);
+        }
+        for orientation in 0..4 {
+            assert_eq!(tiles.get(corner(orientation)), Some(&(orientation + 2)));
+        }
+    }
+
+    #[test]
+    fn offset_crop_has_identical_premultiplied_pixels_to_full_tile() {
+        for radius in [13, 19] {
+            let mask = corner(radius);
+            for (flip_x, flip_y) in [(false, false), (true, false), (false, true), (true, true)] {
+                for color in [0x00f9e8df, 0x00682f1f] {
+                    let n = radius as usize;
+                    let sample = |u, v| {
+                        let sx = if flip_x { n - 1 - u } else { u };
+                        let sy = if flip_y { n - 1 - v } else { v };
+                        mask[sy * n + sx]
+                    };
+                    let mut full = vec![0; n * n * 4];
+                    colorize(&mut full, radius, color, sample);
+                    let (sx, sy, w, h) = (n / 4, n / 3, n / 2, n / 2);
+                    let mut partial = vec![0; w * h * 4];
+                    colorize(&mut partial, w as i32, color, |u, v| sample(sx + u, sy + v));
+                    for (y, row) in partial.chunks_exact(w * 4).enumerate() {
+                        let start = ((sy + y) * n + sx) * 4;
+                        assert_eq!(row, &full[start..start + w * 4]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn warmed_gdi_raster_matches_uncached_crop_in_both_palettes_at_96_and_144_dpi() {
+        use crate::motion_surface::{
+            buffered_frame,
+            tests::{OLD, Pixels},
+        };
+        use crate::paint::Rect;
+        for dpi in [96, 144] {
+            let w = 24 * dpi / 96;
+            let h = 20 * dpi / 96;
+            let tile = Rect::new(10, 8, w, h);
+            let dirty = Rect::new(15, 12, w / 2, h / 2);
+            let hole = Rect::new(dirty.x + 2, dirty.y + 2, 2, 3);
+            let full = Crop::new(tile.win(), tile.win()).unwrap();
+            let crop = Crop::new(tile.win(), dirty.win()).unwrap();
+            for color in [0x004b90db, 0x00eecca8] {
+                let key = RasterKey::new(
+                    Geometry::Icon(IconKey {
+                        mask: u64::MAX - 3,
+                        w,
+                        h,
+                    }),
+                    color,
+                );
+                let warm = Pixels::new(67, 59);
+                let output = Pixels::new(67, 59);
+                let uncached = Pixels::new(67, 59);
+                let asym = |u, v| ((u * 27 + v * 49 + 29) % 255) as u8;
+                let active_handle = || {
+                    RASTERS
+                        .with(|entries| entries.borrow_mut().get(key).map(|source| source.bitmap))
+                        .expect("one stored in-use colorized source")
+                };
+                unsafe {
+                    assert!(new_tile(warm.dc, full, key, true, asym));
+                    let before = active_handle();
+                    assert!(buffered_frame(output.dc, dirty, |dc| {
+                        assert!(fill(dc, dirty.win(), OLD));
+                        let saved = SaveDC(dc);
+                        assert_ne!(saved, 0);
+                        assert!(
+                            ExcludeClipRect(dc, hole.x, hole.y, hole.x + hole.w, hole.y + hole.h)
+                                > 1
+                        );
+                        let painted = matches!(cached_tile(dc, crop, key), Lookup::Hit);
+                        assert_ne!(RestoreDC(dc, saved), 0);
+                        painted
+                    }));
+                    assert_eq!(
+                        active_handle(),
+                        before,
+                        "reuse the same immutable GDI source"
+                    );
+                    assert!(new_tile(uncached.dc, crop, key, false, asym));
+                }
+                for y in 0..59 {
+                    for x in 0..67 {
+                        let expected = if dirty.contains(x, y) && !hole.contains(x, y) {
+                            uncached.pixel(x, y)
+                        } else {
+                            OLD
+                        };
+                        assert_eq!(
+                            output.pixel(x, y),
+                            expected,
+                            "dpi={dpi} color={color:#08x} at ({x}, {y})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn native_icon_rounding_produces_real_color_gradations_at_both_scales() {
         unsafe {
             let Some(mut canvas) = Dib::new(null_mut(), 164, 112) else {
@@ -447,6 +842,7 @@ mod tests {
             }
         }
     }
+    #[cfg(windows)]
     #[test]
     fn translated_settings_corner_paints_match_full_mask_pixel_for_pixel() {
         use crate::{
@@ -519,6 +915,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn clipped_icon_uses_unscaled_mask_coordinates_and_skips_disjoint_paint() {
         use crate::{
@@ -561,6 +958,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn text_has_no_rgb_subpixel_fringes_on_native_physical_surfaces() {
         for dpi in [96, 144] {
