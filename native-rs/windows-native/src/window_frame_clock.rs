@@ -757,6 +757,7 @@ impl Rejection {
 pub(super) struct FrameClock {
     timer: Option<OwnedHandle>,
     high_resolution_enabled: Cell<bool>,
+    message_only: Cell<bool>,
     due: Cell<Option<Instant>>,
     roles: Cell<u8>,
     timer_fallback: Cell<bool>,
@@ -780,6 +781,7 @@ impl FrameClock {
         let timer = OwnedHandle::timer(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION);
         Self {
             high_resolution_enabled: Cell::new(timer.is_some()),
+            message_only: Cell::new(false),
             timer,
             due: Cell::new(None),
             roles: Cell::new(0),
@@ -1002,6 +1004,14 @@ impl FrameClock {
     }
 
     pub(super) fn output_changed(&self, owner: HWND, force: bool) {
+        if self.message_only.get() {
+            if self.roles.get() != 0 && visible(owner) {
+                self.start_fallback(owner);
+            } else {
+                self.suspend(owner);
+            }
+            return;
+        }
         if force {
             self.output_rejected.set(None);
             self.compositor_rejected.set(None);
@@ -1105,6 +1115,30 @@ impl FrameClock {
         Wake::Frame
     }
 
+    /// A broken waitable device/event is not a reason to close the client.
+    /// Keep USER32 messages and low-resolution timing; let PULSE poll the actor.
+    unsafe fn message_only(&self, owner: HWND) {
+        self.message_only.set(true);
+        self.cancel_native();
+        self.stop_software(owner);
+        self.disable_high_resolution();
+        self.native_diagnostic
+            .set(Some(NativeDiagnostic::stage("message_clock_fallback")));
+        if self.roles.get() != 0 && visible(owner) {
+            self.start_fallback(owner);
+        }
+        // Wake regular storage polling even if native wait handles have failed.
+        unsafe { SetTimer(owner, PULSE, 75, None) };
+    }
+
+    fn next_window_message(msg: &mut MSG) -> Wake {
+        match unsafe { GetMessageW(msg, null_mut(), 0, 0) } {
+            -1 => Wake::Failed,
+            0 => Wake::Quit,
+            _ => Wake::Message,
+        }
+    }
+
     /// Wait for actual output/approximate timing or native messages without
     /// polling. A nested native modal does not consume outer present notices.
     pub(super) unsafe fn next(
@@ -1115,6 +1149,9 @@ impl FrameClock {
         activation: Option<&crate::desktop_activation::Event>,
     ) -> Wake {
         loop {
+            if self.message_only.get() {
+                return Self::next_window_message(msg);
+            }
             if self.prefer_message.replace(false)
                 && unsafe { PeekMessageW(msg, null_mut(), 0, 0, PM_REMOVE) } != 0
             {
@@ -1131,11 +1168,7 @@ impl FrameClock {
             let worker = request.map(|(_, worker)| worker);
             let timer = self.timer_handle().filter(|_| self.due.get().is_some());
             if worker.is_none() && timer.is_none() && actor.is_none() && activation.is_none() {
-                return match unsafe { GetMessageW(msg, null_mut(), 0, 0) } {
-                    -1 => Wake::Failed,
-                    0 => Wake::Quit,
-                    _ => Wake::Message,
-                };
+                return Self::next_window_message(msg);
             }
             let mut objects = [null_mut(); 4];
             let mut count = 0;
@@ -1185,7 +1218,8 @@ impl FrameClock {
             match wait {
                 WAIT_OBJECT_0 if worker.is_some() => {
                     let Some((source, worker)) = request else {
-                        return Wake::Failed;
+                        self.message_only(owner);
+                        continue;
                     };
                     match worker.take() {
                         Some(Notice::Blank(hz, route)) => {
@@ -1207,7 +1241,7 @@ impl FrameClock {
                                 self.remember_rate(hz);
                             }
                             if !self.reject_native(owner, source, reason) {
-                                return Wake::Failed;
+                                self.message_only(owner);
                             }
                         }
                         None => {} // obsolete event already drained by a monitor transition
@@ -1237,27 +1271,19 @@ impl FrameClock {
                 }
                 WAIT_TIMEOUT if worker.is_some() => {
                     let Some((source, _)) = request else {
-                        return Wake::Failed;
+                        self.message_only(owner);
+                        continue;
                     };
                     let reason = source.stage("output_watchdog", "compositor_watchdog");
                     if !self.reject_native(owner, source, reason) {
-                        return Wake::Failed;
+                        self.message_only(owner);
                     }
                 }
-                WAIT_FAILED => {
-                    if let Some((source, _)) = request {
-                        let reason = source.stage("output_message_wait", "compositor_message_wait");
-                        if !self.reject_native(owner, source, reason) {
-                            return Wake::Failed;
-                        }
-                    } else {
-                        self.disable_high_resolution();
-                        if !self.start_fallback(owner) {
-                            return Wake::Failed;
-                        }
-                    }
-                }
-                _ => return Wake::Failed,
+                // A wait failure can originate in any of the handles, not
+                // just the currently selected frame clock. Retrying the same
+                // complete set here can spin with a permanently failed handle.
+                WAIT_FAILED => self.message_only(owner),
+                _ => self.message_only(owner),
             }
         }
     }
@@ -1312,6 +1338,52 @@ fn advance(due: Instant, now: Instant, interval: Duration) -> Instant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_clock_degradation_keeps_dispatching_on_real_windows_queue() {
+        let clock = FrameClock::new();
+        let mut msg = MSG::default();
+        let marker = WM_APP + 0x213;
+        unsafe {
+            // Ensure this test thread owns a USER32 queue, then exercise the
+            // same path used after the combined wait fails (not a fake HWND).
+            PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+            let hwnd = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("").as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                10,
+                10,
+                340,
+                220,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            assert_ne!(PostMessageW(hwnd, marker, 7, 0), 0);
+            clock.message_only(hwnd);
+            assert!(clock.message_only.get());
+            assert!(clock.timer_handle().is_none());
+            assert_eq!(
+                clock.native_diagnostic().map(|it| it.0),
+                Some("message_clock_fallback")
+            );
+            loop {
+                assert!(matches!(
+                    clock.next(hwnd, &mut msg, None, None),
+                    Wake::Message
+                ));
+                if msg.message == marker && msg.hwnd == hwnd {
+                    break;
+                }
+            }
+            KillTimer(hwnd, PULSE);
+            assert_ne!(DestroyWindow(hwnd), 0);
+        }
+    }
 
     #[test]
     fn deadline_preserves_phase_and_never_emits_catch_up_frames() {
