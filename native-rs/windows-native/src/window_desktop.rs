@@ -206,6 +206,7 @@ pub(super) unsafe fn handle_tray(h: HWND, data: &WindowData, w: WPARAM, l: LPARA
                             SetForegroundWindow(h);
                         }
                         Ok(Some(TrayAction::Exit)) => {
+                            crate::window_lifecycle::record(crate::window_lifecycle::Event::TrayExit);
                             PostMessageW(h, WM_CLOSE, 0, 0);
                         }
                         _ => {}

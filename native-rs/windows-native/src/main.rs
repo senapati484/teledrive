@@ -36,6 +36,8 @@ mod widget_motion;
 mod window;
 #[cfg(windows)]
 mod window_search;
+#[cfg(windows)]
+mod window_lifecycle;
 
 #[cfg(windows)]
 mod entry {
@@ -58,6 +60,7 @@ mod entry {
         smoke: bool,
         autostart: bool,
         frame_report: Option<PathBuf>,
+        lifecycle_report: Option<PathBuf>,
     }
 
     impl Options {
@@ -79,6 +82,7 @@ mod entry {
                 && !self.autostart
                 && self.profile.is_none()
                 && self.frame_report.is_none()
+                && self.lifecycle_report.is_none()
         }
     }
 
@@ -101,6 +105,15 @@ mod entry {
                 Some("--allow-remote-write") if !options.writable => options.writable = true,
                 Some("--smoke-test") if !options.smoke => options.smoke = true,
                 Some("--autostart") if !options.autostart => options.autostart = true,
+                Some("--lifecycle-report") if options.lifecycle_report.is_none() => {
+                    let path = PathBuf::from(args.next().ok_or("Missing local lifecycle report path.")?);
+                    if !path.is_absolute()
+                        || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                    {
+                        return Err("Choose a new absolute local .json file for the lifecycle report.".into());
+                    }
+                    options.lifecycle_report = Some(path);
+                }
                 Some("--frame-report") if options.frame_report.is_none() => {
                     let path =
                         PathBuf::from(args.next().ok_or("Missing local frame report path.")?);
@@ -280,6 +293,14 @@ mod entry {
 
     fn start(options: Options) -> Result<(), String> {
         let live = options.live();
+        if let Some(path) = options.lifecycle_report.as_deref() {
+            let target = local_report_target(path).map_err(|_| {
+                "Choose a new .json file in an existing folder on a local fixed disk for the lifecycle report.".to_owned()
+            })?;
+            crate::window_lifecycle::enable(&target).map_err(|_| {
+                "Could not open the new local lifecycle report.".to_owned()
+            })?;
+        }
         let login_fixture = login_startup_fixture(&options)?;
         // Offline packaged regression fixtures opt in explicitly and always
         // use their own designated profile. No report env selects a mode.
@@ -403,13 +424,19 @@ mod entry {
         let login_probe = std::env::var_os(LOGIN_FIXTURE).is_some()
             || std::env::var_os(LOGIN_FIXTURE_REPORT).is_some();
         let report_requested = args.iter().any(|arg| arg == "--frame-report");
+        let lifecycle_requested = args.iter().any(|arg| arg == "--lifecycle-report");
         match parse(args).and_then(start) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(()) => {
+                crate::window_lifecycle::record(crate::window_lifecycle::Event::Finished);
+                ExitCode::SUCCESS
+            }
             Err(error) => {
+                crate::window_lifecycle::record(crate::window_lifecycle::Event::Failed);
                 if smoke || brand_probe || welcome_probe || login_probe {
                     eprintln!("RE-TeleDrive smoke failed: {error}");
-                } else if report_requested
-                    && (error.contains("frame report") || error.contains(".json file"))
+                } else if lifecycle_requested && error.contains("lifecycle report")
+                    || report_requested && (error.contains("frame report") || error.contains(".json file"))
+                    || error == "The Windows message loop failed."
                 {
                     display_error(&error);
                 } else {

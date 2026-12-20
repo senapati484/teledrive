@@ -1119,6 +1119,7 @@ impl FrameClock {
     /// Keep USER32 messages and low-resolution timing; let PULSE poll the actor.
     unsafe fn message_only(&self, owner: HWND) {
         self.message_only.set(true);
+        crate::window_lifecycle::record(crate::window_lifecycle::Event::FrameWaitDegraded);
         self.cancel_native();
         self.stop_software(owner);
         self.disable_high_resolution();
