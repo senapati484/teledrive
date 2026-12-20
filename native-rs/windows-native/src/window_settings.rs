@@ -423,6 +423,8 @@ impl State {
                     warning: last.warning.clone(),
                 });
                 BackupPanelStatus {
+                    on_change: view.schedule == Schedule::OnChange,
+                    exclusions: view.exclusions.clone(),
                     sources: view
                         .sources
                         .iter()
@@ -740,6 +742,38 @@ impl State {
                         value,
                     ),
                 )
+            }
+            SettingsHit::BackupOnChange if frame.backup.view.is_some() && !frame.backup.running => {
+                self.dispatch(
+                    h,
+                    Action::Backup(BackupRequest::SetSchedule(Schedule::OnChange)),
+                );
+            }
+            SettingsHit::BackupRepair if frame.backup.view.is_some() && !frame.backup.running => {
+                self.dispatch(h, Action::Backup(BackupRequest::Repair));
+            }
+            SettingsHit::BackupExclusions if !frame.backup.running => {
+                if let Some(view) = frame.backup.view.as_ref()
+                    && let Some(rules) = input_dialog(
+                        h,
+                        self.depth,
+                        lang.text("Backup exclusions", "Исключения"),
+                        lang.text(
+                            "Up to 20 patterns: *.tmp; cache; logs/**",
+                            "До 20 шаблонов: *.tmp; cache; logs/**",
+                        ),
+                        &view.exclusions.join("; "),
+                        false,
+                    )
+                {
+                    let patterns = rules
+                        .split(';')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    self.dispatch(h, Action::Backup(BackupRequest::Exclusions(patterns)));
+                }
             }
             SettingsHit::BackupAddRoot if frame.backup.view.is_some() && !frame.backup.running => {
                 if let Some(path) = choose_backup_source(

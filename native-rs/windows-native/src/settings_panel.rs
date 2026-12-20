@@ -56,6 +56,9 @@ pub enum SettingsHit {
     SetNotificationsBackgroundOnly(bool),
     TestNotification,
     BackupAddRoot,
+    BackupExclusions,
+    BackupRepair,
+    BackupOnChange,
     BackupRemoveRoot(u64),
     BackupSetSchedule(u32),
     BackupRunNow,
@@ -133,6 +136,8 @@ impl Default for PanelCaps {
 /// unavailable, not an empty or completed backup. Paths are display-only.
 #[derive(Clone, Debug, Default)]
 pub struct BackupPanelStatus {
+    pub on_change: bool,
+    pub exclusions: Vec<String>,
     pub sources: Vec<BackupSourceStatus>,
     pub schedule_minutes: u32,
     pub output: PathBuf,
@@ -1216,14 +1221,43 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.backup_destination(backup);
             self.backup_schedule(backup);
             self.backup_activity(backup);
-            self.notice(lang.text(
-                "Automatic runs work only while RE-TeleDrive is open, including in the tray. File watching and exclusion rules are not available.",
-                "Копии по расписанию создаются, пока RE-TeleDrive открыт, в том числе в трее. Отслеживание изменений и правила исключения недоступны.",
-            ));
+            let p = self.p;
+            let editable = self.backup_editable(backup);
+            self.begin_card(
+                lang.text("Exclusions and repair", "Исключения и проверка"),
+                "",
+                p(177),
+            );
+            let detail = if backup.exclusions.is_empty() {
+                lang.text("No custom exclusions", "Нет своих исключений")
+                    .to_owned()
+            } else {
+                backup.exclusions.join("; ")
+            };
+            self.items.text(
+                self.r(p(24), p(50), self.w - p(48), p(22)),
+                detail,
+                Type::Small,
+                Tone::Secondary,
+            );
+            self.action_button(
+                self.r(p(24), p(80), self.w - p(48), p(32)),
+                lang.text("Edit exclusions", "Изменить исключения"),
+                editable.then_some(SettingsHit::BackupExclusions),
+                false,
+            );
+            self.action_button(
+                self.r(p(24), p(123), self.w - p(48), p(32)),
+                lang.text("Verify and repair copies", "Проверить и восстановить копии"),
+                (editable && backup.can_run && !backup.sources.is_empty())
+                    .then_some(SettingsHit::BackupRepair),
+                false,
+            );
+            self.y += p(197);
         } else {
             self.notice(lang.text(
-                "Local backup controls are not available in this session.",
-                "Локальное резервное копирование недоступно в этом сеансе.",
+                "Open a writable profile to manage local backups.",
+                "Откройте профиль с правом записи для управления локальными копиями.",
             ));
         }
         if let Some(row) = rows(Section::Backup)
@@ -1361,9 +1395,10 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             h,
         );
         let destination = if backup.output.as_os_str().is_empty() {
-            std::borrow::Cow::Borrowed(
-                lang.text("Location not available.", "Расположение недоступно."),
-            )
+            std::borrow::Cow::Borrowed(lang.text(
+                "Choose a source folder first.",
+                "Сначала выберите исходную папку.",
+            ))
         } else {
             backup.output.to_string_lossy()
         };
@@ -1420,8 +1455,15 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             );
             let label = choice.title.get(lang);
             let minutes = backup_schedule_minutes(choice.value);
-            let current = minutes == Some(backup.schedule_minutes);
-            let hit = if runnable && choice.supported {
+            let watch = choice.value == "on-change";
+            let current = if backup.on_change {
+                watch
+            } else {
+                minutes == Some(backup.schedule_minutes)
+            };
+            let hit = if runnable && watch {
+                Some(SettingsHit::BackupOnChange)
+            } else if runnable && choice.supported {
                 minutes.map(SettingsHit::BackupSetSchedule)
             } else {
                 None
@@ -1455,7 +1497,13 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.items.target(hit, r, label);
         }
         let base = p(80) + rows_h;
-        let next = if backup.schedule_minutes == 0 {
+        let next = if backup.on_change {
+            lang.text(
+                "Check for changes every 30 seconds.",
+                "Проверять изменения каждые 30 секунд.",
+            )
+            .to_owned()
+        } else if backup.schedule_minutes == 0 {
             lang.text(
                 "Automatic backup is off.",
                 "Автоматическое копирование выключено.",
@@ -1492,8 +1540,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         self.items.wrap(
             self.r(p(24), base + p(27), self.w - p(48), p(36)),
             lang.text(
-                "Run-on-change is not available on Windows in this build.",
-                "Запуск при изменении файлов в этой сборке Windows не поддерживается.",
+                "Automatic runs require the app to stay open, including in the tray.",
+                "Для запуска по расписанию приложение должно быть открыто или свёрнуто в трей.",
             ),
             Type::Small,
             Tone::Secondary,
@@ -1585,7 +1633,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     self.r(p(24), p(157), self.w - p(48), p(21)),
                     format!(
                         "{}: {}",
-                        lang.text("Missing folders", "Недоступно папок"),
+                        lang.text("Missing folders", "Не найдено папок"),
                         last.missing_roots
                     ),
                     Type::Small,
@@ -5549,7 +5597,7 @@ mod tests {
         let s = snapshot();
         let backup = example_backup();
         let l = SettingsLayout::new_with_backup(
-            Rect::new(0, 0, 1200, 1510),
+            Rect::new(0, 0, 1200, 1800),
             96,
             Section::Backup,
             0,
@@ -5565,6 +5613,9 @@ mod tests {
         assert!(hits.contains(&SettingsHit::BackupRemoveRoot(15)));
         assert!(!hits.contains(&SettingsHit::BackupRemoveRoot(0)));
         assert!(hits.contains(&SettingsHit::BackupAddRoot));
+        assert!(hits.contains(&SettingsHit::BackupOnChange));
+        assert!(hits.contains(&SettingsHit::BackupExclusions));
+        assert!(hits.contains(&SettingsHit::BackupRepair));
         assert!(hits.contains(&SettingsHit::BackupRunNow));
         assert!(!hits.contains(&SettingsHit::BackupCancel));
         assert!(hits.contains(&SettingsHit::BackupOpenFolder));

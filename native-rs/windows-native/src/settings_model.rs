@@ -309,7 +309,7 @@ pub const BACKUP_INTERVALS: &[Choice] = &[
         "on-change",
         "On change",
         "При изменении",
-        false,
+        true,
         "backup.cadence.onChange"
     ),
     opt!(
@@ -472,13 +472,13 @@ const BACKUP: &[SettingRow] = &[
         "backup_exclusions",
         "sources",
         Action,
-        Unavailable,
+        Ready,
         Some("[]"),
         "backup.excludes.title",
         "Excluded paths",
         "Исключения",
-        "Original supports up to 20 additional exclusion patterns in the UI.",
-        "Оригинал поддерживает до 20 дополнительных шаблонов исключения."
+        "Skip up to 20 custom patterns.",
+        "До 20 пользовательских шаблонов."
     ),
     row!(
         "backup_cadence",
@@ -489,8 +489,8 @@ const BACKUP: &[SettingRow] = &[
         "backup.cadence.title",
         "Backup schedule",
         "Расписание копирования",
-        "Schedule a local backup while this Windows app is running. Changes are not watched.",
-        "Локальные копии создаются по расписанию, пока работает приложение Windows. Изменения не отслеживаются."
+        "Watch for changes or run at intervals.",
+        "Проверять изменения или копировать по расписанию."
     ),
     row!(
         "backup_last_result",
@@ -556,13 +556,13 @@ const BACKUP: &[SettingRow] = &[
         "backup_rebuild_manifest",
         "maintenance",
         Action,
-        Unavailable,
+        Ready,
         None,
         "backup.rebuildManifest",
         "Rebuild backup manifest",
         "Восстановить список резервных копий",
-        "Recovery and rewriting need a verified device backup runner.",
-        "Для восстановления и перезаписи нужен проверенный модуль копирования."
+        "Recheck hashes and rebuild damaged copies from their sources.",
+        "Сверить хеши и восстановить повреждённые копии из исходных файлов."
     ),
     row!(
         "backup_android_storage",
