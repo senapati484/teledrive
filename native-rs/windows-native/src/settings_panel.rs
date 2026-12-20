@@ -3169,6 +3169,16 @@ unsafe fn draw_layers(
             } else {
                 &l.targets[..l.static_target_count]
             };
+            if paint == PanelPaint::ScrollOverlays && focused.is_some() {
+                // The bitmap restores chrome pixels, not the DC state that
+                // ordinary static text leaves before the inner body/rail
+                // SaveDC. Native XOR focus uses that foreground color.
+                // Reproduce only the last static text write under this
+                // exact client/dirty clip; no synthetic color if none drew.
+                if let Some(ink) = last_static_text_ink(dc, &l.static_items, palette) {
+                    SetTextColor(dc, ink);
+                }
+            }
             draw_panel_focus(dc, targets, l.dpi, focused);
         }
         RestoreDC(dc, saved) != 0
@@ -3189,12 +3199,32 @@ unsafe fn draw_panel_focus(
 }
 
 #[cfg(windows)]
-unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
+unsafe fn item_clip(dc: HDC) -> Result<Option<Rect>, ()> {
     let mut raw_clip = RECT::default();
-    let clip = match unsafe { GetClipBox(dc, &mut raw_clip) } {
-        0 => None, // GDI query error: keep the ordinary draw fallback
-        1 => return,
-        _ => Some(Rect::from_win(raw_clip)),
+    match unsafe { GetClipBox(dc, &mut raw_clip) } {
+        0 => Ok(None), // GDI query error: ordinary drawing visits all items
+        1 => Err(()),  // empty region: no draw or foreground change
+        _ => Ok(Some(Rect::from_win(raw_clip))),
+    }
+}
+
+#[cfg(windows)]
+unsafe fn last_static_text_ink(dc: HDC, items: &[Item], palette: Palette) -> Option<u32> {
+    let clip = unsafe { item_clip(dc) }.ok()?;
+    items.iter().rev().find_map(|item| match item {
+        Item::Text(r, _, _, ink, ..)
+            if r.w > 0 && r.h > 0 && clip.is_none_or(|c| intersection(c, *r).is_some()) =>
+        {
+            Some(ink.get(palette))
+        }
+        _ => None,
+    })
+}
+
+#[cfg(windows)]
+unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
+    let Ok(clip) = (unsafe { item_clip(dc) }) else {
+        return;
     };
     for i in items {
         // In particular, do not allocate rounded-card raster buffers for
@@ -3628,6 +3658,11 @@ mod tests {
                         assert!(fill(target, client, 0x0071249b));
                         slots[idx] = SaveDC(target);
                         assert_ne!(slots[idx], 0);
+                        // A viewport-only dirty paint sees no static labels.
+                        // Both paths must then preserve the incoming focus ink.
+                        if trial % 2 == 1 {
+                            assert_ne!(SetTextColor(target, 0x000e2034), u32::MAX);
+                        }
                         let clip = if trial % 2 == 0 {
                             client
                         } else {
