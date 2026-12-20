@@ -31,6 +31,6 @@ mod sender_pool;
 
 pub use configuration::ConnectionParams;
 pub use errors::{InvocationError, ReadError, RpcError};
-pub use net::ServerAddr;
+pub use net::{Connector, ServerAddr, Stream};
 pub use sender::{Sender, connect, connect_with_auth, generate_auth_key};
 pub use sender_pool::{SenderPool, SenderPoolHandle, SenderPoolRunner};

@@ -149,8 +149,14 @@ impl TelegramApplication {
     }
 }
 
+#[cfg(feature = "native-proxy")]
+pub use re_teledrive_telegram::{Connector, Stream};
+
 /// Configuration is selected while the native process holds the profile lock.
 pub struct NativeTelegramSettings {
+    /// A custom dialer replaces environment/direct selection for every DC.
+    #[cfg(feature = "native-proxy")]
+    pub connector: Option<std::sync::Arc<dyn Connector>>,
     pub route: OwnedConnectionRoute,
     pub application: TelegramApplication,
 }

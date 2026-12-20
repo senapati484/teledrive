@@ -6,6 +6,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [features]
+native-proxy = ["re-teledrive-telegram/native-proxy"]
 native-thumbnails = ["dep:image"]
 
 [dependencies]

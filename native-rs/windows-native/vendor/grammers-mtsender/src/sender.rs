@@ -200,7 +200,7 @@ impl<T: Transport, M: Mtp> Sender<T, M> {
             write_len
         );
 
-        let (mut reader, mut writer) = self.stream.split();
+        let (reader, writer) = self.stream.split();
         let sleep = sleep_until(self.next_ping);
 
         let res = tokio::select! {

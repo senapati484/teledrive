@@ -262,22 +262,24 @@ impl SenderPoolRunner {
     ) -> Result<Sender<transport::Full, mtp::Encrypted>, InvocationError> {
         let transport = transport::Full::new;
 
-        #[cfg(feature = "proxy")]
         let addr = || {
+            if let Some(connector) = &self.connection_params.connector {
+                return ServerAddr::Custom {
+                    dc: dc_option.id,
+                    address: dc_option.ipv4.into(),
+                    connector: std::sync::Arc::clone(connector),
+                };
+            }
+            #[cfg(feature = "proxy")]
             if let Some(proxy) = self.connection_params.proxy_url.clone() {
-                ServerAddr::Proxied {
+                return ServerAddr::Proxied {
                     address: dc_option.ipv4.into(),
                     proxy,
-                }
-            } else {
-                ServerAddr::Tcp {
-                    address: dc_option.ipv4.into(),
-                }
+                };
             }
-        };
-        #[cfg(not(feature = "proxy"))]
-        let addr = || ServerAddr::Tcp {
-            address: dc_option.ipv4.into(),
+            ServerAddr::Tcp {
+                address: dc_option.ipv4.into(),
+            }
         };
 
         let init_connection = tl::functions::InvokeWithLayer {
@@ -308,7 +310,7 @@ impl SenderPoolRunner {
                 sender = connect(transport(), addr()).await?;
                 sender.invoke(&init_connection).await?
             }
-            Err(e) => return Err(dbg!(e).into()),
+            Err(e) => return Err(e.into()),
         };
 
         self.update_config(remote_config);

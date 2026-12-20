@@ -5,6 +5,9 @@ edition = "2024"
 license = "GPL-3.0-only"
 description = "Authenticated Telegram transport for RE-TeleDrive"
 
+[features]
+native-proxy = []
+
 [dependencies]
 grammers-client = { version = "=0.8.1", features = ["proxy"] }
 re-teledrive-transfer = { path = "../transfer" }

@@ -8,3 +8,6 @@ resolver = "2"
 lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
+
+[patch.crates-io]
+grammers-mtsender = { path = "windows-native/vendor/grammers-mtsender" }

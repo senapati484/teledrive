@@ -298,9 +298,23 @@ impl App {
             remote::selected_proxy(selected.route.as_route()).map_err(|_| RouteUnavailable)?;
         // An ID-only legacy deployment can still open its authorized SDK
         // session. A fresh session must configure the full pair before login.
-        let telegram =
+        let open = || {
             remote::open_resolved_with_id(&self.profile, proxy.as_deref(), selected.application.id)
-                .map_err(|_| SessionUnavailable)?;
+        };
+        #[cfg(feature = "native-proxy")]
+        let telegram = if let Some(connector) = selected.connector {
+            crate::storage::session_dir(&self.profile).map_err(|_| SessionUnavailable)?;
+            re_teledrive_telegram::Telegram::open_routed(
+                &self.profile.join("account"),
+                selected.application.id,
+                connector,
+            )
+            .map_err(|_| SessionUnavailable)?
+        } else {
+            open().map_err(|_| SessionUnavailable)?
+        };
+        #[cfg(not(feature = "native-proxy"))]
+        let telegram = open().map_err(|_| SessionUnavailable)?;
         self.native_attempt = self.native_attempt.saturating_add(1);
         let state = match tokio::time::timeout(NATIVE_CONNECT_LIMIT, telegram.is_authorized()).await
         {

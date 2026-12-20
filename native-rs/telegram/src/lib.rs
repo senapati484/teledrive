@@ -1,5 +1,7 @@
 //! Telegram transport. Authentication/protocol and rate limits are handled by grammers.
 #![forbid(unsafe_code)]
+#[cfg(feature = "native-proxy")]
+pub use grammers_mtsender::{Connector, Stream};
 mod channel;
 mod files;
 mod session;

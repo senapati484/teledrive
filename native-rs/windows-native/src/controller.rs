@@ -889,6 +889,7 @@ fn select_login(
     *loaded = Some(route);
     let application = crate::telegram_setup::load(path)?;
     Ok(NativeTelegramSettings {
+        connector: None,
         route: selected,
         application,
     })

@@ -165,22 +165,46 @@ impl Telegram {
         if proxy.is_some_and(|p| !p.starts_with("socks5://")) {
             return Err(Error::Invalid("only SOCKS5 proxy URLs are supported"));
         }
-        if api_id <= 0 {
-            return Err(Error::Invalid("invalid Telegram application id"));
-        }
-        let rt = tokio::runtime::Handle::try_current()
-            .map_err(|_| Error::Invalid("Tokio runtime required"))?;
-        let path = prepare_session_directory(dir.as_ref())?;
-        let session =
-            Arc::new(SqliteSession::open(path).map_err(|e| Error::Session(e.to_string()))?);
-        let pool = SenderPool::with_configuration(
-            Arc::clone(&session),
+        Self::open_pool(
+            dir.as_ref(),
             api_id,
             ConnectionParams {
                 proxy_url: proxy.map(str::to_owned),
                 ..Default::default()
             },
-        );
+        )
+    }
+
+    /// Open a pool whose every data center uses the supplied route.
+    ///
+    /// # Errors
+    /// Fails on invalid application id, missing runtime or session storage errors.
+    #[cfg(feature = "native-proxy")]
+    pub fn open_routed(
+        dir: &Path,
+        api_id: i32,
+        connector: Arc<dyn grammers_mtsender::Connector>,
+    ) -> Result<Self> {
+        Self::open_pool(
+            dir,
+            api_id,
+            ConnectionParams {
+                connector: Some(connector),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn open_pool(dir: &Path, api_id: i32, params: ConnectionParams) -> Result<Self> {
+        if api_id <= 0 {
+            return Err(Error::Invalid("invalid Telegram application id"));
+        }
+        let rt = tokio::runtime::Handle::try_current()
+            .map_err(|_| Error::Invalid("Tokio runtime required"))?;
+        let path = prepare_session_directory(dir)?;
+        let session =
+            Arc::new(SqliteSession::open(path).map_err(|e| Error::Session(e.to_string()))?);
+        let pool = SenderPool::with_configuration(Arc::clone(&session), api_id, params);
         let client = Client::new(&pool);
         // Same authorized connection pool; expose waits to the transfer-wide limiter
         // rather than allowing independent SDK tasks to sleep/retry on their own.

@@ -8,10 +8,13 @@ publish = false
 
 [workspace]
 
+[patch.crates-io]
+grammers-mtsender = { path = "vendor/grammers-mtsender" }
+
 [dependencies]
 ring = "0.17.14"
 globset = "0.4"
-re-teledrive = { path = "../app", features = ["native-thumbnails"] }
+re-teledrive = { path = "../app", features = ["native-thumbnails", "native-proxy"] }
 re-teledrive-content = { path = "../content" }
 cap-std = "4"
 cap-primitives = "4"

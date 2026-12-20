@@ -16,6 +16,8 @@ const DEFAULT_LOCALE: &str = "en";
 ///
 /// Some fields are hidden to encourage using the Struct Update Syntax with a default.
 pub struct ConnectionParams {
+    /// A per-pool custom connection route, taking precedence over proxy_url.
+    pub connector: Option<std::sync::Arc<dyn crate::Connector>>,
     /// "Device model" according to [`initConnection`](https://core.telegram.org/method/initConnection).
     pub device_model: String,
     /// "Operation system version" according to [`initConnection`](https://core.telegram.org/method/initConnection).
@@ -62,6 +64,7 @@ impl Default for ConnectionParams {
         }
 
         Self {
+            connector: None,
             device_model: format!("{} {}", info.os_type(), info.bitness()),
             system_version: info.version().to_string(),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
