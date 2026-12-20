@@ -373,6 +373,14 @@ impl SettingsScrollbar {
     }
 }
 
+/// Host action feedback may also report successful actions; Backup's
+/// separate field is an actual runtime error and stays in its own section.
+#[derive(Clone, Copy, Default)]
+pub struct PanelFeedback<'a> {
+    pub host: &'a str,
+    pub backup_error: Option<&'a str>,
+}
+
 pub struct SettingsLayout {
     pub client: Rect,
     pub viewport: Rect,
@@ -423,6 +431,31 @@ impl SettingsLayout {
         c: PanelCaps,
         backup: Option<&BackupPanelStatus>,
         proxy: Option<&ProxyPanelStatus>,
+    ) -> Self {
+        Self::new_with_feedback(
+            client,
+            dpi,
+            section,
+            scroll,
+            s,
+            c,
+            backup,
+            proxy,
+            PanelFeedback::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_feedback(
+        client: Rect,
+        dpi: u32,
+        section: Section,
+        scroll: i32,
+        s: &Snapshot,
+        c: PanelCaps,
+        backup: Option<&BackupPanelStatus>,
+        proxy: Option<&ProxyPanelStatus>,
+        feedback: PanelFeedback<'_>,
     ) -> Self {
         let dpi = dpi.clamp(48, 768);
         let p = |v| px(dpi, v);
@@ -507,7 +540,10 @@ impl SettingsLayout {
         let mut motion_content = None;
         let mut sheet_contour = None;
         if menu {
-            let y = below + p(8);
+            let x = client.x + p(12);
+            let w = (client.w - p(24)).max(0);
+            let mut y = below + p(8);
+            y += feedback_card(&mut body, (x, y, w), feedback.host, Tone::Secondary, p);
             for (i, tab) in sections.iter().copied().enumerate() {
                 let r = Rect::new(
                     client.x + p(12),
@@ -586,7 +622,7 @@ impl SettingsLayout {
                 c,
             };
             let top = flow.y;
-            flow.section(section, backup, proxy);
+            flow.section(section, backup, proxy, feedback);
             let box_height = flow.y.saturating_sub(top);
             if flow.w > 0 && box_height > 0 {
                 motion_content = Some(Rect::new(flow.x, top, flow.w, box_height));
@@ -798,6 +834,70 @@ fn completion_label(s: BackupCompletion, l: Language) -> &'static str {
     }
 }
 
+/// A real item in the document, not an opaque overlay on the card. Count
+/// conservatively estimated visual lines so ordinary localized diagnostics
+/// can wrap without cutting off the rest of the message or subsequent rows.
+fn feedback_card(
+    layer: &mut Layer,
+    (x, y, w): (i32, i32, i32),
+    message: &str,
+    tone: Tone,
+    p: impl Fn(i32) -> i32,
+) -> i32 {
+    let message = message.trim();
+    if message.is_empty() || w <= p(24) {
+        return 0;
+    }
+    let with_icon = w >= p(96);
+    let left = p(if with_icon { 42 } else { 12 });
+    let text_w = (w - left - p(14)).max(1);
+    let columns = (text_w / p(9).max(1)).max(1) as usize;
+    let lines = message
+        .lines()
+        .map(|line| {
+            let mut rows: usize = 1;
+            let mut filled: usize = 0;
+            for word in line.split_whitespace() {
+                let letters = word.chars().count();
+                let needed = letters.saturating_add(usize::from(filled > 0));
+                if filled > 0 && filled.saturating_add(needed) > columns {
+                    rows = rows.saturating_add(1);
+                    filled = 0;
+                }
+                filled = filled.saturating_add(letters.saturating_add(usize::from(filled > 0)));
+                if filled > columns {
+                    rows = rows.saturating_add((filled - 1) / columns);
+                    filled = (filled - 1) % columns + 1;
+                }
+            }
+            rows
+        })
+        .fold(0_usize, usize::saturating_add);
+    let rows = lines.clamp(1, 128) as i32;
+    let height = p(24 + rows * 18).max(p(48));
+    layer.shape(
+        Rect::new(x, y, w, height),
+        p(16),
+        Tone::NeutralWell,
+        Some(Tone::Border),
+    );
+    if with_icon {
+        layer.glyph(
+            Rect::new(x + p(12), y + p(12), p(22), p(22)),
+            Icon::Info,
+            17,
+            tone,
+        );
+    }
+    layer.wrap(
+        Rect::new(x + left, y + p(12), text_w, height - p(24)),
+        message,
+        Type::Small,
+        tone,
+    );
+    height + p(16)
+}
+
 struct Flow<'a, P: Fn(i32) -> i32 + Copy> {
     items: &'a mut Layer,
     p: P,
@@ -816,6 +916,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         section: Section,
         backup: Option<&BackupPanelStatus>,
         proxy: Option<&ProxyPanelStatus>,
+        feedback: PanelFeedback<'_>,
     ) {
         let p = self.p;
         let lang = self.s.language;
@@ -829,6 +930,28 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             Tone::Secondary,
         );
         self.y += p(if self.w < p(440) { 88 } else { 78 });
+        let backup_error = feedback
+            .backup_error
+            .filter(|_| section == Section::Backup)
+            .map(str::trim);
+        if let Some(message) = backup_error {
+            self.y += feedback_card(
+                self.items,
+                (self.x, self.y, self.w),
+                message,
+                Tone::Danger,
+                p,
+            );
+        }
+        if Some(feedback.host.trim()) != backup_error {
+            self.y += feedback_card(
+                self.items,
+                (self.x, self.y, self.w),
+                feedback.host,
+                Tone::Secondary,
+                p,
+            );
+        }
         match section {
             Section::Appearance => self.themes(),
             Section::Language => self.languages(),
@@ -2625,6 +2748,101 @@ mod tests {
         s.capabilities.settings = true;
         s
     }
+    #[test]
+    fn backup_error_is_visible_in_flow_without_changing_the_rounded_sheet() {
+        let s = snapshot();
+        let message = "Device Backup needs a private profile in the local application data folder.";
+        let host = "Copied to clipboard";
+        let feedback = PanelFeedback {
+            host,
+            backup_error: Some(message),
+        };
+        let notice_rect = |layout: &SettingsLayout, label: &str, tone: Tone| {
+            layout.body_items.iter().find_map(|item| match item {
+                Item::Text(r, text, Type::Small, color, true, false)
+                    if text == label && *color == tone =>
+                {
+                    Some(*r)
+                }
+                _ => None,
+            })
+        };
+        for dpi in [96, 144] {
+            let p = |value| px(dpi, value);
+            let client = Rect::new(0, 0, p(1050), p(490));
+            let base =
+                SettingsLayout::new(client, dpi, Section::Backup, 0, &s, PanelCaps::default());
+            let layout = |section, scroll| {
+                SettingsLayout::new_with_feedback(
+                    client,
+                    dpi,
+                    section,
+                    scroll,
+                    &s,
+                    PanelCaps::default(),
+                    None,
+                    None,
+                    feedback,
+                )
+            };
+            let failed = layout(Section::Backup, 0);
+            let (sheet, radius) = failed.sheet_contour().expect("rounded desktop sheet");
+            assert_eq!(failed.sheet_contour(), base.sheet_contour());
+            assert_eq!(failed.viewport, base.viewport);
+            assert_eq!(failed.static_items.len(), base.static_items.len());
+            assert!(failed.max_scroll > base.max_scroll);
+            let content = failed.motion_content().expect("body remains animated");
+            let error = notice_rect(&failed, message, Tone::Danger).expect("real Backup failure");
+            assert_eq!(intersection(failed.viewport, error), Some(error));
+            assert_eq!(intersection(content, error), Some(error));
+            assert!(error.x > sheet.x + radius && right(error) < right(sheet) - radius);
+            assert!(error.y > sheet.y + radius && bottom(error) < bottom(sheet) - radius);
+            let status =
+                notice_rect(&failed, host, Tone::Secondary).expect("ordinary feedback retained");
+            assert!(status.y > bottom(error));
+            let scrolled = layout(Section::Backup, p(50));
+            let moved = notice_rect(&scrolled, message, Tone::Danger).unwrap();
+            assert_eq!(moved.y, error.y - scrolled.scroll);
+            assert_eq!(scrolled.sheet_contour(), failed.sheet_contour());
+            let general = layout(Section::General, 0);
+            assert_eq!(notice_rect(&general, message, Tone::Danger), None);
+            assert!(notice_rect(&general, host, Tone::Secondary).is_some());
+        }
+    }
+
+    #[test]
+    fn compact_section_picker_preserves_host_feedback_without_mounting_the_backup_pane() {
+        let s = snapshot();
+        let cap = PanelCaps {
+            compact_menu: true,
+            ..PanelCaps::default()
+        };
+        let layout = SettingsLayout::new_with_feedback(
+            Rect::new(0, 0, 430, 600),
+            96,
+            Section::Backup,
+            0,
+            &s,
+            cap,
+            None,
+            None,
+            PanelFeedback {
+                host: "Could not sign out",
+                backup_error: Some("Private Backup store is unavailable"),
+            },
+        );
+        assert!(layout.compact);
+        assert_eq!(layout.motion_content(), None);
+        assert!(layout.body_items.iter().any(|item| matches!(
+            item,
+            Item::Text(r, text, Type::Small, Tone::Secondary, true, false)
+                if text == "Could not sign out" && intersection(*r, layout.viewport) == Some(*r)
+        )));
+        assert!(!layout.body_items.iter().any(|item| matches!(
+            item, Item::Text(_, text, _, _, _, _) if text == "Private Backup store is unavailable"
+        )));
+    }
+
     #[test]
     fn all_original_settings_sections_have_a_real_natural_motion_box() {
         let s = snapshot();

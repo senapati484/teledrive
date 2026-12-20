@@ -27,7 +27,7 @@ use crate::{
         AutostartState, LaunchMode, NotificationAvailability, NotificationKind, NotificationOutcome,
     },
     settings_model::{self, Section},
-    settings_panel::{self, PanelCaps, SettingsHit, SettingsLayout, StorageStats},
+    settings_panel::{self, PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, StorageStats},
     state::{DesktopPreference, SyncInterval},
     widget_motion::{PanelContour, composite_settings_body},
 };
@@ -46,6 +46,7 @@ pub(super) struct SettingsUi {
     pub menu: bool,
     pub focus: Option<SettingsHit>,
     pub auto_start: Option<bool>,
+    last_backup_notice: Option<&'static str>,
 }
 impl Default for SettingsUi {
     fn default() -> Self {
@@ -55,6 +56,7 @@ impl Default for SettingsUi {
             menu: true,
             focus: None,
             auto_start: None,
+            last_backup_notice: None,
         }
     }
 }
@@ -118,6 +120,21 @@ impl State {
             Ok(AutostartState::Disabled) => Some(false),
             _ => None,
         };
+    }
+
+    /// Do not keep newly failed work invisible above a scrolled panel. A
+    /// persistent, already-shown Backup error never resets the user's scroll.
+    pub(super) fn reveal_new_backup_feedback(&mut self) {
+        let snap = self.ctl.snapshot();
+        let error = snap.backup.error;
+        let newly_visible = snap.scope == Scope::Settings
+            && self.settings.active == Section::Backup
+            && error.is_some()
+            && self.settings.last_backup_notice != error;
+        self.settings.last_backup_notice = error;
+        if newly_visible && self.settings.scroll > 0 {
+            self.reset_settings_scroll();
+        }
     }
 
     pub(super) unsafe fn settings_layout(&self, h: HWND) -> SettingsLayout {
@@ -222,7 +239,7 @@ impl State {
                 .feedback
                 .map(|v| proxy_feedback(s.language, v).into()),
         });
-        SettingsLayout::new_with_status(
+        SettingsLayout::new_with_feedback(
             client,
             dpi,
             section,
@@ -231,6 +248,10 @@ impl State {
             caps,
             backup.as_ref(),
             proxy.as_ref(),
+            PanelFeedback {
+                host: &self.error,
+                backup_error: s.backup.error,
+            },
         )
     }
 
@@ -547,6 +568,9 @@ impl State {
             }
             _ => {}
         }
+        if !self.error.trim().is_empty() && self.settings.scroll > 0 {
+            self.reset_settings_scroll();
+        }
         self.update_content_motion(h);
         self.invalidate(h);
     }
@@ -589,35 +613,6 @@ impl State {
             // Allocation/unsupported device fallback always paints one fully
             // opaque ordinary body; never publish an empty or half tween.
             settings_panel::draw(dc, &l, s, self.colors, self.settings.focus);
-        }
-        let message = if !self.error.is_empty() {
-            &self.error
-        } else if l.section == Section::Backup {
-            s.backup.error.unwrap_or("")
-        } else {
-            ""
-        };
-        if !message.is_empty() {
-            let client = self.layout(h).client;
-            let w = paint::px(l.dpi, 406).min(client.w - 20).max(1);
-            let h = paint::px(l.dpi, 42);
-            let r = Rect::new(client.w - w - 12, client.h - h - 12, w, h);
-            let brush = CreateSolidBrush(self.colors.secondary);
-            if !brush.is_null() {
-                FillRect(dc, &r.win(), brush);
-                DeleteObject(brush);
-            }
-            let text = wide(message);
-            let mut rc = r.inset(8, 4).win();
-            SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(dc, self.colors.text);
-            DrawTextW(
-                dc,
-                text.as_ptr(),
-                (text.len() - 1) as i32,
-                &mut rc,
-                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-            );
         }
         composited
     }
