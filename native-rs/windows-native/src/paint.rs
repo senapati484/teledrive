@@ -14,8 +14,12 @@ use std::{
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
-    UI::WindowsAndMessaging::{SPI_GETFONTSMOOTHING, SystemParametersInfoW},
+    UI::WindowsAndMessaging::{
+        DI_NOMIRROR, DI_NORMAL, DrawIconEx, SPI_GETFONTSMOOTHING, SystemParametersInfoW,
+    },
 };
+
+const HEADER_BRAND: &str = "RE-TeleDrive";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -822,6 +826,20 @@ impl Layout {
             size,
         )
     }
+    /// Branding owns only this part of the header above the sidebar. It has
+    /// no content/search/sidebar hit target and no drawing into their gutters.
+    pub(crate) fn header_brand_rects(self) -> (Rect, Rect) {
+        let x = self.client.x + self.p(20);
+        let right = (self.client.x + self.nav).min(self.client.right()) - self.p(12);
+        let h = self.header.min(self.client.h).max(0);
+        let side = self.p(32).min(h).min((right - x).max(0));
+        let icon = Rect::new(x, self.client.y + (h - side) / 2, side, side);
+        let start = icon.right() + self.p(10);
+        (
+            icon,
+            Rect::new(start, self.client.y, (right - start).max(0), h),
+        )
+    }
     fn category(self, i: usize) -> Rect {
         self.chips.categories[i]
     }
@@ -1622,6 +1640,7 @@ struct Fonts {
     regular: HFONT,
     small: HFONT,
     title: HFONT,
+    compact_brand: HFONT,
     headline: HFONT,
     label: HFONT,
     chip: HFONT,
@@ -1630,6 +1649,7 @@ struct Fonts {
 }
 thread_local! {
     static DRIVE_FONTS: RefCell<Option<(u32, u32, Rc<Fonts>)>> = const { RefCell::new(None) };
+    static HEADER_HICON: RefCell<Option<(i32, Option<crate::app_icon::Icon>)>> = const { RefCell::new(None) };
 }
 impl Fonts {
     #[cfg(test)]
@@ -1642,6 +1662,7 @@ impl Fonts {
             regular: font_with_quality(dpi, 14, 400, quality),
             small: font_with_quality(dpi, 12, 400, quality),
             title: font_with_quality(dpi, 24, 600, quality),
+            compact_brand: font_with_quality(dpi, 21, 600, quality),
             headline: font_with_quality(dpi, 18, 600, quality),
             label: font_with_quality(dpi, 12, 600, quality),
             chip: font_with_quality(dpi, 12, 500, quality),
@@ -1664,6 +1685,7 @@ impl Fonts {
             fonts.regular,
             fonts.small,
             fonts.title,
+            fonts.compact_brand,
             fonts.headline,
             fonts.label,
             fonts.chip,
@@ -1679,6 +1701,14 @@ impl Fonts {
         }
         fonts
     }
+
+    fn header_brand(&self, l: Layout) -> HFONT {
+        if l.nav >= l.p(256) {
+            self.title
+        } else {
+            self.compact_brand
+        }
+    }
 }
 impl Drop for Fonts {
     fn drop(&mut self) {
@@ -1687,6 +1717,7 @@ impl Drop for Fonts {
                 self.regular,
                 self.small,
                 self.title,
+                self.compact_brand,
                 self.headline,
                 self.label,
                 self.chip,
@@ -1784,6 +1815,150 @@ unsafe fn text(dc: HDC, r: Rect, s: &str, f: HFONT, c: u32, center: bool) {
         SelectObject(dc, prev);
     }
 }
+unsafe fn draw_header_brand(dc: HDC, l: Layout, dirty: Rect, f: &Fonts, p: Palette) {
+    let (icon, label) = l.header_brand_rects();
+    if icon.overlap(dirty).is_some() {
+        HEADER_HICON.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            if cache.as_ref().is_none_or(|(px, _)| *px != icon.w) {
+                // This is a thread-owned HICON from the same PE group as the
+                // app icon. Keep one physical size; the old one is destroyed
+                // on DPI changes, never on an ordinary frame or theme change.
+                *cache = Some((icon.w, crate::app_icon::Icon::load_exact(icon.w)));
+            }
+            if let Some((_, Some(source))) = cache.as_ref() {
+                // Explicit physical size, no default cursor metric, mirroring,
+                // recoloring, backing tile or resampling to a second size.
+                unsafe {
+                    DrawIconEx(
+                        dc,
+                        icon.x,
+                        icon.y,
+                        source.handle(),
+                        icon.w,
+                        icon.h,
+                        0,
+                        null_mut(),
+                        DI_NORMAL | DI_NOMIRROR,
+                    );
+                }
+            }
+        });
+    }
+    if label.overlap(dirty).is_some() {
+        unsafe { text(dc, label, HEADER_BRAND, f.header_brand(l), p.text, false) };
+    }
+}
+
+/// Packaged Windows smoke: compare the real cropped painter output with a
+/// fresh independent PE HICON draw and the full unclipped product label. No
+/// visible desktop, user profile/catalog or screenshot data are read.
+pub(crate) fn verify_header_brand(dpi: u32) -> bool {
+    use crate::motion_surface::Surface;
+
+    let Some(device) = BgraDib::new(1, 1) else {
+        return false;
+    };
+    let mut snapshot = Snapshot::starting(crate::state::Mode::Offline);
+    snapshot.ready = true;
+    snapshot.catalog_loaded = true;
+    let fonts = Fonts::cached(dpi, font_quality());
+    for width in [752, 1140] {
+        let client = Rect::new(0, 0, px(dpi, width), px(dpi, 486));
+        let layout = Layout::new(client, dpi, &snapshot, 0);
+        let (icon, label) = layout.header_brand_rects();
+        let Some(reference) = crate::app_icon::Icon::load_exact(icon.w) else {
+            return false;
+        };
+        // Include the gutters as well as the icon, label and spacing.
+        let area = Rect::new(0, 0, layout.nav, layout.header);
+        unsafe {
+            let Some(painted) = Surface::new(device.dc, area) else {
+                return false;
+            };
+            let Some(expected) = Surface::new(device.dc, area) else {
+                return false;
+            };
+            let font = fonts.header_brand(layout);
+            let advance = text_advance(expected.dc, font, "RE-TeleDrive");
+            if advance <= 0 || advance >= label.w {
+                eprintln!(
+                    "Header brand at {dpi} DPI, {width} DIP: text needs {advance}px, slot {}px.",
+                    label.w
+                );
+                return false;
+            }
+            for palette in [Palette::standard(false), Palette::standard(true)] {
+                if !render(
+                    painted.dc,
+                    layout,
+                    area,
+                    &snapshot,
+                    Hit::Nothing,
+                    palette,
+                    "",
+                    "",
+                    false,
+                    false,
+                )
+                .drawn
+                {
+                    return false;
+                }
+                fill(expected.dc, area, palette.background);
+                if DrawIconEx(
+                    expected.dc,
+                    icon.x,
+                    icon.y,
+                    reference.handle(),
+                    icon.w,
+                    icon.h,
+                    0,
+                    null_mut(),
+                    DI_NORMAL | DI_NOMIRROR,
+                ) == 0
+                {
+                    return false;
+                }
+                text(
+                    expected.dc,
+                    label,
+                    "RE-TeleDrive",
+                    font,
+                    palette.text,
+                    false,
+                );
+                let mut icon_ink = false;
+                let mut label_ink = false;
+                for y in area.y..area.bottom() {
+                    for x in area.x..area.right() {
+                        let pixel = GetPixel(painted.dc, x, y);
+                        let target = GetPixel(expected.dc, x, y);
+                        if pixel == u32::MAX || pixel != target {
+                            eprintln!(
+                                "Header brand at {dpi} DPI, {width} DIP, dark={}: pixel ({x}, {y}) {pixel:#x} != expected {target:#x}.",
+                                palette.dark
+                            );
+                            return false;
+                        }
+                        if pixel != palette.background {
+                            icon_ink |= icon.contains(x, y);
+                            label_ink |= label.contains(x, y);
+                        }
+                    }
+                }
+                if !icon_ink
+                    || !label_ink
+                    || GetPixel(painted.dc, icon.x, icon.y) != palette.background
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 unsafe fn line(dc: HDC, c: u32, pts: &[(i32, i32)]) {
     unsafe {
         if pts.len() < 2 {
@@ -3613,15 +3788,7 @@ unsafe fn paint_body(
             );
             return;
         }
-        glyph(dc, l, l.p(24), l.p(12), p.primary, "logo");
-        text(
-            dc,
-            Rect::new(l.p(70), 0, l.nav - l.p(75), l.header),
-            "TeleDrive",
-            f.title,
-            p.text,
-            false,
-        );
+        draw_header_brand(dc, l, dirty, &f, p);
         search_bar(dc, l, p, h);
         ghost_control(
             dc,
@@ -4531,6 +4698,32 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn header_brand_stays_in_its_sidebar_lane_at_all_common_frame_sizes() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144, 192] {
+            for w in [740, 999, 1000, 1600] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, w), px(dpi, 486)), dpi, &s, 0);
+                let (icon, label) = l.header_brand_rects();
+                assert_eq!(HEADER_BRAND, "RE-TeleDrive");
+                assert_eq!(icon.w, l.p(32));
+                assert_eq!(icon.h, icon.w);
+                assert_eq!(icon.y, (l.header - icon.h) / 2);
+                assert_eq!(label.x - icon.right(), l.p(10));
+                assert_eq!(l.nav - label.right(), l.p(12));
+                assert!(label.w >= l.p(135));
+                assert!(label.right() < l.search.x);
+                assert!(label.bottom() <= l.new_rect().y);
+                assert_eq!(
+                    l.hit(icon.x + icon.w / 2, icon.y + icon.h / 2, &s),
+                    Hit::Nothing
+                );
+            }
+        }
+    }
+
     #[test]
     fn sidebar_preserves_settings_then_storage_when_space_is_short() {
         let mut s = Snapshot::starting(crate::state::Mode::Offline);
