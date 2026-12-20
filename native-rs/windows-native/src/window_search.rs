@@ -251,13 +251,22 @@ impl SearchEditColors {
             (!brush.is_null()).then_some(brush as LRESULT)
         }
     }
+
+    /// Owned handles are retired only after the EDIT and any caller-owned DC
+    /// have been torn down. Count native acknowledgements at the point each
+    /// handle is released; an identifier may be reused immediately afterward.
+    fn release_owned_brushes(&mut self) -> usize {
+        self.owned
+            .get_mut()
+            .drain(..)
+            .filter(|(_, brush)| unsafe { DeleteObject(*brush) != 0 })
+            .count()
+    }
 }
 impl Drop for SearchEditColors {
     fn drop(&mut self) {
         self.detach();
-        for (_, brush) in self.owned.get_mut().drain(..) {
-            unsafe { DeleteObject(brush) };
-        }
+        let _ = self.release_owned_brushes();
     }
 }
 
@@ -332,8 +341,7 @@ mod tests {
     use windows_sys::Win32::{
         Foundation::HINSTANCE,
         Graphics::Gdi::{
-            CreateCompatibleDC, DeleteDC, GetBkColor, GetObjectType, GetObjectW, GetTextColor,
-            LOGBRUSH, OBJ_BRUSH,
+            CreateCompatibleDC, DeleteDC, GetBkColor, GetObjectW, GetTextColor, LOGBRUSH,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -467,7 +475,7 @@ mod tests {
 
     #[test]
     fn real_edit_reflection_survives_occupied_state_and_preserves_input() {
-        let data = Box::new(FixtureState {
+        let mut data = Box::new(FixtureState {
             search: SearchEditColors::new(),
             simulated_busy: RefCell::new(()),
             replies_while_busy: Cell::new(0),
@@ -614,20 +622,20 @@ mod tests {
         unsafe { SetFocus(windows.owner) };
         assert_eq!(data.search.visual(), SearchVisual::Idle);
 
-        let owned = data
-            .search
-            .owned
-            .borrow()
-            .iter()
-            .map(|&(_, b)| b)
-            .collect::<Vec<_>>();
-        for &brush in &owned {
-            assert_eq!(unsafe { GetObjectType(brush) }, OBJ_BRUSH as u32);
-        }
-        drop(windows); // Destroy EDIT before releasing the color owner.
-        drop(data);
-        for brush in owned {
-            assert_eq!(unsafe { GetObjectType(brush) }, 0);
-        }
+        let owned = data.search.owned.borrow().len();
+        assert!(owned >= 3, "fixture did not allocate the shared brushes");
+        // Verify native teardown before asking GDI to release the brushes.
+        // Never ask GetObjectType about a released handle: another test can
+        // already be using that identifier for a different native object.
+        assert_ne!(unsafe { DestroyWindow(windows.owner) }, 0);
+        windows.owner = null_mut();
+        assert_ne!(unsafe { DeleteDC(windows.dc) }, 0);
+        windows.dc = null_mut();
+        drop(windows);
+        assert_eq!(
+            data.search.release_owned_brushes(),
+            owned,
+            "Windows did not acknowledge deleting every owned Search brush"
+        );
     }
 }

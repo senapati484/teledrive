@@ -70,7 +70,9 @@ jobs:
           New-Item -ItemType Directory -Path $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR -ErrorAction Stop | Out-Null
           cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_folder::tests
           if ($LASTEXITCODE -ne 0) { throw 'Native folder storage transaction tests failed on Windows.' }
-          cargo test --locked --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --target "$env:TARGET"
+          # These tests exercise real native EDIT/default-dialog focus and
+          # menus on one Windows desktop. Do not steal focus between fixtures.
+          cargo test --locked --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --target "$env:TARGET" -- --test-threads=1
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows tests failed.' }
           cargo build --locked --release --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --bin re-teledrive-native --target "$env:TARGET"
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows build failed.' }
