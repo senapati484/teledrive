@@ -3697,11 +3697,12 @@ unsafe fn paint_body(
                 l.p(if matrix.is_some() { 424 } else { 272 }),
             );
             round(dc, r, l.p(19), p.surface);
-            glyph(dc, l, r.x + l.p(28), r.y + l.p(23), p.primary, "logo");
+            let app_icon = Rect::new(r.x + l.p(28), r.y + l.p(23), l.p(36), l.p(36));
+            crate::app_icon::draw_app_icon(dc, app_icon.win());
             text(
                 dc,
                 Rect::new(r.x + l.p(70), r.y + l.p(17), w - l.p(85), l.p(51)),
-                "TeleDrive",
+                HEADER_BRAND,
                 f.title,
                 p.text,
                 false,

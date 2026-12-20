@@ -171,6 +171,7 @@ enum Attempt {
     Credential(InputKind),
     Qr,
     Setup,
+    Connection,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MenuKey {
@@ -205,6 +206,7 @@ pub(super) struct WelcomeUi {
     focus: Option<Focus>,
     pressed: Option<PressTarget>,
     qr_selected: bool,
+    configure_selected: bool,
     qr_timer_for: Option<u64>,
     language: Option<Language>,
     language_menu: Option<usize>,
@@ -224,6 +226,7 @@ impl Default for WelcomeUi {
             focus: None,
             pressed: None,
             qr_selected: false,
+            configure_selected: false,
             qr_timer_for: None,
             language: None,
             language_menu: None,
@@ -335,12 +338,13 @@ impl WelcomeUi {
         self.colors.child.set(child);
         self.colors
             .sensitive
-            .set(matches!(input, InputKind::Code | InputKind::Password));
+            .set(input.secure() || input == InputKind::Code);
         self.input = Some(input);
         let limit = match input {
             InputKind::Phone => 96,
             InputKind::Code => 18,
             InputKind::Password => 512,
+            InputKind::TelegramApi => 64,
         };
         unsafe {
             SendMessageW(child, EM_SETLIMITTEXT, limit, 0);
@@ -550,11 +554,19 @@ impl Menu {
 
 impl State {
     fn welcome_page(&self) -> Option<Page> {
-        what_page(
-            self.ctl.snapshot(),
-            self.welcome_landing,
-            self.welcome.qr_selected,
-        )
+        let frame = self.ctl.snapshot();
+        if frame.scope != Scope::Settings
+            && frame.mode.is_telegram()
+            && frame.auth == Auth::Unavailable
+            && frame.login_recovery
+            && (self.welcome.configure_selected
+                || frame
+                    .login_issue
+                    .is_some_and(crate::state::LoginIssue::needs_configuration))
+        {
+            return Some(Page::Unconfigured);
+        }
+        what_page(frame, self.welcome_landing, self.welcome.qr_selected)
     }
     pub(super) fn welcome_visible(&self) -> bool {
         self.welcome_page().is_some()
@@ -564,9 +576,19 @@ impl State {
         let snap = self.ctl.snapshot();
         let page = self.welcome_page()?;
         let busy = page != Page::Welcome && (snap.busy || self.welcome.pending.is_some());
-        let fallback = match page {
-            Page::Unavailable => Some(Feedback::ConnectionUnavailable),
-            Page::Setup if !busy => Some(Feedback::StorageUnavailable),
+        use crate::state::LoginIssue;
+        let fallback = match (page, snap.login_issue) {
+            (_, Some(LoginIssue::MissingConfiguration)) => Some(Feedback::MissingConfiguration),
+            (_, Some(LoginIssue::InvalidConfiguration)) => Some(Feedback::InvalidConfiguration),
+            (_, Some(LoginIssue::ConfigurationUnavailable)) => {
+                Some(Feedback::ConfigurationSaveFailed)
+            }
+            (_, Some(LoginIssue::RouteUnavailable)) => Some(Feedback::RouteUnavailable),
+            (_, Some(LoginIssue::SessionUnavailable)) => Some(Feedback::SessionUnavailable),
+            (_, Some(LoginIssue::ProfileUnavailable)) => Some(Feedback::ProfileUnavailable),
+            (_, Some(LoginIssue::ApplicationRejected)) => Some(Feedback::AppCredentialsRejected),
+            (Page::Unavailable, _) => Some(Feedback::ConnectionUnavailable),
+            (Page::Setup, _) if !busy => Some(Feedback::StorageUnavailable),
             _ => None,
         };
         Some(Model {
@@ -576,9 +598,9 @@ impl State {
             can_proxy: snap.can_open_login_network_settings(),
             can_qr: snap.permits("login_qr"),
             can_retry_setup: snap.permits("refresh"),
-            can_open_offline: self.mode_navigation
-                && (page == Page::Unavailable
-                    || (!snap.mode.is_telegram() && self.welcome_landing)),
+            can_open_config: snap.login_recovery && snap.auth == Auth::Unavailable,
+            can_retry_connection: snap.login_recovery && snap.auth == Auth::Unavailable,
+            can_open_offline: self.mode_navigation,
             qr: (page == Page::Qr).then_some(snap.qr.as_ref()).flatten(),
             now_unix: unix_now(),
             feedback: self.welcome.feedback.or(fallback),
@@ -711,13 +733,14 @@ impl State {
             if let Some(attempt) = self.welcome.pending.take() {
                 let s = self.ctl.snapshot();
                 // Exact closed controller marker, never the string displayed.
-                let auth_failed = s.status == "Sign-in step could not be completed"
-                    || match attempt {
-                        Attempt::Credential(InputKind::Phone) => s.auth == Auth::Phone,
-                        Attempt::Credential(InputKind::Code) => s.auth == Auth::Code,
-                        Attempt::Credential(InputKind::Password) => s.auth == Auth::Password,
-                        _ => false,
-                    };
+                let auth_failed = s.login_issue.is_none()
+                    && (s.status == "Sign-in step could not be completed"
+                        || match attempt {
+                            Attempt::Credential(InputKind::Phone) => s.auth == Auth::Phone,
+                            Attempt::Credential(InputKind::Code) => s.auth == Auth::Code,
+                            Attempt::Credential(InputKind::Password) => s.auth == Auth::Password,
+                            _ => false,
+                        });
                 if auth_failed {
                     self.welcome.feedback = Some(Feedback::SignInFailed);
                 } else if attempt == Attempt::Setup && !s.catalog_loaded {
@@ -985,6 +1008,7 @@ impl State {
                                     | WelcomeHit::Submit
                                     | WelcomeHit::RefreshQr
                                     | WelcomeHit::RetrySetup
+                                    | WelcomeHit::RetryConnection
                             )
                         })
                         .map(|t| t.hit)
@@ -1031,8 +1055,6 @@ impl State {
                 // A guarded explicit choice. Do not call remote APIs directly.
                 if !self.mode_navigation
                     || (hit == WelcomeHit::OpenTelegram && page != Page::Welcome)
-                    || (hit == WelcomeHit::OpenOffline
-                        && !matches!(page, Page::Welcome | Page::Unavailable))
                 {
                     return;
                 }
@@ -1040,9 +1062,23 @@ impl State {
                     self.welcome.clear_value();
                 }
                 if !unsafe { self.launch_profile_mode(h, hit == WelcomeHit::OpenTelegram) } {
-                    self.welcome.feedback = Some(Feedback::ConnectionUnavailable);
+                    self.welcome.feedback = Some(Feedback::ProfileUnavailable);
                 } else {
                     self.welcome.feedback = None;
+                }
+            }
+            WelcomeHit::OpenTelegramConfig if page == Page::Unavailable && snap.login_recovery => {
+                self.welcome.configure_selected = true;
+                self.welcome.feedback = None;
+            }
+            WelcomeHit::RetryConnection
+                if snap.auth == Auth::Unavailable && snap.login_recovery =>
+            {
+                self.welcome.configure_selected = false;
+                self.welcome.feedback = None;
+                self.welcome.pending = Some(Attempt::Connection);
+                unsafe {
+                    self.dispatch(h, Action::RetryTelegram);
                 }
             }
             WelcomeHit::Phone if page == Page::Qr => {
@@ -1084,7 +1120,12 @@ impl State {
                             SetFocus(h);
                         }
                         self.welcome.feedback = None;
-                        self.welcome.pending = Some(Attempt::Credential(kind));
+                        self.welcome.pending = Some(if kind == InputKind::TelegramApi {
+                            self.welcome.configure_selected = false;
+                            Attempt::Connection
+                        } else {
+                            Attempt::Credential(kind)
+                        });
                         unsafe {
                             self.dispatch(h, action);
                         }

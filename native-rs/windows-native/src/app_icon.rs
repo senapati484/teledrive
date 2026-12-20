@@ -1,15 +1,15 @@
 //! Process-owned HICONs loaded from the user-supplied multi-frame PE resource.
 use std::ptr::null_mut;
 use windows_sys::Win32::{
-    Foundation::HWND,
-    Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW},
+    Foundation::{HWND, RECT},
+    Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW, HDC},
     System::LibraryLoader::{FindResourceW, GetModuleHandleW},
     UI::{
         HiDpi::GetSystemMetricsForDpi,
         WindowsAndMessaging::{
-            DestroyIcon, GetIconInfo, HICON, ICON_BIG, ICON_SMALL, ICONINFO, IMAGE_ICON,
-            LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
-            SendMessageW, WM_GETICON, WM_SETICON,
+            DI_NORMAL, DestroyIcon, DrawIconEx, GetIconInfo, HICON, ICON_BIG, ICON_SMALL, ICONINFO,
+            IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON,
+            SM_CYSMICON, SendMessageW, WM_GETICON, WM_SETICON,
         },
     },
 };
@@ -45,6 +45,50 @@ impl Drop for Icon {
     fn drop(&mut self) {
         unsafe { DestroyIcon(self.0) };
     }
+}
+
+thread_local! {
+    static APP_ICONS: std::cell::RefCell<Vec<(i32, Icon)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Draws the authored PE icon in a physical pixel rectangle. Limit retained
+/// sizes so unusual monitor/DPI resize paths cannot grow GDI resource usage.
+pub(crate) unsafe fn draw_app_icon(dc: HDC, rect: RECT) -> bool {
+    let w = rect.right.saturating_sub(rect.left);
+    let h = rect.bottom.saturating_sub(rect.top);
+    let size = w.min(h);
+    if !(1..=256).contains(&size) {
+        return false;
+    }
+    APP_ICONS.with(|entries| {
+        let mut entries = entries.borrow_mut();
+        let index = match entries.iter().position(|(s, _)| *s == size) {
+            Some(index) => index,
+            None => {
+                let Some(icon) = Icon::load_exact(size) else {
+                    return false;
+                };
+                if entries.len() >= 8 {
+                    entries.remove(0);
+                }
+                entries.push((size, icon));
+                entries.len() - 1
+            }
+        };
+        unsafe {
+            DrawIconEx(
+                dc,
+                rect.left + (w - size) / 2,
+                rect.top + (h - size) / 2,
+                entries[index].1.handle(),
+                size,
+                size,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            ) != 0
+        }
+    })
 }
 
 fn size(dpi: u32, small: bool) -> (i32, i32) {

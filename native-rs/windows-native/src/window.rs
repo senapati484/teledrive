@@ -329,6 +329,8 @@ struct State {
     brand_startup_pending: bool,
     brand_startup_presented: bool,
     welcome_probe_pending: bool,
+    login_probe_pending: bool,
+    login_probe_paint: Option<welcome_smoke::LoginPaint>,
     welcome_probe_landing_presented: bool,
     welcome_probe_last_paint: Option<(Rect, Rect, bool, bool)>,
     welcome_probe_drive_presented: bool,
@@ -402,6 +404,8 @@ impl State {
             brand_startup_pending: false,
             brand_startup_presented: false,
             welcome_probe_pending: false,
+            login_probe_pending: false,
+            login_probe_paint: None,
             welcome_probe_landing_presented: false,
             welcome_probe_last_paint: None,
             welcome_probe_drive_presented: false,
@@ -494,6 +498,8 @@ impl State {
         let started = std::env::current_exe().ok().is_some_and(|exe| {
             std::process::Command::new(exe)
                 .arg(if telegram { "--telegram" } else { "--offline" })
+                .env_remove("RE_TELEDRIVE_LOGIN_STARTUP_FIXTURE")
+                .env_remove("RE_TELEDRIVE_LOGIN_STARTUP_REPORT")
                 .spawn()
                 .is_ok()
         });
@@ -1922,7 +1928,39 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             })
                         })
                     });
+                let login_page = (a.login_probe_pending && drawn)
+                    .then(|| a.welcome_model().map(|model| model.page))
+                    .flatten()
+                    .filter(|_| {
+                        a.welcome_layout(h).is_some_and(|layout| {
+                            let witness = layout.startup_witness();
+                            [witness.brand_icon, witness.brand_title, witness.title]
+                                .into_iter()
+                                .all(|r| covers_damage(dirty, r))
+                                && layout
+                                    .targets()
+                                    .iter()
+                                    .filter(|t| {
+                                        matches!(
+                                            t.hit,
+                                            window_welcome::Hit::Submit
+                                                | window_welcome::Hit::OpenOffline
+                                                | window_welcome::Hit::RetryConnection
+                                        )
+                                    })
+                                    .all(|t| covers_damage(dirty, t.rect))
+                                && witness
+                                    .feedback
+                                    .is_none_or(|rect| covers_damage(dirty, rect))
+                        })
+                    });
                 EndPaint(h, &ps);
+                if let Some(page) = login_page {
+                    let serial = a
+                        .login_probe_paint
+                        .map_or(1, |shown| shown.serial.saturating_add(1));
+                    a.login_probe_paint = Some(welcome_smoke::LoginPaint { page, serial });
+                }
                 if a.welcome_probe_pending {
                     a.welcome_probe_last_paint = Some((rect, dirty, drawn, controls));
                     // Every control the witness reads must be painted. A
@@ -3157,10 +3195,13 @@ fn report_resize_smoke(
         .map_err(|_| "Could not finish the resize smoke report.".to_owned())
 }
 
+pub(crate) use crate::state::LoginStartupCase;
+
 pub(crate) struct Onboarding {
     pub mode_navigation: bool,
     pub show_landing: bool,
     pub test_report: Option<PathBuf>,
+    pub login_fixture: Option<(LoginStartupCase, PathBuf)>,
 }
 
 pub fn run(
@@ -3175,6 +3216,9 @@ pub fn run(
     let mut welcome_probe = onboarding
         .test_report
         .map(|path| (welcome_smoke::WelcomeSmoke::new(), path));
+    let mut login_probe = onboarding
+        .login_fixture
+        .map(|(case, path)| (welcome_smoke::LoginStartupSmoke::new(case), path));
     let mut brand_probe = brand_report
         .map(|path| {
             let scenario = brand_startup_smoke::Scenario::from_environment()?.ok_or_else(|| {
@@ -3209,6 +3253,7 @@ pub fn run(
         app.mode_navigation = onboarding.mode_navigation;
         app.brand_startup_pending = brand_probe.is_some();
         app.welcome_probe_pending = welcome_probe.is_some();
+        app.login_probe_pending = login_probe.is_some();
         app.desktop.set_startup_intent(if autostart {
             desktop_host::StartupIntent::Autostart
         } else {
@@ -3276,7 +3321,9 @@ pub fn run(
                 GetDpiForWindow(win)
             );
         }
-        if (smoke_test || welcome_probe.is_some()) && !smoke_normal_size(win, false) {
+        if (smoke_test || welcome_probe.is_some() || login_probe.is_some())
+            && !smoke_normal_size(win, false)
+        {
             DestroyWindow(win);
             return Err("The desktop work area could not host the native resize smoke.".into());
         }
@@ -3298,7 +3345,13 @@ pub fn run(
                 state.desktop.tray = crate::desktop_platform::TrayIcon::install(win).ok();
             }
             desktop_host::initial_visibility(win, &data);
-            if let Err(error) = observe_startup(win, &data, &mut brand_probe, &mut welcome_probe) {
+            if let Err(error) = observe_startup(
+                win,
+                &data,
+                &mut brand_probe,
+                &mut welcome_probe,
+                &mut login_probe,
+            ) {
                 DestroyWindow(win);
                 return Err(error);
             }
@@ -3325,9 +3378,13 @@ pub fn run(
                         if IsWindow(win) != 0 {
                             if smoke_test {
                                 advance_resize_smoke(win, &data);
-                            } else if let Err(error) =
-                                observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
-                            {
+                            } else if let Err(error) = observe_startup(
+                                win,
+                                &data,
+                                &mut brand_probe,
+                                &mut welcome_probe,
+                                &mut login_probe,
+                            ) {
                                 DestroyWindow(win);
                                 return Err(error);
                             }
@@ -3356,9 +3413,13 @@ pub fn run(
                             }
                             SetForegroundWindow(win); // Windows may preserve foreground focus.
                             UpdateWindow(win);
-                            if let Err(error) =
-                                observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
-                            {
+                            if let Err(error) = observe_startup(
+                                win,
+                                &data,
+                                &mut brand_probe,
+                                &mut welcome_probe,
+                                &mut login_probe,
+                            ) {
                                 DestroyWindow(win);
                                 return Err(error);
                             }
@@ -3381,6 +3442,7 @@ pub fn run(
                                     &data,
                                     &mut brand_probe,
                                     &mut welcome_probe,
+                                    &mut login_probe,
                                 ) {
                                     DestroyWindow(win);
                                     return Err(error);
@@ -3437,9 +3499,13 @@ pub fn run(
                     advance_resize_smoke(win, &data);
                 } else {
                     desktop_host::initial_visibility(win, &data);
-                    if let Err(error) =
-                        observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
-                    {
+                    if let Err(error) = observe_startup(
+                        win,
+                        &data,
+                        &mut brand_probe,
+                        &mut welcome_probe,
+                        &mut login_probe,
+                    ) {
                         DestroyWindow(win);
                         return Err(error);
                     }
@@ -3447,7 +3513,7 @@ pub fn run(
             }
         }
         let s = data.state.borrow();
-        if s.brand_startup_pending || s.welcome_probe_pending {
+        if s.brand_startup_pending || s.welcome_probe_pending || s.login_probe_pending {
             return Err(
                 "The real startup/brand/welcome fixture closed before producing evidence.".into(),
             );
@@ -3493,6 +3559,7 @@ unsafe fn observe_startup(
     data: &WindowData,
     brand: &mut Option<(brand_startup_smoke::BrandStartupSmoke, PathBuf)>,
     welcome: &mut Option<(welcome_smoke::WelcomeSmoke, PathBuf)>,
+    login: &mut Option<(welcome_smoke::LoginStartupSmoke, PathBuf)>,
 ) -> Result<(), String> {
     if let Some((fixture, path)) = brand.as_mut() {
         let evidence = {
@@ -3525,6 +3592,18 @@ unsafe fn observe_startup(
             write_local_frame_report(path, &evidence)?;
             data.state.borrow_mut().welcome_probe_pending = false;
             *welcome = None;
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+    }
+    if let Some((fixture, path)) = login.as_mut() {
+        let evidence = {
+            let s = data.state.borrow();
+            fixture.advance(h, &s, s.login_probe_paint)?
+        };
+        if let Some(evidence) = evidence {
+            write_local_frame_report(path, &evidence)?;
+            data.state.borrow_mut().login_probe_pending = false;
+            *login = None;
             PostMessageW(h, WM_CLOSE, 0, 0);
         }
     }

@@ -1,6 +1,7 @@
 //! Native visual/hit-test projection of the pinned TeleDrive sign-in (`AuthPage.tsx`).
 //! No transport, UI automation, session storage, raw errors, or editable text in this module.
 use crate::{
+    app_icon::Icon as AppIcon,
     icons::{self, Icon},
     paint::{Rect, font, px},
     state::{Action, Auth, Language, QrCode},
@@ -9,10 +10,14 @@ use crate::{
 use std::{
     cell::RefCell,
     ptr::null_mut,
-    sync::OnceLock,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::{
+    Graphics::Gdi::*,
+    UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx},
+};
+
+pub(super) const PRODUCT_NAME: &str = "RE-TeleDrive";
 
 /// Original Form enters over 200ms; StepDots transition over 300ms.
 /// The owning HWND supplies one monotonic sample for each real native paint.
@@ -28,6 +33,7 @@ pub(super) enum Page {
     Code,
     Password,
     Setup,
+    Unconfigured,
     Unavailable,
 }
 
@@ -238,6 +244,12 @@ fn eased(p: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 pub(super) enum Feedback {
     MissingConfiguration,
     ConnectionUnavailable,
+    RouteUnavailable,
+    ProfileUnavailable,
+    SessionUnavailable,
+    AppCredentialsRejected,
+    InvalidConfiguration,
+    ConfigurationSaveFailed,
     SignInFailed,
     StorageUnavailable,
     InvalidPhone,
@@ -245,10 +257,16 @@ pub(super) enum Feedback {
     InvalidPassword,
 }
 impl Feedback {
-    fn text(self, l: Language) -> &'static str {
+    pub(super) fn text(self, l: Language) -> &'static str {
         match self {
             Self::MissingConfiguration => l.text("Set your Telegram API ID and API hash before signing in.", "Перед входом настройте свой Telegram API ID и API hash."),
-            Self::ConnectionUnavailable => l.text("Can't reach Telegram. Check your connection or proxy.", "Не удалось подключиться к Telegram. Проверьте сеть или прокси."),
+            Self::ConnectionUnavailable => l.text("Could not connect to Telegram.", "Не удалось подключиться к Telegram."),
+            Self::RouteUnavailable => l.text("Could not open the configured connection route.", "Не удалось использовать настроенный способ подключения."),
+            Self::ProfileUnavailable => l.text("Could not open the local Telegram profile.", "Не удалось открыть локальный профиль Telegram."),
+            Self::SessionUnavailable => l.text("Could not open the saved Telegram session.", "Не удалось открыть сохранённый сеанс Telegram."),
+            Self::AppCredentialsRejected => l.text("Telegram rejected the application's API ID or API hash.", "Telegram отклонил API ID или API hash приложения."),
+            Self::InvalidConfiguration => l.text("Enter the API ID and 32-character API hash as API ID:API hash.", "Введите API ID и API hash из 32 символов через двоеточие."),
+            Self::ConfigurationSaveFailed => l.text("Could not save Telegram settings securely.", "Не удалось безопасно сохранить настройки Telegram."),
             Self::SignInFailed => l.text("Telegram could not complete this sign-in step.", "Telegram не смог завершить этот шаг входа."),
             Self::StorageUnavailable => l.text("No single storage channel is available. Check your Telegram storage configuration.", "Канал хранилища не определён. Проверьте настройки хранилища Telegram."),
             Self::InvalidPhone => l.text("Enter a phone number with its country code.", "Введите номер телефона с кодом страны."),
@@ -265,6 +283,8 @@ pub(super) struct Model<'a> {
     pub can_proxy: bool,
     pub can_qr: bool,
     pub can_retry_setup: bool,
+    pub can_open_config: bool,
+    pub can_retry_connection: bool,
     pub can_open_offline: bool,
     pub qr: Option<&'a QrCode>,
     /// Unix seconds, matching the existing Telegram matrix expiry contract.
@@ -272,19 +292,33 @@ pub(super) struct Model<'a> {
     pub feedback: Option<Feedback>,
 }
 
+impl Model<'_> {
+    fn visible_feedback(&self) -> Option<Feedback> {
+        self.feedback.filter(|feedback| {
+            !matches!(
+                (self.page, feedback),
+                (Page::Unconfigured, Feedback::MissingConfiguration)
+                    | (Page::Unavailable, Feedback::ConnectionUnavailable)
+            )
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum InputKind {
     Phone,
     Code,
     Password,
+    TelegramApi,
 }
 impl InputKind {
     pub(super) fn secure(self) -> bool {
-        self == Self::Password
+        matches!(self, Self::Password | Self::TelegramApi)
     }
     pub(super) fn cue(self, l: Language) -> &'static str {
         match self {
             Self::Phone => "+1 234 567 8900",
+            Self::TelegramApi => "API ID:API hash",
             Self::Code => l.text("Code from Telegram", "Код из Telegram"),
             Self::Password => l.text("Enter your 2FA password", "Введите пароль 2FA"),
         }
@@ -297,6 +331,7 @@ impl InputKind {
             ),
             Self::Code => l.text("Verification code", "Код подтверждения"),
             Self::Password => l.text("Cloud password", "Облачный пароль"),
+            Self::TelegramApi => l.text("API ID:API hash (hidden)", "API ID:API hash (скрыто)"),
         }
     }
 }
@@ -326,6 +361,30 @@ pub(super) fn submit(kind: InputKind, value: String) -> Result<Action, Feedback>
             }
             Ok(Action::LoginPhone(phone))
         }
+        InputKind::TelegramApi => {
+            if value.len() > 96 {
+                return Err(Feedback::InvalidConfiguration);
+            }
+            let entry = value.trim_matches(|c: char| c.is_ascii_whitespace());
+            let (id, hash) = entry
+                .split_once(':')
+                .ok_or(Feedback::InvalidConfiguration)?;
+            if id.is_empty()
+                || id.len() > 10
+                || !id.bytes().all(|b| b.is_ascii_digit())
+                || !id.parse::<i32>().is_ok_and(|id| id > 0)
+                || hash.len() != 32
+                || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Feedback::InvalidConfiguration);
+            }
+            let input = if entry.len() == value.len() {
+                value
+            } else {
+                entry.to_owned()
+            };
+            Ok(Action::ConfigureTelegram { input })
+        }
         InputKind::Code => {
             let code = value.trim_matches(' ');
             if !(1..=12).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -353,6 +412,8 @@ pub(super) enum Hit {
     Proxy,
     Language,
     RetrySetup,
+    OpenTelegramConfig,
+    RetryConnection,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Target {
@@ -363,6 +424,14 @@ pub(super) struct Target {
 pub(super) struct Input {
     pub rect: Rect,
     pub kind: InputKind,
+}
+
+pub(super) struct StartupWitness {
+    pub brand_icon: Rect,
+    pub brand_title: Rect,
+    pub title: Rect,
+    pub subtitle: Rect,
+    pub feedback: Option<Rect>,
 }
 
 pub(super) struct Layout {
@@ -381,6 +450,7 @@ pub(super) struct Layout {
     qr: Option<Rect>,
     hint: Option<Rect>,
     primary: Option<(Hit, Rect)>,
+    secondary: Option<(Hit, Rect)>,
     offline: Option<Rect>,
     step: Option<Rect>,
     footer: Rect,
@@ -394,47 +464,154 @@ impl Layout {
         let dpi = dpi.clamp(48, 768);
         let p = |n| px(dpi, n);
         let compact = client.h < p(550) || client.w < p(440);
-        let pad = p(if compact { 16 } else { 20 });
+        let pad = p(if compact { 14 } else { 20 });
         let max_w = p(if client.w < p(420) { 340 } else { 390 });
         let w = (client.w - p(24)).clamp(0, max_w);
-        let mut card_h = p(match model.page {
-            Page::Qr if compact => 305,
-            Page::Qr => 362,
-            Page::Phone => 282,
-            Page::Code | Page::Password => 215,
-            Page::Welcome => 183,
-            Page::Connecting => 116,
-            Page::Setup | Page::Unavailable => 165,
-        });
-        if model.feedback.is_some() {
-            card_h += p(43);
-        }
-        let brand_h = p(if compact { 42 } else { 49 });
+        let brand_h = p(if compact { 41 } else { 49 });
         let step_h = p(if model.page.step().is_some() {
-            if compact { 18 } else { 24 }
+            if compact { 17 } else { 24 }
         } else {
             0
         });
-        let top = client.y + p(if compact { 47 } else { 62 });
-        let bottom = client.bottom() - p(if compact { 23 } else { 30 });
-        let available = (bottom - top).max(0);
-        let group_h = brand_h + card_h + step_h;
-        let group_top = top + ((available - group_h) / 2).max(0);
+        let top = client.y + p(if compact { 48 } else { 62 });
+        let bottom = client.bottom() - p(if compact { 25 } else { 30 });
+        let available = (bottom - top - brand_h - step_h).max(0);
         let x = client.x + (client.w - w) / 2;
-        let card = Rect::new(x, group_top + brand_h, w, card_h);
         let center = |width: i32, y: i32, h: i32| Rect::new(x + (w - width) / 2, y, width, h);
-        let inner_x = card.x + pad;
-        let inner_w = (card.w - 2 * pad).max(0);
-        let mut y = card.y + pad;
-        let mut targets = Vec::with_capacity(6);
-        let mut add = |hit, rect: Rect, enabled| {
-            if enabled && rect.w > 0 && rect.h > 0 && covers(client, rect) {
-                targets.push(Target { hit, rect });
+        let inner_x = x + pad;
+        let inner_w = (w - 2 * pad).max(0);
+        let row = |y, h| Rect::new(inner_x, y, inner_w, h);
+        let mut y = pad;
+        let mut focus_rows = Vec::with_capacity(6);
+        let feedback = model.visible_feedback().map(|_| {
+            let r = row(y, p(34));
+            y += p(if compact { 38 } else { 43 });
+            r
+        });
+        let mut tabs = None;
+        if matches!(model.page, Page::Phone | Page::Qr) {
+            let rail = row(y, p(35));
+            let half = ((rail.w - p(8)) / 2).max(0);
+            let phone = Rect::new(rail.x + p(4), rail.y + p(4), half, p(27));
+            let qr = Rect::new(phone.right(), phone.y, half, phone.h);
+            tabs = Some((rail, phone, qr));
+            if model.page != Page::Phone {
+                focus_rows.push(Target {
+                    hit: Hit::Phone,
+                    rect: phone,
+                });
             }
+            if model.can_qr && model.page != Page::Qr {
+                focus_rows.push(Target {
+                    hit: Hit::Qr,
+                    rect: qr,
+                });
+            }
+            y += p(if compact { 40 } else { 46 });
+        }
+        let title = row(y, p(25));
+        y += title.h + p(2);
+        let subtitle = row(
+            y,
+            p(match model.page {
+                Page::Unconfigured => 43,
+                Page::Unavailable => 33,
+                _ => 28,
+            }),
+        );
+        y += subtitle.h + p(if compact { 2 } else { 4 });
+        let mut label = None;
+        let mut field = None;
+        let mut native_input = None;
+        let mut qr = None;
+        let mut hint = None;
+        let (principal, additional) = actions(model);
+        let primary_h = p(if model.page == Page::Qr { 36 } else { 39 });
+        let secondary_h = p(if compact { 29 } else { 34 });
+        let offline_h = p(if compact { 23 } else { 27 });
+        let gap = p(if compact { 4 } else { 6 });
+        let kind = match model.page {
+            Page::Phone => Some(InputKind::Phone),
+            Page::Code => Some(InputKind::Code),
+            Page::Password => Some(InputKind::Password),
+            Page::Unconfigured if model.can_open_config => Some(InputKind::TelegramApi),
+            _ => None,
         };
+        if let Some(kind) = kind {
+            label = Some(row(y, p(20)));
+            y += p(22);
+            let outer = row(y, p(42));
+            field = Some(outer);
+            native_input = Some(Input {
+                rect: outer.inset(p(12), p(10)),
+                kind,
+            });
+            y += outer.h + gap;
+        } else if model.page == Page::Qr {
+            // Keep the genuine actions visible at the Win32 minimum. The largest
+            // square that fits the complete card is used, never a clipped link.
+            let reserved = p(6)
+                + p(24)
+                + gap
+                + primary_h
+                + pad
+                + if model.can_open_offline {
+                    gap + offline_h
+                } else {
+                    0
+                };
+            let side = p(if compact { 112 } else { 150 })
+                .min((available - y - reserved).max(0))
+                .min(inner_w);
+            qr = Some(center(side, y, side));
+            y += side + p(6);
+            hint = Some(row(y, p(24)));
+            y += p(24) + gap;
+        }
+        let primary = principal.map(|hit| {
+            let rect = row(y, primary_h);
+            y += primary_h;
+            if hit != Hit::RefreshQr || model.can_qr {
+                focus_rows.push(Target { hit, rect });
+            }
+            (hit, rect)
+        });
+        let secondary = additional.map(|hit| {
+            y += gap;
+            let rect = row(y, secondary_h);
+            y += secondary_h;
+            focus_rows.push(Target { hit, rect });
+            (hit, rect)
+        });
+        if matches!(kind, Some(InputKind::Phone | InputKind::TelegramApi)) {
+            y += gap;
+            let h = p(if kind == Some(InputKind::TelegramApi) {
+                28
+            } else {
+                24
+            });
+            hint = Some(row(y, h));
+            y += h;
+        }
+        let offline = model.can_open_offline.then(|| {
+            y += gap;
+            let rect = row(y, offline_h);
+            y += offline_h;
+            focus_rows.push(Target {
+                hit: Hit::OpenOffline,
+                rect,
+            });
+            rect
+        });
+        let card_h = y + pad;
+        let group_top = top + ((available - card_h) / 2).max(0);
+        let card = Rect::new(x, group_top + brand_h, w, card_h);
+        let positioned = |r: Rect| Rect::new(r.x, r.y + card.y, r.w, r.h);
+        let shown = |r: Rect| (covers(client, r) && r.bottom() <= bottom).then_some(r);
+
         let proxy = if model.can_proxy && client.w >= p(330) {
             Some(Rect::new(
-                client.x + client.w - p(257),
+                client.right() - p(257),
                 client.y + p(12),
                 p(100),
                 p(34),
@@ -443,114 +620,46 @@ impl Layout {
             None
         };
         let language = Rect::new(client.right() - p(144), client.y + p(12), p(132), p(34));
-        if let Some(r) = proxy {
-            add(Hit::Proxy, r, !model.busy);
-        }
-        add(Hit::Language, language, !model.busy);
-        let feedback = model.feedback.map(|_| {
-            let r = Rect::new(inner_x, y, inner_w, p(34));
-            y += p(43);
-            r
-        });
-        let mut tabs = None;
-        if matches!(model.page, Page::Phone | Page::Qr) {
-            let rail = Rect::new(inner_x, y, inner_w, p(35));
-            let half = ((rail.w - p(8)) / 2).max(0);
-            let phone = Rect::new(rail.x + p(4), rail.y + p(4), half, p(27));
-            let qr = Rect::new(phone.right(), phone.y, half, phone.h);
-            tabs = Some((rail, phone, qr));
-            add(Hit::Phone, phone, !model.busy && model.page != Page::Phone);
-            add(
-                Hit::Qr,
-                qr,
-                !model.busy && model.can_qr && model.page != Page::Qr,
-            );
-            y += p(if compact { 41 } else { 46 });
-        }
-        let title = Rect::new(inner_x, y, inner_w, p(25));
-        y += p(if compact { 24 } else { 27 });
-        let subtitle = Rect::new(inner_x, y, inner_w, p(28));
-        y += p(if compact { 26 } else { 31 });
-        let mut label = None;
-        let mut field = None;
-        let mut native_input = None;
-        let mut qr = None;
-        let mut hint = None;
-        let mut primary = None;
-        let mut offline = None;
-        let kind = match model.page {
-            Page::Phone => Some(InputKind::Phone),
-            Page::Code => Some(InputKind::Code),
-            Page::Password => Some(InputKind::Password),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            label = Some(Rect::new(inner_x, y, inner_w, p(20)));
-            y += p(22);
-            let outer = Rect::new(inner_x, y, inner_w, p(42));
-            field = Some(outer);
-            let editable = outer.inset(p(12), p(10));
-            if covers(client, editable) {
-                native_input = Some(Input {
-                    rect: editable,
-                    kind,
+        let mut targets = Vec::with_capacity(8);
+        if !model.busy {
+            if let Some(rect) = proxy.filter(|r| covers(client, *r)) {
+                targets.push(Target {
+                    hit: Hit::Proxy,
+                    rect,
                 });
             }
-            y += p(49);
-            primary = Some((Hit::Submit, Rect::new(inner_x, y, inner_w, p(39))));
-            y += p(44);
-            if kind == InputKind::Phone {
-                hint = Some(Rect::new(inner_x, y, inner_w, p(27)));
+            if covers(client, language) {
+                targets.push(Target {
+                    hit: Hit::Language,
+                    rect: language,
+                });
             }
-        } else if model.page == Page::Qr {
-            let side = p(if compact { 112 } else { 150 }).min(inner_w).max(0);
-            qr = Some(center(side, y, side));
-            y += side + p(6);
-            hint = Some(Rect::new(inner_x, y, inner_w, p(23)));
-            y += p(27);
-            primary = Some((Hit::RefreshQr, Rect::new(inner_x, y, inner_w, p(36))));
-        } else {
-            let action = match model.page {
-                Page::Welcome => Some(Hit::OpenTelegram),
-                Page::Setup if model.can_retry_setup => Some(Hit::RetrySetup),
-                _ => None,
-            };
-            if let Some(which) = action {
-                primary = Some((which, Rect::new(inner_x, y, inner_w, p(39))));
-                y += p(46);
-            }
-            if model.can_open_offline && matches!(model.page, Page::Welcome | Page::Unavailable) {
-                offline = Some(Rect::new(inner_x, y, inner_w, p(30)));
-            }
+            targets.extend(focus_rows.into_iter().filter_map(|mut target| {
+                target.rect = shown(positioned(target.rect))?;
+                Some(target)
+            }));
         }
-        if let Some((hit, r)) = primary {
-            add(
-                hit,
-                r,
-                !model.busy && (hit != Hit::RefreshQr || model.can_qr),
-            );
-        }
-        if let Some(r) = offline {
-            add(Hit::OpenOffline, r, !model.busy);
-        }
-        let shown = |r: Rect| covers(client, r).then_some(r);
+        let shown_body = |r| shown(positioned(r));
+        let show_action = |(hit, r)| shown_body(r).map(|rect| (hit, rect));
         Self {
             client,
             dpi,
             compact,
-            brand: center(p(144).min(w), group_top, p(37)),
+            brand: center(p(202).min(w), group_top, p(37)),
             card,
-            title,
-            subtitle,
-            tabs,
-            feedback,
-            label,
-            field,
-            native_input,
-            qr,
-            hint,
-            primary,
-            offline,
+            title: positioned(title),
+            subtitle: positioned(subtitle),
+            tabs: tabs.map(|(r, a, b)| (positioned(r), positioned(a), positioned(b))),
+            feedback: feedback.and_then(shown_body),
+            label: label.and_then(shown_body),
+            field: field.and_then(shown_body),
+            native_input: native_input
+                .and_then(|i| shown_body(i.rect).map(|rect| Input { rect, ..i })),
+            qr: qr.and_then(shown_body),
+            hint: hint.and_then(shown_body),
+            primary: primary.and_then(show_action),
+            secondary: secondary.and_then(show_action),
+            offline: offline.and_then(shown_body),
             step: model
                 .page
                 .step()
@@ -564,6 +673,28 @@ impl Layout {
             proxy,
             language,
             targets,
+        }
+    }
+    pub(super) fn startup_witness(&self) -> StartupWitness {
+        let size = px(self.dpi, 36).clamp(1, 256).min(self.brand.w);
+        let logo = Rect::new(
+            self.brand.x,
+            self.brand.y + (self.brand.h - size).max(0) / 2,
+            size,
+            size,
+        );
+        let text_x = logo.right() + px(self.dpi, 8);
+        StartupWitness {
+            brand_icon: logo,
+            brand_title: Rect::new(
+                text_x,
+                self.brand.y,
+                (self.brand.right() - text_x).max(0),
+                self.brand.h,
+            ),
+            title: self.title,
+            subtitle: self.subtitle,
+            feedback: self.feedback,
         }
     }
     pub(super) fn hit(&self, x: i32, y: i32) -> Option<Hit> {
@@ -593,7 +724,21 @@ fn covers(parent: Rect, child: Rect) -> bool {
         && child.bottom() <= parent.bottom()
 }
 
-fn page_copy(page: Page, l: Language) -> (&'static str, &'static str) {
+fn actions(model: &Model<'_>) -> (Option<Hit>, Option<Hit>) {
+    let retry = model.can_retry_connection.then_some(Hit::RetryConnection);
+    let config = model.can_open_config.then_some(Hit::OpenTelegramConfig);
+    match model.page {
+        Page::Welcome => (Some(Hit::OpenTelegram), None),
+        Page::Phone | Page::Code | Page::Password => (Some(Hit::Submit), None),
+        Page::Qr => (Some(Hit::RefreshQr), None),
+        Page::Setup => (model.can_retry_setup.then_some(Hit::RetrySetup), None),
+        Page::Unconfigured => (config.map(|_| Hit::Submit).or(retry), config.and(retry)),
+        Page::Unavailable => (retry.or(config), retry.and(config)),
+        Page::Connecting => (None, None),
+    }
+}
+
+pub(super) fn page_copy(page: Page, l: Language) -> (&'static str, &'static str) {
     match page {
         Page::Welcome => (
             l.text("Sign in", "Вход"),
@@ -603,7 +748,7 @@ fn page_copy(page: Page, l: Language) -> (&'static str, &'static str) {
             ),
         ),
         Page::Connecting => (
-            l.text("Loading TeleDrive…", "Загрузка TeleDrive…"),
+            l.text("Opening RE-TeleDrive…", "Загрузка RE-TeleDrive…"),
             l.text("Connecting to Telegram…", "Подключение к Telegram…"),
         ),
         Page::Phone => (
@@ -641,11 +786,21 @@ fn page_copy(page: Page, l: Language) -> (&'static str, &'static str) {
                 "Подготовка вашего хранилища Telegram…",
             ),
         ),
-        Page::Unavailable => (
-            l.text("Telegram unavailable", "Telegram недоступен"),
+        Page::Unconfigured => (
+            l.text("Set up the Telegram API", "Настройка Telegram API"),
             l.text(
-                "Check the connection and Telegram API settings, then reopen.",
-                "Проверьте подключение и настройки Telegram API, затем откройте снова.",
+                "Register your own Telegram app at my.telegram.org and enter its API ID:API hash.",
+                "Зарегистрируйте своё приложение на my.telegram.org и введите его API ID:API hash.",
+            ),
+        ),
+        Page::Unavailable => (
+            l.text(
+                "Could not connect to Telegram",
+                "Не удалось подключиться к Telegram",
+            ),
+            l.text(
+                "The connection was not opened. You can try again.",
+                "Соединение не установлено. Попробуйте подключиться снова.",
             ),
         ),
     }
@@ -664,12 +819,13 @@ fn qr_matrix<'a>(model: &Model<'a>, slot: Rect) -> Option<&'a [Vec<bool>]> {
     .then_some(code.matrix.as_slice())
 }
 
-fn button_text(hit: Hit, model: &Model<'_>, has_qr: bool) -> &'static str {
+pub(super) fn button_text(hit: Hit, model: &Model<'_>, has_qr: bool) -> &'static str {
     let l = model.language;
     if model.busy {
         return match (hit, model.page) {
             (Hit::Submit, Page::Phone) => l.text("Sending code…", "Отправка кода…"),
             (Hit::Submit, Page::Code) => l.text("Verifying…", "Проверка…"),
+            (Hit::Submit, Page::Unconfigured) => l.text("Saving securely…", "Сохранение…"),
             (Hit::RefreshQr, _) => l.text("Checking Telegram…", "Проверка Telegram…"),
             _ => l.text("Please wait…", "Подождите…"),
         };
@@ -679,6 +835,9 @@ fn button_text(hit: Hit, model: &Model<'_>, has_qr: bool) -> &'static str {
         Hit::OpenOffline => l.text("Open local Drive instead", "Открыть локальный диск"),
         Hit::Submit if model.page == Page::Phone => l.text("Next", "Далее"),
         Hit::Submit if model.page == Page::Code => l.text("Verify", "Подтвердить"),
+        Hit::Submit if model.page == Page::Unconfigured => {
+            l.text("Save credentials", "Сохранить данные")
+        }
         Hit::Submit => l.text("Sign in", "Войти"),
         Hit::RefreshQr if has_qr => l.text(
             "I scanned it — check sign-in",
@@ -686,6 +845,17 @@ fn button_text(hit: Hit, model: &Model<'_>, has_qr: bool) -> &'static str {
         ),
         Hit::RefreshQr => l.text("Refresh QR Code", "Обновить QR-код"),
         Hit::RetrySetup => l.text("Retry Setup", "Повторить настройку"),
+        _ => action_text(hit, l, model.page),
+    }
+}
+
+fn action_text(hit: Hit, l: Language, page: Page) -> &'static str {
+    match hit {
+        Hit::OpenTelegramConfig => l.text("Open configuration", "Открыть конфигурацию"),
+        Hit::RetryConnection if page == Page::Unconfigured => {
+            l.text("Check again", "Проверить снова")
+        }
+        Hit::RetryConnection => l.text("Retry", "Повторить"),
         _ => "",
     }
 }
@@ -883,19 +1053,12 @@ pub(super) unsafe fn render(
             Some(pal.border),
             pal.high_contrast,
         );
-        let logo = Rect::new(l.brand.x, l.brand.y, p(36), p(36));
-        if !logo_tile(dc, logo) {
-            icons::draw(dc, Icon::Send, logo.win(), 24, l.dpi, pal.primary);
-        }
+        let branding = l.startup_witness();
+        logo_tile(dc, branding.brand_icon);
         label(
             dc,
-            Rect::new(
-                logo.right() + p(8),
-                l.brand.y,
-                (l.brand.right() - logo.right() - p(8)).max(0),
-                l.brand.h,
-            ),
-            "TeleDrive",
+            branding.brand_title,
+            PRODUCT_NAME,
             f.0[0],
             fg,
             false,
@@ -1001,9 +1164,17 @@ pub(super) unsafe fn render(
             }
         }
         let (title, sub) = page_copy(model.page, lang);
-        label(dc, l.title, title, f.0[1], fade(fg), true, false);
-        label(dc, l.subtitle, sub, f.0[3], fade(secondary), true, true);
-        if let (Some(r), Some(message)) = (l.feedback, model.feedback) {
+        label(dc, branding.title, title, f.0[1], fade(fg), true, false);
+        label(
+            dc,
+            branding.subtitle,
+            sub,
+            f.0[3],
+            fade(secondary),
+            true,
+            true,
+        );
+        if let (Some(r), Some(message)) = (branding.feedback, model.visible_feedback()) {
             box_fill(
                 dc,
                 r,
@@ -1048,7 +1219,7 @@ pub(super) unsafe fn render(
                     Some(pal.border),
                     pal.high_contrast,
                 );
-                let glyph = Rect::new(slot.x, slot.y + p(24), slot.w, p(38));
+                let glyph = Rect::new(slot.x, slot.y + p(8), slot.w, p(38).min(slot.h));
                 icons::draw(
                     dc,
                     if model.busy {
@@ -1075,9 +1246,9 @@ pub(super) unsafe fn render(
                     dc,
                     Rect::new(
                         slot.x + p(5),
-                        slot.y + p(67),
+                        slot.y + p(49),
                         (slot.w - p(10)).max(0),
-                        p(52),
+                        (slot.h - p(52)).max(0),
                     ),
                     note,
                     f.0[3],
@@ -1092,6 +1263,11 @@ pub(super) unsafe fn render(
                 lang.text(
                     "Telegram → Settings → Devices → Link Desktop Device",
                     "Telegram → Настройки → Устройства → Подключить устройство",
+                )
+            } else if model.page == Page::Unconfigured {
+                lang.text(
+                    "Do not enter a login code or password here.",
+                    "Не вводите сюда код входа или пароль.",
                 )
             } else {
                 lang.text(
@@ -1121,6 +1297,25 @@ pub(super) unsafe fn render(
                 } else {
                     pal.primary_text
                 }),
+                true,
+                false,
+            );
+        }
+        if let Some((action, r)) = l.secondary {
+            box_fill(
+                dc,
+                r,
+                p(14),
+                original_card,
+                Some(pal.border),
+                pal.high_contrast,
+            );
+            label(
+                dc,
+                r.inset(p(7), 0),
+                action_text(action, lang, model.page),
+                f.0[2],
+                if model.busy { secondary } else { fg },
                 true,
                 false,
             );
@@ -1174,184 +1369,41 @@ pub(super) unsafe fn render(
     drawn && restored
 }
 
-// Byte-for-byte source used by upstream AuthPage at 4b381a309d4921ea194fd48a2f25a483f0f2984c:
-// public/teledrive.png, blob aa3f5c5a99c28576607f54eb3e622c65737d4bc4 (repository GPL-3.0).
-// This decoder accepts only the known fixed, embedded 512×512 RGBA PNG; no file path or network API.
-const SOURCE_LOGO: &[u8] = include_bytes!("../../../public/teledrive.png");
-const SOURCE_SIDE: usize = 512;
-static LOGO: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-thread_local! { static TILES: RefCell<Option<(i32,Vec<u8>)>> = const { RefCell::new(None) }; }
-
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let (a, b, c) = (i16::from(a), i16::from(b), i16::from(c));
-    let p = a + b - c;
-    let (da, db, dc) = ((p - a).abs(), (p - b).abs(), (p - c).abs());
-    if da <= db && da <= dc {
-        a as u8
-    } else if db <= dc {
-        b as u8
-    } else {
-        c as u8
-    }
-}
-fn decode_logo() -> Option<Vec<u8>> {
-    let mut bytes = SOURCE_LOGO.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
-    let mut idat = Vec::with_capacity(SOURCE_LOGO.len());
-    let mut header = false;
-    let mut ended = false;
-    while bytes.len() >= 12 {
-        let len = u32::from_be_bytes(bytes[..4].try_into().ok()?) as usize;
-        let tag = &bytes[4..8];
-        let end = 8usize.checked_add(len)?;
-        let payload = bytes.get(8..end)?;
-        bytes = bytes.get(end.checked_add(4)?..)?;
-        match tag {
-            b"IHDR" if !header => {
-                if payload != [0, 0, 2, 0, 0, 0, 2, 0, 8, 6, 0, 0, 0] {
-                    return None;
-                }
-                header = true;
-            }
-            b"IDAT" if header => idat.extend_from_slice(payload),
-            b"IEND" if header && payload.is_empty() => {
-                ended = true;
-                break;
-            }
-            _ => {}
-        }
-    }
-    if !ended || idat.is_empty() {
-        return None;
-    }
-    let stride = SOURCE_SIDE * 4;
-    let required = (stride + 1) * SOURCE_SIDE;
-    let inflated = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&idat, required).ok()?;
-    if inflated.len() != required {
-        return None;
-    }
-    let mut rgba = vec![0u8; stride * SOURCE_SIDE];
-    for (y, line) in inflated.chunks_exact(stride + 1).enumerate() {
-        let (filter, payload) = line.split_first()?;
-        if *filter > 4 {
-            return None;
-        }
-        for (x, &raw) in payload.iter().enumerate() {
-            let i = y * stride + x;
-            let a = if x >= 4 { rgba[i - 4] } else { 0 };
-            let b = if y > 0 { rgba[i - stride] } else { 0 };
-            let c = if y > 0 && x >= 4 {
-                rgba[i - stride - 4]
-            } else {
-                0
-            };
-            let predict = match filter {
-                0 => 0,
-                1 => a,
-                2 => b,
-                3 => (u16::from(a) + u16::from(b)).div_euclid(2) as u8,
-                4 => paeth(a, b, c),
-                _ => return None,
-            };
-            rgba[i] = raw.wrapping_add(predict);
-        }
-    }
-    Some(rgba)
-}
-fn logo_scaled(side: usize) -> Option<Vec<u8>> {
-    if !(1..=256).contains(&side) {
-        return None;
-    }
-    let rgba = LOGO.get_or_init(decode_logo).as_deref()?;
-    let mut out = Vec::with_capacity(side * side * 4);
-    for y in 0..side {
-        for x in 0..side {
-            let (first_x, last_x) = (x * SOURCE_SIDE / side, (x + 1) * SOURCE_SIDE / side);
-            let (first_y, last_y) = (y * SOURCE_SIDE / side, (y + 1) * SOURCE_SIDE / side);
-            let n = ((last_x - first_x) * (last_y - first_y)) as u32;
-            let mut sum = [0u32; 4];
-            for row in first_y..last_y {
-                for col in first_x..last_x {
-                    let i = (row * SOURCE_SIDE + col) * 4;
-                    let a = u32::from(rgba[i + 3]);
-                    sum[0] += u32::from(rgba[i + 2]) * a;
-                    sum[1] += u32::from(rgba[i + 1]) * a;
-                    sum[2] += u32::from(rgba[i]) * a;
-                    sum[3] += a;
-                }
-            }
-            out.extend(
-                sum[..3]
-                    .iter()
-                    .map(|&c| ((c + (255 * n) / 2) / (255 * n)) as u8),
-            );
-            out.push(((sum[3] + n / 2) / n) as u8);
-        }
-    }
-    Some(out)
+// Exactly the Windows application resource installed for the caption/taskbar,
+// not the original upstream PNG or any substituted logo. The thread-local
+// cache owns one HICON; Windows composites its true alpha with DI_NORMAL.
+thread_local! {
+    static APP_LOGO: RefCell<Option<(i32, Option<AppIcon>)>> = const { RefCell::new(None) };
 }
 
-unsafe fn logo_tile(dc: HDC, r: Rect) -> bool {
-    let side = r.w.min(r.h);
+unsafe fn logo_tile(dc: HDC, slot: Rect) {
+    let side = slot.w.min(slot.h);
     if !(1..=256).contains(&side) {
-        return false;
+        return;
     }
-    TILES.with(|cache| {
+    APP_LOGO.with(|cache| {
         let Ok(mut cache) = cache.try_borrow_mut() else {
-            return false;
+            return;
         };
-        if cache.as_ref().is_none_or(|(w, _)| *w != side) {
-            *cache = logo_scaled(side as usize).map(|pixels| (side, pixels));
+        if cache.as_ref().is_none_or(|(size, _)| *size != side) {
+            *cache = Some((side, AppIcon::load_exact(side)));
         }
-        let Some((_, tile)) = cache.as_ref() else {
-            return false;
-        };
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: 40,
-                biWidth: side,
-                biHeight: -side,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        unsafe {
-            let src = CreateCompatibleDC(dc);
-            if src.is_null() {
-                return false;
+        if let Some((_, Some(icon))) = cache.as_ref() {
+            unsafe {
+                DrawIconEx(
+                    dc,
+                    slot.x,
+                    slot.y,
+                    icon.handle(),
+                    side,
+                    side,
+                    0,
+                    null_mut(),
+                    DI_NORMAL,
+                );
             }
-            let mut bits = null_mut();
-            let bitmap = CreateDIBSection(src, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            if bitmap.is_null() || bits.is_null() {
-                if !bitmap.is_null() {
-                    DeleteObject(bitmap);
-                }
-                DeleteDC(src);
-                return false;
-            }
-            let old = SelectObject(src, bitmap);
-            let success = if old.is_null() || old as isize == -1 {
-                false
-            } else {
-                std::ptr::copy_nonoverlapping(tile.as_ptr(), bits.cast::<u8>(), tile.len());
-                let mix = BLENDFUNCTION {
-                    BlendOp: AC_SRC_OVER as u8,
-                    BlendFlags: 0,
-                    SourceConstantAlpha: 255,
-                    AlphaFormat: AC_SRC_ALPHA as u8,
-                };
-                let result =
-                    GdiAlphaBlend(dc, r.x, r.y, side, side, src, 0, 0, side, side, mix) != 0;
-                SelectObject(src, old);
-                result
-            };
-            DeleteObject(bitmap);
-            DeleteDC(src);
-            success
         }
-    })
+    });
 }
 
 #[cfg(test)]
@@ -1366,6 +1418,8 @@ mod tests {
             can_proxy: true,
             can_qr: true,
             can_retry_setup: true,
+            can_open_config: true,
+            can_retry_connection: true,
             can_open_offline: false,
             qr: None,
             now_unix: 50,
@@ -1393,11 +1447,13 @@ mod tests {
             let client = Rect::new(0, 0, px(dpi, 756), px(dpi, 480));
             for page in [
                 Page::Welcome,
+                Page::Connecting,
                 Page::Phone,
                 Page::Qr,
                 Page::Code,
                 Page::Password,
                 Page::Setup,
+                Page::Unconfigured,
                 Page::Unavailable,
             ] {
                 let mut vm = view(page);
@@ -1416,13 +1472,10 @@ mod tests {
                     assert!(hit(&layout, Hit::RefreshQr));
                     assert!(layout.input().is_none());
                 }
-                if matches!(page, Page::Welcome | Page::Unavailable) {
-                    vm.can_open_offline = true;
-                    if page == Page::Unavailable {
-                        assert!(!hit(&layout, Hit::OpenTelegram));
-                    }
-                    assert!(hit(&Layout::new(client, dpi, &vm), Hit::OpenOffline));
-                }
+                vm.can_open_offline = true;
+                let layout = Layout::new(client, dpi, &vm);
+                assert!(layout.card.bottom() <= layout.footer.y, "{page:?} at {dpi}");
+                assert!(hit(&layout, Hit::OpenOffline), "{page:?} at {dpi}");
                 vm.busy = true;
                 assert!(Layout::new(client, dpi, &vm).targets().is_empty());
             }
@@ -1538,19 +1591,123 @@ mod tests {
     }
 
     #[test]
-    fn byte_exact_upstream_logo_decodes_and_retains_transparency() {
-        let rgba = decode_logo().expect("exact upstream PNG");
-        assert_eq!(rgba.len(), 512 * 512 * 4);
-        assert_eq!(rgba[3], 0);
-        for s in [32usize, 36, 54, 72] {
-            let tile = logo_scaled(s).unwrap();
-            assert_eq!(tile.len(), s * s * 4);
-            assert!(tile.chunks_exact(4).any(|px| px[3] == 0));
-            assert!(tile.chunks_exact(4).any(|px| px[3] == 255));
-            assert!(
-                tile.chunks_exact(4)
-                    .all(|px| px[..3].iter().all(|&v| v <= px[3]))
-            );
+    fn api_configuration_only_builds_explicit_action_for_strict_pair() {
+        let synthetic_hash = "a".repeat(32);
+        let pair = format!("1234:{synthetic_hash}");
+        assert!(matches!(
+            submit(InputKind::TelegramApi, format!("  {pair} ")),
+            Ok(Action::ConfigureTelegram { input }) if input == pair
+        ));
+        for invalid in [
+            format!("0:{synthetic_hash}"),
+            format!("-1234:{synthetic_hash}"),
+            format!("2147483648:{synthetic_hash}"),
+            format!("1234 :{synthetic_hash}"),
+            format!("1234:{synthetic_hash}:x"),
+            format!("1234:{synthetic_hash}é"),
+            format!("1234:{}", "z".repeat(32)),
+            "123412".into(),
+        ] {
+            assert!(matches!(
+                submit(InputKind::TelegramApi, invalid),
+                Err(Feedback::InvalidConfiguration)
+            ));
         }
+    }
+
+    #[test]
+    fn recovery_distinguishes_unconfigured_from_connection_and_respects_gates() {
+        for (page, duplicate, first, second) in [
+            (
+                Page::Unconfigured,
+                Feedback::MissingConfiguration,
+                Hit::Submit,
+                Hit::RetryConnection,
+            ),
+            (
+                Page::Unavailable,
+                Feedback::ConnectionUnavailable,
+                Hit::RetryConnection,
+                Hit::OpenTelegramConfig,
+            ),
+        ] {
+            for dpi in [96, 144, 192] {
+                let client = Rect::new(0, 0, px(dpi, 340), px(dpi, 464));
+                let mut vm = view(page);
+                vm.feedback = Some(duplicate);
+                vm.can_open_offline = true;
+                let title = page_copy(page, vm.language).0;
+                assert_eq!(
+                    title,
+                    if page == Page::Unconfigured {
+                        "Настройка Telegram API"
+                    } else {
+                        "Не удалось подключиться к Telegram"
+                    }
+                );
+                let layout = Layout::new(client, dpi, &vm);
+                if page == Page::Unconfigured {
+                    let input = layout.input().expect("native credential setup field");
+                    assert_eq!(input.kind, InputKind::TelegramApi);
+                    assert!(input.kind.secure());
+                    assert!(
+                        !layout
+                            .targets()
+                            .iter()
+                            .any(|target| target.hit == Hit::OpenTelegramConfig)
+                    );
+                } else {
+                    assert!(layout.input().is_none());
+                }
+                assert!(layout.feedback.is_none());
+                assert_eq!(layout.primary.unwrap().0, first);
+                assert_eq!(layout.secondary.unwrap().0, second);
+                assert!(layout.card.bottom() <= layout.footer.y);
+                assert!(layout.targets().ends_with(&[
+                    Target {
+                        hit: first,
+                        rect: layout.primary.unwrap().1
+                    },
+                    Target {
+                        hit: second,
+                        rect: layout.secondary.unwrap().1
+                    },
+                    Target {
+                        hit: Hit::OpenOffline,
+                        rect: layout.offline.unwrap()
+                    },
+                ]));
+                let source = layout.startup_witness();
+                assert!(covers(client, source.brand_icon));
+                assert_eq!(source.brand_icon.w, px(dpi, 36));
+                assert!(source.brand_title.x > source.brand_icon.right());
+                assert!(source.brand_title.w >= px(dpi, 145));
+                assert!(covers(layout.card, source.title));
+                assert!(covers(layout.card, source.subtitle));
+
+                vm.can_proxy = false;
+                vm.can_open_config = false;
+                vm.can_retry_connection = false;
+                vm.can_open_offline = false;
+                vm.feedback = Some(Feedback::SignInFailed);
+                let layout = Layout::new(client, dpi, &vm);
+                assert!(layout.primary.is_none() && layout.secondary.is_none());
+                assert!(layout.input().is_none());
+                assert!(layout.feedback.is_some());
+                assert_eq!(
+                    layout.targets().iter().map(|t| t.hit).collect::<Vec<_>>(),
+                    [Hit::Language]
+                );
+                vm.can_retry_connection = true;
+                assert_eq!(
+                    Layout::new(client, dpi, &vm).primary.unwrap().0,
+                    Hit::RetryConnection
+                );
+                vm.can_open_config = true;
+                vm.busy = true;
+                assert!(Layout::new(client, dpi, &vm).targets().is_empty());
+            }
+        }
+        assert_eq!(PRODUCT_NAME, "RE-TeleDrive");
     }
 }
