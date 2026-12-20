@@ -373,8 +373,7 @@ impl App {
         let id = self
             .channel
             .as_ref()
-            .map(|c| c.id)
-            .filter(|id| *id > 0)
+            .and_then(|c| native_broadcast_dialog_id(c.id))
             .ok_or(NativeWriteIssue::Unavailable)?;
         Ok((t, id))
     }
@@ -1433,9 +1432,49 @@ pub fn print_preview(path: &Path) -> Result<(), E> {
     Ok(())
 }
 
+/// StorageChannel carries the signed Bot API dialog ID learned from the SDK,
+/// not the underlying positive MTProto channel ID. Accept only the ordinary
+/// broadcast/supergroup ID domain and keep the exact ID for the separate
+/// owner/private-broadcast verification in commit::owned_native_channel.
+fn native_broadcast_dialog_id(id: i64) -> Option<i64> {
+    // https://core.telegram.org/api/bots/ids#supergroup-channel-ids
+    (-1_997_852_516_352..=-1_000_000_000_001)
+        .contains(&id)
+        .then_some(id)
+}
+
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[test]
+    fn native_write_preflight_preserves_the_exact_signed_sdk_channel() {
+        use re_teledrive_telegram::{ChannelTarget, parse_channel_target};
+        for id in [
+            -1_000_000_000_001i64,
+            -1_123_456_789_012,
+            -1_997_852_516_352,
+        ] {
+            assert_eq!(native_broadcast_dialog_id(id), Some(id));
+            assert_eq!(
+                parse_channel_target(&id.to_string()).unwrap(),
+                ChannelTarget::Id(id)
+            );
+        }
+        // Positive bare IDs, the empty channel sentinel, small groups,
+        // secret chats, and monoforums do not enter this write preflight.
+        for invalid in [
+            0,
+            123_456_789_012i64,
+            -999_999_999_999,
+            -1_000_000_000_000,
+            -1_997_852_516_353,
+            -2_002_147_483_649,
+            i64::MIN,
+        ] {
+            assert_eq!(native_broadcast_dialog_id(invalid), None);
+        }
+    }
 
     #[tokio::test]
     async fn native_phone_navigation_changes_phase_only_after_a_code_challenge_is_discarded() {

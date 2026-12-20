@@ -436,7 +436,8 @@ impl StorageSummary {
             file_count: v["fileCount"].as_u64()?,
             folder_count: v["folderCount"].as_u64()?,
             trashed_count: v["trashedCount"].as_u64()?,
-            channel_id: v["channelId"].as_i64(),
+            // The session protocol uses a decimal string for Telegram IDs.
+            channel_id: v["channelId"].as_str().and_then(|id| id.parse().ok()),
         })
     }
 }
@@ -1098,6 +1099,39 @@ mod tests {
         assert!(m.frame.selected.is_empty());
         assert_eq!(m.frame.rows[0].name, "Work");
     }
+    #[test]
+    fn signed_storage_id_keeps_write_request_available_without_default_write_access() {
+        let id = -1_123_456_789_012i64;
+        let summary = StorageSummary::from_native(&serde_json::json!({
+            "ready": true, "totalBytes": 0, "fileCount": 0, "folderCount": 0,
+            "trashedCount": 0, "channelId": id.to_string()
+        }))
+        .unwrap();
+        assert_eq!(summary.channel_id, Some(id));
+        let corrupt = StorageSummary::from_native(&serde_json::json!({
+            "ready": true, "totalBytes": 0, "fileCount": 0, "folderCount": 0,
+            "trashedCount": 0, "channelId": "not-a-telegram-id"
+        }))
+        .unwrap();
+        assert_eq!(corrupt.channel_id, None);
+        let mut model = Model::new(Mode::TelegramReadOnly);
+        model.frame.auth = Auth::Ready;
+        model.frame.ready = true;
+        model.frame.catalog_loaded = true;
+        model.frame.busy = false;
+        model.frame.storage_summary = Some(summary);
+        assert!(model.frame.can_request_native_write());
+        assert!(!model.frame.permits("create_folder"));
+        model.frame.busy = true;
+        assert!(!model.frame.can_request_native_write());
+        model.frame.busy = false;
+        model.frame.storage_summary = Some(StorageSummary {
+            channel_id: None,
+            ..summary
+        });
+        assert!(!model.frame.can_request_native_write());
+    }
+
     #[test]
     fn unknown_caps_and_readonly_actions_are_never_advertised() {
         let v = serde_json::json!({"auth":"ready","capabilities":["write","star","download_path","delete","x"],"theme":"dark","language":"ru","usageBytes":42});

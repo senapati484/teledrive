@@ -819,18 +819,19 @@ mod route_tests {
             sync::Arc,
             time::{Duration, Instant},
         };
+        let channel_id = -1_123_456_789_012i64;
         let scope = Arc::new(());
         let now = Instant::now();
         let offer = NativeWriteAccess {
             scope: scope.clone(),
             account_id: 1,
-            channel_id: 5,
+            channel_id,
             title: "Synthetic".into(),
             until: now + Duration::from_secs(60),
         };
-        assert!(offer.matches(&scope, 5));
-        assert!(!offer.matches(&scope, 6));
-        assert!(!offer.matches(&Arc::new(()), 5));
+        assert!(offer.matches(&scope, channel_id));
+        assert!(!offer.matches(&scope, channel_id + 1));
+        assert!(!offer.matches(&Arc::new(()), channel_id));
         let tmp = tempfile::tempdir().unwrap();
         let local = tmp.path().join("local");
         let mut s = Session::open(local.clone(), false, false).await.unwrap();
@@ -847,11 +848,11 @@ mod route_tests {
         let expired = NativeWriteAccess {
             scope: scope.clone(),
             account_id: 1,
-            channel_id: 5,
+            channel_id,
             title: String::new(),
             until: now,
         };
-        assert!(!expired.matches(&scope, 5));
+        assert!(!expired.matches(&scope, channel_id));
 
         let profile = tmp.path().join("live-recovery");
         let mut s = Session::open_native_login(profile.clone(), true, false, |_| {
