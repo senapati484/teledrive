@@ -117,7 +117,6 @@ enum DriveModal {
     NewFolder(crate::controller::FolderCreateTarget),
     Info(re_teledrive_native::file_info_model::FileInfo),
     Logout,
-    WriteConsent(crate::state::NativeWriteOffer),
     WriteNotice(crate::state::NativeWriteNotice),
 }
 const SEARCH_SYNC: u32 = WM_APP + 0x6b;
@@ -398,7 +397,6 @@ struct State {
     drive_modal: Option<DriveModal>,
     info_serial: u64,
     awaiting_info: Option<(String, u64)>,
-    shown_write_offer: Option<u64>,
     shown_write_notice: Option<u64>,
     worker_stop_reported: bool,
     inactive_backdrop: Option<inactive_backdrop::InactiveBackdrop>,
@@ -494,7 +492,6 @@ impl State {
             drive_modal: None,
             info_serial: 0,
             awaiting_info: None,
-            shown_write_offer: None,
             shown_write_notice: None,
             worker_stop_reported: false,
             inactive_backdrop: None,
@@ -721,14 +718,6 @@ impl State {
                             self.invalidate(h);
                         }
                     }
-                }
-            }
-            let offer = self.ctl.snapshot().native_write_offer.as_ref();
-            let serial = offer.map(|offer| offer.serial);
-            if !self.closing && self.shown_write_offer != serial {
-                self.shown_write_offer = serial;
-                if let Some(offer) = offer.cloned() {
-                    self.queue_drive_modal(h, DriveModal::WriteConsent(offer));
                 }
             }
             let notice = self.ctl.snapshot().native_write_notice;
@@ -1950,30 +1939,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         {
                             action = Some(Action::Logout);
                         }
-                    }
-                    DriveModal::WriteConsent(offer) => {
-                        let accepted = window_write_consent::show(
-                            h,
-                            dpi,
-                            colors,
-                            language,
-                            window_write_consent::ConsentContent::Grant {
-                                channel_label: &offer.title,
-                                channel_id: offer.channel_id,
-                                folders_only: offer.folders_only,
-                            },
-                            backdrop,
-                            policy == crate::motion::Policy::Full,
-                        );
-                        action = Some(if accepted {
-                            Action::EnableRemoteWrites {
-                                offer: offer.serial,
-                            }
-                        } else {
-                            Action::CancelRemoteWrites {
-                                offer: offer.serial,
-                            }
-                        });
                     }
                     DriveModal::WriteNotice(notice) => {
                         window_write_consent::show(
@@ -4093,7 +4058,7 @@ fn new_menu_entries(frame: &Snapshot) -> NewMenu {
     if frame.can_request_native_write() {
         return NewMenu::Consent([popup_row(
             0,
-            lang.text("Allow storage changes…", "Разрешить изменение хранилища…"),
+            lang.text("Retry storage check…", "Повторить проверку…"),
             Icon::Lock,
             false,
             false,

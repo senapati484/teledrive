@@ -6,14 +6,14 @@ use crate::file_info_model::{FileInfo, FileInfoIssue, FileInfoReply, project_fil
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
     AccountPresentation, Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model,
-    NativeWriteOffer, Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions,
+    Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions,
     Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_avatar::CurrentAccount;
 use re_teledrive::native_session::{
-    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, NativeWriteAccess,
+    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings,
     NativeWriteIssue, OwnedConnectionRoute, ProfileOpenIssue, Session, TelegramApplication,
     classify_profile_open,
 };
@@ -393,19 +393,6 @@ impl Controller {
             )
             .into());
         }
-        if let Action::EnableRemoteWrites { offer } | Action::CancelRemoteWrites { offer } = &action
-            && !self
-                .snapshot
-                .native_write_offer
-                .as_ref()
-                .is_some_and(|current| current.serial == *offer)
-        {
-            return Err(native_write_feedback(
-                self.snapshot.language,
-                NativeWriteIssue::StaleOffer,
-            )
-            .into());
-        }
         if matches!(&action, Action::LoginCode(_)) {
             // A form must attach the generation for which it accepted input.
             return Err("The verification form must be opened again".into());
@@ -614,7 +601,6 @@ impl Controller {
             let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
             self.sender = None;
             self.snapshot.login_recovery = false;
-            self.snapshot.native_write_offer = None;
             self.snapshot.file_info = None;
             self.snapshot.account = None;
             self.info_request = None;
@@ -698,9 +684,12 @@ async fn sync_catalog(session: &mut Session, m: &mut Model) -> Result<(), String
         .map_err(|_| "Could not read the complete catalog; no changes were made".to_owned())?;
     m.frame.catalog_loaded = true;
     if m.frame.mode.is_telegram() {
-        // Drive, not only Settings, needs its exact active Telegram channel
-        // to decide whether an explicit edit-authorization offer is possible.
         storage_summary(session, m).await;
+        // Verification is read-only. Failure must not hide a readable drive.
+        // The Create menu can retry and report the specific verification error.
+        if !session.native_write_enabled() && verify_drive(session, &m.frame).await.is_ok() {
+            state(session, m).await?;
+        }
     }
     Ok(())
 }
@@ -1196,7 +1185,6 @@ async fn run_actor(
                         m.frame.rows.clear();
                         m.clear_selection();
                     }
-                    native_write.reconcile(&mut m.frame);
                     self_account.reconcile(&session, &mut m.frame);
                     publish(out, m.frame.clone(), false, 0);
                     continue;
@@ -1418,12 +1406,10 @@ async fn run_actor(
                         )
                         .await
                     }
-                    action @ (Action::PrepareRemoteWrites
-                    | Action::EnableRemoteWrites { .. }
-                    | Action::CancelRemoteWrites { .. }) => {
+                    Action::PrepareRemoteWrites => {
                         m.frame.native_write_notice = None;
-                        let result = tokio::select! { biased; _ = stop.changed() => break, r = native_write.apply(action, &mut session, &mut m) => r };
-                        result.map_err(|issue| native_write.notice(&mut m.frame, issue))
+                        let result = tokio::select! { biased; _ = stop.changed() => break, r = verify_drive(&mut session, &m.frame) => r };
+                        result.map(|_| String::new()).map_err(|issue| native_write.notice(&mut m.frame, issue))
                     }
                     other => io_action(other, &mut session, &mut m, &profile, out).await,
                 };
@@ -1465,7 +1451,6 @@ async fn run_actor(
             }
         }
         m.frame.busy = false;
-        native_write.reconcile(&mut m.frame);
         self_account.reconcile(&session, &mut m.frame);
         publish(out, m.frame.clone(), io, if io { 0 } else { count });
     }
@@ -1807,9 +1792,7 @@ fn native_write_next(l: Language, issue: NativeWriteIssue) -> &'static str {
 
 #[derive(Default)]
 struct NativeWriteFlow {
-    serial: u64,
     notice_serial: u64,
-    pending: Option<(u64, NativeWriteAccess)>,
 }
 impl NativeWriteFlow {
     fn notice(&mut self, frame: &mut Snapshot, issue: NativeWriteIssue) -> String {
@@ -1823,93 +1806,16 @@ impl NativeWriteFlow {
         body.into()
     }
 
-    fn reconcile(&mut self, frame: &mut Snapshot) {
-        if self.pending.as_ref().is_some_and(|(_, access)| {
-            !frame.can_request_native_write()
-                || access.is_expired()
-                || frame.storage_summary.and_then(|s| s.channel_id) != Some(access.channel_id())
-        }) {
-            self.pending = None;
-        }
-        if self.pending.is_none() {
-            frame.native_write_offer = None;
-        }
-    }
+}
 
-    async fn apply(
-        &mut self,
-        action: Action,
-        session: &mut Session,
-        m: &mut Model,
-    ) -> Result<String, NativeWriteIssue> {
-        self.reconcile(&mut m.frame);
-        let l = m.frame.language;
-        match action {
-            Action::PrepareRemoteWrites => {
-                self.pending = None;
-                m.frame.native_write_offer = None;
-                if !m.frame.can_request_native_write() {
-                    return Err(NativeWriteIssue::Unavailable);
-                }
-                let serial = self
-                    .serial
-                    .checked_add(1)
-                    .ok_or(NativeWriteIssue::Unavailable)?;
-                let access = session.prepare_native_write_access().await?;
-                if m.frame.storage_summary.and_then(|s| s.channel_id) != Some(access.channel_id()) {
-                    return Err(NativeWriteIssue::StaleOffer);
-                }
-                self.serial = serial;
-                m.frame.native_write_offer = Some(NativeWriteOffer {
-                    serial,
-                    title: access.title().to_owned(),
-                    channel_id: access.channel_id(),
-                    folders_only: access.level()
-                        == re_teledrive::native_session::NativeWriteLevel::FoldersOnly,
-                });
-                self.pending = Some((serial, access));
-                Ok(String::new())
-            }
-            Action::EnableRemoteWrites { offer } => {
-                if !self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(serial, _)| *serial == offer)
-                {
-                    return Err(NativeWriteIssue::StaleOffer);
-                }
-                let (_, access) = self.pending.take().expect("matching one-shot offer");
-                m.frame.native_write_offer = None;
-                let limited =
-                    access.level() == re_teledrive::native_session::NativeWriteLevel::FoldersOnly;
-                session.enable_native_write_access(access).await?;
-                Ok(if limited {
-                    l.text(
-                        "Folder creation is allowed for this session. No folder has been created.",
-                        "Создание папок разрешено на этот сеанс. Папка пока не создана.",
-                    )
-                } else {
-                    l.text(
-                        "Telegram editing enabled for this session. Nothing was changed yet.",
-                        "Запись в Telegram разрешена на этот сеанс. Пока ничего не изменилось.",
-                    )
-                }
-                .into())
-            }
-            Action::CancelRemoteWrites { offer } => {
-                if self
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(serial, _)| *serial == offer)
-                {
-                    self.pending = None;
-                    m.frame.native_write_offer = None;
-                }
-                Ok(ready_text(m))
-            }
-            _ => Err(NativeWriteIssue::Unavailable),
-        }
+async fn verify_drive(session: &mut Session, frame: &Snapshot) -> Result<(), NativeWriteIssue> {
+    let channel = frame.storage_summary.and_then(|s| s.channel_id)
+        .ok_or(NativeWriteIssue::Unavailable)?;
+    let access = session.prepare_native_write_access().await?;
+    if channel != access.channel_id() {
+        return Err(NativeWriteIssue::StaleOffer);
     }
+    session.enable_native_write_access(access).await
 }
 
 fn folder_target_changed(l: Language) -> &'static str {

@@ -422,7 +422,7 @@ fn consent(frame: &Snapshot) -> [PopupRow<'static>; 1] {
     let row = &rows[0];
     assert_eq!(row.id, 0);
     assert_eq!(row.icon, Some(Icon::Lock));
-    assert_eq!(row.label, "Разрешить изменение хранилища…");
+    assert_eq!(row.label, "Повторить проверку…");
     assert!(row.enabled && !row.selected && !row.danger);
     rows
 }
@@ -453,7 +453,6 @@ fn signed_ready_readonly_drives_real_create_paint_hover_and_hit_without_authorit
     assert!(frame.can_request_native_write());
     assert!(!paint::can_new(&frame));
     assert!(!frame.permits("create_folder") && !frame.permits("upload"));
-    assert!(frame.native_write_offer.is_none());
     assert_eq!(consent(&frame).len(), 1);
     for (palette, dpi) in [
         (Palette::standard(true), 96),
@@ -513,7 +512,6 @@ fn every_native_create_route_keeps_exact_scope_and_capability_semantics() {
 
     let folder = ready(Mode::TelegramWritable, Some(signed()), true, false);
     assert!(paint::can_new(&folder) && !folder.can_request_native_write());
-    assert!(folder.native_write_offer.is_none());
     operations(&folder, [true, false, false]);
     let file = ready(Mode::TelegramWritable, Some(signed()), false, true);
     operations(&file, [false, true, false]);
@@ -737,7 +735,6 @@ fn create_consent_and_enabled_operations_run_through_the_genuine_native_popup() 
                 id: 0,
             },
         );
-        assert!(owner.data.frame.native_write_offer.is_none());
         assert!(!owner.data.frame.permits("create_folder"));
     }
     {

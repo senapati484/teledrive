@@ -411,14 +411,6 @@ pub struct Preview {
     pub name: String,
     pub content: Value,
 }
-/// A private, short-lived offer for the exact connected Telegram storage.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NativeWriteOffer {
-    pub serial: u64,
-    pub title: String,
-    pub channel_id: i64,
-    pub folders_only: bool,
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeWriteNotice {
     pub serial: u64,
@@ -545,7 +537,6 @@ pub struct Snapshot {
     pub usage_bytes: u64,
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
-    pub native_write_offer: Option<NativeWriteOffer>,
     pub native_write_notice: Option<NativeWriteNotice>,
     pub backup: BackupSnapshot,
     pub proxy: ProxySnapshot,
@@ -590,7 +581,6 @@ impl Snapshot {
             usage_bytes: 0,
             sync_interval: SyncInterval::default(),
             storage_summary: None,
-            native_write_offer: None,
             native_write_notice: None,
             backup: BackupSnapshot::default(),
             proxy: ProxySnapshot::default(),
@@ -726,12 +716,6 @@ pub enum Action {
     Refresh,
     CreateFolder(String),
     PrepareRemoteWrites,
-    EnableRemoteWrites {
-        offer: u64,
-    },
-    CancelRemoteWrites {
-        offer: u64,
-    },
     Rename {
         id: String,
         name: String,
@@ -794,8 +778,6 @@ impl Action {
                 | Self::SetProxy(_)
                 | Self::CreateFolder(_)
                 | Self::PrepareRemoteWrites
-                | Self::EnableRemoteWrites { .. }
-                | Self::CancelRemoteWrites { .. }
                 | Self::Rename { .. }
                 | Self::Move { .. }
                 | Self::Star { .. }

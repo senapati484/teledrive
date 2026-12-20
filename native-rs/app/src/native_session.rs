@@ -395,7 +395,7 @@ impl Session {
         self.app.prepare_native_write_access().await
     }
 
-    /// Consume the owner's explicit confirmation. Verify the same account,
+    /// Consume the session-bound verification result. Verify the same account,
     /// exact owned channel and complete compatible catalog before changing
     /// policy. This action itself never publishes anything to Telegram.
     pub async fn enable_native_write_access(
