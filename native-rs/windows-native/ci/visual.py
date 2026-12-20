@@ -103,6 +103,7 @@ def main():
               modal["folder-modal-exit"][2] != stable[2],
               "New Folder must have distinct opening and closing evidence")
         frames.update(modal)
+        frames["drive-selection"] = parse(args.modal_dir / "drive-selection.bmp")
     args.output.mkdir()
     for name, (w, h, bgra) in frames.items():
         with (args.output / f"{name}.png").open("xb") as f:

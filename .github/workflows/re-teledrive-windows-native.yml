@@ -901,6 +901,7 @@ jobs:
           name: RE-TeleDrive-Windows-visual-smoke-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-selection.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/settings-appearance.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/motion-early.png

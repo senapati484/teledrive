@@ -759,7 +759,15 @@ fn create_consent_and_enabled_operations_run_through_the_genuine_native_popup() 
         let frame = ready(Mode::TelegramWritable, Some(signed()), true, true);
         let rows = operations(&frame, [true, true, true]);
         let owner = Owner::new(frame, Palette::standard(true), 96);
-        run_native_popup(&owner, &rows, Script::Keyboard { key: VK_END, row: 2, id: 2 });
+        run_native_popup(
+            &owner,
+            &rows,
+            Script::Keyboard {
+                key: VK_END,
+                row: 2,
+                id: 2,
+            },
+        );
     }
     {
         let frame = ready(Mode::Offline, None, true, true);
@@ -774,5 +782,104 @@ fn create_consent_and_enabled_operations_run_through_the_genuine_native_popup() 
                 id: 2,
             },
         );
+    }
+}
+
+#[test]
+fn selected_drive_files_have_a_floating_toolbar_and_measured_folder_path() {
+    use crate::paint::Bulk;
+    use crate::state::{Crumb, Row};
+    let mut frame = ready(Mode::TelegramWritable, Some(signed()), true, true);
+    frame.grid = false;
+    frame.capabilities.download = true;
+    frame.capabilities.move_items = true;
+    frame.capabilities.trash = true;
+    frame.breadcrumbs = vec![
+        Crumb {
+            name: "Мой диск".into(),
+            path: "/".into(),
+        },
+        Crumb {
+            name: "вв".into(),
+            path: "/вв".into(),
+        },
+    ];
+    for name in ["Документ.txt", "Фото.png", "Архив.zip"] {
+        frame.rows.push(Row {
+            id: name.into(),
+            name: name.into(),
+            path: "/вв".into(),
+            is_dir: false,
+            size: 4096,
+            modified: 1770000000000,
+            mime: "application/octet-stream".into(),
+            starred: false,
+            archived: false,
+            trashed: false,
+        });
+        frame.selected.push(name.into());
+    }
+    for dpi in [96, 120, 144, 192] {
+        let client = Rect::new(0, 0, paint::px(dpi, 1080), paint::px(dpi, 680));
+        let l = Layout::new(client, dpi, &frame, 0);
+        let bar = l.hover_rect(Hit::SelectionBar).unwrap();
+        assert_eq!(client.bottom() - bar.bottom(), l.p(24));
+        assert!((bar.x * 2 + bar.w - client.w).abs() <= 1);
+        assert_eq!(
+            l.hit(bar.x + l.p(32), bar.y + bar.h / 2, &frame),
+            Hit::SelectionBar
+        );
+        for action in [Bulk::Download, Bulk::Move, Bulk::Trash, Bulk::Clear] {
+            let hit = Hit::Bulk(action);
+            let button = l.hover_rect(hit).unwrap();
+            assert_eq!(button.overlap(bar), Some(button));
+            let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+            assert_eq!(l.hit(x, y, &frame), hit);
+            let mut busy = frame.clone();
+            busy.busy = true;
+            if action != Bulk::Clear {
+                assert_eq!(l.hit(x, y, &busy), Hit::SelectionBar);
+            }
+        }
+        let mut trash = frame.clone();
+        trash.scope = Scope::Trash;
+        trash.capabilities.restore = true;
+        let trash_view = Layout::new(client, dpi, &trash, 0);
+        assert!(trash_view.hover_rect(Hit::Bulk(Bulk::Download)).is_none());
+        assert!(trash_view.hover_rect(Hit::Bulk(Bulk::Restore)).is_some());
+        let mut clear = frame.clone();
+        clear.selected.clear();
+        assert!(
+            Layout::new(client, dpi, &clear, 0)
+                .hover_rect(Hit::SelectionBar)
+                .is_none()
+        );
+    }
+    if let Some(dir) = std::env::var_os("RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR") {
+        crate::native_typeface::initialize().unwrap();
+        let palette = Palette::standard(true);
+        let owner = Owner::new(frame.clone(), palette, 120);
+        let client = Rect::new(0, 0, 1350, 850);
+        let layout = Layout::new(client, 120, &frame, 0);
+        let output = std::path::PathBuf::from(dir).join("drive-selection.bmp");
+        crate::visual_evidence::capture(owner.hwnd, &output, client.w, client.h, |dc| {
+            // SAFETY: capture owns this memory DC for the entire draw.
+            unsafe {
+                paint::render(
+                    dc,
+                    layout,
+                    client,
+                    &frame,
+                    Hit::Nothing,
+                    palette,
+                    "",
+                    "",
+                    false,
+                    false,
+                )
+                .drawn
+            }
+        })
+        .unwrap();
     }
 }
