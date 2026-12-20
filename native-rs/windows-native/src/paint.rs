@@ -6,7 +6,11 @@ use crate::{
 };
 use re_teledrive::native_session::Thumbnail;
 use re_teledrive_catalog::{FileCategory, ViewSort};
-use std::{cell::Cell, ptr::null_mut};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::null_mut,
+    rc::Rc,
+};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
@@ -1624,9 +1628,16 @@ struct Fonts {
     button: HFONT,
     row: HFONT,
 }
+thread_local! {
+    static DRIVE_FONTS: RefCell<Option<(u32, u32, Rc<Fonts>)>> = const { RefCell::new(None) };
+}
 impl Fonts {
+    #[cfg(test)]
     fn new(dpi: u32) -> Self {
-        let quality = font_quality();
+        Self::with_quality(dpi, font_quality())
+    }
+
+    fn with_quality(dpi: u32, quality: u32) -> Self {
         Self {
             regular: font_with_quality(dpi, 14, 400, quality),
             small: font_with_quality(dpi, 12, 400, quality),
@@ -1637,6 +1648,36 @@ impl Fonts {
             button: font_with_quality(dpi, 14, 600, quality),
             row: font_with_quality(dpi, 14, 500, quality),
         }
+    }
+
+    fn cached(dpi: u32, quality: u32) -> Rc<Self> {
+        if let Some(existing) = DRIVE_FONTS.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|(d, q, _)| *d == dpi && *q == quality)
+                .map(|(_, _, fonts)| Rc::clone(fonts))
+        }) {
+            return existing;
+        }
+        let fonts = Rc::new(Self::with_quality(dpi, quality));
+        if [
+            fonts.regular,
+            fonts.small,
+            fonts.title,
+            fonts.headline,
+            fonts.label,
+            fonts.chip,
+            fonts.button,
+            fonts.row,
+        ]
+        .into_iter()
+        .all(|font| !font.is_null())
+        {
+            // Keep only one physical DPI/AA bank; any in-flight drawing
+            // retains its own lease until all selected fonts are restored.
+            DRIVE_FONTS.with(|slot| slot.replace(Some((dpi, quality, Rc::clone(&fonts)))));
+        }
+        fonts
     }
 }
 impl Drop for Fonts {
@@ -3056,7 +3097,7 @@ unsafe fn paint_body(
     qr: bool,
 ) {
     unsafe {
-        let f = Fonts::new(l.dpi);
+        let f = Fonts::cached(l.dpi, font_quality());
         let lang = s.language;
         fill(dc, dirty, p.background);
         if !s.ready {
@@ -3808,6 +3849,33 @@ pub unsafe fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drive_font_cache_retains_only_a_matching_dpi_and_smoothing_bank() {
+        let gray = ANTIALIASED_QUALITY as u32;
+        let no_aa = NONANTIALIASED_QUALITY as u32;
+        let small = Fonts::cached(96, gray);
+        let again = Fonts::cached(96, gray);
+        assert!(Rc::ptr_eq(&small, &again));
+        let high_dpi = Fonts::cached(144, gray);
+        assert!(!Rc::ptr_eq(&high_dpi, &small));
+        assert!(!Rc::ptr_eq(&Fonts::cached(144, no_aa), &high_dpi));
+        assert!(!Rc::ptr_eq(&Fonts::cached(96, gray), &small));
+        let target = crate::motion_surface::tests::Pixels::new(80, 24);
+        let area = Rect::new(0, 0, 80, 24);
+        unsafe {
+            let before = GetCurrentObject(target.dc, OBJ_FONT as u32);
+            text(
+                target.dc,
+                area,
+                "Файлы",
+                small.regular,
+                color(0xFFFFFF),
+                false,
+            );
+            assert_eq!(GetCurrentObject(target.dc, OBJ_FONT as u32), before);
+        }
+    }
+
     #[test]
     fn dpi_scaling_follows_96_dip() {
         assert_eq!([px(96, 64), px(144, 64), px(192, 64)], [64, 96, 128]);
