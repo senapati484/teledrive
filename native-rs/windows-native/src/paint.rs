@@ -1169,7 +1169,11 @@ impl Layout {
                 return hit;
             }
         }
-        if self.new_rect().contains(x, y) && can_new(s) {
+        if can_new(s)
+            && self
+                .hover_rect(Hit::New)
+                .is_some_and(|rect| rect.contains(x, y))
+        {
             return Hit::New;
         }
         for i in 0..NAV.len() {
@@ -1286,7 +1290,10 @@ impl Layout {
 }
 
 fn new_visible(s: &Snapshot) -> bool {
-    s.ready && !matches!(s.scope, Scope::Settings | Scope::Backups)
+    // The pinned DriveSidebar always places New in the desktop Drive shell,
+    // including Backups. Visibility is distinct from the current view's
+    // permission to write; the backup namespace stays read-only.
+    s.ready && s.scope != Scope::Settings
 }
 pub fn can_new(s: &Snapshot) -> bool {
     s.ready
@@ -4182,43 +4189,126 @@ mod tests {
 
     #[test]
     fn create_remains_visible_without_permitting_writes_in_read_only_scopes() {
-        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        use crate::state::{Crumb, Mode};
+        let mut s = Snapshot::starting(Mode::Offline);
         s.ready = true;
         s.busy = false;
         s.catalog_loaded = true;
         s.capabilities.create_folder = true;
-        for scope in [
-            Scope::Drive,
-            Scope::Recent,
-            Scope::Starred,
-            Scope::Archived,
-            Scope::Trash,
-            Scope::Search,
-        ] {
-            s.scope = scope;
-            let l = Layout::new(Rect::new(0, 0, 752, 505), 96, &s, 0);
-            let r = l
-                .hover_rect(Hit::New)
-                .expect("ready Drive shell keeps Create");
-            assert_eq!((r.w, r.h), (142, 56));
-            let want = if scope == Scope::Drive {
-                Hit::New
-            } else {
-                Hit::Nothing
-            };
-            assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), want);
+        s.capabilities.upload = true;
+        for dpi in [96, 120, 144, 192] {
+            for (width, height) in [(752, 505), (1140, 732)] {
+                let client = Rect::new(0, 0, px(dpi, width), px(dpi, height));
+                let mut first_face = None;
+                for scope in NAV.into_iter().chain([Scope::Search]) {
+                    s.scope = scope;
+                    let l = Layout::new(client, dpi, &s, 0);
+                    let Some(face) = l.hover_rect(Hit::New) else {
+                        assert_eq!(scope, Scope::Settings, "Create lost from {scope:?}");
+                        assert!(!can_new(&s));
+                        continue;
+                    };
+                    assert_ne!(scope, Scope::Settings);
+                    assert_eq!(*first_face.get_or_insert(face), face);
+                    assert_eq!((face.w, face.h), (px(dpi, 142), px(dpi, 56)));
+                    assert!(face.bottom() < l.nav_rect(0).y);
+                    assert!(face.right() < l.sheet.x);
+                    let want = if scope == Scope::Drive {
+                        Hit::New
+                    } else {
+                        Hit::Nothing
+                    };
+                    for point in [
+                        (face.x + face.w / 2, face.y + face.h / 2),
+                        (face.x, face.y),
+                        (face.right() - 1, face.bottom() - 1),
+                    ] {
+                        assert_eq!(l.hit(point.0, point.1, &s), want, "{scope:?} at {dpi}");
+                    }
+                }
+            }
         }
+        let client = Rect::new(0, 0, 810, 540);
+        s.scope = Scope::Backups;
+        s.breadcrumbs = vec![Crumb {
+            name: "Device".into(),
+            path: "/TeleDrive Backups/Device".into(),
+        }];
+        assert!(!s.permits("create_folder") && !s.permits("upload"));
+        let laid = Layout::new(client, 96, &s, 0);
+        assert_eq!(laid.hover_rect(Hit::New), Some(laid.new_rect()));
+        assert_eq!(laid.hit(60, 90, &s), Hit::Nothing);
+        assert!(!can_new(&s));
         s.scope = Scope::Drive;
-        s.breadcrumbs.push(crate::state::Crumb {
+        s.breadcrumbs = vec![Crumb {
             name: "Folder".into(),
             path: "/Folder".into(),
-        });
+        }];
         assert!(can_new(&s));
+        s.busy = true;
+        assert!(!can_new(&s));
+        s.busy = false;
         s.catalog_loaded = false;
         assert!(!can_new(&s));
         s.catalog_loaded = true;
-        s.mode = crate::state::Mode::TelegramReadOnly;
+        s.mode = Mode::TelegramReadOnly;
         assert!(!can_new(&s));
+        s.ready = false;
+        assert_eq!(Layout::new(client, 96, &s, 0).hover_rect(Hit::New), None);
+    }
+
+    #[test]
+    fn backup_create_is_actually_painted_but_ignores_a_stale_hover() {
+        use crate::{motion_surface::tests::Pixels, state::Mode};
+        let mut s = Snapshot::starting(Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.busy = false;
+        // Pretend the account can write wherever the catalog permits,
+        // so this test exercises the Backups scope guard, not missing grants.
+        s.capabilities.create_folder = true;
+        s.capabilities.upload = true;
+        s.language = Language::Russian;
+        for dpi in [96, 144] {
+            let client = Rect::new(0, 0, px(dpi, 800), px(dpi, 530));
+            let target = Pixels::new(client.w, client.h);
+            for dark in [false, true] {
+                let palette = Palette::standard(dark);
+                let base = if dark {
+                    color(0x141518)
+                } else {
+                    color(0xffffff)
+                };
+                for (scope, hover, expected_ink) in [
+                    (Scope::Drive, Hit::Nothing, color(0x4285f4)),
+                    (Scope::Backups, Hit::Nothing, mix(base, color(0x4285f4), 49)),
+                    (Scope::Backups, Hit::New, mix(base, color(0x4285f4), 49)),
+                ] {
+                    s.scope = scope;
+                    let l = Layout::new(client, dpi, &s, 0);
+                    let face = l.hover_rect(Hit::New).unwrap();
+                    assert!(
+                        unsafe {
+                            render(
+                                target.dc, l, client, &s, hover, palette, "", "", false, false,
+                            )
+                        }
+                        .drawn
+                    );
+                    // Lower center of the pill is away from the label/plus.
+                    assert_eq!(
+                        target.pixel(face.x + face.w / 2, face.bottom() - l.p(6)),
+                        base
+                    );
+                    // The blue center of the pinned multicolor glyph is
+                    // visibly painted but muted when it cannot open a menu.
+                    assert_eq!(
+                        target.pixel(face.x + l.p(20) + l.p(28) / 2, face.y + face.h / 2),
+                        expected_ink,
+                    );
+                }
+            }
+        }
     }
 
     #[test]
