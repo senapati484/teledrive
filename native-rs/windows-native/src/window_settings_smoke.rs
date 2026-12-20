@@ -13,6 +13,7 @@ enum Stage {
     ScrollUp,
     SaveTheme,
     AllSettings,
+    UnprobedSettings,
     RapidSettings,
     LeavingCompactSection,
     Returning,
@@ -49,6 +50,7 @@ pub(super) struct SettingsSmoke {
     rapid_index: usize,
     fixed_chrome: Vec<u32>,
     panes: PaneProof,
+    cadence: CadenceProof,
     seen_settings: Option<Section>,
     seen_drive: Option<Scope>,
     chip_before: Vec<u32>,
@@ -69,7 +71,11 @@ struct BurstBody {
 }
 impl SettingsSmoke {
     pub(super) fn phase(&self) -> String {
-        let pane = self.panes.trial.as_ref().map(|v| v.section);
+        let pane = if self.stage == Stage::UnprobedSettings {
+            self.cadence.current.as_ref().map(|v| v.section)
+        } else {
+            self.panes.trial.as_ref().map(|v| v.section)
+        };
         format!(
             "{:?} / pane {pane:?} / rapid index {}",
             self.stage, self.rapid_index
@@ -92,7 +98,9 @@ impl SettingsSmoke {
             "reduced_sections": self.panes.reduced_sections,
             "stopped_sections": self.panes.stopped_sections,
             "corner_checks": self.panes.corner_checks,
-            "timing": interval_report(self.panes.timed_frames, &self.panes.gaps)
+            "timing": interval_report(self.panes.timed_frames, &self.panes.gaps),
+            "timing_note": "Separate visual proof; HWND corner and body pixel readbacks add work between this pass's paints.",
+            "unprobed_cadence": self.cadence.report(),
         })
     }
 }
@@ -275,33 +283,193 @@ const ALL_SECTIONS: [Section; 9] = [
     Section::About,
 ];
 
+fn millis(t: Duration) -> f64 {
+    t.as_secs_f64() * 1000.0
+}
+
+fn report_ms(ms: f64) -> f64 {
+    (ms * 1000.0).round() / 1000.0
+}
+
+fn time_quantiles(samples: &[Duration]) -> (Option<f64>, Option<f64>, Option<f64>) {
+    let n = samples.len();
+    if n == 0 {
+        return (None, None, None);
+    }
+    let mut times: Vec<_> = samples.iter().copied().map(millis).collect();
+    times.sort_by(f64::total_cmp);
+    let median = if n % 2 == 0 {
+        (times[n / 2 - 1] + times[n / 2]) / 2.0
+    } else {
+        times[n / 2]
+    };
+    (
+        Some(report_ms(median)),
+        Some(report_ms(times[(n * 95).div_ceil(100) - 1])),
+        Some(report_ms(times[n - 1])),
+    )
+}
+
 fn interval_report(presentations: usize, gaps: &[Duration]) -> serde_json::Value {
-    let mut ordered: Vec<_> = gaps.iter().map(|t| t.as_secs_f64() * 1000.0).collect();
-    ordered.sort_by(f64::total_cmp);
-    let n = ordered.len();
-    let median = (n != 0).then(|| {
-        if n % 2 == 0 {
-            (ordered[n / 2 - 1] + ordered[n / 2]) / 2.0
-        } else {
-            ordered[n / 2]
-        }
-    });
-    let p95 = (n != 0).then(|| ordered[(n * 95).div_ceil(100) - 1]);
-    let round = |ms: f64| (ms * 1000.0).round() / 1000.0;
-    let estimated_slots = ordered
+    let (median, p95, max) = time_quantiles(gaps);
+    let n = gaps.len();
+    let estimated_slots = gaps
         .iter()
-        .map(|&gap| (gap / (1000.0 / 60.0)).round().max(1.0) as usize)
+        .copied()
+        .map(millis)
+        .map(|gap| (gap / (1000.0 / 60.0)).round().max(1.0) as usize)
         .sum::<usize>();
     serde_json::json!({
         "kind": "consecutive HWND EndPaint timestamps within the same pane transition; not display FPS",
         "presented_frames": presentations,
         "interval_samples": n,
-        "median_ms": median.map(round),
-        "p95_ms": p95.map(round),
-        "max_ms": ordered.last().copied().map(round),
+        "median_ms": median,
+        "p95_ms": p95,
+        "max_ms": max,
         "estimated_nominal_16_7ms_slots": estimated_slots,
         "estimated_extra_nominal_16_7ms_slots": estimated_slots.saturating_sub(n)
     })
+}
+
+fn paint_duration_report(durations: &[Duration]) -> serde_json::Value {
+    let (median, p95, max) = time_quantiles(durations);
+    serde_json::json!({
+        "kind": "elapsed monotonic wall time from native WM_PAINT entry through EndPaint (not CPU time or compositor present latency)",
+        "sample_count": durations.len(),
+        "median_ms": median,
+        "p95_ms": p95,
+        "max_ms": max,
+    })
+}
+
+const CADENCE_SECTIONS: [Section; 4] = [
+    Section::Account,
+    Section::Backup,
+    Section::Appearance,
+    Section::Language,
+];
+
+#[derive(Default)]
+struct CadenceProof {
+    current: Option<CadenceMount>,
+    complete: Vec<CadenceMount>,
+}
+
+struct CadenceMount {
+    section: Section,
+    posted: Instant,
+    prior_generation: u64,
+    generation: Option<u64>,
+    last_active: Option<Instant>,
+    gaps: Vec<Duration>,
+    paint_durations: Vec<Duration>,
+    settled: Option<Duration>,
+}
+
+impl CadenceMount {
+    fn new(section: Section, prior_generation: u64, posted: Instant) -> Self {
+        Self {
+            section,
+            posted,
+            prior_generation,
+            generation: None,
+            last_active: None,
+            gaps: Vec::with_capacity(64),
+            paint_durations: Vec::with_capacity(64),
+            settled: None,
+        }
+    }
+
+    fn record(
+        &mut self,
+        section: Section,
+        generation: Option<u64>,
+        active: bool,
+        composited: bool,
+        paint_started: Instant,
+        paint_ended: Instant,
+    ) -> Result<(), String> {
+        if section != self.section {
+            return Ok(()); // Actual prior pane may paint before the posted click.
+        }
+        let error = |reason: &str| {
+            format!(
+                "Unprobed Settings cadence {section:?}: {reason} (generation={generation:?}, accepted={:?}, prior={}, active={}, composited={composited}, active_paints={}, static_seen={}).",
+                self.generation,
+                self.prior_generation,
+                active,
+                self.paint_durations.len(),
+                self.settled.is_some()
+            )
+        };
+        let next = generation
+            .filter(|g| *g != self.prior_generation)
+            .ok_or_else(|| error("paint did not belong to the clicked new pane mount"))?;
+        if self.generation.is_some_and(|g| g != next) {
+            return Err(error("paint changed the already accepted mount"));
+        }
+        if composited != active {
+            return Err(error("paint did not present the expected animation state"));
+        }
+        if active && self.settled.is_some() {
+            return Err(error("motion restarted after a static paint"));
+        }
+        let elapsed = paint_ended
+            .checked_duration_since(paint_started)
+            .filter(|_| paint_started >= self.posted)
+            .ok_or_else(|| error("invalid paint timestamps"))?;
+        if active {
+            if self.paint_durations.len() == 256 {
+                return Err(error("paint sample bound exceeded"));
+            }
+            if let Some(last) = self.last_active {
+                let gap = paint_ended
+                    .checked_duration_since(last)
+                    .filter(|gap| !gap.is_zero())
+                    .ok_or_else(|| error("active paint timestamps did not increase"))?;
+                self.gaps.push(gap);
+            }
+            self.last_active = Some(paint_ended);
+            self.paint_durations.push(elapsed);
+        } else if self.settled.is_none() {
+            if self.gaps.is_empty() {
+                return Err(error(
+                    "static paint arrived before two actual active presents",
+                ));
+            }
+            self.settled = Some(elapsed);
+        }
+        self.generation = Some(next);
+        Ok(())
+    }
+}
+
+impl CadenceProof {
+    fn report(&self) -> serde_json::Value {
+        let gaps: Vec<_> = self
+            .complete
+            .iter()
+            .flat_map(|run| run.gaps.iter().copied())
+            .collect();
+        let durations: Vec<_> = self
+            .complete
+            .iter()
+            .flat_map(|run| run.paint_durations.iter().copied())
+            .collect();
+        serde_json::json!({
+            "kind": "Production Win32 painting in the initial synthetic offline smoke under Full Motion. No per-frame test pixel readbacks, screenshots, forced paints or logging; this is not physical display FPS or an interactive/user-PC trace.",
+            "mount_count": self.complete.len(),
+            "settled_sections": self.complete.iter().map(|run| run.section.key()).collect::<Vec<_>>(),
+            "end_paint_intervals": interval_report(durations.len(), &gaps),
+            "active_wm_paint_to_end_paint": paint_duration_report(&durations),
+            "mounts": self.complete.iter().map(|run| serde_json::json!({
+                "section": run.section.key(), "generation": run.generation,
+                "end_paint_intervals": interval_report(run.paint_durations.len(), &run.gaps),
+                "active_wm_paint_to_end_paint": paint_duration_report(&run.paint_durations),
+                "first_settled_wm_paint_ms": run.settled.map(millis).map(report_ms),
+            })).collect::<Vec<_>>(),
+        })
+    }
 }
 
 const CORNER_OFFSETS: [(i32, i32); 9] = [
@@ -514,6 +682,18 @@ unsafe fn start_all_panes(h: HWND, s: &mut State) -> Result<(), String> {
     let l = s.settings_layout(h);
     s.smoke_settings.panes.corners = corner_pixels(h, &l, None)?;
     start_pane(h, s, 0)
+}
+
+/// One real native navigation message per run; the normal animation clock
+/// delivers all paint work, including the transition's ordinary static end.
+unsafe fn start_cadence_mount(h: HWND, s: &mut State, section: Section) -> Result<(), String> {
+    let prior = s
+        .settings_entrance_generation()
+        .filter(|_| s.settings.active != section && s.settings_body_frame().is_none())
+        .ok_or("Unprobed cadence requires a preceding static Settings pane.")?;
+    s.smoke_settings.cadence.current = Some(CadenceMount::new(section, prior, Instant::now()));
+    s.smoke_settings.stage = Stage::UnprobedSettings;
+    click_panel(h, s, SettingsHit::Navigate(section))
 }
 
 unsafe fn verify_pane_corners(
@@ -1021,6 +1201,48 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 s.smoke_settings.stage = Stage::Done;
                 return Ok(true);
             } else {
+                start_cadence_mount(h, s, CADENCE_SECTIONS[0])?;
+            }
+        }
+        Stage::UnprobedSettings => {
+            let trial = s
+                .smoke_settings
+                .cadence
+                .current
+                .as_ref()
+                .ok_or("Missing unprobed Settings cadence trial.")?;
+            if trial.posted.elapsed() > Duration::from_secs(3) {
+                return Err(format!(
+                    "Unprobed Settings cadence timed out for {:?} (generation={:?}, selected={:?}, active_paints={}).",
+                    trial.section,
+                    trial.generation,
+                    s.settings.active,
+                    trial.paint_durations.len()
+                ));
+            }
+            if trial.settled.is_none() {
+                return Ok(false);
+            }
+            if s.settings_body_frame().is_some()
+                || s.settings.active != trial.section
+                || s.settings_entrance_generation() != trial.generation
+            {
+                return Err(format!(
+                    "Unprobed {:?} mount did not remain static.",
+                    trial.section
+                ));
+            }
+            let proof = &mut s.smoke_settings.cadence;
+            proof.complete.push(
+                proof
+                    .current
+                    .take()
+                    .ok_or("Missing completed cadence trial.")?,
+            );
+            if let Some(&next) = CADENCE_SECTIONS.get(proof.complete.len()) {
+                start_cadence_mount(h, s, next)?;
+            } else {
+                eprintln!("[settings-unprobed-cadence] {}", proof.report());
                 click_panel(h, s, SettingsHit::Navigate(RAPID_SECTIONS[0]))?;
                 s.smoke_settings.rapid_index = 0;
                 s.smoke_settings.stage = Stage::RapidSettings;
@@ -1211,10 +1433,29 @@ pub(super) unsafe fn record_tab(
     s: &mut State,
     sample: Option<Frame>,
     composited: bool,
+    paint_started: Instant,
+    paint_ended: Instant,
 ) -> Result<(), String> {
-    let presented = Instant::now();
     if s.smoke_settings.stage == Stage::AllSettings {
-        return record_all_panes(h, s, sample, composited, presented);
+        return record_all_panes(h, s, sample, composited, paint_ended);
+    }
+    if s.smoke_settings.stage == Stage::UnprobedSettings {
+        let section = s.settings.active;
+        let mounted = s.settings_entrance_generation();
+        return s
+            .smoke_settings
+            .cadence
+            .current
+            .as_mut()
+            .ok_or("Settings cadence paint had no pending target.")?
+            .record(
+                section,
+                mounted,
+                sample.is_some(),
+                composited,
+                paint_started,
+                paint_ended,
+            );
     }
     if s.smoke_settings.stage == Stage::ScrollDown
         && s.settings.scroll > 0
@@ -1388,6 +1629,94 @@ mod pane_evidence_tests {
         ] {
             assert!(error.contains(field), "{field} in {error}");
         }
+    }
+
+    #[test]
+    fn unprobed_cadence_keeps_wall_paint_and_end_intervals_separate_by_mount() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut first = CadenceMount::new(Section::Account, 7, start);
+        first
+            .record(Section::Appearance, Some(7), false, false, at(1), at(2))
+            .unwrap();
+        assert!(first.generation.is_none() && first.settled.is_none());
+        first
+            .record(Section::Account, Some(8), true, true, at(4), at(10))
+            .unwrap();
+        first
+            .record(Section::Account, Some(8), true, true, at(24), at(30))
+            .unwrap();
+        first
+            .record(Section::Account, Some(8), false, false, at(44), at(47))
+            .unwrap();
+        assert!(
+            first
+                .record(Section::Account, Some(8), true, true, at(48), at(54))
+                .unwrap_err()
+                .contains("restarted after a static paint")
+        );
+
+        let mut second = CadenceMount::new(Section::Backup, 8, at(500));
+        second
+            .record(Section::Backup, Some(9), true, true, at(503), at(510))
+            .unwrap();
+        second
+            .record(Section::Backup, Some(9), true, true, at(518), at(526))
+            .unwrap();
+        second
+            .record(Section::Backup, Some(9), false, false, at(544), at(548))
+            .unwrap();
+        let report = CadenceProof {
+            current: None,
+            complete: vec![first, second],
+        }
+        .report();
+        assert_eq!(report["mount_count"], 2);
+        assert_eq!(report["end_paint_intervals"]["presented_frames"], 4);
+        assert_eq!(report["end_paint_intervals"]["interval_samples"], 2);
+        assert_eq!(report["end_paint_intervals"]["median_ms"], 18.0);
+        assert_eq!(report["end_paint_intervals"]["max_ms"], 20.0);
+        assert_eq!(report["active_wm_paint_to_end_paint"]["sample_count"], 4);
+        assert_eq!(report["active_wm_paint_to_end_paint"]["median_ms"], 6.5);
+        assert_eq!(report["mounts"][1]["first_settled_wm_paint_ms"], 4.0);
+    }
+
+    #[test]
+    fn unprobed_cadence_cannot_pass_on_static_fallback_or_stale_mount() {
+        let at = Instant::now();
+        let mut run = CadenceMount::new(Section::Account, 7, at);
+        let record = |r: &mut CadenceMount, g, a, c| {
+            r.record(
+                Section::Account,
+                Some(g),
+                a,
+                c,
+                at,
+                at + Duration::from_millis(1),
+            )
+        };
+        assert!(
+            record(&mut run, 7, true, true)
+                .unwrap_err()
+                .contains("clicked new pane mount")
+        );
+        assert!(
+            record(&mut run, 8, true, false)
+                .unwrap_err()
+                .contains("did not present the expected")
+        );
+        assert!(
+            record(&mut run, 8, false, false)
+                .unwrap_err()
+                .contains("before two actual active presents")
+        );
+        record(&mut run, 8, true, true).unwrap();
+        assert!(
+            record(&mut run, 9, true, true)
+                .unwrap_err()
+                .contains("already accepted mount")
+        );
+        assert!(run.settled.is_none());
     }
 
     #[test]
