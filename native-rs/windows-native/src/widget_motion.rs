@@ -10,6 +10,7 @@ pub struct TabEntrance<K> {
     key: Option<K>,
     content: TabContent,
     transition: Option<Transition>,
+    last_settings_change: Option<Instant>,
 }
 
 /// The mounted surface's actual upstream effect. A normal Drive route swap
@@ -28,6 +29,7 @@ impl<K> Default for TabEntrance<K> {
             key: None,
             content: TabContent::Static,
             transition: None,
+            last_settings_change: None,
         }
     }
 }
@@ -53,6 +55,16 @@ impl<K: Copy + Eq> TabEntrance<K> {
             }
             return false;
         }
+        // If another section is chosen in the current entrance window,
+        // publish the latest pane fully visible instead of resetting alpha
+        // to zero (also for a third/fourth click in the same burst).
+        // Unchanged observations above never postpone this quiet period.
+        let rapid_settings = self.content == TabContent::SettingsSection
+            && content == TabContent::SettingsSection
+            && self.last_settings_change.is_some_and(|last| {
+                now.saturating_duration_since(last) < Effect::FadeUp.duration()
+            });
+        self.last_settings_change = (content == TabContent::SettingsSection).then_some(now);
         self.key = key;
         self.content = content;
         let effect = match content {
@@ -60,7 +72,7 @@ impl<K: Copy + Eq> TabEntrance<K> {
             TabContent::DriveEmpty => Some(Effect::Empty),
             TabContent::Static => None,
         };
-        self.transition = if policy == Policy::Full {
+        self.transition = if policy == Policy::Full && !rapid_settings {
             effect.map(|e| Transition::enter(e, now))
         } else {
             None
@@ -78,6 +90,25 @@ impl<K: Copy + Eq> TabEntrance<K> {
     /// Drop an effect on a policy change without turning the current page into a new mount.
     pub fn settle(&mut self) {
         self.transition = None;
+    }
+}
+
+impl TabEntrance<()> {
+    /// The empty surface mounts only on absence -> presence. Routes can
+    /// replace its text, but do not remount it while the surface is present.
+    pub fn set_empty_mounted(
+        &mut self,
+        mounted: bool,
+        navigated: bool,
+        now: Instant,
+        policy: Policy,
+    ) -> bool {
+        let changed = self.set_content(mounted.then_some(()), TabContent::DriveEmpty, now, policy);
+        if mounted && navigated && !changed {
+            // Do not carry an early alpha from the previous route's text.
+            self.settle();
+        }
+        changed
     }
 }
 
@@ -106,7 +137,14 @@ impl<K: Copy + Eq> TabHighlight<K> {
     }
     pub fn set_selected(&mut self, next: Option<K>, now: Instant, policy: Policy) -> bool {
         if self.selected == next {
+            if policy == Policy::Reduced {
+                self.settle();
+            }
             return false;
+        }
+        if policy == Policy::Reduced {
+            self.reset(next);
+            return true;
         }
         let entered = next.map(|k| self.amount(k, now, policy));
         let previous = self.selected.map(|k| (k, self.amount(k, now, policy)));
@@ -117,6 +155,9 @@ impl<K: Copy + Eq> TabHighlight<K> {
         true
     }
     pub fn amount(&self, key: K, now: Instant, policy: Policy) -> f32 {
+        if policy == Policy::Reduced {
+            return f32::from(self.selected == Some(key));
+        }
         if self.selected == Some(key) {
             self.incoming.map_or(1.0, |t| t.sample(now, policy))
         } else if let Some((previous, t)) = self.outgoing
@@ -132,12 +173,22 @@ impl<K: Copy + Eq> TabHighlight<K> {
         [self.selected, self.outgoing.map(|(k, _)| k)]
     }
     pub fn is_active(&self, now: Instant, policy: Policy) -> bool {
-        self.incoming.is_some_and(|t| t.is_active(now, policy))
-            || self.outgoing.is_some_and(|(_, t)| t.is_active(now, policy))
+        policy == Policy::Full
+            && (self.incoming.is_some_and(|t| t.is_active(now, policy))
+                || self.outgoing.is_some_and(|(_, t)| t.is_active(now, policy)))
     }
     pub fn settle(&mut self) {
         self.incoming = None;
         self.outgoing = None;
+    }
+}
+
+impl TabHighlight<usize> {
+    /// The painter interpolates whole percentages, not byte alpha.
+    pub fn percentages<const N: usize>(&self, now: Instant, policy: Policy) -> Option<[u8; N]> {
+        self.is_active(now, policy).then(|| {
+            std::array::from_fn(|index| (self.amount(index, now, policy) * 100.0).round() as u8)
+        })
     }
 }
 
@@ -500,20 +551,15 @@ fn centered_rotation(slot: DeviceRect, degrees: f32) -> Option<Rotation> {
 #[cfg(windows)]
 mod gdi {
     use super::*;
-    use std::{ffi::c_void, ptr::null_mut};
-    use windows_sys::Win32::{
-        Foundation::{COLORREF, RECT},
-        Graphics::Gdi::*,
+    use crate::{
+        motion_surface::{Surface, blend, buffered_frame, fill},
+        paint::Rect,
     };
+    use windows_sys::Win32::{Foundation::COLORREF, Graphics::Gdi::*};
 
     impl DeviceRect {
-        fn win(self) -> RECT {
-            RECT {
-                left: self.x,
-                top: self.y,
-                right: self.x.saturating_add(self.w),
-                bottom: self.y.saturating_add(self.h),
-            }
+        fn rect(self) -> Rect {
+            Rect::new(self.x, self.y, self.w, self.h)
         }
     }
 
@@ -534,53 +580,14 @@ mod gdi {
         }
     }
 
-    struct Surface {
-        dc: HDC,
-        img: HBITMAP,
-        old: *mut c_void,
-    }
-    impl Surface {
-        fn new(target: HDC, w: i32, h: i32) -> Option<Self> {
-            // SAFETY: validated contiguous dimensions; no bitmap kept beyond this paint.
-            let dc = unsafe { CreateCompatibleDC(target) };
-            if dc.is_null() {
-                return None;
-            }
-            let img = unsafe { CreateCompatibleBitmap(target, w, h) };
-            if img.is_null() {
-                unsafe { DeleteDC(dc) };
-                return None;
-            }
-            let old = unsafe { SelectObject(dc, img) };
-            if old.is_null() || old as isize == -1 {
-                unsafe {
-                    DeleteObject(img);
-                    DeleteDC(dc);
-                }
-                return None;
-            }
-            Some(Self { dc, img, old })
-        }
-    }
-    impl Drop for Surface {
-        fn drop(&mut self) {
-            unsafe {
-                SelectObject(self.dc, self.old);
-                DeleteObject(self.img);
-                DeleteDC(self.dc);
-            }
-        }
-    }
-
-    /// Composite Settings only within the body viewport; first paint the
-    /// ordinary Settings pass (header/sidebar/fallback). The capture callback
-    /// paints with the usual *client-coordinate* layout; the memory DC has
-    /// its origin set appropriately. A false result leaves or restores the
-    /// static frame, except rare GDI paint failure (caller may repaint normally).
+    /// Overlay only the animated body. Chrome/scrollbar belong to the
+    /// caller's normal frame. Fill, capture and alpha happen on private
+    /// bitmaps; the destination receives one final clipped body blit.
+    /// False leaves the caller's ordinary frame in place.
     ///
     /// # Safety
-    /// The destination must be a live GDI paint DC for this UI thread; render
-    /// must draw synchronously and must not keep or destroy the borrowed DC.
+    /// The destination is a live GDI DC for this UI thread and the capture
+    /// callback paints synchronously in ordinary client coordinates.
     pub unsafe fn composite_settings(
         target: HDC,
         viewport: DeviceRect,
@@ -592,92 +599,26 @@ mod gdi {
         let Some(m) = PanelPlacement::new(viewport, dpi, frame) else {
             return false;
         };
-        let (Some(origin_x), Some(origin_y)) = (viewport.x.checked_neg(), viewport.y.checked_neg())
-        else {
-            return false;
-        };
-        if target.is_null() || (m.alpha == 255 && m.destination == viewport) {
+        if m.alpha == 255 && m.destination == viewport {
             return false;
         }
-        // The first, completely transparent frame does not justify a bitmap
-        // allocation or another rendering of the body that cannot be seen.
-        if m.alpha == 0 {
-            unsafe {
-                let b = CreateSolidBrush(background);
-                if b.is_null() {
+        let region = viewport.rect();
+        unsafe {
+            buffered_frame(target, region, |stage| {
+                if !fill(stage, region, background) {
                     return false;
                 }
-                let painted = FillRect(target, &viewport.win(), b) != 0;
-                DeleteObject(b);
-                return painted;
-            }
-        }
-        unsafe {
-            let Some(source) = Surface::new(target, viewport.w, viewport.h) else {
-                return false;
-            };
-            // Initialize all source pixels even if the renderer is clipped or empty.
-            let b = CreateSolidBrush(background);
-            if b.is_null() {
-                return false;
-            }
-            let init = FillRect(
-                source.dc,
-                &DeviceRect::new(0, 0, viewport.w, viewport.h).win(),
-                b,
-            );
-            DeleteObject(b);
-            if init == 0 {
-                return false;
-            }
-            let Some(saved) = Saved::new(source.dc) else {
-                return false;
-            };
-            if SetViewportOrgEx(source.dc, origin_x, origin_y, null_mut()) == 0 {
-                return false;
-            }
-            if !render(source.dc) {
-                return false;
-            }
-            drop(saved); // Source coordinates for AlphaBlend are again bitmap-local.
-
-            let Some(_saved_target) = Saved::new(target) else {
-                return false;
-            };
-            let vp = viewport.win();
-            let clip = IntersectClipRect(target, vp.left, vp.top, vp.right, vp.bottom);
-            if clip == ERROR as i32 {
-                return false;
-            }
-            if clip == NULLREGION as i32 {
-                return true;
-            }
-            let b = CreateSolidBrush(background);
-            if b.is_null() {
-                return false;
-            }
-            let clear = FillRect(target, &vp, b);
-            DeleteObject(b);
-            if clear == 0 {
-                return false;
-            }
-            let d = m.destination;
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: m.alpha,
-                AlphaFormat: 0,
-            };
-            if GdiAlphaBlend(
-                target, d.x, d.y, d.w, d.h, source.dc, 0, 0, viewport.w, viewport.h, blend,
-            ) != 0
-            {
-                return true;
-            }
-            // No blank modal on unsupported device/scale. Restore the static body if possible.
-            BitBlt(
-                target, viewport.x, viewport.y, viewport.w, viewport.h, source.dc, 0, 0, SRCCOPY,
-            ) != 0
+                if m.alpha == 0 {
+                    // A fully transparent body needs only the prepared background.
+                    return true;
+                }
+                let Some(source) = Surface::new(target, region) else {
+                    return false;
+                };
+                fill(source.dc, region, background)
+                    && render(source.dc)
+                    && blend(stage, m.destination.rect(), &source, region, m.alpha)
+            })
         }
     }
 
@@ -756,6 +697,76 @@ mod tests {
         assert!(!x.is_active(now + ms(511), Policy::Full));
     }
     #[test]
+    fn rapid_settings_burst_shows_latest_pane_and_quiet_click_returns_to_original_motion() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut x = SettingsEntrance::default();
+        assert!(x.set_page(Some(1), t, f));
+        assert!(x.frame(t + ms(40), f).is_some());
+        assert!(x.set_page(Some(2), t + ms(40), f));
+        assert!(x.frame(t + ms(40), f).is_none());
+        assert!(x.set_page(Some(3), t + ms(95), f));
+        assert!(!x.is_active(t + ms(95), f));
+        assert!(!x.set_page(Some(3), t + ms(530), f)); // repeated poll is not a switch
+        assert!(x.set_page(Some(4), t + ms(545), f));
+        assert_eq!(x.frame(t + ms(545), f).unwrap().opacity, 0.0);
+        assert!(!x.set_page(Some(4), t + ms(546), Policy::Reduced));
+        assert!(x.frame(t + ms(548), f).is_none()); // reduced policy truly settles it
+    }
+
+    #[test]
+    fn continuously_empty_main_tabs_do_not_restart_or_carry_an_entrance() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut x = TabEntrance::default();
+        assert!(x.set_empty_mounted(true, true, t, f)); // first genuine mount
+        assert!(x.frame(t + ms(30), f).is_some());
+        assert!(!x.set_empty_mounted(true, false, t + ms(35), f)); // unchanged observation
+        assert!(x.frame(t + ms(36), f).is_some());
+        assert!(!x.set_empty_mounted(true, true, t + ms(40), f)); // adjacent still-empty tab
+        assert!(!x.is_active(t + ms(41), f));
+        assert!(!x.set_empty_mounted(true, true, t + ms(42), f)); // third tab, nothing restarts
+        assert!(!x.is_active(t + ms(43), f));
+        assert!(x.set_empty_mounted(false, true, t + ms(45), f));
+        assert!(x.set_empty_mounted(true, true, t + ms(60), f)); // reappeared after absence
+        assert!(x.frame(t + ms(70), f).is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn panel_target_changes_only_for_a_finished_body_and_preserves_clip() {
+        use crate::motion_surface::{
+            fill,
+            tests::{BACK, BODY, OLD, Pixels},
+        };
+        use windows_sys::Win32::Graphics::Gdi::IntersectClipRect;
+        let dest = Pixels::new(24, 24);
+        let pane = DeviceRect::new(5, 5, 12, 12);
+        let frame = Frame {
+            offset_y: 2.0,
+            ..Frame::SHOWN
+        };
+        unsafe {
+            assert!(!composite_settings(dest.dc, pane, 96, frame, BACK, |dc| {
+                assert!(fill(dc, crate::paint::Rect::new(5, 5, 12, 12), BODY));
+                assert_eq!(dest.pixel(7, 7), OLD);
+                false
+            }));
+            assert_eq!(dest.pixel(7, 7), OLD);
+            assert!(IntersectClipRect(dest.dc, 6, 5, 15, 19) > 1);
+            assert!(composite_settings(dest.dc, pane, 96, frame, BACK, |dc| {
+                assert!(fill(dc, crate::paint::Rect::new(5, 5, 12, 12), BODY));
+                assert_eq!(dest.pixel(7, 7), OLD);
+                true
+            }));
+            assert_eq!(dest.pixel(7, 5), BACK);
+            assert_eq!(dest.pixel(7, 7), BODY);
+            assert_eq!(dest.pixel(7, 17), OLD);
+            assert_eq!(dest.pixel(16, 9), u32::MAX); // original target clip was not modified
+        }
+    }
+
+    #[test]
     fn real_tab_pills_tint_without_inventing_a_route_animation() {
         let now = Instant::now();
         let mut x = TabHighlight::default();
@@ -784,6 +795,44 @@ mod tests {
         assert!(tab.set_content(Some(2), TabContent::DriveEmpty, now, Policy::Full));
         assert_eq!(tab.frame(now, Policy::Full).unwrap().offset_y, 8.0);
         assert!(tab.frame(now + ms(350), Policy::Full).is_none());
+    }
+
+    #[test]
+    fn chip_tint_uses_latest_three_rapid_selections_and_never_resumes_after_reduced() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let r = Policy::Reduced;
+        let mut x = TabHighlight::default();
+        x.reset(Some(0));
+        assert!(x.set_selected(Some(1), t, f));
+        let click = t + ms(35);
+        let active = x.amount(1, click, f);
+        assert!(x.set_selected(Some(2), click, f));
+        assert!(!x.set_selected(Some(2), click + ms(35), f));
+        close(x.amount(1, click, f), active);
+        close(x.amount(0, click, f), 0.0);
+        assert!(x.is_active(click + ms(149), f));
+        assert!(!x.is_active(click + ms(150), f));
+        assert!(x.set_selected(Some(3), click + ms(170), f));
+        assert!(!x.set_selected(Some(3), click + ms(171), r));
+        assert!(!x.is_active(click + ms(172), f));
+        close(x.amount(3, click + ms(172), f), 1.0);
+    }
+
+    #[test]
+    fn chip_strengths_are_whole_percentages_with_real_intermediate_progress() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut x = TabHighlight::<usize>::default();
+        x.reset(Some(0));
+        assert!(x.set_selected(Some(1), t, f));
+        assert_eq!(x.percentages::<3>(t, f), Some([100, 0, 0]));
+        let [old, new, unrelated] = x.percentages::<3>(t + ms(75), f).unwrap();
+        assert!((1..100).contains(&old) && (1..100).contains(&new));
+        assert_eq!(old + new, 100);
+        assert_eq!(unrelated, 0);
+        assert_eq!(x.percentages::<3>(t + ms(150), f), None);
+        assert_eq!(x.percentages::<3>(t + ms(10), Policy::Reduced), None);
     }
 
     #[test]
