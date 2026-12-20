@@ -9,6 +9,8 @@ publish = false
 [workspace]
 
 [dependencies]
+ring = "0.17.14"
+globset = "0.4"
 re-teledrive = { path = "../app", features = ["native-thumbnails"] }
 re-teledrive-content = { path = "../content" }
 cap-std = "4"
@@ -26,6 +28,8 @@ tokio-socks = "=0.5.3"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT", "Win32_Foundation"] }
+windows-future = "0.3"
 miniz_oxide = "=0.8.9"
 windows-sys = { version = "=0.61.2", features = [
   "Win32_Foundation",

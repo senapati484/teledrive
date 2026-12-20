@@ -3588,6 +3588,7 @@ fn report_resize_smoke(
 pub(crate) use crate::state::LoginStartupCase;
 
 pub(crate) struct Onboarding {
+    pub profile: PathBuf,
     pub mode_navigation: bool,
     pub show_landing: bool,
     pub test_report: Option<PathBuf>,

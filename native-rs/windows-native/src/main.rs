@@ -1,5 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod app_lock;
+
 #[cfg(windows)]
 use re_teledrive_native::{controller, state};
 #[cfg(windows)]
@@ -346,6 +349,7 @@ mod entry {
             }
         };
         let onboarding = crate::window::Onboarding {
+            profile: profile.clone(),
             mode_navigation,
             show_landing: welcome_report.is_some(),
             test_report: welcome_report,
