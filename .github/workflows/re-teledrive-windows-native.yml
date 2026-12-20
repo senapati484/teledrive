@@ -564,10 +564,14 @@ jobs:
             $start.RedirectStandardError = $true
             foreach ($key in @('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEDRIVE_CHANNEL_ID',
                 'TELEDRIVE_SOCKS5', 'RE_TELEDRIVE_BRAND_STARTUP_SYNTHETIC',
-                'RE_TELEDRIVE_BRAND_STARTUP_REPORT')) {
+                'RE_TELEDRIVE_BRAND_STARTUP_REPORT', 'RE_TELEDRIVE_WELCOME_SYNTHETIC',
+                'RE_TELEDRIVE_WELCOME_FIXTURE_REPORT')) {
               $start.Environment.Remove($key) | Out-Null
             }
-            if ($scenario) {
+            if ($scenario -eq 'welcome-offline') {
+              $start.Environment['RE_TELEDRIVE_WELCOME_SYNTHETIC'] = '1'
+              $start.Environment['RE_TELEDRIVE_WELCOME_FIXTURE_REPORT'] = $brandReport
+            } elseif ($scenario) {
               $start.Environment['RE_TELEDRIVE_BRAND_STARTUP_SYNTHETIC'] = $scenario
               $start.Environment['RE_TELEDRIVE_BRAND_STARTUP_REPORT'] = $brandReport
             }
@@ -673,6 +677,37 @@ jobs:
           Invoke-OrdinaryBrandStartup 'visible-light' 'manual-light-saved-tray' $lightBrand
           Invoke-OrdinaryBrandStartup 'autostart-hidden-dark' 'explicit-opt-in-tray' $darkBrand
           Invoke-OrdinaryBrandStartup 'autostart-restored-dark' 'manual-opens-existing-tray' $darkBrand
+
+          $welcomeProfile = Join-Path $profileDir 'synthetic-welcome-profile'
+          $welcomeReport = Join-Path $profileDir 'welcome-offline.json'
+          $welcome = Start-OrdinaryBrandProcess $welcomeProfile 'welcome-offline' $welcomeReport $false
+          if ($null -eq $welcome) { throw 'Could not launch the isolated native welcome window.' }
+          try {
+            $stderr = $welcome.StandardError.ReadToEndAsync()
+            if (-not $welcome.WaitForExit(12000) -or $welcome.ExitCode -ne 0) {
+              $details = if ($stderr.Wait(500)) { $stderr.Result } else { '' }
+              throw "Native ordinary welcome/Offline interaction failed: $details"
+            }
+          } finally {
+            if (-not $welcome.HasExited) { $welcome.Kill($true); $welcome.WaitForExit() }
+            $welcome.Dispose()
+          }
+          $welcomeFile = Get-Item -LiteralPath $welcomeReport -ErrorAction Stop
+          if ($welcomeFile.Length -le 0 -or $welcomeFile.Length -gt 16384) { throw 'Invalid native welcome report size.' }
+          $proof = Get-Content -Raw -LiteralPath $welcomeReport | ConvertFrom-Json -ErrorAction Stop
+          if ($proof.schema -ne 1 -or $proof.status -ne 'passed' -or $proof.phase -ne 'offline_drive' -or
+              -not $proof.ordinary_packaged_launch -or -not $proof.same_hwnd -or -not $proof.landing_end_paint -or
+              -not $proof.continued_drive_end_paint -or $proof.open_offline_clicks -ne 1 -or
+              $proof.auth_edit_visible -or -not $proof.search_edit_visible -or $proof.live_auth_permitted -or
+              -not $proof.drive_offline_ready -or $proof.isolation -ne 'offline_empty_catalog' -or
+              -not $proof.catalog_unchanged -or -not $proof.landing_pixels.targets_non_overlapping -or
+              $proof.landing_pixels.offline_link.ink_samples -lt 1 -or
+              $proof.landing_pixels.telegram_button.ink_samples -lt 1 -or
+              $proof.drive_brand_pixels.ink_samples -lt 1) {
+            throw 'Actual native welcome button or subsequent local library was not proved offline in the same window.'
+          }
+          Write-Host ('Native ordinary welcome and offline continuation: ' + ($proof | ConvertTo-Json -Compress -Depth 10))
+          Invoke-OrdinaryBrandStartup 'visible-fresh' 'offline-profile-after-welcome' $welcomeProfile
 
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
