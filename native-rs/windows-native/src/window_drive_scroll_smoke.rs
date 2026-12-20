@@ -1,22 +1,25 @@
-//! A synthetic long-list scroll cadence test of the actual packaged HWND.
-//! Not a display/presentation API: the timestamps are from this app's WM_PAINT.
+//! A long-list cadence test of the actual packaged HWND. Its separate CI-only
+//! offline profile has a metadata catalog prepared before the process starts;
+//! this smoke reads it through the ordinary actor, never imports or writes it.
+//! These timestamps describe this app's WM_PAINT, not display scanout.
 use super::*;
 
 const ENABLE: &str = "RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC";
 const FOLDER: &str = "retd-native-scroll-fixture";
+const FOLDER_ID: &str = "scroll-folder";
 const ROOT_PATH: &str = "/retd-native-scroll-fixture";
 const ROWS: usize = 128;
+const ROW_SIZE: u64 = 24;
 const INPUTS: u8 = 12;
 const INPUT_GAP: Duration = Duration::from_millis(48);
 const BURST_LIMIT: Duration = Duration::from_secs(4);
-const SEED_LIMIT: Duration = Duration::from_secs(12);
+const ROUTE_LIMIT: Duration = Duration::from_secs(6);
 const MAX_SAMPLES: usize = 512;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
     #[default]
     Start,
-    Importing,
     Opening,
     Forward,
     Reverse,
@@ -310,7 +313,6 @@ impl Burst {
 pub(super) struct DriveScrollSmoke {
     phase: Phase,
     pending_since: Option<Instant>,
-    fixture: Option<tempfile::TempDir>,
     geometry: Option<Geometry>,
     current: Option<Burst>,
     completed: Vec<Burst>,
@@ -346,7 +348,8 @@ impl DriveScrollSmoke {
             .collect();
         serde_json::json!({
             "kind": "Synthetic offline long list in the native HWND, with normal paced message handling and no on-sample pixel capture or forced redraw. EndPaint intervals are not scanout, compositor timestamps, or physical display FPS.",
-            "fixture_rows": ROWS, "viewport_px": geom.viewport_px, "row_height_px": geom.row_px,
+            "fixture_rows": ROWS, "fixture_source": "preseeded isolated offline metadata catalog",
+            "viewport_px": geom.viewport_px, "row_height_px": geom.row_px,
             "max_scroll_px": geom.max_scroll, "sampled_reported_monitor_refresh_hz": hz,
             "wheel_message_min_spacing_ms": rounded_ms(INPUT_GAP),
             "verified": self.phase == Phase::Done && self.completed.len() == 2,
@@ -404,29 +407,22 @@ fn wheel_plan(viewport: i32, bound: i32, per_notch: i32) -> Option<(i16, i32)> {
     (total >= viewport.saturating_mul(3) && total < bound).then_some((usable, total))
 }
 
-fn file_name(i: usize) -> String {
-    format!("scroll-row-{i:03}.txt")
+fn row_id(i: usize) -> String {
+    format!("scroll-row-{i:03}")
 }
 
-fn make_fixture() -> Result<(tempfile::TempDir, PathBuf), String> {
-    let dir = tempfile::Builder::new()
-        .prefix("reteledrive-drive-scroll-")
-        .tempdir()
-        .map_err(|_| "Could not create disposable Drive scroll fixture.")?;
-    let root = dir.path().join(FOLDER);
-    std::fs::create_dir(&root)
-        .map_err(|_| "Could not create the synthetic Drive fixture folder.")?;
-    for i in 0..ROWS {
-        use std::io::Write as _;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(root.join(file_name(i)))
-            .map_err(|_| "Could not create a new Drive scroll fixture item.")?;
-        writeln!(f, "Generated Drive scroll smoke row {i:03}.")
-            .map_err(|_| "Could not write a Drive scroll fixture item.")?;
+fn root_has_only_fixture(frame: &Snapshot) -> bool {
+    if frame.scope != Scope::Drive || frame.path() != "/" {
+        return false;
     }
-    Ok((dir, root))
+    let [folder] = frame.rows.as_slice() else {
+        return false;
+    };
+    folder.id == FOLDER_ID
+        && folder.name == FOLDER
+        && folder.path == ROOT_PATH
+        && folder.is_dir
+        && folder.mime == "inode/directory"
 }
 
 unsafe fn geometry(h: HWND, s: &State) -> Result<Geometry, String> {
@@ -496,7 +492,15 @@ fn valid_rows(s: &Snapshot) -> bool {
         else {
             return false;
         };
-        if r.is_dir || r.path != ROOT_PATH || r.name != file_name(i) || found[i] {
+        let expected = row_id(i);
+        if r.is_dir
+            || r.path != ROOT_PATH
+            || r.id != expected
+            || r.name != format!("{expected}.txt")
+            || r.mime != "text/plain"
+            || r.size != ROW_SIZE
+            || found[i]
+        {
             return false;
         }
         found[i] = true;
@@ -535,79 +539,55 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             if std::env::var_os(ENABLE).is_none_or(|v| v != "1") {
                 return Ok(true);
             }
-            let frame = s.ctl.snapshot();
-            if frame.scope != Scope::Drive
-                || frame.path() != "/"
-                || frame
-                    .rows
-                    .iter()
-                    .any(|r| r.name.eq_ignore_ascii_case(FOLDER))
-            {
-                return Err(
-                    "Drive cadence requires the synthetic root with no existing fixture folder."
-                        .into(),
-                );
+            if !root_has_only_fixture(s.ctl.snapshot()) {
+                return Err("Drive cadence requires an isolated preseeded offline catalog with exactly its one synthetic root folder.".into());
             }
-            if frame.grid {
+            if s.ctl.snapshot().grid {
                 s.dispatch(h, Action::SetGrid(false));
                 return Ok(false);
             }
-            let (dir, source) = make_fixture()?;
             let proof = &mut s.smoke_drive_scroll;
-            proof.fixture = Some(dir);
             proof.pending_since = Some(now);
-            proof.phase = Phase::Importing;
-            s.dispatch(h, Action::UploadFolder(source));
+            proof.phase = Phase::Opening;
+            s.dispatch(h, Action::Open(FOLDER_ID.to_owned()));
         }
-        Phase::Importing | Phase::Opening => {
-            if s.smoke_drive_scroll
-                .pending_since
-                .is_some_and(|at| now.saturating_duration_since(at) > SEED_LIMIT)
-            {
-                return Err(format!(
-                    "Drive scroll fixture did not finish {phase:?} within {}s.",
-                    SEED_LIMIT.as_secs()
-                ));
-            }
+        Phase::Opening => {
             if s.ctl.has_pending() {
+                if s.smoke_drive_scroll
+                    .pending_since
+                    .is_some_and(|at| now.saturating_duration_since(at) > ROUTE_LIMIT)
+                {
+                    return Err(
+                        "Drive cadence did not open the synthetic folder through the local actor."
+                            .into(),
+                    );
+                }
                 return Ok(false);
             }
-            if phase == Phase::Importing {
-                let frame = s.ctl.snapshot();
-                let Some(folder) = frame
-                    .rows
-                    .iter()
-                    .find(|r| r.is_dir && r.name == FOLDER && r.path == ROOT_PATH)
-                else {
-                    return Ok(false);
-                };
-                let id = folder.id.clone();
-                let proof = &mut s.smoke_drive_scroll;
-                proof.fixture.take(); // actor has acknowledged full copy; only removes our disposable source
-                proof.pending_since = Some(now);
-                proof.phase = Phase::Opening;
-                s.dispatch(h, Action::Open(id));
-            } else {
-                let frame = s.ctl.snapshot();
-                if frame.scope != Scope::Drive || frame.path() != ROOT_PATH {
-                    return Ok(false);
-                }
-                if !valid_rows(frame) {
-                    return Err(format!(
-                        "The imported Drive list is not the {ROWS} expected unique synthetic records."
-                    ));
-                }
-                if s.frame_clock.roles() & frame_clock::MOTION != 0 {
-                    return Ok(false);
-                }
-                let geom = geometry(h, s)?;
-                let proof = &mut s.smoke_drive_scroll;
-                proof.geometry = Some(geom);
-                proof.phase = Phase::Forward;
-                let mut burst = Burst::new(Direction::Forward, 0, geom.travel_px, now);
-                post_next(h, &mut burst, geom, now)?;
-                proof.current = Some(burst);
+            let frame = s.ctl.snapshot();
+            if frame.scope != Scope::Drive || frame.path() != ROOT_PATH {
+                return Err(format!(
+                    "Drive cadence local actor became idle without opening the synthetic folder (scope={:?}, projected_rows={}).",
+                    frame.scope,
+                    frame.rows.len()
+                ));
             }
+            if !valid_rows(frame) {
+                return Err(format!(
+                    "The local catalog did not project the {ROWS} exact synthetic metadata rows (projected_rows={}).",
+                    frame.rows.len()
+                ));
+            }
+            if s.frame_clock.roles() & frame_clock::MOTION != 0 {
+                return Ok(false);
+            }
+            let geom = geometry(h, s)?;
+            let proof = &mut s.smoke_drive_scroll;
+            proof.geometry = Some(geom);
+            proof.phase = Phase::Forward;
+            let mut burst = Burst::new(Direction::Forward, 0, geom.travel_px, now);
+            post_next(h, &mut burst, geom, now)?;
+            proof.current = Some(burst);
         }
         Phase::Forward | Phase::Reverse => {
             let geom = live_geometry(s)?;
@@ -647,8 +627,8 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 } else {
                     proof.phase = Phase::Returning;
                     proof.pending_since = Some(now);
-                    // The earlier visual suite expects the same ordinary root
-                    // it had before we imported and visited our test folder.
+                    // Return through the ordinary actor and verify the synthetic
+                    // catalog's root was unchanged by the benchmark.
                     s.dispatch(h, Action::Navigate(Scope::Drive));
                 }
             }
@@ -656,12 +636,17 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
         Phase::Returning => {
             if s.smoke_drive_scroll
                 .pending_since
-                .is_some_and(|at| now.saturating_duration_since(at) > SEED_LIMIT)
+                .is_some_and(|at| now.saturating_duration_since(at) > ROUTE_LIMIT)
             {
                 return Err("Drive scroll fixture could not return to the ordinary root.".into());
             }
-            let frame = s.ctl.snapshot();
-            if frame.scope == Scope::Drive && frame.path() == "/" && !s.ctl.has_pending() {
+            if !s.ctl.has_pending() {
+                if !root_has_only_fixture(s.ctl.snapshot()) {
+                    return Err(
+                        "Drive cadence did not return to the unchanged synthetic root catalog."
+                            .into(),
+                    );
+                }
                 s.smoke_drive_scroll.phase = Phase::Done;
                 return Ok(true);
             }
@@ -712,6 +697,54 @@ pub(super) fn record_paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedicated_catalog_requires_its_unique_root_and_every_exact_row() {
+        fn row(id: String, name: String, mime: &str, size: u64, is_dir: bool) -> crate::state::Row {
+            crate::state::Row {
+                id,
+                name,
+                path: ROOT_PATH.to_owned(),
+                mime: mime.to_owned(),
+                size,
+                is_dir,
+                modified: 0,
+                starred: false,
+                archived: false,
+                trashed: false,
+            }
+        }
+        let mut frame = Snapshot::starting(crate::state::Mode::Offline);
+        let root = row(
+            FOLDER_ID.to_owned(),
+            FOLDER.to_owned(),
+            "inode/directory",
+            0,
+            true,
+        );
+        frame.rows = vec![root.clone()];
+        assert!(root_has_only_fixture(&frame));
+        frame.rows.push(root);
+        assert!(!root_has_only_fixture(&frame));
+        frame.rows = (0..ROWS)
+            .map(|i| {
+                let id = row_id(i);
+                row(
+                    id.clone(),
+                    format!("{id}.txt"),
+                    "text/plain",
+                    ROW_SIZE,
+                    false,
+                )
+            })
+            .collect();
+        assert!(valid_rows(&frame));
+        frame.rows[0].size += 1;
+        assert!(!valid_rows(&frame));
+        frame.rows[0].size = ROW_SIZE;
+        frame.rows[ROWS - 1] = frame.rows[0].clone();
+        assert!(!valid_rows(&frame));
+    }
 
     #[test]
     fn raw_signed_wheel_units_cover_four_actual_viewports() {
