@@ -3421,39 +3421,56 @@ unsafe fn labelled_outline(
     }
 }
 
-/// Per-pixel premultiplied diagonal gradient limited to the small native
-/// avatar square. A 4×4 subpixel grid preserves the circular edge at DPI.
-fn avatar_pixel(x: i32, y: i32, side: i32, border: u32) -> [u8; 4] {
-    let radius = side as f32 / 2.0;
-    let offset = |v, sample: f32| v as f32 + sample - radius;
-    let inner = (radius - 1.0).max(0.0);
-    let mut ring = 0u32;
-    let mut body = 0u32;
-    for sy in [0.125, 0.375, 0.625, 0.875] {
-        for sx in [0.125, 0.375, 0.625, 0.875] {
-            let xx = offset(x, sx);
-            let yy = offset(y, sy);
-            let r2 = xx * xx + yy * yy;
-            if r2 <= inner * inner {
-                body += 1;
-            } else if r2 <= radius * radius {
-                ring += 1;
-            }
+/// One coverage mask for the complete circle. The same physical edge is used
+/// for both a real photo and the initials disc; there is no inset photo/rim.
+fn avatar_coverage(x: i32, y: i32, side: i32) -> u16 {
+    let radius = side as f32 * 0.5;
+    let mut samples = 0;
+    for dy in [0.125, 0.375, 0.625, 0.875] {
+        for dx in [0.125, 0.375, 0.625, 0.875] {
+            let dx = x as f32 + dx - radius;
+            let dy = y as f32 + dy - radius;
+            samples += u16::from(dx * dx + dy * dy <= radius * radius);
         }
     }
-    let percent = (50.0 + 50.0 * (x - y) as f32 / side as f32)
-        .clamp(0.0, 100.0)
-        .round() as u32;
-    let tint = mix(color(0x0b57d0), color(0x1a73e8), percent);
-    let channel = |shift: u32| {
-        (((((tint >> shift) & 255u32) * body) + (((border >> shift) & 255u32) * ring) + 8u32)
-            / 16u32) as u8
+    samples
+}
+
+fn avatar_pixel(
+    x: i32,
+    y: i32,
+    side: i32,
+    p: Palette,
+    photo: Option<&re_teledrive::native_avatar::AvatarRaster>,
+) -> [u8; 4] {
+    let coverage = avatar_coverage(x, y, side);
+    if coverage == 0 {
+        return [0; 4];
+    }
+    let rgb = if photo.is_some() {
+        // Transparent photo pixels reveal a neutral disc, never the blue
+        // initials treatment beneath them.
+        p.muted
+    } else {
+        let percent = (50.0 + 50.0 * (x - y) as f32 / side as f32)
+            .clamp(0.0, 100.0)
+            .round() as u32;
+        mix(color(0x0b57d0), color(0x1a73e8), percent)
+    };
+    let [blue, green, red, alpha] =
+        photo.map_or([0; 4], |photo| portrait_sample(x, y, side, photo));
+    let composite = |sample: u16, shift: u32| {
+        let neutral = ((rgb >> shift) & 255) as u16;
+        // Already-premultiplied photo over an opaque fill; multiply by the
+        // circle coverage once so that both RGB and alpha have the same edge.
+        let filled = sample + (neutral * (255 - alpha) + 127) / 255;
+        ((filled * coverage + 8) / 16) as u8
     };
     [
-        channel(16),
-        channel(8),
-        channel(0),
-        (((ring + body) * 255 + 8) / 16) as u8,
+        composite(blue, 16),
+        composite(green, 8),
+        composite(red, 0),
+        ((255 * coverage + 8) / 16) as u8,
     ]
 }
 
@@ -3466,29 +3483,15 @@ fn avatar_initials(display_name: &str) -> String {
         .collect()
 }
 
-fn portrait_pixel(
+fn portrait_sample(
     x: i32,
     y: i32,
     side: i32,
     photo: &re_teledrive::native_avatar::AvatarRaster,
-    mut dest: [u8; 4],
-) -> [u8; 4] {
+) -> [u16; 4] {
     let axis = photo.side() as usize;
     if side < 1 || axis < 1 {
-        return dest;
-    }
-    let radius = (side as f32 * 0.5 - 1.5).max(0.0);
-    let center = side as f32 * 0.5;
-    let mut samples = 0;
-    for oy in [0.125, 0.375, 0.625, 0.875] {
-        for ox in [0.125, 0.375, 0.625, 0.875] {
-            let dx = x as f32 + ox - center;
-            let dy = y as f32 + oy - center;
-            samples += u16::from(dx * dx + dy * dy <= radius * radius);
-        }
-    }
-    if samples == 0 {
-        return dest;
+        return [0; 4];
     }
     let pos = |n: i32| {
         ((n as f32 + 0.5) * axis as f32 / side as f32 - 0.5)
@@ -3504,16 +3507,48 @@ fn portrait_pixel(
             .copied()
             .unwrap_or_default() as f32
     };
-    let sample = |ch| {
+    std::array::from_fn(|ch| {
         let top = pixel(ix, iy, ch) * (1.0 - fx) + pixel(jx, iy, ch) * fx;
         let bottom = pixel(ix, jy, ch) * (1.0 - fx) + pixel(jx, jy, ch) * fx;
-        ((top * (1.0 - fy) + bottom * fy) * f32::from(samples) * 0.0625).round() as u16
+        (top * (1.0 - fy) + bottom * fy).round() as u16
+    })
+}
+
+unsafe fn draw_avatar_disc(
+    dc: HDC,
+    r: Rect,
+    p: Palette,
+    hot: bool,
+    photo: Option<&re_teledrive::native_avatar::AvatarRaster>,
+) -> bool {
+    let Some(layer) = BgraDib::new(r.w as u32, r.h as u32) else {
+        return false;
     };
-    let alpha = sample(3);
-    for (i, c) in dest.iter_mut().enumerate() {
-        *c = (sample(i) + (u16::from(*c) * (255 - alpha) + 127) / 255).min(255) as u8;
+    let bytes = unsafe { std::slice::from_raw_parts_mut(layer.bits, (r.w * r.h * 4) as usize) };
+    for (i, pixel) in bytes.chunks_exact_mut(4).enumerate() {
+        let i = i as i32;
+        pixel.copy_from_slice(&avatar_pixel(i % r.w, i / r.w, r.w, p, photo));
     }
-    dest
+    (unsafe {
+        GdiAlphaBlend(
+            dc,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            layer.dc,
+            0,
+            0,
+            r.w,
+            r.h,
+            BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: if hot { 230 } else { 255 },
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            },
+        )
+    }) != 0
 }
 
 unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool, s: &Snapshot) {
@@ -3529,38 +3564,7 @@ unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool, s
         .and_then(|account| account.0.portrait())
         .filter(|_| !p.high_contrast);
     unsafe {
-        let mut drawn = false;
-        if !p.high_contrast
-            && let Some(layer) = BgraDib::new(r.w as u32, r.h as u32)
-        {
-            let bytes = std::slice::from_raw_parts_mut(layer.bits, (r.w * r.h * 4) as usize);
-            for (i, q) in bytes.chunks_exact_mut(4).enumerate() {
-                let i = i as i32;
-                let (x, y) = (i % r.w, i / r.w);
-                let base = avatar_pixel(x, y, r.w, p.sheet_border());
-                q.copy_from_slice(
-                    &portrait.map_or(base, |photo| portrait_pixel(x, y, r.w, photo, base)),
-                );
-            }
-            drawn = GdiAlphaBlend(
-                dc,
-                r.x,
-                r.y,
-                r.w,
-                r.h,
-                layer.dc,
-                0,
-                0,
-                r.w,
-                r.h,
-                BLENDFUNCTION {
-                    BlendOp: AC_SRC_OVER as u8,
-                    BlendFlags: 0,
-                    SourceConstantAlpha: if hot { 230 } else { 255 },
-                    AlphaFormat: AC_SRC_ALPHA as u8,
-                },
-            ) != 0;
-        }
+        let drawn = !p.high_contrast && draw_avatar_disc(dc, r, p, hot, portrait);
         if !drawn {
             round(
                 dc,
@@ -4928,16 +4932,123 @@ mod tests {
     }
 
     #[test]
-    fn account_avatar_pixels_are_circular_and_follow_the_original_gradient() {
-        let border = color(0x323232);
-        assert_eq!(avatar_pixel(0, 0, 36, border), [0; 4]);
-        let from = avatar_pixel(9, 26, 36, border);
-        let to = avatar_pixel(26, 9, 36, border);
+    fn avatar_fallback_keeps_the_gradient_inside_one_circle() {
+        let p = Palette::standard(true);
+        assert_eq!(avatar_pixel(0, 0, 36, p, None), [0; 4]);
+        let from = avatar_pixel(9, 26, 36, p, None);
+        let to = avatar_pixel(26, 9, 36, p, None);
         assert_eq!(from[3], 255);
         assert_eq!(to[3], 255);
         assert!(to[0] > from[0] && to[1] > from[1] && to[2] > from[2]);
-        let edge = avatar_pixel(0, 14, 36, border)[3];
+        let edge = avatar_pixel(0, 14, 36, p, None)[3];
         assert!(edge > 0 && edge < 255);
+        assert_eq!(avatar_pixel(18, 0, 36, p, None)[3], 255);
+    }
+
+    #[test]
+    fn photo_avatar_has_no_colored_rim_on_real_gdi_at_96_and_144_dpi() {
+        // Exact 2x2 solid orange PNGs: opaque, clear, and 50% alpha. No
+        // captured account or photo files are used.
+        const OPAQUE: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0xb8, 0xe1, 0xa5, 0xf1, 0x1f, 0x84, 0x19, 0x60, 0x0c, 0x00, 0x51, 0xb0,
+            0x09, 0x25, 0x23, 0xf5, 0x4c, 0x6f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+            0xae, 0x42, 0x60, 0x82,
+        ];
+        const CLEAR: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0xb8, 0xe1, 0xa5, 0xc1, 0x00, 0xc2, 0x0c, 0x30, 0x06, 0x00, 0x33, 0xce,
+            0x05, 0x29, 0xac, 0xe4, 0x2b, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+            0xae, 0x42, 0x60, 0x82,
+        ];
+        const HALF: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9c, 0x63, 0xb8, 0xe1, 0xa5, 0xd1, 0x00, 0xc2, 0x0c, 0x30, 0x06, 0x00, 0x42, 0xce,
+            0x07, 0x29, 0xe3, 0xa7, 0x4a, 0x40, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+            0xae, 0x42, 0x60, 0x82,
+        ];
+        let decode =
+            |png| re_teledrive::native_avatar::decode_avatar(png).expect("decode fixture PNG");
+        let (opaque, clear, half) = (decode(OPAQUE), decode(CLEAR), decode(HALF));
+        let target = BgraDib::new(96, 96).expect("allocate actual offscreen GDI bitmap");
+        let colors_near = |actual: u32, expected: u32| {
+            for shift in [0, 8, 16] {
+                let a = (actual >> shift) as u8;
+                let b = (expected >> shift) as u8;
+                assert!(
+                    a.abs_diff(b) <= 2,
+                    "unexpected GDI color {actual:06x}, wanted {expected:06x}"
+                );
+            }
+        };
+        for p in [Palette::standard(false), Palette::standard(true)] {
+            for dpi in [96, 144] {
+                let side = px(dpi, 36);
+                let r = Rect::new(9, 11, side, side);
+                let sample = |x, y| unsafe { GetPixel(target.dc, r.x + x, r.y + y) };
+                let half_fill = |channel: u32, shift: u32| {
+                    let photo = (channel * 128 + 127) / 255;
+                    let neutral = (((p.muted >> shift) & 255u32) * 127 + 127) / 255;
+                    (photo + neutral) << shift
+                };
+                let translucent_result = half_fill(216, 0) | half_fill(74, 8) | half_fill(40, 16);
+                let variants = [
+                    (&opaque, color(0xd84a28)),
+                    (&clear, p.muted),
+                    (&half, translucent_result),
+                ];
+                for (photo, expected_center) in variants {
+                    unsafe {
+                        fill(target.dc, Rect::new(0, 0, 96, 96), p.background);
+                        assert!(draw_avatar_disc(target.dc, r, p, false, Some(photo)));
+                        assert_ne!(GdiFlush(), 0);
+                    }
+                    for (x, y) in [
+                        (side / 2, side / 2),
+                        (side / 2, 0),
+                        (0, side / 2),
+                        (side / 2, side - 1),
+                        (side - 1, side / 2),
+                    ] {
+                        colors_near(sample(x, y), expected_center);
+                    }
+                    for (x, y) in [
+                        (0, 0),
+                        (side - 1, 0),
+                        (0, side - 1),
+                        (side - 1, side - 1),
+                        (-1, side / 2),
+                    ] {
+                        assert_eq!(
+                            sample(x, y),
+                            p.background,
+                            "the disc touch must not change the corner or outside pixel"
+                        );
+                    }
+                    let (edge_x, edge_y, covered) = (0..side)
+                        .flat_map(|x| (0..side).map(move |y| (x, y)))
+                        .find_map(|(x, y)| {
+                            let n = u32::from(avatar_coverage(x, y, side));
+                            (n >= 4 && n <= 12).then_some((x, y, n))
+                        })
+                        .expect("a partially covered diagonal");
+                    let expected_channel = |shift: u32| {
+                        let tint = (expected_center >> shift) & 255;
+                        let header = (p.background >> shift) & 255;
+                        ((tint * covered + header * (16 - covered) + 8) / 16) << shift
+                    };
+                    let expected_edge =
+                        expected_channel(0) | expected_channel(8) | expected_channel(16);
+                    colors_near(sample(edge_x, edge_y), expected_edge);
+                }
+            }
+        }
     }
     #[test]
     fn filter_and_sort_hits_follow_the_real_chips_at_each_width_and_dpi() {
