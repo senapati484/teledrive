@@ -328,11 +328,15 @@ impl State {
                 }
             }
             SettingsHit::Navigate(section) => {
+                let reveal_compact = self.settings.menu && self.settings_layout(h).compact;
+                let changed = self.settings.active != section || reveal_compact;
                 self.settings.active = section;
                 self.settings.menu = false;
-                self.reset_settings_scroll();
-                self.settings.focus = None;
-                SetTimer(h, PULSE, 75, None);
+                if changed {
+                    self.reset_settings_scroll();
+                    self.settings.focus = None;
+                    SetTimer(h, PULSE, 75, None);
+                }
             }
             SettingsHit::SetTheme(theme) if frame.permits("settings") && !frame.busy => {
                 self.dispatch(h, Action::SetTheme(theme))

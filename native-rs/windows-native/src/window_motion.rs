@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
+    motion::{Effect, Frame, Policy, Transition},
     settings_model::Section,
     settings_panel::{SettingsHit, SettingsLayout},
     widget_motion::{
-        DeviceRect, FilterPress, PanelPlacement, ScrollEase, TabEntrance, TabHighlight,
-        composite_settings,
+        DeviceRect, FilterPress, PanelPlacement, ScrollEase, TabHighlight, composite_settings,
     },
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
@@ -20,14 +20,94 @@ pub(super) struct ContentMotion {
     drive: ScrollEase,
     settings: ScrollEase,
     drag: Option<ScrollDrag>,
-    settings_tab: TabEntrance<Section>,
-    empty_tab: TabEntrance<()>,
+    settings_tab: MountedEntrance<Section>,
+    empty_tab: MountedEntrance<DrivePage>,
+    drive_family: Option<DrivePage>,
     category: TabHighlight<usize>,
     category_visible: bool,
     filter_press: FilterPress<Hit>,
     timer_running: bool,
     last_scope: Option<Scope>,
     last_path: String,
+}
+
+// React's own mounted element, not a global transition timestamp. Multiple
+// ordinary folder URLs share DriveBrowserPage, and Search query updates share
+// SearchPage. Different sidebar-page component types mount a fresh EmptyState
+// when empty. Populated Drive rows/cards do not have a CSS entrance class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DrivePage {
+    Files,
+    Recent,
+    Starred,
+    Archive,
+    Trash,
+    Search,
+    Backups,
+    BackupFolder,
+}
+impl DrivePage {
+    fn at(scope: Scope, path: &str) -> Option<Self> {
+        Some(match scope {
+            Scope::Drive => Self::Files,
+            Scope::Recent => Self::Recent,
+            Scope::Starred => Self::Starred,
+            Scope::Archived => Self::Archive,
+            Scope::Trash => Self::Trash,
+            Scope::Search => Self::Search,
+            Scope::Backups if path == re_teledrive_catalog::BACKUP_ROOT => Self::Backups,
+            Scope::Backups => Self::BackupFolder,
+            Scope::Settings => return None,
+        })
+    }
+}
+
+struct MountedEntrance<K> {
+    mounted: Option<K>,
+    generation: u64,
+    entrance: Option<Transition>,
+}
+impl<K> Default for MountedEntrance<K> {
+    fn default() -> Self {
+        Self {
+            mounted: None,
+            generation: 0,
+            entrance: None,
+        }
+    }
+}
+impl<K: Copy + Eq> MountedEntrance<K> {
+    fn observe(&mut self, key: Option<K>, effect: Effect, now: Instant, policy: Policy) {
+        if key != self.mounted {
+            self.mounted = key;
+            self.generation = self.generation.saturating_add(1);
+            // Leaving an animating surface cannot revoke the new mount.
+            // Only its latest accepted key owns a tween; no old callbacks
+            // survive and repeated paints/polls never restart the clock.
+            self.entrance =
+                (key.is_some() && policy == Policy::Full).then(|| Transition::enter(effect, now));
+        } else if policy == Policy::Reduced {
+            self.entrance = None;
+        }
+    }
+
+    fn frame(&self, now: Instant, policy: Policy) -> Option<Frame> {
+        self.entrance
+            .filter(|t| t.is_active(now, policy))
+            .map(|t| t.sample(now, policy))
+    }
+
+    fn generation(&self) -> Option<u64> {
+        self.mounted.map(|_| self.generation)
+    }
+
+    fn is_active(&self, now: Instant, policy: Policy) -> bool {
+        self.entrance.is_some_and(|t| t.is_active(now, policy))
+    }
+
+    fn settle(&mut self) {
+        self.entrance = None;
+    }
 }
 
 fn wheel_distance(dpi: u32, page: i32) -> i32 {
@@ -61,6 +141,15 @@ impl State {
     pub(super) unsafe fn update_content_motion(&mut self, h: HWND) {
         let now = Instant::now();
         let policy = self.motion_policy();
+        if !self
+            .motion
+            .as_ref()
+            .is_some_and(|m| m.is_active(now, policy))
+        {
+            // A setting change may cancel the animation timer before its
+            // next pulse. Never keep an expired or reduced outer entrance.
+            self.motion = None;
+        }
         let s = self.ctl.snapshot();
         let scope = s.scope;
         let path = s.path();
@@ -102,18 +191,37 @@ impl State {
                 (!settings.compact || !self.settings.menu).then_some(self.settings.active)
             })
             .flatten();
-        self.content_motion.settings_tab.set_page(page, now, policy);
+        self.content_motion
+            .settings_tab
+            .observe(page, Effect::FadeUp, now, policy);
+
         let frame = self.ctl.snapshot();
-        let empty = frame.ready && frame.catalog_loaded && frame.rows.is_empty() && !on_settings;
-        // Remains one mounted empty surface while changing between empty routes
-        // (or generic catalog revisions), rather than keying it to the scope.
+        let active_page = frame
+            .ready
+            .then(|| DrivePage::at(frame.scope, frame.path()))
+            .flatten();
+        let previous_page = self.content_motion.drive_family;
+        self.content_motion.drive_family = active_page;
+        let should_animate_empty = !self.smoke || self.smoke_settings.permits_drive_empty_motion();
+        let empty_page = active_page
+            .filter(|_| frame.catalog_loaded && frame.rows.is_empty() && should_animate_empty);
+        if let Some(empty) = empty_page
+            && previous_page.is_some()
+            && previous_page != Some(empty)
+        {
+            // A different child has really mounted while the Drive shell
+            // remains mounted. Its EmptyState owns the new entrance, not the
+            // outer shell's previous transition (no double alpha or slide).
+            self.motion = None;
+        }
+        let empty_policy = if self.motion.is_some() {
+            Policy::Reduced
+        } else {
+            policy
+        };
         self.content_motion
             .empty_tab
-            .set_empty_mounted(empty && !self.smoke, changed, now, policy);
-        if self.motion.is_some() {
-            // A newly mounted Drive outlet already moves; no nested fade.
-            self.content_motion.empty_tab.settle();
-        }
+            .observe(empty_page, Effect::Empty, now, empty_policy);
         self.sync_motion_timer(h, now);
     }
 
@@ -186,6 +294,14 @@ impl State {
             .frame(Instant::now(), self.motion_policy())
     }
 
+    pub(super) fn settings_entrance_generation(&self) -> Option<u64> {
+        self.content_motion.settings_tab.generation()
+    }
+
+    pub(super) fn drive_empty_entrance_generation(&self) -> Option<u64> {
+        self.content_motion.empty_tab.generation()
+    }
+
     pub(super) unsafe fn settings_pointer(&self, h: HWND, x: i32, y: i32) -> Option<SettingsHit> {
         let l = self.settings_layout(h);
         let v = Self::settings_body_rect(&l);
@@ -215,10 +331,8 @@ impl State {
         self.empty_body_frame().is_some()
     }
 
-    pub(super) unsafe fn animate_empty(&self, dc: HDC, layout: Layout) -> bool {
-        let Some(frame) = self.empty_body_frame() else {
-            return false;
-        };
+    pub(super) unsafe fn animate_empty(&self, dc: HDC, layout: Layout) -> Option<Frame> {
+        let frame = self.empty_body_frame()?;
         let s = self.ctl.snapshot();
         let list = layout.list;
         let v = DeviceRect::new(list.x, list.y, list.w, list.h);
@@ -237,6 +351,7 @@ impl State {
             )
             .drawn
         })
+        .then_some(frame)
     }
 
     fn animation_active(&self, now: Instant) -> bool {
@@ -274,6 +389,10 @@ impl State {
         } else {
             self.content_motion.drive.resize(drive.max_scroll, now, p);
             self.scroll = self.content_motion.drive.position(now, p);
+        }
+        if p == Policy::Reduced {
+            self.content_motion.settings_tab.settle();
+            self.content_motion.empty_tab.settle();
         }
         if !self.motion.as_ref().is_some_and(|m| m.is_active(now, p)) {
             self.motion = None;
@@ -406,5 +525,121 @@ impl State {
 pub(super) unsafe fn release_scroll_capture(h: HWND) {
     if GetCapture() == h {
         ReleaseCapture();
+    }
+}
+
+#[cfg(test)]
+mod mounted_tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn at(t: Instant, ms: u64) -> Instant {
+        t + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn each_observed_destination_restarts_after_an_interruption() {
+        let t = Instant::now();
+        let full = Policy::Full;
+        let effect = Effect::FadeUp;
+        let mut panes = MountedEntrance::default();
+        panes.observe(Some('A'), effect, t, full);
+        let a = panes.generation().unwrap();
+        assert!(panes.is_active(at(t, 24), full));
+
+        panes.observe(Some('B'), effect, at(t, 24), full);
+        let b = panes.generation().unwrap();
+        assert!(b > a);
+        assert!(panes.is_active(at(t, 87), full));
+
+        let start = at(t, 87);
+        panes.observe(Some('C'), effect, start, full);
+        let c = panes.generation().unwrap();
+        assert!(c > b);
+        let first = panes.frame(start, full).unwrap();
+        assert_eq!(
+            (first.opacity, first.offset_y, first.scale),
+            (0.0, 12.0, 0.99)
+        );
+        let early = panes.frame(at(start, 31), full).unwrap();
+        assert!(early.opacity > 0.0 && early.opacity < 1.0);
+        assert!(early.offset_y > 0.0 && early.offset_y < first.offset_y);
+
+        panes.observe(Some('C'), effect, at(start, 50), full);
+        assert_eq!(panes.generation(), Some(c));
+        assert!(panes.frame(at(start, 75), full).unwrap().opacity > early.opacity);
+        assert!(panes.is_active(at(start, 449), full));
+        assert_eq!(panes.frame(at(start, 450), full), None);
+    }
+
+    #[test]
+    fn reduced_motion_and_unmounted_panes_cannot_resume_a_stale_entrance() {
+        let t = Instant::now();
+        let effect = Effect::FadeUp;
+        let mut panes = MountedEntrance::default();
+        panes.observe(Some(0), effect, t, Policy::Full);
+        let generation = panes.generation();
+        assert!(panes.is_active(at(t, 20), Policy::Full));
+
+        panes.observe(Some(0), effect, at(t, 21), Policy::Reduced);
+        panes.observe(Some(0), effect, at(t, 22), Policy::Full);
+        assert_eq!(panes.generation(), generation);
+        assert_eq!(panes.frame(at(t, 23), Policy::Full), None);
+
+        panes.observe(None, effect, at(t, 24), Policy::Full);
+        assert_eq!(panes.generation(), None);
+        panes.observe(Some(0), effect, at(t, 25), Policy::Full);
+        assert!(panes.generation() > generation);
+        assert!(panes.is_active(at(t, 26), Policy::Full));
+
+        panes.observe(Some(1), effect, at(t, 27), Policy::Reduced);
+        assert_eq!(panes.frame(at(t, 28), Policy::Full), None);
+    }
+
+    #[test]
+    fn drive_entrances_follow_empty_component_mounts_not_every_path() {
+        let t = Instant::now();
+        let full = Policy::Full;
+        let root = DrivePage::at(Scope::Drive, "/");
+        let nested = DrivePage::at(Scope::Drive, "/folder");
+        let recent = DrivePage::at(Scope::Recent, "/recent");
+        let starred = DrivePage::at(Scope::Starred, "/starred");
+        assert_eq!(root, nested);
+        assert_ne!(root, recent);
+        assert_ne!(recent, starred);
+        assert_ne!(
+            DrivePage::at(Scope::Backups, re_teledrive_catalog::BACKUP_ROOT),
+            DrivePage::at(Scope::Backups, "/backup-folder")
+        );
+        assert_eq!(
+            DrivePage::at(Scope::Backups, "/a"),
+            DrivePage::at(Scope::Backups, "/b")
+        );
+        assert_eq!(DrivePage::at(Scope::Settings, "/settings"), None);
+
+        let mut empty = MountedEntrance::default();
+        empty.observe(root, Effect::Empty, t, full);
+        let first = empty.generation();
+        empty.observe(nested, Effect::Empty, at(t, 15), full);
+        assert_eq!(empty.generation(), first);
+        empty.observe(recent, Effect::Empty, at(t, 30), full);
+        let second = empty.generation();
+        assert!(second > first);
+        empty.observe(starred, Effect::Empty, at(t, 72), full);
+        assert!(empty.generation() > second);
+        let third = empty.frame(at(t, 72), full).unwrap();
+        assert_eq!(
+            (third.opacity, third.offset_y, third.scale),
+            (0.0, 8.0, 1.0)
+        );
+        assert!(empty.is_active(at(t, 421), full));
+        assert!(!empty.is_active(at(t, 422), full));
+
+        // A populated/loading view doesn't mount EmptyState; its next real
+        // mount within the same route type still gets an entrance.
+        empty.observe(None, Effect::Empty, at(t, 80), full);
+        assert_eq!(empty.frame(at(t, 81), full), None);
+        empty.observe(starred, Effect::Empty, at(t, 82), full);
+        assert!(empty.is_active(at(t, 83), full));
     }
 }

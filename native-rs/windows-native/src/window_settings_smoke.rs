@@ -35,6 +35,13 @@ pub(super) struct SettingsSmoke {
     pub reduced_verified: bool,
     pub rapid_settings_paints: usize,
     pub rapid_drive_paints: usize,
+    pub rapid_settings_interruptions: usize,
+    pub rapid_drive_interruptions: usize,
+    pub rapid_settings_destination_moved: bool,
+    pub rapid_drive_destination_moved: bool,
+    rapid_panel_paint: Option<(Section, u64, Frame)>,
+    rapid_body: Option<BurstBody>,
+    rapid_previous_generation: Option<u64>,
     pub filter_press_paints: usize,
     pub filter_release_paints: usize,
     pub filter_reflow_verified: bool,
@@ -52,7 +59,19 @@ pub(super) struct SettingsSmoke {
     early_alpha: Option<f32>,
     late: bool,
 }
+struct BurstBody {
+    generation: u64,
+    alpha: f32,
+    pixels: Vec<u32>,
+    moved: bool,
+}
 impl SettingsSmoke {
+    /// Seed resize evidence stays static. Only the separate real HWND route
+    /// burst opts into measuring secondary empty-state entrances.
+    pub fn permits_drive_empty_motion(&self) -> bool {
+        self.stage == Stage::RapidDrive
+    }
+
     pub fn has_started_animation(&self) -> bool {
         self.stage == Stage::Returning
     }
@@ -181,7 +200,76 @@ unsafe fn copy_presented(h: HWND, s: &State, name: &str) -> Result<(), String> {
     })
 }
 
-pub(super) unsafe fn record_presented(h: HWND, s: &mut State) -> Result<(), String> {
+/// A bounded sample of actual displayed body pixels, after a completed
+/// EndPaint (never a re-render used as evidence). The panel-specific crop
+/// surrounds its label/icon rather than sampling white expanse or chrome.
+unsafe fn burst_pixels(h: HWND, rect: Rect) -> Result<Vec<u32>, String> {
+    if rect.w < 4 || rect.h < 4 {
+        return Err("Rapid motion has no visible pane to sample.".into());
+    }
+    GdiFlush();
+    let dc = GetDC(h);
+    if dc.is_null() {
+        return Err("Could not read the presented rapid-motion body.".into());
+    }
+    let mut pixels = Vec::with_capacity(576);
+    let xstep = (rect.w / 24).max(1) as usize;
+    let ystep = (rect.h / 22).max(1) as usize;
+    for y in (rect.y..rect.bottom()).step_by(ystep) {
+        for x in (rect.x..rect.right()).step_by(xstep) {
+            pixels.push(GetPixel(dc, x, y));
+        }
+    }
+    ReleaseDC(h, dc);
+    if pixels.contains(&u32::MAX) || pixels.iter().all(|&p| p == 0x00ff_ffff) {
+        return Err("Rapid motion sampled unavailable pixels or an all-white body.".into());
+    }
+    Ok(pixels)
+}
+
+fn burst_frame(
+    smoke: &mut SettingsSmoke,
+    generation: u64,
+    sample: Frame,
+    pixels: Vec<u32>,
+) -> Result<bool, String> {
+    if smoke
+        .rapid_previous_generation
+        .is_some_and(|prior| generation <= prior)
+    {
+        return Err("A previous mount was presented as the latest rapid destination.".into());
+    }
+    if pixels.iter().all(|px| *px == pixels[0]) || !(0.06..0.995).contains(&sample.opacity) {
+        // The entering body's initial zero alpha can legitimately be all
+        // sheet color. It cannot count as presentation evidence.
+        return Ok(false);
+    }
+    match &mut smoke.rapid_body {
+        Some(pane) if pane.generation == generation => {
+            if sample.opacity > pane.alpha + 0.015 && pane.pixels != pixels {
+                pane.moved = true;
+            }
+        }
+        Some(_) => {
+            return Err("Rapid motion accepted an unrequested extra pane generation.".into());
+        }
+        slot => {
+            *slot = Some(BurstBody {
+                generation,
+                alpha: sample.opacity,
+                pixels,
+                moved: false,
+            })
+        }
+    }
+    Ok(true)
+}
+
+pub(super) unsafe fn record_presented(
+    h: HWND,
+    s: &mut State,
+    empty_sample: Option<Frame>,
+) -> Result<(), String> {
     match s.smoke_settings.stage {
         Stage::FilterHeld | Stage::FilterReleased => {
             let expected = s
@@ -220,14 +308,66 @@ pub(super) unsafe fn record_presented(h: HWND, s: &mut State) -> Result<(), Stri
         return Err("Fixed header pixels changed during rapid tab navigation.".into());
     }
     if s.smoke_settings.stage == Stage::RapidSettings {
-        s.smoke_settings.rapid_settings_paints += 1;
-        s.smoke_settings.seen_settings = Some(s.settings.active);
-    } else {
-        if s.motion_frame().is_some() || s.has_empty_transition() {
-            return Err("Ordinary Drive navigation restarted a route entrance.".into());
+        let Some((section, generation, sample)) = s.smoke_settings.rapid_panel_paint.take() else {
+            return Ok(());
+        };
+        if s.settings.active != section || s.settings_entrance_generation() != Some(generation) {
+            return Err("The Settings paint did not belong to the accepted section.".into());
         }
-        s.smoke_settings.rapid_drive_paints += 1;
-        s.smoke_settings.seen_drive = Some(s.ctl.snapshot().scope);
+        if RAPID_SECTIONS.get(s.smoke_settings.rapid_index) != Some(&section) {
+            return Ok(());
+        }
+        let l = s.settings_layout(h);
+        let v = State::settings_body_rect(&l);
+        let inset = paint::px(l.dpi, 8);
+        let region = Rect::new(
+            v.x + inset,
+            v.y + inset,
+            (v.w - inset * 2).min(paint::px(l.dpi, 450)),
+            (v.h - inset * 2).min(paint::px(l.dpi, 170)),
+        );
+        if burst_frame(
+            &mut s.smoke_settings,
+            generation,
+            sample,
+            burst_pixels(h, region)?,
+        )? {
+            s.smoke_settings.rapid_settings_paints += 1;
+            s.smoke_settings.seen_settings = Some(section);
+        }
+    } else {
+        if s.motion_frame().is_some() {
+            return Err("Ordinary sidebar navigation restarted the whole Drive outlet.".into());
+        }
+        let scope = s.ctl.snapshot().scope;
+        if RAPID_DRIVE.get(s.smoke_settings.rapid_index) != Some(&scope) {
+            return Ok(());
+        }
+        let Some(sample) = empty_sample else {
+            return Ok(());
+        };
+        let generation = s
+            .drive_empty_entrance_generation()
+            .ok_or("An animated Drive empty-state paint had no accepted mount.")?;
+        let l = s.layout(h);
+        let list = l.list;
+        let width = list.w.min(l.p(350));
+        let height = list.h.min(l.p(180));
+        let region = Rect::new(
+            list.x + (list.w - width) / 2,
+            list.y + (list.h - height) / 2,
+            width,
+            height,
+        );
+        if burst_frame(
+            &mut s.smoke_settings,
+            generation,
+            sample,
+            burst_pixels(h, region)?,
+        )? {
+            s.smoke_settings.rapid_drive_paints += 1;
+            s.smoke_settings.seen_drive = Some(scope);
+        }
     }
     Ok(())
 }
@@ -368,11 +508,36 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             if s.smoke_settings.seen_settings
                 == Some(RAPID_SECTIONS[s.smoke_settings.rapid_index]) =>
         {
-            s.smoke_settings.rapid_index += 1;
-            if let Some(&next) = RAPID_SECTIONS.get(s.smoke_settings.rapid_index) {
+            if let Some(&next) = RAPID_SECTIONS.get(s.smoke_settings.rapid_index + 1) {
+                if s.settings_body_frame().is_none() {
+                    return Err(
+                        "The rapid Settings click did not interrupt an active visible pane.".into(),
+                    );
+                }
+                let old = s
+                    .smoke_settings
+                    .rapid_body
+                    .take()
+                    .ok_or("Missing prior Settings body pixels.")?;
+                s.smoke_settings.rapid_previous_generation = Some(old.generation);
+                s.smoke_settings.rapid_settings_interruptions += 1;
+                s.smoke_settings.rapid_index += 1;
+                s.smoke_settings.seen_settings = None;
                 click_panel(h, s, SettingsHit::Navigate(next))?;
                 return Ok(false);
             }
+            if !s
+                .smoke_settings
+                .rapid_body
+                .as_ref()
+                .is_some_and(|p| p.moved)
+            {
+                if s.settings_body_frame().is_none() {
+                    return Err("Latest Settings destination had no two distinct visible intermediate frames.".into());
+                }
+                return Ok(false);
+            }
+            s.smoke_settings.rapid_settings_destination_moved = true;
             let settings = s.settings_layout(h);
             let stage = if settings.compact && !s.settings.menu {
                 Stage::LeavingCompactSection
@@ -411,15 +576,43 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             s.smoke_settings.fixed_chrome = header_pixels(h, s.layout(h).dpi)?;
             drive_switch(h, s, RAPID_DRIVE[0])?;
             s.smoke_settings.rapid_index = 0;
+            s.smoke_settings.rapid_body = None;
+            s.smoke_settings.rapid_previous_generation = None;
             s.smoke_settings.stage = Stage::RapidDrive;
         }
         Stage::RapidDrive
             if s.smoke_settings.seen_drive == Some(RAPID_DRIVE[s.smoke_settings.rapid_index]) =>
         {
-            s.smoke_settings.rapid_index += 1;
-            if let Some(&next) = RAPID_DRIVE.get(s.smoke_settings.rapid_index) {
+            if let Some(&next) = RAPID_DRIVE.get(s.smoke_settings.rapid_index + 1) {
+                if !s.has_empty_transition() {
+                    return Err(
+                        "The rapid Drive click did not interrupt an active visible empty state."
+                            .into(),
+                    );
+                }
+                let old = s
+                    .smoke_settings
+                    .rapid_body
+                    .take()
+                    .ok_or("Missing prior Drive body pixels.")?;
+                s.smoke_settings.rapid_previous_generation = Some(old.generation);
+                s.smoke_settings.rapid_drive_interruptions += 1;
+                s.smoke_settings.rapid_index += 1;
+                s.smoke_settings.seen_drive = None;
                 drive_switch(h, s, next)?;
             } else {
+                if !s
+                    .smoke_settings
+                    .rapid_body
+                    .as_ref()
+                    .is_some_and(|p| p.moved)
+                {
+                    if !s.has_empty_transition() {
+                        return Err("Latest Drive destination had no two distinct visible intermediate frames.".into());
+                    }
+                    return Ok(false);
+                }
+                s.smoke_settings.rapid_drive_destination_moved = true;
                 let rect = s
                     .layout(h)
                     .filter_press_rect(Hit::Category(0))
@@ -502,6 +695,16 @@ pub(super) unsafe fn record_tab(
         && s.settings.scroll < s.settings_scroll_target()
     {
         s.smoke_settings.scroll_intermediates += 1;
+    }
+    if s.smoke_settings.stage == Stage::RapidSettings {
+        s.smoke_settings.rapid_panel_paint = if composited {
+            sample
+                .zip(s.settings_entrance_generation())
+                .map(|(frame, generation)| (s.settings.active, generation, frame))
+        } else {
+            None
+        };
+        return Ok(());
     }
     if s.smoke_settings.stage != Stage::Appearance || s.settings.active != Section::Appearance {
         return Ok(());
