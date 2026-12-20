@@ -37,6 +37,7 @@ pub struct Palette {
     pub border: u32,
     pub danger: u32,
     pub dark: bool,
+    pub high_contrast: bool,
 }
 
 impl Palette {
@@ -56,6 +57,7 @@ impl Palette {
                 border: color(0x232323),
                 danger: color(0xf2b8b5),
                 dark,
+                high_contrast: false,
             }
         } else {
             Self {
@@ -72,12 +74,90 @@ impl Palette {
                 border: color(0xe0e3e7),
                 danger: color(0xb3261e),
                 dark,
+                high_contrast: false,
             }
         }
     }
     /// The sidebar footer is a real opaque surface in both themes (and in high contrast).
     pub const fn storage_panel(self) -> u32 {
         self.surface
+    }
+    pub fn sheet_border(self) -> u32 {
+        if self.high_contrast {
+            self.border
+        } else {
+            mix(self.surface, self.border, 68)
+        }
+    }
+    pub fn table_header(self) -> u32 {
+        if self.high_contrast {
+            self.secondary
+        } else {
+            mix(
+                self.surface,
+                if self.dark {
+                    self.muted
+                } else {
+                    self.background
+                },
+                if self.dark { 39 } else { 70 },
+            )
+        }
+    }
+    pub fn file_card(self) -> u32 {
+        if self.high_contrast || !self.dark {
+            self.surface
+        } else {
+            color(0x111214)
+        }
+    }
+    pub fn preview_well(self) -> u32 {
+        if self.high_contrast {
+            self.background
+        } else if self.dark {
+            color(0x0a0a0a)
+        } else {
+            color(0xf8fafd)
+        }
+    }
+    pub fn empty_tile(self) -> u32 {
+        if self.high_contrast {
+            self.muted
+        } else if self.dark {
+            color(0x1a1a1a)
+        } else {
+            color(0xf0f4f9)
+        }
+    }
+    pub fn selected_row(self) -> u32 {
+        if self.high_contrast {
+            self.active
+        } else {
+            mix(self.surface, self.active, if self.dark { 35 } else { 40 })
+        }
+    }
+    pub fn selected_card(self) -> u32 {
+        if self.high_contrast {
+            self.active
+        } else {
+            mix(self.file_card(), self.active, 30)
+        }
+    }
+    pub fn muted_label(self) -> u32 {
+        if self.high_contrast {
+            self.secondary_text
+        } else if self.dark {
+            color(0x8e918f)
+        } else {
+            color(0x747775)
+        }
+    }
+    pub fn by_theme(self, light: u32, dark: u32) -> u32 {
+        if self.high_contrast {
+            self.text
+        } else {
+            color(if self.dark { dark } else { light })
+        }
     }
     pub fn for_theme(pref: Theme) -> Self {
         let dark = match pref {
@@ -102,6 +182,7 @@ impl Palette {
                 border: c(COLOR_WINDOWTEXT),
                 danger: c(COLOR_WINDOWTEXT),
                 dark,
+                high_contrast: true,
             }
         } else {
             Self::standard(dark)
@@ -156,4 +237,15 @@ pub fn native_frame(hwnd: HWND, dark: bool) {
             core::mem::size_of::<i32>() as u32,
         );
     }
+}
+
+/// Blend a pinned translucent web token over its true native background.
+pub fn mix(base: u32, overlay: u32, percent: u32) -> u32 {
+    let a = percent.min(100);
+    let c = |shift: u32| -> u32 {
+        ((((base >> shift) & 255u32) * (100u32 - a) + ((overlay >> shift) & 255u32) * a + 50u32)
+            / 100u32)
+            << shift
+    };
+    c(0) | c(8) | c(16)
 }

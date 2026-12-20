@@ -1,5 +1,6 @@
 //! GDI client chrome and bounded viewport painting. Geometry and hit tests share one layout.
 use crate::{
+    icons::{Icon, draw},
     state::{Language, Row, Scope, Snapshot, Theme},
     theme::{Palette, color, wide},
 };
@@ -92,7 +93,10 @@ pub enum Hit {
     Bread(usize),
     Cell(usize),
     Check(usize),
+    CheckAll,
     RowMenu(usize),
+    EmptyUpload,
+    EmptyCreate,
     SelectionAct,
     Clear,
     SetTheme(Theme),
@@ -100,6 +104,49 @@ pub enum Hit {
     Logout,
     Auth,
     AuthQr,
+}
+
+#[derive(Clone, Copy)]
+struct GridBand {
+    first: usize,
+    count: usize,
+    heading: i32,
+    rows_y: i32,
+    row_h: i32,
+    rows_end: i32,
+    card_h: i32,
+    folders: bool,
+}
+impl GridBand {
+    fn new(
+        first: usize,
+        count: usize,
+        heading: i32,
+        cols: usize,
+        head_h: i32,
+        card_h: i32,
+        gap: i32,
+        folders: bool,
+    ) -> Self {
+        let rows_y = heading.saturating_add(head_h);
+        let row_h = card_h + gap;
+        let extent = (count.div_ceil(cols).min(i32::MAX as usize) as i32)
+            .saturating_mul(row_h)
+            .saturating_sub(gap);
+        Self {
+            first,
+            count,
+            heading,
+            rows_y,
+            row_h,
+            rows_end: rows_y.saturating_add(extent),
+            card_h,
+            folders,
+        }
+    }
+    fn covers(self, index: usize) -> bool {
+        index >= self.first && index - self.first < self.count
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +166,7 @@ pub struct Layout {
     pub row_count: usize,
     pub selected: bool,
     pub settings: bool,
+    bands: [Option<GridBand>; 2],
 }
 impl Layout {
     pub fn new(client: Rect, dpi: u32, s: &Snapshot, scroll: i32) -> Self {
@@ -132,24 +180,66 @@ impl Layout {
             (client.h - header - p(16)).max(40),
         );
         let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
-        let body_top = sheet.y + p(if s.grid { 115 } else { 148 }) + toolbar;
+        let body_top = sheet.y
+            + p(if s.grid || s.rows.is_empty() {
+                134
+            } else {
+                176
+            })
+            + toolbar;
         let list = Rect::new(
             sheet.x + p(26),
             body_top,
             (sheet.w - p(52)).max(20),
             (sheet.bottom() - body_top - p(35)).max(0),
         );
-        let row_h = p(if s.grid { 62 } else { 48 });
+        let row_h = p(48);
+        let gap = p(14);
         let cols = if s.grid {
-            ((list.w + p(12)) / (p(185))).clamp(1, 8) as usize
+            ((list.w + gap) / (p(210) + gap)).clamp(1, 8) as usize
         } else {
             1
         };
-        let rows = s.rows.len().div_ceil(cols);
-        let max_scroll = (rows.min(i32::MAX as usize) as i32)
-            .saturating_mul(row_h)
-            .saturating_sub(list.h)
-            .max(0);
+        let mut bands = [None, None];
+        let row_count = s.rows.len();
+        let extent = if s.grid && row_count > 0 {
+            // Relevance intentionally keeps global ordering. The catalog's
+            // other modes/sorts explicitly place folders before file rows.
+            let folders = if s.scope == Scope::Search && s.sort == ViewSort::Relevance {
+                0
+            } else {
+                s.rows.partition_point(|r| r.is_dir)
+            };
+            let mut y = 0;
+            if folders > 0 {
+                let band = GridBand::new(0, folders, 0, cols, p(26), p(48), gap, true);
+                y = band.rows_end;
+                bands[0] = Some(band);
+            }
+            if folders < row_count {
+                let heading = if folders > 0 {
+                    y.saturating_add(p(24))
+                } else {
+                    0
+                };
+                let band = GridBand::new(
+                    folders,
+                    row_count - folders,
+                    heading,
+                    cols,
+                    p(26),
+                    p(208),
+                    gap,
+                    false,
+                );
+                y = band.rows_end;
+                bands[usize::from(folders > 0)] = Some(band);
+            }
+            y
+        } else {
+            (row_count.min(i32::MAX as usize) as i32).saturating_mul(row_h)
+        };
+        let max_scroll = extent.saturating_sub(list.h).max(0);
         let search_w = (client.w - nav - p(184)).clamp(p(120), p(672));
         let search = Rect::new(
             (nav + p(21)).max((client.w - search_w) / 2),
@@ -173,10 +263,20 @@ impl Layout {
             row_count: s.rows.len(),
             selected: !s.selected.is_empty(),
             settings: s.scope == Scope::Settings,
+            bands,
         }
     }
     pub fn p(self, z: i32) -> i32 {
         px(self.dpi, z)
+    }
+    /// Stable client band; effects may composite below the fixed 64-DIP topbar.
+    pub fn motion_body(&self) -> Rect {
+        Rect::new(
+            self.client.x,
+            self.client.y + self.header,
+            self.client.w,
+            (self.client.h - self.header).max(0),
+        )
     }
     pub fn edit(self) -> Rect {
         Rect::new(
@@ -237,20 +337,32 @@ impl Layout {
         )
     }
     fn category(self, i: usize) -> Rect {
-        let a = [0, 42, 132, 196, 260];
-        let widths = [37, 84, 58, 58, 55];
+        // Allocate this region from the rightmost secondary controls first.
+        // A reduced client width never paints a chip over another hit target.
+        let wants = [38, 89, 86, 59, 55];
+        let gaps = self.p(6);
+        let sum = wants.iter().sum::<i32>();
+        let available =
+            (self.filter_rect().x - self.list.x - self.p(10) - 4 * gaps).clamp(0, self.p(sum));
+        let offset = wants[..i].iter().sum::<i32>();
+        let left = available * offset / sum;
+        let right = available * (offset + wants[i]) / sum;
         Rect::new(
-            self.list.x + self.p(a[i]),
+            self.list.x + left + i as i32 * gaps,
             self.sheet.y + self.p(88),
-            self.p(widths[i]),
+            right - left,
             self.p(32),
         )
     }
+    fn compact_sort(self) -> bool {
+        self.list.w < self.p(526)
+    }
     fn sort(self) -> Rect {
+        let w = self.p(if self.compact_sort() { 40 } else { 120 });
         Rect::new(
-            self.list.right() - self.p(120),
+            self.list.right() - w,
             self.sheet.y + self.p(88),
-            self.p(120),
+            w,
             self.p(32),
         )
     }
@@ -300,12 +412,9 @@ impl Layout {
         )
     }
     fn filter_rect(self) -> Rect {
-        Rect::new(
-            self.sort().x - self.p(40),
-            self.sort().y,
-            self.p(34),
-            self.sort().h,
-        )
+        let w = self.p(40);
+        let sort = self.sort();
+        Rect::new(sort.x - w - self.p(6), sort.y, w, sort.h)
     }
     pub fn hover_rect(self, h: Hit) -> Option<Rect> {
         Some(match h {
@@ -327,6 +436,8 @@ impl Layout {
                 self.p(38),
             ),
             Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) => self.cell(i),
+            Hit::CheckAll => self.header_check(),
+            Hit::EmptyUpload | Hit::EmptyCreate => self.list,
             Hit::SelectionAct => self.selection(1),
             Hit::Clear => self.selection(0),
             _ => return Some(self.sheet),
@@ -358,30 +469,118 @@ impl Layout {
             && edit.right() <= self.search.right()
             && edit.bottom() <= self.search.bottom()
     }
-    pub fn visible(self, dirty: Rect) -> std::ops::Range<usize> {
-        if self.list.h == 0 || dirty.bottom() <= self.list.y || dirty.y >= self.list.bottom() {
-            return 0..0;
-        }
-        let upper = (dirty.y.max(self.list.y) - self.list.y + self.scroll).max(0);
-        let lower = dirty.bottom().min(self.list.bottom()) - self.list.y + self.scroll;
-        let first = (upper / self.row_h) as usize * self.cols;
-        let limit = ((lower / self.row_h + 1) as usize * self.cols).min(self.row_count);
-        first.min(limit)..limit
-    }
-    pub fn cell(self, i: usize) -> Rect {
-        let gap = self.p(12);
-        let w = (self.list.w - gap * (self.cols as i32 - 1)) / self.cols as i32;
-        let h = if self.grid {
-            self.row_h - self.p(8)
-        } else {
-            self.row_h
-        };
+    fn table_header(self) -> Rect {
         Rect::new(
-            self.list.x + (i % self.cols) as i32 * (w + gap),
-            self.list.y + (i / self.cols).min(i32::MAX as usize) as i32 * self.row_h - self.scroll,
+            self.list.x,
+            self.list.y - self.p(42),
+            self.list.w,
+            self.p(42),
+        )
+    }
+    fn header_check(self) -> Rect {
+        let r = self.table_header();
+        Rect::new(r.x, r.y, self.p(48), r.h)
+    }
+    fn empty_actions_visible(self) -> bool {
+        self.list.h >= self.p(168)
+    }
+    fn empty_action(self, slot: i32, count: i32) -> Rect {
+        let w = self.p(145).min((self.list.w - self.p(10)) / count.max(1));
+        let h = self.p(38);
+        let gap = self.p(10);
+        let total = w * count + gap * (count - 1);
+        let (_, bottom) = self.empty_metrics();
+        Rect::new(
+            self.list.x + (self.list.w - total) / 2 + slot * (w + gap),
+            bottom - h,
             w,
             h,
         )
+    }
+    fn empty_metrics(self) -> (Rect, i32) {
+        let size = self.p(if self.list.h < self.p(240) { 60 } else { 92 });
+        let h = size + self.p(106);
+        let y = self.list.y + ((self.list.h - h) / 2).max(0);
+        let cover = Rect::new(self.list.x + (self.list.w - size) / 2, y, size, size);
+        (cover, (y + h).min(self.list.bottom()))
+    }
+    pub fn visible(self, dirty: Rect) -> impl Iterator<Item = usize> {
+        let mut spans = [0..0, 0..0];
+        if self.list.h > 0 && dirty.bottom() > self.list.y && dirty.y < self.list.bottom() {
+            let from = dirty.y.max(self.list.y) - self.list.y + self.scroll;
+            let to = dirty.bottom().min(self.list.bottom()) - self.list.y + self.scroll;
+            if self.grid {
+                for (i, g) in self.bands.into_iter().flatten().enumerate() {
+                    let first_y = from.max(g.rows_y);
+                    let end_y = to.min(g.rows_end);
+                    if end_y <= first_y {
+                        continue;
+                    }
+                    let first = ((first_y - g.rows_y) / g.row_h) as usize * self.cols;
+                    let limit =
+                        (((end_y - 1 - g.rows_y) / g.row_h + 1) as usize * self.cols).min(g.count);
+                    spans[i] = (g.first + first.min(limit))..(g.first + limit);
+                }
+            } else {
+                spans[0] = ((from / self.row_h) as usize).min(self.row_count)
+                    ..(((to - 1) / self.row_h + 1) as usize).min(self.row_count);
+            }
+        }
+        spans.into_iter().flatten()
+    }
+    fn grid_cell_size(self) -> (i32, i32) {
+        let gap = self.p(14);
+        (
+            (self.list.w - gap * (self.cols as i32 - 1)) / self.cols as i32,
+            gap,
+        )
+    }
+    pub fn cell(self, i: usize) -> Rect {
+        if !self.grid {
+            return Rect::new(
+                self.list.x,
+                self.list.y + (i.min(i32::MAX as usize) as i32).saturating_mul(self.row_h)
+                    - self.scroll,
+                self.list.w,
+                self.row_h,
+            );
+        }
+        let Some(g) = self.bands.into_iter().flatten().find(|g| g.covers(i)) else {
+            return Rect::new(0, 0, 0, 0);
+        };
+        let (w, gap) = self.grid_cell_size();
+        let n = i - g.first;
+        Rect::new(
+            self.list.x + (n % self.cols) as i32 * (w + gap),
+            (self.list.y + g.rows_y)
+                .saturating_add((n / self.cols).min(i32::MAX as usize) as i32 * g.row_h)
+                - self.scroll,
+            w,
+            g.card_h,
+        )
+    }
+    fn row_hit(self, x: i32, y: i32) -> Option<usize> {
+        if !self.list.contains(x, y) {
+            return None;
+        }
+        let y_local = y - self.list.y + self.scroll;
+        if !self.grid {
+            let i = (y_local / self.row_h) as usize;
+            return (i < self.row_count).then_some(i);
+        }
+        for g in self.bands.into_iter().flatten() {
+            if y_local >= g.rows_y && y_local < g.rows_end {
+                let (w, gap) = self.grid_cell_size();
+                let column = ((x - self.list.x) / (w + gap).max(1)) as usize;
+                if column >= self.cols {
+                    return None;
+                }
+                let n = ((y_local - g.rows_y) / g.row_h) as usize * self.cols + column;
+                return (n < g.count && self.cell(g.first + n).contains(x, y))
+                    .then_some(g.first + n);
+            }
+        }
+        None
     }
     pub fn hit(self, x: i32, y: i32, s: &Snapshot) -> Hit {
         if !s.ready {
@@ -472,26 +671,42 @@ impl Layout {
                 return Hit::SelectionAct;
             }
         }
-        if self.list.contains(x, y) {
-            let i = ((y - self.list.y + self.scroll) / self.row_h) as usize * self.cols
-                + ((x - self.list.x) * self.cols as i32 / self.list.w.max(1)) as usize;
-            // Check adjacent cells as gutter widths may shift column boundaries slightly.
-            for j in i.saturating_sub(1)..=i.saturating_add(1).min(self.row_count.saturating_sub(1))
-            {
-                if self.row_count == 0 {
-                    break;
-                }
-                let r = self.cell(j);
-                if r.contains(x, y) {
-                    if x < r.x + self.p(32) {
-                        return Hit::Check(j);
-                    }
-                    if x >= r.right() - self.p(36) {
-                        return Hit::RowMenu(j);
-                    }
-                    return Hit::Cell(j);
-                }
+        if !self.grid && self.row_count > 0 && self.header_check().contains(x, y) {
+            return Hit::CheckAll;
+        }
+        if self.row_count == 0
+            && s.catalog_loaded
+            && self.list.contains(x, y)
+            && self.empty_actions_visible()
+        {
+            let can_upload = s.scope == Scope::Drive && s.permits("upload");
+            let can_create = s.scope == Scope::Drive && s.permits("create_folder");
+            let count = i32::from(can_upload) + i32::from(can_create);
+            if can_upload && self.empty_action(0, count).contains(x, y) {
+                return Hit::EmptyUpload;
             }
+            if can_create
+                && self
+                    .empty_action(i32::from(can_upload), count)
+                    .contains(x, y)
+            {
+                return Hit::EmptyCreate;
+            }
+        }
+        if let Some(i) = self.row_hit(x, y) {
+            let r = self.cell(i);
+            let more = if self.grid {
+                Rect::new(r.right() - self.p(38), r.y, self.p(38), r.h.min(self.p(48)))
+            } else {
+                table_cells(self, r).menu
+            };
+            if more.contains(x, y) {
+                return Hit::RowMenu(i);
+            }
+            if !self.grid && x < r.x + self.p(48) {
+                return Hit::Check(i);
+            }
+            return Hit::Cell(i);
         }
         Hit::Nothing
     }
@@ -504,7 +719,7 @@ pub fn px(dpi: u32, z: i32) -> i32 {
     ((z as i64 * dpi.clamp(72, 768) as i64) + 48).div_euclid(96) as i32
 }
 pub fn t<'a>(lang: Language, en: &'a str, ru: &'a str) -> &'a str {
-    if lang == Language::Russian { ru } else { en }
+    lang.text(en, ru)
 }
 pub fn label(l: Language, scope: Scope) -> &'static str {
     let s = match scope {
@@ -582,72 +797,122 @@ fn kind(l: Language, v: &Row) -> &'static str {
     };
     t(l, n.0, n.1)
 }
-fn empty(l: Language, s: Scope) -> (&'static str, &'static str) {
-    let a = match s {
+fn empty(s: &Snapshot) -> (&'static str, String, Icon) {
+    let l = s.language;
+    let (title, subtitle, icon) = match s.scope {
+        Scope::Drive if s.path() != "/" => (
+            "This folder is empty",
+            "Upload files or create folders in this directory.",
+            Icon::Folder,
+        ),
         Scope::Drive => (
             "Your drive is empty",
             "Upload files or create folders to get started.",
-            "Ваш диск пуст",
-            "Загрузите файлы или создайте папку.",
+            Icon::FolderOpen,
         ),
         Scope::Starred => (
             "No starred files",
-            "Add a star to files you want to find later.",
-            "Нет помеченных файлов",
-            "Отметьте файлы, чтобы легко найти их позже.",
+            "Add stars to files you want to find easily later.",
+            Icon::Star,
         ),
-        Scope::Archived => (
-            "No archived files",
-            "Archived files will appear here.",
-            "Архив пуст",
-            "Архивные файлы появятся здесь.",
+        Scope::Recent => (
+            "No recent files",
+            "Files you've recently viewed or uploaded will appear here.",
+            Icon::FileCheck,
         ),
         Scope::Trash => (
             "Trash is empty",
             "Items moved to the trash will show up here.",
-            "Корзина пуста",
-            "Удалённые файлы появятся здесь.",
+            Icon::Trash2,
+        ),
+        Scope::Archived => (
+            "No archived files",
+            "Archive files you want to keep but don't need in your main drive.",
+            Icon::Archive,
         ),
         Scope::Backups => (
             "No backups yet",
-            "Backups will appear here.",
-            "Резервных копий пока нет",
-            "Они появятся здесь после резервного копирования.",
-        ),
-        Scope::Search => (
-            "No search results",
-            "Try a different search or filter.",
-            "Ничего не найдено",
-            "Измените запрос или фильтр.",
+            "Mirrored files will appear here after a backup.",
+            Icon::Shield,
         ),
         _ => (
-            "No recent files",
-            "Files you've recently viewed or uploaded will appear here.",
-            "Недавних файлов нет",
-            "Открытые или загруженные файлы появятся здесь.",
+            "No search results",
+            "We couldn't find any items matching \"{{query}}\".",
+            Icon::FolderOpen,
         ),
     };
-    (t(l, a.0, a.2), t(l, a.1, a.3))
+    let (title_ru, sub_ru) = match s.scope {
+        Scope::Drive if s.path() != "/" => (
+            "Эта папка пуста",
+            "Загрузите файлы или создайте подпапки в этом каталоге.",
+        ),
+        Scope::Drive => (
+            "Ваш диск пуст",
+            "Загрузите файлы или создайте папки, чтобы начать работу.",
+        ),
+        Scope::Starred => (
+            "Нет избранных файлов",
+            "Отмечайте файлы звездочкой, чтобы быстро находить их позже.",
+        ),
+        Scope::Recent => (
+            "Нет недавних файлов",
+            "Файлы, которые вы недавно просматривали или загружали, появятся здесь.",
+        ),
+        Scope::Trash => (
+            "Корзина пуста",
+            "Файлы, перемещенные в корзину, будут отображаться здесь.",
+        ),
+        Scope::Archived => (
+            "Нет архивных файлов",
+            "Архивируйте файлы, которые вы хотите сохранить, но убрать из основного списка.",
+        ),
+        Scope::Backups => (
+            "Резервных копий пока нет",
+            "Здесь появятся файлы после резервного копирования.",
+        ),
+        _ => (
+            "Ничего не найдено",
+            "По запросу «{{query}}» ничего не найдено.",
+        ),
+    };
+    (
+        t(l, title, title_ru),
+        t(l, subtitle, sub_ru).replace("{{query}}", &s.query),
+        icon,
+    )
 }
 
 struct Fonts {
     regular: HFONT,
     small: HFONT,
     title: HFONT,
+    headline: HFONT,
+    label: HFONT,
+    row: HFONT,
 }
 impl Fonts {
     fn new(dpi: u32) -> Self {
         Self {
             regular: font(dpi, 14, 400),
             small: font(dpi, 12, 400),
-            title: font(dpi, 24, 500),
+            title: font(dpi, 24, 600),
+            headline: font(dpi, 18, 600),
+            label: font(dpi, 12, 600),
+            row: font(dpi, 14, 500),
         }
     }
 }
 impl Drop for Fonts {
     fn drop(&mut self) {
         unsafe {
-            for v in [self.regular, self.small, self.title] {
+            for v in [
+                self.regular,
+                self.small,
+                self.title,
+                self.headline,
+                self.label,
+                self.row,
+            ] {
                 if !v.is_null() {
                     DeleteObject(v);
                 }
@@ -808,73 +1073,566 @@ unsafe fn button(
     }
 }
 
-/// Explicit outline shapes use device pixels, not an arbitrary font's glyph box.
-unsafe fn paint_toolbar_icon(dc: HDC, l: Layout, slot: Rect, kind: Hit, c: u32) {
+unsafe fn icon_button(
+    dc: HDC,
+    l: Layout,
+    slot: Rect,
+    icon: Icon,
+    size: i32,
+    p: Palette,
+    active: bool,
+    hot: bool,
+) {
+    let ink = l.centered_icon(slot, size);
     unsafe {
-        let b = l.centered_icon(slot, 22);
-        if b.w < 4 || b.h < 4 {
+        if active || hot {
+            round(dc, slot, l.p(13), if active { p.active } else { p.muted });
+        }
+    }
+    draw(
+        dc,
+        icon,
+        ink.win(),
+        size,
+        l.dpi,
+        if active { p.active_text } else { p.text },
+    );
+}
+
+fn file_symbol(row: &Row, p: Palette) -> (Icon, u32) {
+    if row.is_dir {
+        return (Icon::FolderGlyph, p.secondary_text);
+    }
+    let m = row.mime.as_str();
+    let ext = row.name.rsplit_once('.').map_or("", |(_, s)| s);
+    let eq = |names: &[&str]| names.iter().any(|v| ext.eq_ignore_ascii_case(v));
+    if m.starts_with("image/") {
+        (Icon::FileImage, p.by_theme(0xea4335, 0xf28b82))
+    } else if m.starts_with("video/") {
+        (Icon::FileVideo, p.by_theme(0xea4335, 0xf28b82))
+    } else if m.starts_with("audio/") {
+        (Icon::FileAudio, p.by_theme(0xa142f4, 0xd7aefb))
+    } else if m == "application/pdf" || eq(&["pdf"]) {
+        (Icon::FileText, p.by_theme(0xea4335, 0xf28b82))
+    } else if m.contains("spreadsheet") || eq(&["xlsx", "xls", "ods", "csv", "tsv"]) {
+        (Icon::FileSpreadsheet, p.by_theme(0x1e8e3e, 0x81c995))
+    } else if m.contains("presentation") || eq(&["ppt", "pptx", "odp"]) {
+        (Icon::FileText, p.by_theme(0xf9ab00, 0xfdd663))
+    } else if m.contains("zip") || eq(&["zip", "rar", "7z", "tar", "gz", "bz2", "xz"]) {
+        (Icon::FileArchive, p.by_theme(0xf29900, 0xfdd663))
+    } else if eq(&[
+        "rs", "js", "jsx", "ts", "tsx", "css", "html", "json", "xml", "py", "c", "cpp", "java",
+        "kt", "go", "sh", "sql",
+    ]) {
+        (Icon::FileCode, p.by_theme(0x1a73e8, 0x8ab4f8))
+    } else if m.starts_with("text/")
+        || m.contains("document")
+        || eq(&["txt", "doc", "docx", "rtf", "md", "odt"])
+    {
+        (Icon::FileText, p.by_theme(0x1a73e8, 0x8ab4f8))
+    } else {
+        (Icon::File, p.by_theme(0x5f6368, 0x9aa0a6))
+    }
+}
+
+unsafe fn checkbox(dc: HDC, l: Layout, slot: Rect, checked: bool, mixed: bool, p: Palette) {
+    let mark = l.centered_icon(slot, 16);
+    unsafe {
+        round(
+            dc,
+            mark,
+            l.p(4),
+            if checked || mixed {
+                p.primary
+            } else {
+                p.border
+            },
+        );
+        if !checked && !mixed {
+            round(dc, mark.inset(1, 1), l.p(3), p.surface);
+        }
+        if mixed {
+            fill(
+                dc,
+                Rect::new(mark.x + l.p(4), mark.y + mark.h / 2, l.p(8), l.p(2)),
+                p.primary_text,
+            );
+        }
+    }
+    if checked {
+        draw(dc, Icon::Check, mark.win(), 12, l.dpi, p.primary_text);
+    }
+}
+
+struct TableCells {
+    check: Rect,
+    name: Rect,
+    kind: Option<Rect>,
+    size: Option<Rect>,
+    modified: Option<Rect>,
+    menu: Rect,
+}
+fn table_cells(l: Layout, row: Rect) -> TableCells {
+    let mut edge = row.right();
+    let mut take = |width: i32| {
+        edge -= width;
+        Rect::new(edge, row.y, width, row.h)
+    };
+    let menu = take(l.p(48));
+    let modified = (l.client.w >= l.p(1024) && row.w >= l.p(580)).then(|| take(l.p(133)));
+    let size = (l.client.w >= l.p(768) && row.w >= l.p(430)).then(|| take(l.p(88)));
+    let kind = (l.client.w >= l.p(640) && row.w >= l.p(365)).then(|| take(l.p(117)));
+    let check = Rect::new(row.x, row.y, l.p(48), row.h);
+    let name = Rect::new(check.right(), row.y, (edge - check.right()).max(0), row.h);
+    TableCells {
+        check,
+        name,
+        kind,
+        size,
+        modified,
+        menu,
+    }
+}
+
+unsafe fn render_table_header(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) {
+    unsafe {
+        let r = l.table_header();
+        let c = table_cells(l, r);
+        round(dc, r, l.p(14), p.table_header());
+        fill(
+            dc,
+            Rect::new(r.x, r.y + r.h / 2, r.w, r.h - r.h / 2),
+            p.table_header(),
+        );
+        fill(dc, Rect::new(r.x, r.bottom() - 1, r.w, 1), p.sheet_border());
+        checkbox(
+            dc,
+            l,
+            c.check,
+            s.selected.len() == s.rows.len(),
+            !s.selected.is_empty(),
+            p,
+        );
+        for (cell, en, ru) in [
+            (Some(c.name), "Name", "Имя"),
+            (c.kind, "Type", "Тип"),
+            (c.size, "File size", "Размер"),
+            (c.modified, "Last modified", "Изменён"),
+        ] {
+            if let Some(cell) = cell {
+                text(
+                    dc,
+                    cell.inset(l.p(7), 0),
+                    t(s.language, en, ru),
+                    f.label,
+                    p.secondary_text,
+                    false,
+                );
+            }
+        }
+    }
+}
+
+unsafe fn render_table_row(
+    dc: HDC,
+    l: Layout,
+    r: Rect,
+    item: &Row,
+    selected: bool,
+    hot: bool,
+    lang: Language,
+    f: &Fonts,
+    p: Palette,
+) {
+    unsafe {
+        let c = table_cells(l, r);
+        if selected || hot {
+            fill(
+                dc,
+                r.inset(1, 0),
+                if selected { p.selected_row() } else { p.muted },
+            );
+        }
+        fill(
+            dc,
+            Rect::new(r.x + 1, r.bottom() - 1, r.w - 2, 1),
+            p.sheet_border(),
+        );
+        checkbox(dc, l, c.check, selected, false, p);
+        let mark = Rect::new(
+            c.name.x + l.p(5),
+            r.y + (r.h - l.p(30)) / 2,
+            l.p(30),
+            l.p(30),
+        );
+        let (symbol, ink) = file_symbol(item, p);
+        round(
+            dc,
+            mark,
+            l.p(8),
+            if selected {
+                p.selected_row()
+            } else {
+                crate::theme::mix(p.surface, ink, 9)
+            },
+        );
+        draw(dc, symbol, mark.win(), 18, l.dpi, ink);
+        let x = mark.right() + l.p(10);
+        let reserve = if item.starred { l.p(23) } else { l.p(5) };
+        text(
+            dc,
+            Rect::new(x, r.y, c.name.right() - x - reserve, r.h),
+            &item.name,
+            f.row,
+            if selected { p.active_text } else { p.text },
+            false,
+        );
+        if item.starred {
+            let badge = Rect::new(c.name.right() - reserve, r.y, reserve, r.h);
+            draw(
+                dc,
+                Icon::Star,
+                badge.win(),
+                15,
+                l.dpi,
+                p.by_theme(0xf9ab00, 0xfdd663),
+            );
+        }
+        if let Some(cell) = c.kind {
+            text(
+                dc,
+                cell.inset(l.p(7), 0),
+                kind(lang, item),
+                f.small,
+                p.muted_label(),
+                false,
+            );
+        }
+        if let Some(cell) = c.size {
+            text(
+                dc,
+                cell.inset(l.p(7), 0),
+                &if item.is_dir {
+                    "—".into()
+                } else {
+                    size(item.size)
+                },
+                f.small,
+                p.muted_label(),
+                false,
+            );
+        }
+        if let Some(cell) = c.modified {
+            text(
+                dc,
+                cell.inset(l.p(7), 0),
+                &date(item.modified),
+                f.small,
+                p.muted_label(),
+                false,
+            );
+        }
+        if selected || hot {
+            draw(
+                dc,
+                Icon::MoreHorizontal,
+                c.menu.win(),
+                18,
+                l.dpi,
+                p.secondary_text,
+            );
+        }
+    }
+}
+
+unsafe fn render_grid_item(
+    dc: HDC,
+    l: Layout,
+    r: Rect,
+    item: &Row,
+    selected: bool,
+    hot: bool,
+    f: &Fonts,
+    p: Palette,
+) {
+    unsafe {
+        let (symbol, ink) = file_symbol(item, p);
+        let folder_tile = item.is_dir && r.h <= l.p(48);
+        let ink = if selected && folder_tile {
+            p.active_text
+        } else {
+            ink
+        };
+        let radius = l.p(if folder_tile { 12 } else { 16 });
+        let back = if folder_tile {
+            if selected {
+                p.active
+            } else if hot {
+                p.table_header()
+            } else {
+                p.muted
+            }
+        } else if selected {
+            p.selected_card()
+        } else if hot {
+            p.table_header()
+        } else {
+            p.file_card()
+        };
+        round(
+            dc,
+            r,
+            radius,
+            if selected && !folder_tile {
+                p.primary
+            } else if !folder_tile || hot {
+                p.sheet_border()
+            } else {
+                back
+            },
+        );
+        round(
+            dc,
+            r.inset(
+                if selected && !folder_tile { l.p(2) } else { 1 },
+                if selected && !folder_tile { l.p(2) } else { 1 },
+            ),
+            radius,
+            back,
+        );
+        let head_h = if folder_tile { r.h } else { l.p(40) };
+        let g = Rect::new(r.x + l.p(11), r.y, l.p(26), head_h);
+        draw(
+            dc,
+            symbol,
+            g.win(),
+            if folder_tile { 20 } else { 16 },
+            l.dpi,
+            ink,
+        );
+        text(
+            dc,
+            Rect::new(
+                g.right() + l.p(6),
+                r.y,
+                r.right() - g.right() - l.p(43),
+                head_h,
+            ),
+            &item.name,
+            if folder_tile { f.row } else { f.label },
+            if selected && folder_tile {
+                p.active_text
+            } else {
+                p.text
+            },
+            false,
+        );
+        if selected || hot {
+            draw(
+                dc,
+                Icon::MoreHorizontal,
+                Rect::new(r.right() - l.p(37), r.y, l.p(33), head_h).win(),
+                18,
+                l.dpi,
+                p.secondary_text,
+            );
+        }
+        if folder_tile {
             return;
         }
-        let pen = CreatePen(PS_SOLID, l.p(2).max(1), c);
-        if pen.is_null() {
+        let well = Rect::new(
+            r.x + l.p(12),
+            r.y + head_h,
+            r.w - l.p(24),
+            r.h - head_h - l.p(33),
+        );
+        round(dc, well, l.p(10), p.sheet_border());
+        round(dc, well.inset(1, 1), l.p(9), p.preview_well());
+        // Same inert document fallback as upstream; no file read in WM_PAINT.
+        let dw = l.p(64);
+        let dh = l.p(80);
+        let doc = Rect::new(
+            well.x + (well.w - dw) / 2,
+            well.y + (well.h - dh) / 2,
+            dw,
+            dh,
+        );
+        round(dc, doc, l.p(7), p.sheet_border());
+        round(dc, doc.inset(1, 1), l.p(6), p.file_card());
+        for (y, w) in [(10, 48), (15, 38), (20, 31), (62, 48), (67, 34)] {
+            round(
+                dc,
+                Rect::new(doc.x + l.p(8), doc.y + l.p(y), l.p(w), l.p(2)),
+                l.p(2),
+                p.sheet_border(),
+            );
+        }
+        draw(
+            dc,
+            symbol,
+            Rect::new(doc.x, doc.y + l.p(23), doc.w, l.p(38)).win(),
+            28,
+            l.dpi,
+            ink,
+        );
+        if item.starred {
+            draw(
+                dc,
+                Icon::Star,
+                Rect::new(well.right() - l.p(27), well.y + l.p(4), l.p(22), l.p(22)).win(),
+                16,
+                l.dpi,
+                p.by_theme(0xf9ab00, 0xfdd663),
+            );
+        }
+        text(
+            dc,
+            Rect::new(well.x, well.bottom(), well.w / 2, l.p(32)),
+            &if item.is_dir {
+                "—".into()
+            } else {
+                size(item.size)
+            },
+            f.small,
+            p.muted_label(),
+            false,
+        );
+        text(
+            dc,
+            Rect::new(well.x + well.w / 2, well.bottom(), well.w / 2, l.p(32)),
+            &date(item.modified),
+            f.small,
+            p.muted_label(),
+            true,
+        );
+    }
+}
+
+unsafe fn render_empty(dc: HDC, l: Layout, s: &Snapshot, h: Hit, f: &Fonts, p: Palette) {
+    unsafe {
+        let (tile, _) = l.empty_metrics();
+        if l.list.h < l.p(102) {
             return;
         }
-        let old = SelectObject(dc, pen);
-        if old.is_null() || old as isize == -1 {
-            DeleteObject(pen);
-            return;
-        }
-        let to = |x: i32, y: i32| {
+        let (title, sub, icon) = if !s.catalog_loaded {
             (
-                b.x + (x * (b.w - 1) + 11) / 22,
-                b.y + (y * (b.h - 1) + 11) / 22,
+                t(s.language, "Catalog not available", "Каталог недоступен"),
+                t(
+                    s.language,
+                    "Refresh to try loading the catalog again.",
+                    "Обновите, чтобы попробовать загрузить каталог снова.",
+                )
+                .to_owned(),
+                Icon::RefreshCw,
             )
+        } else {
+            empty(s)
         };
-        let stroke = |coords: &[(i32, i32)]| {
-            if let Some((&first, tail)) = coords.split_first() {
-                let (x, y) = to(first.0, first.1);
-                MoveToEx(dc, x, y, null_mut());
-                for &(x, y) in tail {
-                    let (x, y) = to(x, y);
-                    LineTo(dc, x, y);
-                }
-            }
-        };
-        match kind {
-            Hit::Refresh => {
-                stroke(&[
-                    (19, 8),
-                    (17, 4),
-                    (14, 2),
-                    (8, 2),
-                    (4, 5),
-                    (2, 9),
-                    (2, 13),
-                    (4, 17),
-                    (8, 20),
-                    (14, 20),
-                    (18, 17),
-                    (20, 13),
-                ]);
-                stroke(&[(20, 2), (20, 8), (14, 8)]);
-            }
-            Hit::List => {
-                for y in [4, 11, 18] {
-                    stroke(&[(2, y), (4, y)]);
-                    stroke(&[(7, y), (21, y)]);
-                }
-            }
-            Hit::Grid => {
-                stroke(&[(2, 2), (20, 2), (20, 20), (2, 20), (2, 2)]);
-                for i in [8, 14] {
-                    stroke(&[(2, i), (20, i)]);
-                    stroke(&[(i, 2), (i, 20)]);
-                }
-            }
-            _ => {}
+        let halo = Rect::new(
+            tile.x - l.p(8),
+            tile.y - l.p(6),
+            tile.w + l.p(16),
+            tile.h + l.p(12),
+        );
+        if !p.high_contrast {
+            round(
+                dc,
+                halo,
+                l.p(34),
+                crate::theme::mix(p.surface, p.active, if p.dark { 12 } else { 22 }),
+            );
         }
-        SelectObject(dc, old);
-        DeleteObject(pen);
+        round(dc, tile, l.p(24), p.sheet_border());
+        round(dc, tile.inset(1, 1), l.p(23), p.empty_tile());
+        draw(
+            dc,
+            icon,
+            tile.win(),
+            if tile.w < l.p(72) { 32 } else { 48 },
+            l.dpi,
+            p.primary,
+        );
+        text(
+            dc,
+            Rect::new(l.list.x, tile.bottom() + l.p(9), l.list.w, l.p(25)),
+            title,
+            f.headline,
+            p.text,
+            true,
+        );
+        text(
+            dc,
+            Rect::new(
+                l.list.x + l.p(10),
+                tile.bottom() + l.p(35),
+                l.list.w - l.p(20),
+                l.p(23),
+            ),
+            &sub,
+            f.regular,
+            p.muted_label(),
+            true,
+        );
+        if !s.catalog_loaded || !l.empty_actions_visible() || s.scope != Scope::Drive {
+            return;
+        }
+        let show_up = s.permits("upload");
+        let show_new = s.permits("create_folder");
+        let n = i32::from(show_up) + i32::from(show_new);
+        for (on, i, id, ic, en, ru, primary) in [
+            (
+                show_up,
+                0,
+                Hit::EmptyUpload,
+                Icon::Upload,
+                "Upload Files",
+                "Загрузить файлы",
+                true,
+            ),
+            (
+                show_new,
+                i32::from(show_up),
+                Hit::EmptyCreate,
+                Icon::FolderPlus,
+                "New Folder",
+                "Новая папка",
+                false,
+            ),
+        ] {
+            if !on {
+                continue;
+            }
+            let r = l.empty_action(i, n);
+            let edge = if primary { p.primary } else { p.border };
+            round(dc, r, l.p(28), edge);
+            if !primary {
+                round(
+                    dc,
+                    r.inset(1, 1),
+                    l.p(27),
+                    if h == id { p.muted } else { p.surface },
+                );
+            } else if h == id {
+                round(dc, r, l.p(28), crate::theme::mix(edge, p.text, 12));
+            }
+            let fg = if primary { p.primary_text } else { p.text };
+            draw(
+                dc,
+                ic,
+                Rect::new(r.x + l.p(12), r.y, l.p(19), r.h).win(),
+                16,
+                l.dpi,
+                fg,
+            );
+            text(
+                dc,
+                Rect::new(r.x + l.p(36), r.y, r.w - l.p(43), r.h),
+                t(s.language, en, ru),
+                f.label,
+                fg,
+                false,
+            );
+        }
     }
 }
 
@@ -890,6 +1648,14 @@ unsafe fn storage_card(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) 
         let x = card.x + l.p(12);
         let w = card.w - l.p(24);
         let bytes = size(s.usage_bytes);
+        draw(
+            dc,
+            Icon::Cloud,
+            Rect::new(x, card.y + l.p(5), l.p(19), l.p(24)).win(),
+            if l.compact_sidebar() { 15 } else { 18 },
+            l.dpi,
+            p.primary,
+        );
         let kind = if matches!(s.mode, crate::state::Mode::Offline) {
             t(l10n, "Local storage", "Локальное хранилище")
         } else {
@@ -899,7 +1665,7 @@ unsafe fn storage_card(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) 
             let bytes_w = l.p(60).min(w / 2);
             text(
                 dc,
-                Rect::new(x, card.y + l.p(6), w - bytes_w - l.p(6), l.p(19)),
+                Rect::new(x + l.p(22), card.y + l.p(6), w - bytes_w - l.p(28), l.p(19)),
                 t(l10n, "Storage", "Хранилище"),
                 f.small,
                 p.secondary_text,
@@ -930,7 +1696,7 @@ unsafe fn storage_card(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) 
         } else {
             text(
                 dc,
-                Rect::new(x, card.y + l.p(8), w, l.p(22)),
+                Rect::new(x + l.p(24), card.y + l.p(8), w - l.p(24), l.p(22)),
                 t(l10n, "Storage", "Хранилище"),
                 f.regular,
                 p.secondary_text,
@@ -1090,31 +1856,32 @@ unsafe fn paint_body(
             p.text,
             false,
         );
-        round(dc, l.search, l.p(24), p.secondary);
-        text(
+        round(dc, l.search, l.p(24), p.sheet_border());
+        round(dc, l.search.inset(1, 1), l.p(24), p.secondary);
+        draw(
             dc,
-            Rect::new(l.search.x + l.p(6), l.search.y, l.p(30), l.search.h),
-            "⌕",
-            f.title,
+            Icon::Search,
+            Rect::new(l.search.x + l.p(7), l.search.y, l.p(33), l.search.h).win(),
+            20,
+            l.dpi,
             p.secondary_text,
-            true,
         );
-        button(
+        icon_button(
             dc,
             l,
             Rect::new(l.client.w - l.p(96), l.p(12), l.p(35), l.p(40)),
-            if p.dark { "☀" } else { "◐" },
-            f.regular,
+            if p.dark { Icon::Sun } else { Icon::Moon },
+            20,
             p,
             false,
             h == Hit::Theme,
         );
-        button(
+        icon_button(
             dc,
             l,
             Rect::new(l.client.w - l.p(47), l.p(12), l.p(35), l.p(40)),
-            "⚙",
-            f.regular,
+            Icon::Settings,
+            20,
             p,
             false,
             h == Hit::Settings,
@@ -1128,13 +1895,21 @@ unsafe fn paint_body(
                 l.p(16),
                 if h == Hit::New { p.muted } else { p.surface },
             );
+            draw(
+                dc,
+                Icon::Plus,
+                Rect::new(r.x + l.p(9), r.y, l.p(26), r.h).win(),
+                21,
+                l.dpi,
+                p.primary,
+            );
             text(
                 dc,
-                r,
-                t(lang, "＋  New", "＋  Создать"),
-                f.regular,
+                Rect::new(r.x + l.p(42), r.y, r.w - l.p(47), r.h),
+                t(lang, "New", "Создать"),
+                f.row,
                 p.text,
-                true,
+                false,
             );
         }
         for (i, scope) in NAV.into_iter().enumerate() {
@@ -1144,13 +1919,32 @@ unsafe fn paint_body(
                 round(dc, r, l.p(22), if active { p.active } else { p.muted });
             }
             let c = if active { p.active_text } else { p.text };
-            text(
+            if i == NAV.len() - 1 && r.h >= l.p(18) {
+                fill(
+                    dc,
+                    Rect::new(r.x + l.p(4), r.y - l.p(3), r.w - l.p(8), 1),
+                    p.sheet_border(),
+                );
+            }
+            draw(
                 dc,
-                Rect::new(r.x + l.p(10), r.y, l.p(27), r.h),
-                ["▱", "◷", "☆", "▤", "♲", "◇", "⚙"][i],
-                f.regular,
-                c,
-                true,
+                [
+                    Icon::HardDrive,
+                    Icon::Clock,
+                    Icon::Star,
+                    Icon::Archive,
+                    Icon::Trash2,
+                    Icon::Shield,
+                    Icon::Settings,
+                ][i],
+                Rect::new(r.x + l.p(11), r.y, l.p(27), r.h).win(),
+                20,
+                l.dpi,
+                if active {
+                    p.active_text
+                } else {
+                    p.secondary_text
+                },
             );
             text(
                 dc,
@@ -1162,7 +1956,8 @@ unsafe fn paint_body(
             );
         }
         storage_card(dc, l, s, &f, p);
-        round(dc, l.sheet, l.p(18), p.surface);
+        round(dc, l.sheet, l.p(20), p.sheet_border());
+        round(dc, l.sheet.inset(1, 1), l.p(19), p.surface);
         let flag = if matches!(s.mode, crate::state::Mode::Offline) {
             t(
                 lang,
@@ -1311,18 +2106,19 @@ unsafe fn paint_body(
                 if active || h == hit {
                     round(dc, slot, l.p(13), if active { p.active } else { p.muted });
                 }
-                paint_toolbar_icon(
+                draw(
                     dc,
-                    l,
-                    slot,
-                    hit,
+                    [Icon::RefreshCw, Icon::List, Icon::Grid][i],
+                    slot.win(),
+                    22,
+                    l.dpi,
                     if active { p.active_text } else { p.text },
                 );
             }
             for (i, (en, ru)) in [
                 ("All", "Все"),
                 ("Documents", "Документы"),
-                ("Images", "Фото"),
+                ("Images", "Изображения"),
                 ("Videos", "Видео"),
                 ("Audio", "Аудио"),
             ]
@@ -1330,6 +2126,9 @@ unsafe fn paint_body(
             .enumerate()
             {
                 let r = l.category(i);
+                if r.w <= 0 {
+                    continue;
+                }
                 round(dc, r, l.p(9), p.border);
                 let sel = s.category == CATEGORIES[i];
                 round(
@@ -1346,23 +2145,36 @@ unsafe fn paint_body(
                 );
                 text(
                     dc,
-                    r,
+                    r.inset(l.p(4), 0),
                     t(lang, en, ru),
                     f.small,
                     if sel { p.active_text } else { p.text },
                     true,
                 );
             }
-            button(
+            let filter = l.filter_rect();
+            let filtered = !(matches!(s.filters.date, crate::state::DateRange::All)
+                && matches!(s.filters.size, crate::state::SizeRange::All));
+            round(dc, filter, l.p(9), p.border);
+            round(
                 dc,
-                l,
-                l.filter_rect(),
-                "≛",
-                f.regular,
-                p,
-                !(matches!(s.filters.date, crate::state::DateRange::All)
-                    && matches!(s.filters.size, crate::state::SizeRange::All)),
-                h == Hit::Filters,
+                filter.inset(1, 1),
+                l.p(9),
+                if filtered {
+                    p.active
+                } else if h == Hit::Filters {
+                    p.muted
+                } else {
+                    p.surface
+                },
+            );
+            draw(
+                dc,
+                Icon::SlidersHorizontal,
+                filter.win(),
+                17,
+                l.dpi,
+                if filtered { p.active_text } else { p.text },
             );
             let sort = l.sort();
             round(dc, sort, l.p(9), p.border);
@@ -1372,7 +2184,18 @@ unsafe fn paint_body(
                 l.p(9),
                 if h == Hit::Sort { p.muted } else { p.surface },
             );
-            text(dc, sort, sort_label(lang, s.sort), f.small, p.text, true);
+            if l.compact_sort() {
+                draw(dc, Icon::ArrowUpDown, sort.win(), 17, l.dpi, p.text);
+            } else {
+                text(
+                    dc,
+                    sort.inset(l.p(5), 0),
+                    sort_label(lang, s.sort),
+                    f.small,
+                    p.text,
+                    true,
+                );
+            }
             if l.selected {
                 let bar = Rect::new(l.list.x, l.sheet.y + l.p(124), l.list.w, l.p(40));
                 round(dc, bar, l.p(9), p.active);
@@ -1389,172 +2212,44 @@ unsafe fn paint_body(
                 let n = format!("{} {}  ▾", s.selected.len(), t(lang, "selected", "выбрано"));
                 text(dc, l.selection(1), &n, f.regular, p.active_text, false);
             }
-            if !l.grid {
-                let columns = columns(l, l.list);
-                for ((en, ru), x) in [
-                    ("Name", "Имя"),
-                    ("Type", "Тип"),
-                    ("File size", "Размер"),
-                    ("Last modified", "Изменён"),
-                ]
-                .into_iter()
-                .zip(columns)
-                {
+            if !l.grid && !s.rows.is_empty() {
+                let header = l.table_header();
+                let panel = Rect::new(header.x, header.y, header.w, l.list.bottom() - header.y);
+                round(dc, panel, l.p(15), p.sheet_border());
+                round(dc, panel.inset(1, 1), l.p(14), p.surface);
+                render_table_header(dc, l, s, &f, p);
+            }
+            let saved = SaveDC(dc);
+            if saved > 0 {
+                IntersectClipRect(dc, l.list.x, l.list.y, l.list.right(), l.list.bottom());
+            }
+            if s.rows.is_empty() {
+                render_empty(dc, l, s, h, &f, p);
+            } else {
+                for g in l.bands.into_iter().flatten() {
+                    let r = Rect::new(l.list.x, l.list.y + g.heading - l.scroll, l.list.w, l.p(22));
                     text(
                         dc,
-                        Rect::new(
-                            x,
-                            l.list.y - l.p(27),
-                            (l.list.right() - x).min(l.p(120)),
-                            l.p(26),
-                        ),
-                        t(lang, en, ru),
-                        f.small,
+                        r,
+                        if g.folders {
+                            t(lang, "Folders", "Папки")
+                        } else {
+                            t(lang, "Files", "Файлы")
+                        },
+                        f.label,
                         p.secondary_text,
                         false,
                     );
                 }
-                fill(dc, Rect::new(l.list.x, l.list.y, l.list.w, 1), p.border);
-            }
-            let saved = SaveDC(dc);
-            IntersectClipRect(dc, l.list.x, l.list.y, l.list.right(), l.list.bottom());
-            if s.rows.is_empty() {
-                let (head, sub) = if !s.catalog_loaded {
-                    (
-                        t(lang, "Catalog not available", "Каталог недоступен"),
-                        t(
-                            lang,
-                            "Refresh to try loading the catalog again.",
-                            "Обновите, чтобы попробовать загрузить каталог снова.",
-                        ),
-                    )
-                } else {
-                    empty(lang, s.scope)
-                };
-                let mid = l.list.y + l.p(49);
-                glyph(
-                    dc,
-                    l,
-                    l.list.x + l.list.w / 2 - l.p(8),
-                    mid,
-                    p.primary,
-                    "folder",
-                );
-                text(
-                    dc,
-                    Rect::new(l.list.x, mid + l.p(20), l.list.w, l.p(36)),
-                    head,
-                    f.title,
-                    p.text,
-                    true,
-                );
-                text(
-                    dc,
-                    Rect::new(l.list.x, mid + l.p(55), l.list.w, l.p(30)),
-                    sub,
-                    f.regular,
-                    p.secondary_text,
-                    true,
-                );
-            } else {
                 for i in l.visible(dirty) {
                     let row = &s.rows[i];
-                    let r = l.cell(i);
                     let active = s.selected.contains(&row.id);
                     let hot = matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
-                    if l.grid || active || hot {
-                        round(
-                            dc,
-                            r,
-                            l.p(if l.grid { 12 } else { 5 }),
-                            if active { p.active } else { p.muted },
-                        );
-                    }
-                    let icon = if row.is_dir { "folder" } else { "file" };
-                    let g = if row.is_dir {
-                        p.secondary_text
+                    let r = l.cell(i);
+                    if l.grid {
+                        render_grid_item(dc, l, r, row, active, hot, &f, p);
                     } else {
-                        p.primary
-                    };
-                    glyph(dc, l, r.x + l.p(36), r.y + (r.h - l.p(17)) / 2, g, icon);
-                    let c = if active { p.active_text } else { p.text };
-                    let x = if l.grid {
-                        r.x + l.p(57)
-                    } else {
-                        columns(l, r)[0]
-                    };
-                    let width = if l.grid {
-                        r.right() - l.p(37) - x
-                    } else {
-                        columns(l, r)[1] - x - l.p(10)
-                    };
-                    text(
-                        dc,
-                        Rect::new(x, r.y, width, r.h),
-                        &row.name,
-                        f.regular,
-                        c,
-                        false,
-                    );
-                    if row.starred && width > l.p(80) {
-                        text(
-                            dc,
-                            Rect::new(x + width - l.p(14), r.y, l.p(13), r.h),
-                            "☆",
-                            f.small,
-                            p.primary,
-                            true,
-                        );
-                    }
-                    if active || hot {
-                        text(
-                            dc,
-                            Rect::new(r.x + l.p(5), r.y, l.p(22), r.h),
-                            if active { "☑" } else { "☐" },
-                            f.regular,
-                            c,
-                            true,
-                        );
-                    }
-                    text(
-                        dc,
-                        Rect::new(r.right() - l.p(33), r.y, l.p(30), r.h),
-                        "⋮",
-                        f.regular,
-                        c,
-                        true,
-                    );
-                    if !l.grid {
-                        let cc = columns(l, r);
-                        text(
-                            dc,
-                            Rect::new(cc[1], r.y, cc[2] - cc[1] - l.p(4), r.h),
-                            kind(lang, row),
-                            f.small,
-                            p.secondary_text,
-                            false,
-                        );
-                        text(
-                            dc,
-                            Rect::new(cc[2], r.y, cc[3] - cc[2] - l.p(4), r.h),
-                            &if row.is_dir {
-                                "—".into()
-                            } else {
-                                size(row.size)
-                            },
-                            f.small,
-                            p.secondary_text,
-                            false,
-                        );
-                        text(
-                            dc,
-                            Rect::new(cc[3], r.y, (r.right() - cc[3] - l.p(35)).max(0), r.h),
-                            &date(row.modified),
-                            f.small,
-                            p.secondary_text,
-                            false,
-                        );
-                        fill(dc, Rect::new(r.x, r.bottom() - 1, r.w, 1), p.border);
+                        render_table_row(dc, l, r, row, active, hot, lang, &f, p);
                     }
                 }
             }
@@ -1596,15 +2291,6 @@ unsafe fn paint_body(
             false,
         );
     }
-}
-
-fn columns(l: Layout, r: Rect) -> [i32; 4] {
-    [
-        r.x + l.p(59),
-        r.x + r.w * 42 / 100,
-        r.x + r.w * 60 / 100,
-        r.x + r.w * 75 / 100,
-    ]
 }
 
 #[derive(Clone, Copy, Default)]
@@ -1777,6 +2463,118 @@ mod tests {
                 }
                 assert_eq!(l.tool(2).right(), l.list.right());
             }
+        }
+    }
+    #[test]
+    fn filters_sort_and_category_chips_are_disjoint_at_actual_narrow_window_size() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        for dpi in [96, 120, 144] {
+            for width in [700, 740, 752, 940, 1200] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 486)), dpi, &s, 0);
+                let mut last_right = l.list.x - l.p(6);
+                for i in 0..CATEGORIES.len() {
+                    let cell = l.category(i);
+                    assert!(cell.w >= l.p(28));
+                    assert_eq!(cell.x - last_right, l.p(6));
+                    assert_eq!(
+                        l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2, &s),
+                        Hit::Category(i)
+                    );
+                    last_right = cell.right();
+                }
+                let filter = l.filter_rect();
+                let sort = l.sort();
+                assert!(filter.x - last_right >= l.p(10));
+                assert_eq!(sort.x - filter.right(), l.p(6));
+                for (cell, want) in [(filter, Hit::Filters), (sort, Hit::Sort)] {
+                    assert_eq!(l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2, &s), want);
+                    assert_eq!(l.hover_rect(want), Some(cell));
+                    assert_eq!(l.hit(cell.right(), cell.y + cell.h / 2, &s), Hit::Nothing);
+                }
+                assert_eq!(l.compact_sort(), width < 940);
+                assert_eq!(sort.right(), l.list.right());
+            }
+        }
+    }
+    #[test]
+    fn grid_sections_keep_compact_folders_and_full_document_tiles() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.grid = true;
+        s.rows = (0..27)
+            .map(|n| Row {
+                id: n.to_string(),
+                name: format!("Item {n}"),
+                path: "/".into(),
+                is_dir: n < 4,
+                size: 100,
+                modified: 0,
+                mime: "text/plain".into(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            })
+            .collect();
+        for dpi in [96, 120, 144] {
+            let dims = Rect::new(0, 0, px(dpi, 962), px(dpi, 560));
+            let l = Layout::new(dims, dpi, &s, 0);
+            assert_eq!(l.bands[0].unwrap().count, 4);
+            assert_eq!(l.bands[1].unwrap().first, 4);
+            assert_eq!(l.cell(0).h, px(dpi, 48));
+            assert_eq!(l.cell(4).h, px(dpi, 208));
+            assert!(l.cell(4).y >= l.cell(3).bottom() + px(dpi, 50));
+            let first = l.cell(0);
+            assert_eq!(
+                l.hit(first.x + first.w / 2, first.y + first.h / 2, &s),
+                Hit::Cell(0)
+            );
+            let gutter_x = first.right();
+            assert_eq!(l.hit(gutter_x, first.y + first.h / 2, &s), Hit::Nothing);
+            let bottom = Layout::new(dims, dpi, &s, i32::MAX);
+            assert!(bottom.scroll > 0);
+            let item = bottom.cell(26);
+            assert!(bottom.visible(bottom.list).any(|i| i == 26));
+            assert_eq!(
+                bottom.hit(item.x + item.w / 2, item.y + item.h / 2, &s),
+                Hit::Cell(26)
+            );
+        }
+    }
+
+    #[test]
+    fn empty_calls_to_action_and_select_all_are_real_hit_regions() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144] {
+            let dims = Rect::new(0, 0, px(dpi, 970), px(dpi, 525));
+            s.rows.clear();
+            s.capabilities.create_folder = true;
+            s.capabilities.upload = false;
+            let l = Layout::new(dims, dpi, &s, 0);
+            assert_eq!(l.motion_body().y, l.header);
+            let b = l.empty_action(0, 1);
+            assert!(l.list.contains(b.x + b.w / 2, b.y + b.h / 2));
+            assert_eq!(l.hit(b.x + b.w / 2, b.y + b.h / 2, &s), Hit::EmptyCreate);
+            s.capabilities.create_folder = false;
+            assert_eq!(l.hit(b.x + b.w / 2, b.y + b.h / 2, &s), Hit::Nothing);
+            s.rows.push(Row {
+                id: "one".into(),
+                name: "File".into(),
+                path: "/".into(),
+                is_dir: false,
+                size: 16,
+                modified: 0,
+                mime: "text/plain".into(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            });
+            let l = Layout::new(dims, dpi, &s, 0);
+            let b = l.header_check();
+            assert_eq!(l.hit(b.x + b.w / 2, b.y + b.h / 2, &s), Hit::CheckAll);
         }
     }
     #[test]
