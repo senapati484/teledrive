@@ -63,10 +63,18 @@ struct Geometry {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Settled {
+struct GoalPaint {
     offset: i32,
-    after_input: Duration,
+    ended: Instant,
     paint_time: Duration,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Settled {
+    goal: GoalPaint,
+    goal_after_input: Duration,
+    inactive_after_input: Duration,
+    inactive_after_goal: Duration,
 }
 
 #[derive(Debug)]
@@ -84,6 +92,7 @@ struct Burst {
     repeated_offset_paints: usize,
     gaps: Vec<Duration>,
     paints: Vec<Duration>,
+    goal_paint: Option<GoalPaint>,
     settled: Option<Settled>,
 }
 
@@ -103,6 +112,7 @@ impl Burst {
             repeated_offset_paints: 0,
             gaps: Vec::with_capacity(128),
             paints: Vec::with_capacity(128),
+            goal_paint: None,
             settled: None,
         }
     }
@@ -144,10 +154,7 @@ impl Burst {
             }
             return Ok(());
         }
-        let tolerance = u32::from(self.direction == Direction::Forward);
-        // Repeated sub-notch floating-point sums can straddle a physical
-        // half pixel; permit only that rounding difference, not residual travel.
-        let at_goal = offset.abs_diff(self.destination) <= tolerance;
+        let at_goal = self.at_goal(offset);
         if changed {
             if !self.direction.progressed(self.last_offset, offset)
                 || (self.direction.progressed(self.destination, offset) && !at_goal)
@@ -179,16 +186,70 @@ impl Burst {
         } else if moving {
             self.repeated_offset_paints += 1;
         }
-        if self.delivered == INPUTS && !moving && at_goal {
-            let after_input = finished
-                .checked_duration_since(input)
-                .ok_or("Drive scroll finished before its last posted wheel input.")?;
-            self.settled = Some(Settled {
+        if self.delivered == INPUTS
+            && at_goal
+            && began_paint >= input
+            && self.goal_paint.is_none_or(|p| p.offset != offset)
+        {
+            self.goal_paint = Some(GoalPaint {
                 offset,
-                after_input,
+                ended: finished,
                 paint_time: elapsed,
             });
         }
+        Ok(())
+    }
+
+    fn at_goal(&self, offset: i32) -> bool {
+        // Repeated sub-notch sums can straddle a physical half pixel. Only
+        // the forward target gets that arithmetic tolerance; reverse must
+        // return to precisely zero. Clock and presented pixel still agree exactly.
+        let tolerance = u32::from(self.direction == Direction::Forward);
+        offset.abs_diff(self.destination) <= tolerance
+    }
+
+    /// Observe the ordinary message/frame pump, independently of WM_PAINT.
+    /// The scheduler can skip the last tick's paint when its pixel is unchanged.
+    fn observe_clock(&mut self, offset: i32, moving: bool, now: Instant) -> Result<(), String> {
+        if let Some(settled) = self.settled {
+            if moving || offset != settled.goal.offset {
+                return Err("Drive scroll restarted after its natural clock stop.".into());
+            }
+            return Ok(());
+        }
+        if moving || self.delivered != INPUTS {
+            return Ok(());
+        }
+        let (Some(goal), Some(input)) = (self.goal_paint, self.last_input) else {
+            return Ok(()); // An actual endpoint paint may still be queued.
+        };
+        if offset != goal.offset {
+            if self.at_goal(offset) && self.direction.progressed(goal.offset, offset) {
+                return Ok(()); // One more real rounded pixel has not yet been painted.
+            }
+            return Err(format!(
+                "Drive {} clock stopped at {offset} after painting {}, expected {}.",
+                self.direction.name(),
+                goal.offset,
+                self.destination
+            ));
+        }
+        let goal_after_input = goal
+            .ended
+            .checked_duration_since(input)
+            .ok_or("Drive endpoint was painted before its last posted wheel input.")?;
+        let inactive_after_input = now
+            .checked_duration_since(input)
+            .ok_or("Drive clock was observed inactive before its last posted wheel input.")?;
+        let inactive_after_goal = now
+            .checked_duration_since(goal.ended)
+            .ok_or("Drive clock was observed inactive before the accepted endpoint paint.")?;
+        self.settled = Some(Settled {
+            goal,
+            goal_after_input,
+            inactive_after_input,
+            inactive_after_goal,
+        });
         Ok(())
     }
 
@@ -200,7 +261,7 @@ impl Burst {
             || self.paints.len() < usize::from(INPUTS) + 2
             || self.continuous_between_inputs < 2
             || self.gaps.len() != self.paints.len().saturating_sub(1)
-            || (term.offset / geom.viewport_px).abs_diff(self.from / geom.viewport_px) < 3
+            || (term.goal.offset / geom.viewport_px).abs_diff(self.from / geom.viewport_px) < 3
         {
             return Err(format!(
                 "Drive {} wheel burst was not meaningful: events={}, distinct paints={}, changes without a new wheel message={}, EndPaint intervals={}, px={}->{}, viewport={}.",
@@ -210,7 +271,7 @@ impl Burst {
                 self.continuous_between_inputs,
                 self.gaps.len(),
                 self.from,
-                term.offset,
+                term.goal.offset,
                 geom.viewport_px
             ));
         }
@@ -218,7 +279,10 @@ impl Burst {
     }
 
     fn report(&self, geom: Geometry, hz: Option<u32>) -> serde_json::Value {
-        let last = self.settled.map(|s| s.offset).unwrap_or(self.last_offset);
+        let last = self
+            .settled
+            .map(|s| s.goal.offset)
+            .unwrap_or(self.last_offset);
         serde_json::json!({
             "direction": self.direction.name(), "wheel_messages": self.delivered,
             "wheel_delta_per_message": self.direction.signed_wheel(geom.wheel_units),
@@ -230,8 +294,10 @@ impl Burst {
             "changes_without_a_new_wheel_message": self.continuous_between_inputs,
             "additional_unchanged_active_paints": self.repeated_offset_paints,
             "settled_by_production_clock": self.settled.is_some(),
-            "last_input_to_settled_end_paint_ms": self.settled.map(|s| rounded_ms(s.after_input)),
-            "settled_wm_paint_to_end_paint_ms": self.settled.map(|s| rounded_ms(s.paint_time)),
+            "last_input_to_settled_end_paint_ms": self.settled.map(|s| rounded_ms(s.goal_after_input)),
+            "settled_wm_paint_to_end_paint_ms": self.settled.map(|s| rounded_ms(s.goal.paint_time)),
+            "last_input_to_clock_inactive_observation_ms": self.settled.map(|s| rounded_ms(s.inactive_after_input)),
+            "goal_end_paint_to_clock_inactive_observation_ms": self.settled.map(|s| rounded_ms(s.inactive_after_goal)),
             "end_paint_intervals": interval_report(&self.gaps, hz),
             "active_wm_paint_to_end_paint": durations(&self.paints),
         })
@@ -258,8 +324,8 @@ impl DriveScrollSmoke {
     pub(super) fn phase(&self) -> String {
         self.current.as_ref().map_or_else(
             || format!("{:?}", self.phase),
-            |b| format!("{:?} ({} of {INPUTS} wheel messages, offset {}, target {}, {} changing paints)",
-                self.phase, b.delivered, b.last_offset, b.destination, b.paints.len()),
+            |b| format!("{:?} ({} of {INPUTS} wheel messages, last drawn offset {}, target {}, {} changing paints, drawn goal={:?})",
+                self.phase, b.delivered, b.last_offset, b.destination, b.paints.len(), b.goal_paint.map(|p| p.offset)),
         )
     }
 
@@ -544,10 +610,9 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             }
         }
         Phase::Forward | Phase::Reverse => {
+            let geom = live_geometry(s)?;
+            let moving = s.frame_clock.roles() & frame_clock::MOTION != 0;
             let proof = &mut s.smoke_drive_scroll;
-            let geom = proof
-                .geometry
-                .ok_or("Missing Drive scroll fixture geometry.")?;
             let burst = proof
                 .current
                 .as_mut()
@@ -558,6 +623,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                     proof.phase()
                 ));
             }
+            burst.observe_clock(s.scroll, moving, now)?;
             if burst.settled.is_none() {
                 post_next(h, burst, geom, now)?;
             } else {
@@ -565,6 +631,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 let actual = burst
                     .settled
                     .ok_or("Missing naturally settled Drive offset.")?
+                    .goal
                     .offset;
                 proof.completed.push(
                     proof
@@ -604,6 +671,23 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     Ok(false)
 }
 
+fn live_geometry(s: &State) -> Result<Geometry, String> {
+    let frame = s.ctl.snapshot();
+    let original = s
+        .smoke_drive_scroll
+        .geometry
+        .filter(|g| g.geometry_serial == s.geometry_seq)
+        .ok_or("Drive viewport or fixture changed during timing.")?;
+    if frame.scope != Scope::Drive
+        || frame.path() != ROOT_PATH
+        || frame.grid
+        || frame.rows.len() != ROWS
+    {
+        return Err("Drive viewport or fixture changed during timing.".into());
+    }
+    Ok(original)
+}
+
 /// The host passes timestamps before any smoke/readback hook. No oracle here
 /// causes a WM_PAINT or samples a window pixel; only actual positions are read.
 pub(super) fn record_paint(
@@ -615,17 +699,7 @@ pub(super) fn record_paint(
     if !s.smoke_drive_scroll.measuring() {
         return Ok(());
     }
-    let frame = s.ctl.snapshot();
-    if frame.scope != Scope::Drive
-        || frame.path() != ROOT_PATH
-        || frame.grid
-        || frame.rows.len() != ROWS
-        || s.smoke_drive_scroll
-            .geometry
-            .is_none_or(|g| g.geometry_serial != s.geometry_seq)
-    {
-        return Err("Drive viewport or fixture changed during timing.".into());
-    }
+    live_geometry(s)?;
     let moving = s.frame_clock.roles() & frame_clock::MOTION != 0;
     let burst = s
         .smoke_drive_scroll
@@ -673,7 +747,10 @@ mod tests {
         forward.last_input = Some(at(24));
         forward.record(1000, true, at(50), at(54), true).unwrap();
         assert!(forward.settled.is_none());
-        forward.record(1000, false, at(60), at(63), true).unwrap();
+        forward.observe_clock(1000, true, at(60)).unwrap();
+        assert!(forward.settled.is_none());
+        // No paint happened on the last tick, because the rounded offset was unchanged.
+        forward.observe_clock(1000, false, at(63)).unwrap();
         assert_eq!(forward.paints.len(), 3);
         assert_eq!(forward.repeated_offset_paints, 1);
         assert_eq!(forward.continuous_between_inputs, 1);
@@ -682,10 +759,44 @@ mod tests {
             [Duration::from_millis(12), Duration::from_millis(34)]
         );
         assert_eq!(
-            forward.settled.unwrap().after_input,
+            forward.settled.unwrap().goal_after_input,
+            Duration::from_millis(30)
+        );
+        assert_eq!(
+            forward.settled.unwrap().inactive_after_input,
             Duration::from_millis(39)
         );
+        assert_eq!(
+            forward.settled.unwrap().inactive_after_goal,
+            Duration::from_millis(9)
+        );
         assert!(forward.record(1001, true, at(68), at(70), true).is_err());
+        assert!(forward.observe_clock(1000, true, at(73)).is_err());
+    }
+
+    #[test]
+    fn inactive_clock_cannot_adopt_an_unpainted_rounded_pixel_or_stale_goal() {
+        let began = Instant::now();
+        let at = |ms| began + Duration::from_millis(ms);
+        let mut forward = Burst::new(Direction::Forward, 0, 1000, began);
+        forward.delivered = INPUTS;
+        forward.last_input = Some(at(10));
+        forward.record(999, true, at(9), at(11), true).unwrap();
+        forward.observe_clock(999, false, at(12)).unwrap();
+        assert!(forward.goal_paint.is_none() && forward.settled.is_none());
+        forward.record(999, true, at(13), at(14), true).unwrap();
+        assert_eq!(forward.goal_paint.unwrap().offset, 999);
+        assert!(forward.observe_clock(1002, false, at(15)).is_err());
+        forward.observe_clock(1000, false, at(16)).unwrap();
+        assert!(forward.settled.is_none());
+        assert!(forward.record(1000, false, at(17), at(18), false).is_err());
+        forward.record(1000, false, at(19), at(20), true).unwrap();
+        forward.observe_clock(1000, false, at(21)).unwrap();
+        assert_eq!(forward.settled.unwrap().goal.offset, 1000);
+        assert_eq!(
+            forward.settled.unwrap().inactive_after_goal,
+            Duration::from_millis(1)
+        );
     }
 
     #[test]
