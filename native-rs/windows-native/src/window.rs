@@ -1383,8 +1383,12 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                 });
                 Some(Next::Step(step))
             } else if ready.elapsed() >= Duration::from_millis(2250) {
-                s.confirmed_smoke = true;
-                s.smoke_offline_ready = offline_ready;
+                if let Err(error) = visual_smoke(h, &s, l) {
+                    s.smoke_error = Some(error);
+                } else {
+                    s.confirmed_smoke = true;
+                    s.smoke_offline_ready = offline_ready;
+                }
                 Some(Next::Close)
             } else {
                 None
@@ -1416,6 +1420,34 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
         }
         None => {}
     }
+}
+
+fn visual_smoke(h: HWND, state: &State, l: Layout) -> Result<(), String> {
+    let Some(dir) = std::env::var_os("RE_TELEDRIVE_VISUAL_SMOKE_DIR").map(PathBuf::from) else {
+        return Ok(());
+    };
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err("Expected an existing absolute visual smoke directory.".into());
+    }
+    let frame = state.ctl.snapshot();
+    for (name, dark) in [("drive-dark.bmp", true), ("drive-light.bmp", false)] {
+        crate::visual_evidence::capture(h, &dir.join(name), l.client.w, l.client.h, |dc| unsafe {
+            paint::render(
+                dc,
+                l,
+                l.client,
+                frame,
+                Hit::Nothing,
+                Palette::standard(dark),
+                "",
+                auth_label(frame),
+                false,
+                false,
+            )
+            .drawn
+        })?;
+    }
+    Ok(())
 }
 
 fn report_resize_smoke(steps: &[SmokeStep], offline_ready: bool) -> Result<(), String> {

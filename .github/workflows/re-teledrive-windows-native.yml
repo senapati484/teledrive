@@ -84,6 +84,8 @@ jobs:
           $profileDir = Join-Path $env:RUNNER_TEMP 're-teledrive-native-smoke-profile'
           New-Item -ItemType Directory -Path $profileDir -ErrorAction Stop | Out-Null
           $profile = Join-Path $profileDir 'profile'
+          $visualFrames = Join-Path $profileDir 'drawn-frames'
+          New-Item -ItemType Directory -Path $visualFrames -ErrorAction Stop | Out-Null
           $package = Join-Path $env:RUNNER_TEMP 're-teledrive-native-package'
           $exe = Join-Path $package 're-teledrive-native.exe'
           $blocked = [regex]'(?i)webview|electron|chromium|webkit|libcef|mshtml|ieframe|chrome_elf|^(msedge|chrome|firefox|brave|opera|cefclient)\.exe$'
@@ -151,6 +153,10 @@ jobs:
             $start.UseShellExecute = $false
             $start.RedirectStandardError = $true
             $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
+            $start.Environment.Remove('RE_TELEDRIVE_VISUAL_SMOKE_DIR') | Out-Null
+            if ($launchName -eq 'initial-launch') {
+              $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
+            }
             $start.ArgumentList.Add('--smoke-test')
             $start.ArgumentList.Add('--profile')
             $start.ArgumentList.Add($profile)
@@ -209,6 +215,20 @@ jobs:
           # Run a separate process after the previous instance exited. Use the
           # original application profile, not a new/clean profile for this check.
           Invoke-OfflineSmoke 'reopen-same-profile'
+          $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
+          python native-rs/windows-native/ci/visual.py "$visualFrames" "$visualOutput"
+          if ($LASTEXITCODE -ne 0) { throw 'The native visual evidence could not be verified.' }
+
+      - name: Upload synthetic dark and light client frames
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: RE-TeleDrive-Windows-visual-smoke-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light.png
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 7
 
       - name: Upload only the verified portable files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

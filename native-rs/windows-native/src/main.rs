@@ -7,6 +7,8 @@ mod paint;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]
+mod visual_evidence;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
