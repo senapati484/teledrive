@@ -24,6 +24,13 @@ impl Icon {
     }
     pub(crate) fn load(dpi: u32, small: bool) -> Option<Self> {
         let (w, h) = size(dpi, small);
+        Self::load_size(w, h)
+    }
+    pub(crate) fn load_exact(size_px: i32) -> Option<Self> {
+        (1..=256).contains(&size_px).then_some(())?;
+        Self::load_size(size_px, size_px)
+    }
+    fn load_size(w: i32, h: i32) -> Option<Self> {
         let icon = unsafe {
             let module = GetModuleHandleW(std::ptr::null());
             if module.is_null() {
