@@ -34,6 +34,12 @@ mod settings_scroll_perf_smoke;
 mod settings_smoke;
 #[path = "window_tab_latency_smoke.rs"]
 mod tab_latency_smoke;
+#[path = "window_welcome_host.rs"]
+mod welcome_host;
+#[path = "window_welcome_smoke.rs"]
+mod welcome_smoke;
+#[path = "window_welcome.rs"]
+mod window_welcome;
 
 use crate::{
     controller::Controller,
@@ -86,6 +92,7 @@ const FRAME_TICK: u32 = WM_APP + 0x6c;
 struct WindowData {
     state: RefCell<State>,
     search: Rc<SearchEditColors>,
+    welcome_edit: Rc<welcome_host::WelcomeEditColors>,
     clock: Rc<frame_clock::FrameClock>,
     actor_wake: Option<frame_clock::ActorWake>,
     settings_back_buffer: RefCell<crate::motion_surface::MotionBackBuffer>,
@@ -115,6 +122,7 @@ impl WindowData {
             .set_mailbox_wake(actor_wake.as_ref().map(frame_clock::ActorWake::callback));
         Self {
             search: Rc::clone(&state.search_edit),
+            welcome_edit: state.welcome.edit_colors(),
             clock: Rc::clone(&state.frame_clock),
             actor_wake,
             settings_back_buffer: RefCell::default(),
@@ -279,6 +287,9 @@ unsafe fn apply_geometry(h: HWND, data: &WindowData) {
 
 struct State {
     ctl: Controller,
+    welcome: welcome_host::WelcomeUi,
+    welcome_landing: bool,
+    mode_navigation: bool,
     settings: settings_host::SettingsUi,
     desktop: desktop_host::DesktopState,
     edit: HWND,
@@ -317,6 +328,9 @@ struct State {
     smoke_visual_done: bool,
     brand_startup_pending: bool,
     brand_startup_presented: bool,
+    welcome_probe_pending: bool,
+    welcome_probe_landing_presented: bool,
+    welcome_probe_drive_presented: bool,
     smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
     smoke_tabs_only: bool,
     smoke_settings_scroll_only: bool,
@@ -345,6 +359,9 @@ impl State {
         search_edit.set_palette(colors);
         Self {
             ctl,
+            welcome: welcome_host::WelcomeUi::default(),
+            welcome_landing: false,
+            mode_navigation: false,
             settings: settings_host::SettingsUi::default(),
             desktop: desktop_host::DesktopState::default(),
             edit: null_mut(),
@@ -383,6 +400,9 @@ impl State {
             smoke_visual_done: false,
             brand_startup_pending: false,
             brand_startup_presented: false,
+            welcome_probe_pending: false,
+            welcome_probe_landing_presented: false,
+            welcome_probe_drive_presented: false,
             smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
             smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
             smoke_settings_scroll_only: smoke && settings_scroll_perf_smoke::fixture_enabled(),
@@ -447,15 +467,51 @@ impl State {
             InvalidateRect(hwnd, &dirty, 0);
         }
     }
+    unsafe fn launch_profile_mode(&mut self, h: HWND, telegram: bool) -> bool {
+        if !self.mode_navigation
+            || self.closing
+            || self.ctl.snapshot().busy
+            || self.ctl.snapshot().backup.running
+            || (self.welcome_probe_pending && telegram)
+        {
+            return false;
+        }
+        let live = self.ctl.snapshot().mode.is_telegram();
+        if live == telegram {
+            if !telegram && self.welcome_landing {
+                self.welcome_landing = false;
+                self.edit_layout(h, false);
+                self.invalidate(h);
+                return true;
+            }
+            return false;
+        }
+        // A manual UI click starts an ordinary second mode with its own
+        // profile lock and environment-provided configuration. Never pass
+        // a password, phone, session, writable flag or arbitrary argument.
+        let started = std::env::current_exe().ok().is_some_and(|exe| {
+            std::process::Command::new(exe)
+                .arg(if telegram { "--telegram" } else { "--offline" })
+                .spawn()
+                .is_ok()
+        });
+        if started {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+        started
+    }
+
     unsafe fn refresh_colors(&mut self, hwnd: HWND) {
         self.settings_scroll_warm_dirty();
         self.theme = self.ctl.snapshot().theme;
         self.colors = Palette::for_theme(self.theme);
         self.search_edit.set_palette(self.colors);
+        self.welcome_sync(hwnd, false);
         desktop_host::apply_window_chrome(hwnd, self.colors);
         self.invalidate(hwnd);
     }
     unsafe fn edit_layout(&mut self, hwnd: HWND, apply_font: bool) {
+        self.welcome_sync(hwnd, apply_font);
         if self.edit.is_null() {
             return;
         }
@@ -470,7 +526,7 @@ impl State {
                 self.font_dpi = self.depth;
             }
         }
-        if self.ctl.snapshot().scope == Scope::Settings {
+        if self.ctl.snapshot().scope == Scope::Settings || self.welcome_visible() {
             self.search_edit.set_hovered(false);
             if IsWindowVisible(self.edit) != 0 {
                 ShowWindow(self.edit, SW_HIDE);
@@ -592,6 +648,7 @@ impl State {
         if !self.closing
             && !self.smoke
             && !self.brand_startup_pending
+            && !self.welcome_probe_pending
             && !self.ctl.has_pending()
             && !backup_panel
         {
@@ -1723,10 +1780,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
-        WM_CTLCOLOREDIT => {
-            // EDIT can reflect this message synchronously during SetFocus or
-            // repositioning, while State is deliberately mutably borrowed.
-            if let Some(result) = data.search.reply(w, l) {
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+            // Dedicated auth EDIT and file Search never share a value or
+            // HBRUSH. Both replies may run during a nested State borrow.
+            if let Some(result) = data.welcome_edit.reply(w, l) {
+                return result;
+            }
+            if msg == WM_CTLCOLOREDIT
+                && let Some(result) = data.search.reply(w, l)
+            {
                 return result;
             }
         }
@@ -1773,6 +1835,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         return DefWindowProcW(h, msg, w, l);
     };
+    if matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_MOUSELEAVE) {
+        a.welcome_cancel_press();
+    }
     let wheel_dispatched =
         (msg == WM_MOUSEWHEEL && a.smoke_settings_scroll_only).then(Instant::now);
     if matches!(msg, WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYFIRST..=WM_KEYLAST | WM_VSCROLL | WM_CAPTURECHANGED)
@@ -1834,6 +1899,22 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut shown_drive_scroll = None;
             let mut diagnostic_drive = None;
             let mut brand_painted = false;
+            if !dc.is_null() && a.welcome_visible() {
+                let mut client = RECT::default();
+                GetClientRect(h, &mut client);
+                let rect = Rect::from_win(client);
+                let drawn = crate::motion_surface::buffered_frame(dc, rect, |target| {
+                    a.paint_welcome(h, target)
+                }) || a.paint_welcome(h, dc);
+                EndPaint(h, &ps);
+                if a.welcome_probe_pending
+                    && drawn
+                    && covers_damage(Rect::from_win(ps.rcPaint), rect)
+                {
+                    a.welcome_probe_landing_presented = true;
+                }
+                return 0;
+            }
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 paint::retire_table_row_surfaces();
                 let sample = a.settings_body_frame();
@@ -2077,7 +2158,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let painted_scope = frame.scope;
                 // The Drive entrance affects only the content beneath this
                 // stationary header; its visibility is proved independently.
-                if a.brand_startup_pending
+                if (a.brand_startup_pending || a.welcome_probe_pending)
                     && ready
                     && painted_scope == Scope::Drive
                     && observed.drawn
@@ -2150,7 +2231,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             EndPaint(h, &ps);
             let ended = paint_started.map(|_| Instant::now());
             if brand_painted {
-                a.brand_startup_presented = true;
+                a.brand_startup_presented |= a.brand_startup_pending;
+                a.welcome_probe_drive_presented |= a.welcome_probe_pending;
             }
             if let Some(scroll) = shown_drive_scroll {
                 a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
@@ -2226,6 +2308,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
+        WM_TIMER if w == welcome_host::WELCOME_TIMER => {
+            a.welcome_timer(h);
+            return 0;
+        }
         WM_TIMER if w == PULSE => {
             if !a.suggestion_timer {
                 a.advance_suggestions(h, Instant::now());
@@ -2236,6 +2322,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
+        WM_MOUSEWHEEL if a.welcome_visible() => return 0,
         WM_MOUSEWHEEL => {
             // Mouse wheel lParam is screen-relative. An exposed quick result
             // should not scroll the file table underneath its own rectangle.
@@ -2271,6 +2358,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
+        WM_LBUTTONDOWN if a.welcome_visible() => {
+            let (x, y) = coords(l);
+            a.welcome_press(h, x, y);
+            return 0;
+        }
+        WM_LBUTTONUP if a.welcome_visible() => {
+            let (x, y) = coords(l);
+            a.welcome_release(h, x, y);
+            return 0;
+        }
+        WM_LBUTTONDBLCLK | WM_CONTEXTMENU if a.welcome_visible() => return 0,
         WM_LBUTTONDOWN => {
             let (x, y) = coords(l);
             if a.smoke_tabs_only
@@ -2534,7 +2632,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_KEYDOWN => {
-            if a.ctl.snapshot().scope == Scope::Settings {
+            if a.welcome_visible() {
+                if a.welcome_key(h, w as u16, down(VK_SHIFT)) {
+                    return 0;
+                }
+            } else if a.ctl.snapshot().scope == Scope::Settings {
                 if a.settings_key(h, w as u16) {
                     return 0;
                 }
@@ -2567,6 +2669,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_CLOSE => {
             if !a.closing {
                 a.dismiss_suggestions(h);
+                a.welcome_teardown(h);
                 a.closing = true;
                 a.settings_warm_disarm(h);
                 a.ctl.request_shutdown();
@@ -2579,6 +2682,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_DESTROY => {
+            a.welcome_teardown(h);
             a.desktop.tray.take();
             a.settings_warm_disarm(h);
             KillTimer(h, PULSE);
@@ -3033,6 +3137,12 @@ fn report_resize_smoke(
         .map_err(|_| "Could not finish the resize smoke report.".to_owned())
 }
 
+pub(crate) struct Onboarding {
+    pub mode_navigation: bool,
+    pub show_landing: bool,
+    pub test_report: Option<PathBuf>,
+}
+
 pub fn run(
     controller: Controller,
     smoke_test: bool,
@@ -3040,7 +3150,11 @@ pub fn run(
     frame_report: Option<PathBuf>,
     brand_report: Option<PathBuf>,
     activation: Option<crate::desktop_activation::Event>,
+    onboarding: Onboarding,
 ) -> Result<(), String> {
+    let mut welcome_probe = onboarding
+        .test_report
+        .map(|path| (welcome_smoke::WelcomeSmoke::new(), path));
     let mut brand_probe = brand_report
         .map(|path| {
             let scenario = brand_startup_smoke::Scenario::from_environment()?.ok_or_else(|| {
@@ -3071,7 +3185,10 @@ pub fn run(
             return Err("Could not register RE-TeleDrive's native dialog.".into());
         }
         let mut app = State::new(controller, smoke_test);
+        app.welcome_landing = onboarding.show_landing;
+        app.mode_navigation = onboarding.mode_navigation;
         app.brand_startup_pending = brand_probe.is_some();
+        app.welcome_probe_pending = welcome_probe.is_some();
         app.desktop.set_startup_intent(if autostart {
             desktop_host::StartupIntent::Autostart
         } else {
@@ -3161,7 +3278,7 @@ pub fn run(
                 state.desktop.tray = crate::desktop_platform::TrayIcon::install(win).ok();
             }
             desktop_host::initial_visibility(win, &data);
-            if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe) {
+            if let Err(error) = observe_startup(win, &data, &mut brand_probe, &mut welcome_probe) {
                 DestroyWindow(win);
                 return Err(error);
             }
@@ -3189,7 +3306,7 @@ pub fn run(
                             if smoke_test {
                                 advance_resize_smoke(win, &data);
                             } else if let Err(error) =
-                                observe_brand_startup(win, &data, &mut brand_probe)
+                                observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
                             {
                                 DestroyWindow(win);
                                 return Err(error);
@@ -3219,7 +3336,8 @@ pub fn run(
                             }
                             SetForegroundWindow(win); // Windows may preserve foreground focus.
                             UpdateWindow(win);
-                            if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe)
+                            if let Err(error) =
+                                observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
                             {
                                 DestroyWindow(win);
                                 return Err(error);
@@ -3238,9 +3356,12 @@ pub fn run(
                                 advance_resize_smoke(win, &data);
                             } else {
                                 desktop_host::initial_visibility(win, &data);
-                                if let Err(error) =
-                                    observe_brand_startup(win, &data, &mut brand_probe)
-                                {
+                                if let Err(error) = observe_startup(
+                                    win,
+                                    &data,
+                                    &mut brand_probe,
+                                    &mut welcome_probe,
+                                ) {
                                     DestroyWindow(win);
                                     return Err(error);
                                 }
@@ -3255,28 +3376,37 @@ pub fn run(
                 let _after = FlushAfterState(&data, win);
                 // Native EDIT handles text, IME, Ctrl+A and clipboard itself.
                 if let Ok(mut s) = data.state.try_borrow_mut() {
-                    let input = message.hwnd == s.edit && GetFocus() == s.edit;
-                    if input && message.wParam == b'F' as usize && down(VK_CONTROL) {
-                        s.focus_search(true);
-                        continue;
-                    }
-                    if input && message.wParam as u16 == VK_RETURN {
-                        s.search(win);
-                        continue;
-                    }
-                    if input && message.wParam as u16 == VK_ESCAPE {
-                        s.dismiss_suggestions(win);
-                        SetFocus(win);
-                        continue;
-                    }
-                    if message.wParam as u16 == VK_TAB && s.ctl.snapshot().scope != Scope::Settings
-                    {
-                        if input {
-                            SetFocus(win);
-                        } else {
-                            s.focus_search(false);
+                    if s.welcome_visible() {
+                        if (message.hwnd == win || s.welcome.is_edit(message.hwnd))
+                            && s.welcome_key(win, message.wParam as u16, down(VK_SHIFT))
+                        {
+                            continue;
                         }
-                        continue;
+                    } else {
+                        let input = message.hwnd == s.edit && GetFocus() == s.edit;
+                        if input && message.wParam == b'F' as usize && down(VK_CONTROL) {
+                            s.focus_search(true);
+                            continue;
+                        }
+                        if input && message.wParam as u16 == VK_RETURN {
+                            s.search(win);
+                            continue;
+                        }
+                        if input && message.wParam as u16 == VK_ESCAPE {
+                            s.dismiss_suggestions(win);
+                            SetFocus(win);
+                            continue;
+                        }
+                        if message.wParam as u16 == VK_TAB
+                            && s.ctl.snapshot().scope != Scope::Settings
+                        {
+                            if input {
+                                SetFocus(win);
+                            } else {
+                                s.focus_search(false);
+                            }
+                            continue;
+                        }
                     }
                 }
             }
@@ -3287,7 +3417,9 @@ pub fn run(
                     advance_resize_smoke(win, &data);
                 } else {
                     desktop_host::initial_visibility(win, &data);
-                    if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe) {
+                    if let Err(error) =
+                        observe_startup(win, &data, &mut brand_probe, &mut welcome_probe)
+                    {
                         DestroyWindow(win);
                         return Err(error);
                     }
@@ -3295,8 +3427,10 @@ pub fn run(
             }
         }
         let s = data.state.borrow();
-        if s.brand_startup_pending {
-            return Err("The real startup/brand fixture closed before producing evidence.".into());
+        if s.brand_startup_pending || s.welcome_probe_pending {
+            return Err(
+                "The real startup/brand/welcome fixture closed before producing evidence.".into(),
+            );
         }
         if smoke_test {
             if let Some(e) = &s.smoke_error {
@@ -3334,28 +3468,45 @@ pub fn run(
         Ok(())
     }
 }
-unsafe fn observe_brand_startup(
+unsafe fn observe_startup(
     h: HWND,
     data: &WindowData,
-    probe: &mut Option<(brand_startup_smoke::BrandStartupSmoke, PathBuf)>,
+    brand: &mut Option<(brand_startup_smoke::BrandStartupSmoke, PathBuf)>,
+    welcome: &mut Option<(welcome_smoke::WelcomeSmoke, PathBuf)>,
 ) -> Result<(), String> {
-    let Some((fixture, path)) = probe.as_mut() else {
-        return Ok(());
-    };
-    let evidence = {
-        let state = data.state.borrow();
-        fixture.advance(
-            h,
-            &state,
-            state.desktop.startup_decided(),
-            state.brand_startup_presented,
-        )?
-    };
-    if let Some(evidence) = evidence {
-        write_local_frame_report(path, &evidence)?;
-        data.state.borrow_mut().brand_startup_pending = false;
-        *probe = None;
-        PostMessageW(h, WM_CLOSE, 0, 0);
+    if let Some((fixture, path)) = brand.as_mut() {
+        let evidence = {
+            let state = data.state.borrow();
+            fixture.advance(
+                h,
+                &state,
+                state.desktop.startup_decided(),
+                state.brand_startup_presented,
+            )?
+        };
+        if let Some(evidence) = evidence {
+            write_local_frame_report(path, &evidence)?;
+            data.state.borrow_mut().brand_startup_pending = false;
+            *brand = None;
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+    }
+    if let Some((fixture, path)) = welcome.as_mut() {
+        let evidence = {
+            let state = data.state.borrow();
+            fixture.advance(
+                h,
+                &state,
+                state.welcome_probe_landing_presented,
+                state.welcome_probe_drive_presented,
+            )?
+        };
+        if let Some(evidence) = evidence {
+            write_local_frame_report(path, &evidence)?;
+            data.state.borrow_mut().welcome_probe_pending = false;
+            *welcome = None;
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
     }
     Ok(())
 }

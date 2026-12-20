@@ -49,6 +49,7 @@ mod entry {
     struct Options {
         profile: Option<PathBuf>,
         live: bool,
+        explicit_offline: bool,
         writable: bool,
         smoke: bool,
         autostart: bool,
@@ -68,6 +69,7 @@ mod entry {
                     options.profile = Some(path);
                 }
                 Some("--telegram") if !options.live => options.live = true,
+                Some("--offline") if !options.explicit_offline => options.explicit_offline = true,
                 Some("--allow-remote-write") if !options.writable => options.writable = true,
                 Some("--smoke-test") if !options.smoke => options.smoke = true,
                 Some("--autostart") if !options.autostart => options.autostart = true,
@@ -89,7 +91,8 @@ mod entry {
                 _ => return Err("unknown or repeated argument".into()),
             }
         }
-        if options.writable && (!options.live || options.autostart)
+        if options.live && options.explicit_offline
+            || options.writable && (!options.live || options.autostart)
             || options.smoke && (options.live || options.autostart)
         {
             return Err("invalid offline/live mode combination".into());
@@ -139,6 +142,20 @@ mod entry {
             .as_deref()
             .map(local_report_target)
             .transpose()?;
+        let welcome_report = std::env::var_os("RE_TELEDRIVE_WELCOME_FIXTURE_REPORT")
+            .filter(|_| {
+                !options.live
+                    && !options.autostart
+                    && !options.smoke
+                    && options.profile.is_some()
+                    && brand_report.is_none()
+                    && frame_report.is_none()
+                    && std::env::var_os("RE_TELEDRIVE_WELCOME_SYNTHETIC").is_some_and(|v| v == "1")
+            })
+            .map(|path| local_report_target(Path::new(&path)))
+            .transpose()?;
+        let mode_navigation =
+            (options.profile.is_none() || welcome_report.is_some()) && !options.smoke;
         let mut disposable = None;
         let profile = match options.profile {
             Some(path) => path,
@@ -155,6 +172,17 @@ mod entry {
                     .join(if options.live { "Telegram" } else { "Offline" })
                     .join("default")
             }
+        };
+        let onboarding = crate::window::Onboarding {
+            mode_navigation,
+            show_landing: welcome_report.is_some()
+                || (mode_navigation
+                    && !options.autostart
+                    && !options.live
+                    && !options.explicit_offline
+                    && frame_report.is_none()
+                    && !profile.try_exists().unwrap_or(true)),
+            test_report: welcome_report,
         };
         let parent = profile.parent().ok_or("missing profile parent")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -181,6 +209,7 @@ mod entry {
             frame_report,
             brand_report,
             activation,
+            onboarding,
         );
         drop(disposable);
         result
@@ -206,11 +235,17 @@ mod entry {
             && !args
                 .iter()
                 .any(|arg| arg == "--telegram" || arg == "--smoke-test");
+        let welcome_probe = std::env::var_os("RE_TELEDRIVE_WELCOME_FIXTURE_REPORT").is_some()
+            && std::env::var_os("RE_TELEDRIVE_WELCOME_SYNTHETIC").is_some_and(|v| v == "1")
+            && args.iter().any(|arg| arg == "--profile")
+            && !args
+                .iter()
+                .any(|arg| arg == "--telegram" || arg == "--smoke-test" || arg == "--autostart");
         let report_requested = args.iter().any(|arg| arg == "--frame-report");
         match parse(args).and_then(start) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                if smoke || brand_probe {
+                if smoke || brand_probe || welcome_probe {
                     eprintln!("RE-TeleDrive smoke failed: {error}");
                 } else if report_requested
                     && (error.contains("frame report") || error.contains(".json file"))
@@ -242,6 +277,8 @@ mod entry {
             assert!(from(&["--smoke-test", "--autostart"]).is_err());
             assert!(from(&["--autostart", "--telegram", "--allow-remote-write"]).is_err());
             assert!(from(&["--autostart", "--telegram"]).unwrap().autostart);
+            assert!(from(&["--offline"]).unwrap().explicit_offline);
+            assert!(from(&["--offline", "--telegram"]).is_err());
             assert!(from(&["--profile", "relative"]).is_err());
             assert!(from(&["--smoke-test", "--profile", r"C:\retd-smoke\profile"]).is_ok());
             assert!(
