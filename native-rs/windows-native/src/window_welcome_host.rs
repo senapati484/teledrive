@@ -4,9 +4,13 @@
 use super::window_welcome::{self as panel, Feedback, Hit as WelcomeHit, InputKind, Model, Page};
 use super::*;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::System::{
+    DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard},
+    Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+};
 use windows_sys::Win32::UI::{
-    Controls::{EM_EMPTYUNDOBUFFER, EM_SETMARGINS, EM_SETPASSWORDCHAR},
-    Input::KeyboardAndMouse::{VK_INSERT, VK_SPACE},
+    Controls::{EM_EMPTYUNDOBUFFER, EM_GETSEL, EM_REPLACESEL, EM_SETMARGINS, EM_SETPASSWORDCHAR},
+    Input::KeyboardAndMouse::{VK_INSERT, VK_MENU, VK_SPACE},
     Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
 };
 
@@ -138,6 +142,82 @@ impl Drop for WelcomeEditColors {
     }
 }
 
+/// Only the focused Phone EDIT can perform this explicit paste. Clipboard
+/// memory is never logged, retained, freed by us or sent to Telegram here.
+unsafe fn paste_phone_digits(target: HWND) {
+    // CF_UNICODETEXT from the documented Standard Clipboard Formats list.
+    const UNICODE_TEXT: u32 = 13;
+    if !unsafe { IsWindowEnabled(target) != 0 && GetFocus() == target }
+        || unsafe { OpenClipboard(target) } == 0
+    {
+        return;
+    }
+    struct Close;
+    impl Drop for Close {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
+            }
+        }
+    }
+    let open = Close;
+    if unsafe { IsClipboardFormatAvailable(UNICODE_TEXT) } == 0 {
+        return;
+    }
+    let memory = unsafe { GetClipboardData(UNICODE_TEXT) };
+    if memory.is_null() {
+        return;
+    }
+    let size = unsafe { GlobalSize(memory) };
+    // Bound even an invalid/nonterminated pasted format before constructing a slice.
+    if size < 2 || size > 4096 {
+        return;
+    }
+    let address = unsafe { GlobalLock(memory) }.cast::<u16>();
+    if address.is_null() {
+        return;
+    }
+    let normalized = {
+        let data = unsafe { std::slice::from_raw_parts(address, size / 2) };
+        data.iter().position(|v| *v == 0).and_then(|length| {
+            String::from_utf16(&data[..length])
+                .ok()
+                .and_then(|s| panel::normalize_phone(&s))
+        })
+    };
+    unsafe {
+        GlobalUnlock(memory);
+    }
+    drop(open);
+    let Some(digits) = normalized else {
+        return;
+    };
+    if unsafe { GetFocus() } != target || unsafe { IsWindowEnabled(target) } == 0 {
+        return;
+    }
+    let (mut first, mut last) = (0u32, 0u32);
+    unsafe {
+        SendMessageW(
+            target,
+            EM_GETSEL,
+            (&mut first as *mut u32) as usize,
+            (&mut last as *mut u32) as isize,
+        );
+    }
+    let length = unsafe { GetWindowTextLengthW(target) }.max(0) as usize;
+    let selection = last
+        .min(length as u32)
+        .saturating_sub(first.min(length as u32)) as usize;
+    if length.saturating_sub(selection) + digits.len() > InputKind::Phone.max_chars() {
+        return;
+    }
+    let digits = wide(&digits);
+    // Preserve normal selection, caret and Undo behavior.
+    unsafe {
+        SendMessageW(target, EM_REPLACESEL, 1, digits.as_ptr() as LPARAM);
+    }
+}
+
 unsafe extern "system" fn credential_edit_proc(
     h: HWND,
     msg: u32,
@@ -187,6 +267,14 @@ unsafe extern "system" fn credential_edit_proc(
         }
         return result;
     }
+    if colors.kind(h) == Some(InputKind::Phone)
+        && (msg == WM_PASTE || (msg == WM_CHAR && w == 0x16))
+    {
+        unsafe {
+            paste_phone_digits(h);
+        }
+        return 0;
+    }
     if slot.is_some() && unsafe { super::edit_keys::select_all(h, msg, w) } {
         return 0;
     }
@@ -230,6 +318,7 @@ enum Attempt {
     Qr,
     Setup,
     Connection,
+    ChangePhone,
 }
 fn welcome_effects_enabled(full_motion: bool, high_contrast: bool, visible: bool) -> bool {
     full_motion && !high_contrast && visible
@@ -423,7 +512,7 @@ impl WelcomeUi {
             return;
         }
         let mut picked = None;
-        for dip in (10..=panel::INPUT_FONT_DIP - 1).rev() {
+        for dip in (10..=panel::INPUT_FONT_DIP).rev() {
             let font = paint::font(dpi, dip, 400);
             if font.is_null() {
                 continue;
@@ -517,7 +606,7 @@ impl WelcomeUi {
                 if SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT != self.font {
                     SendMessageW(edit, WM_SETFONT, self.font as usize, 0);
                 }
-                SendMessageW(edit, EM_SETCUEBANNER, 0, cue.as_ptr() as LPARAM);
+                SendMessageW(edit, EM_SETCUEBANNER, 1, cue.as_ptr() as LPARAM);
                 let edge = paint::px(dpi, 2).max(1) as isize;
                 SendMessageW(
                     edit,
@@ -625,6 +714,7 @@ impl State {
             can_retry_setup: snap.permits("refresh"),
             can_open_config: snap.login_recovery && snap.auth == Auth::Unavailable,
             can_retry_connection: snap.login_recovery && snap.auth == Auth::Unavailable,
+            can_change_phone: snap.current_phone_challenge(snap.login_challenge),
             can_open_offline: self.mode_navigation,
             qr: (page == Page::Qr).then_some(snap.qr.as_ref()).flatten(),
             now_unix: unix_now(),
@@ -749,7 +839,7 @@ impl State {
                             Attempt::Credential(InputKind::Password) => s.auth == Auth::Password,
                             _ => false,
                         });
-                if auth_failed {
+                if auth_failed || (attempt == Attempt::ChangePhone && s.auth == Auth::Code) {
                     self.welcome.feedback = Some(Feedback::SignInFailed);
                 } else if attempt == Attempt::Setup && !s.catalog_loaded {
                     self.welcome.feedback = Some(Feedback::StorageUnavailable);
@@ -977,6 +1067,16 @@ impl State {
         let focused_hwnd = unsafe { GetFocus() };
         let edit_kind = self.welcome.colors.kind(focused_hwnd);
         let is_edit = edit_kind.is_some();
+        if edit_kind == Some(InputKind::Phone) && unsafe { GetKeyState(i32::from(VK_MENU)) } >= 0 {
+            let control = unsafe { GetKeyState(i32::from(VK_CONTROL)) } < 0;
+            if (key == b'V' as u16 && control) || (key == VK_INSERT && shift && !control) {
+                // Pretranslation means no second translated Ctrl+V runs.
+                unsafe {
+                    SendMessageW(focused_hwnd, WM_PASTE, 0, 0);
+                }
+                return true;
+            }
+        }
         match key {
             VK_TAB => {
                 let mut order: Vec<Focus> = layout
@@ -1149,6 +1249,18 @@ impl State {
                     self.dispatch(h, Action::LoginQr);
                 }
             }
+            WelcomeHit::ChangePhone
+                if page == Page::Code && snap.current_phone_challenge(snap.login_challenge) =>
+            {
+                let challenge = snap.login_challenge;
+                self.welcome.feedback = None;
+                self.welcome.pending = Some(Attempt::ChangePhone);
+                unsafe {
+                    self.welcome.clear_value();
+                    SetFocus(h);
+                    self.dispatch(h, Action::ChangePhone { challenge });
+                }
+            }
             WelcomeHit::Submit => {
                 let (outcome, focus, attempt) = if page == Page::Unconfigured {
                     let id = self.welcome.editor_for(InputKind::TelegramId);
@@ -1181,6 +1293,13 @@ impl State {
                         Attempt::Credential(kind),
                     )
                 };
+                let outcome = outcome.map(|action| match action {
+                    Action::LoginCode(code) => Action::VerifyPhoneCode {
+                        code,
+                        challenge: snap.login_challenge,
+                    },
+                    other => other,
+                });
                 match outcome {
                     Ok(action) => {
                         unsafe {

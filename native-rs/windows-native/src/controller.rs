@@ -307,6 +307,16 @@ impl Controller {
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
         }
+        if matches!(&action, Action::LoginCode(_)) {
+            // A form must attach the generation for which it accepted input.
+            return Err("The verification form must be opened again".into());
+        }
+        if let Action::VerifyPhoneCode { challenge, .. } | Action::ChangePhone { challenge } =
+            &action
+            && !self.snapshot.current_phone_challenge(*challenge)
+        {
+            return Err("This verification attempt has ended".into());
+        }
         let action = if let Action::Open(id) = action {
             match self.snapshot.row(&id) {
                 Some(f) if f.is_dir => Action::Open(id),
@@ -467,6 +477,7 @@ impl Controller {
             self.quick_displayed = None;
             if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
                 self.snapshot.auth = Auth::Unavailable;
+                self.snapshot.login_challenge = 0;
                 self.snapshot.login_issue = self
                     .snapshot
                     .mode
@@ -757,10 +768,10 @@ async fn run_login_fixture(
             LoginStartupCase::TransportFailureRetry => {
                 (Some(LoginIssue::ConnectionUnavailable), Auth::Unavailable)
             }
-            LoginStartupCase::PhoneReady => (None, Auth::Phone),
+            LoginStartupCase::PhoneReady | LoginStartupCase::PhoneReadyDark => (None, Auth::Phone),
         };
         m.refresh_state(&json!({"auth":auth.as_str(),"mode":"telegram","language":m.frame.language.as_str(),
-            "theme": if auth == Auth::Phone { "light" } else { "dark" }, "capabilities":if auth == Auth::Phone { vec!["login_qr"] } else { vec![] }}));
+            "theme": if case == LoginStartupCase::PhoneReady { "light" } else { "dark" }, "capabilities":if auth == Auth::Phone { vec!["login_qr"] } else { vec![] }}));
         m.frame.login_issue = issue;
         m.frame.busy = false;
         m.frame.status = ready_text(m);
@@ -768,7 +779,9 @@ async fn run_login_fixture(
     };
     if matches!(
         case,
-        LoginStartupCase::TransportFailureRetry | LoginStartupCase::PhoneReady
+        LoginStartupCase::TransportFailureRetry
+            | LoginStartupCase::PhoneReady
+            | LoginStartupCase::PhoneReadyDark
     ) {
         m.frame.login_attempt = 1;
     }
@@ -785,6 +798,35 @@ async fn run_login_fixture(
                 m.frame.busy = true;
                 publish(out, m.frame.clone(), false, 0);
                 tokio::select! { biased; _=stop.changed()=>return, _=tokio::time::sleep(Duration::from_millis(250))=>{} }
+                settle(&mut m);
+            }
+            Some(QueueItem::Action(Action::LoginPhone(number)))
+                if case.is_phone_trial() && m.frame.auth == Auth::Phone =>
+            {
+                // These exact hypothetical numbers are accepted by this
+                // guarded local UI fixture, never dialed or sent to Telegram.
+                let expected = match m.frame.login_attempt {
+                    1 => "+12025550107",
+                    2 => "+12025550108",
+                    _ => "",
+                };
+                if expected.is_empty() || number != expected {
+                    m.frame.status =
+                        "The isolated phone input did not match the normalized fixture".into();
+                } else {
+                    m.frame.login_attempt += 1;
+                    m.refresh_state(&json!({
+                        "auth":"code", "theme":m.frame.theme.as_str(), "language":m.frame.language.as_str(),
+                        "mode":"telegram", "capabilities":[],
+                    }));
+                    m.frame.status = ready_text(&m);
+                }
+                m.frame.busy = false;
+                publish(out, m.frame.clone(), true, 0);
+            }
+            Some(QueueItem::Action(Action::ChangePhone { challenge }))
+                if case.is_phone_trial() && m.frame.current_phone_challenge(challenge) =>
+            {
                 settle(&mut m);
             }
             _ => publish(out, m.frame.clone(), true, 0),
@@ -1748,7 +1790,22 @@ async fn io_action(
             )
             .await
         }
-        Action::LoginCode(code) if m.frame.auth == Auth::Code => {
+        Action::ChangePhone { challenge } if m.frame.current_phone_challenge(challenge) => {
+            // Locally invalidate the SDK token without asking Telegram to
+            // send another code or changing any authorization already made.
+            session.change_native_login_phone().await.map_err(|_| {
+                l.text(
+                    "Could not reopen the phone form",
+                    "Не удалось вернуться к номеру",
+                )
+                .to_owned()
+            })?;
+            Ok(l.text("Enter another number", "Введите другой номер")
+                .into())
+        }
+        Action::VerifyPhoneCode { code, challenge }
+            if m.frame.current_phone_challenge(challenge) =>
+        {
             auth(
                 session,
                 m,
@@ -1783,6 +1840,51 @@ mod folder_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn late_phone_code_actions_never_reach_another_challenge() {
+        // Passive local Session is deliberately used so no SDK account or
+        // network can exist; the real IO entry must reject stale actions
+        // before trying to verify or clear anything on that session.
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("isolated");
+        let mut session = Session::open(profile.clone(), false, false).await.unwrap();
+        let out = Arc::new(Mutex::new(MailSlot::default()));
+        let mut model = Model::new(Mode::TelegramReadOnly);
+        let phone = json!({"auth":"phone", "mode":"telegram"});
+        let code = json!({"auth":"code", "mode":"telegram"});
+        model.refresh_state(&phone);
+        model.refresh_state(&code);
+        let old = model.frame.login_challenge;
+        assert!(model.frame.current_phone_challenge(old));
+        model.refresh_state(&code);
+        assert_eq!(old, model.frame.login_challenge);
+        model.refresh_state(&phone); // user went back before trying the next number
+        assert_eq!(model.frame.login_challenge, 0);
+        assert!(!model.frame.current_phone_challenge(old));
+        model.refresh_state(&code);
+        let new = model.frame.login_challenge;
+        assert_ne!(old, new);
+        assert!(model.frame.current_phone_challenge(new));
+        for stale in [
+            Action::VerifyPhoneCode {
+                code: String::new(),
+                challenge: old,
+            },
+            Action::ChangePhone { challenge: old },
+        ] {
+            assert_eq!(
+                io_action(stale, &mut session, &mut model, &profile, &out)
+                    .await
+                    .err()
+                    .as_deref(),
+                Some("This action is not available")
+            );
+            assert_eq!(model.frame.login_challenge, new);
+        }
+        model.refresh_state(&json!({"auth":"ready","mode":"telegram"}));
+        assert!(!model.frame.current_phone_challenge(new));
+        assert!(!profile.join("account").exists());
+    }
     #[test]
     fn qr_never_exposes_an_auth_url_or_non_boolean_data() {
         assert!(

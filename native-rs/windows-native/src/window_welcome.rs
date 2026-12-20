@@ -19,7 +19,8 @@ use windows_sys::Win32::{
 
 pub(super) const PRODUCT_NAME: &str = "RE-TeleDrive";
 /// All native sign-in EDITs have a padded single-line viewport at this size.
-pub(super) const INPUT_FONT_DIP: i32 = 15;
+pub(super) const INPUT_FONT_DIP: i32 = 18;
+pub(super) const PHONE_PREFIX: &str = "+";
 
 /// Original Form enters over 200ms; StepDots transition over 300ms.
 /// The owning HWND supplies one monotonic sample for each real native paint.
@@ -284,6 +285,7 @@ pub(super) struct Model<'a> {
     pub busy: bool,
     pub can_proxy: bool,
     pub can_qr: bool,
+    pub can_change_phone: bool,
     pub can_retry_setup: bool,
     pub can_open_config: bool,
     pub can_retry_connection: bool,
@@ -319,11 +321,11 @@ impl InputKind {
         matches!(self, Self::Password | Self::TelegramHash)
     }
     pub(super) fn numeric(self) -> bool {
-        self == Self::TelegramId
+        matches!(self, Self::Phone | Self::TelegramId)
     }
     pub(super) fn max_chars(self) -> usize {
         match self {
-            Self::Phone => 96,
+            Self::Phone => 15,
             Self::Code => 18,
             Self::Password => 512,
             Self::TelegramId => 10,
@@ -332,7 +334,7 @@ impl InputKind {
     }
     pub(super) fn cue(self, l: Language) -> &'static str {
         match self {
-            Self::Phone => "+1 234 567 8900",
+            Self::Phone => "1 234 567 8900",
             Self::TelegramId => l.text("Digits only", "Только цифры"),
             Self::TelegramHash => l.text("32 hex characters", "32 символа"),
             Self::Code => l.text("Code from Telegram", "Код из Telegram"),
@@ -353,30 +355,37 @@ impl InputKind {
     }
 }
 
+/// Editable international number, without its fixed '+' prefix. Used for
+/// explicit paste and for final submission. Accept the usual punctuation from
+/// formatted phone numbers but never strip a second or misplaced '+'.
+pub(super) fn normalize_phone(value: &str) -> Option<String> {
+    let max = InputKind::Phone.max_chars();
+    if value.len() > 128 {
+        return None;
+    }
+    let mut digits = String::with_capacity(max);
+    let mut plus = false;
+    for ch in value.chars() {
+        match ch {
+            '0'..='9' if digits.len() < max => digits.push(ch),
+            '+' if !plus && digits.is_empty() => plus = true,
+            ' ' | '\t' | '\u{a0}' | '\u{202f}' | '-' | '(' | ')' => {}
+            _ => return None,
+        }
+    }
+    (!digits.is_empty()).then_some(digits)
+}
+
 /// Build the existing real controller action. The input is never retained by
 /// the view. Password input is transferred exactly, not trimmed or logged.
 pub(super) fn submit(kind: InputKind, value: String) -> Result<Action, Feedback> {
     match kind {
         InputKind::Phone => {
-            if value.len() > 96
-                || value
-                    .chars()
-                    .any(|c| !(c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')')))
-            {
+            let number = normalize_phone(&value).ok_or(Feedback::InvalidPhone)?;
+            if number.len() < 6 || number.starts_with('0') {
                 return Err(Feedback::InvalidPhone);
             }
-            let phone: String = value
-                .chars()
-                .filter(|c| *c == '+' || c.is_ascii_digit())
-                .collect();
-            let number = phone.strip_prefix('+').ok_or(Feedback::InvalidPhone)?;
-            if !(6..=15).contains(&number.len())
-                || number.starts_with('0')
-                || !number.bytes().all(|b| b.is_ascii_digit())
-            {
-                return Err(Feedback::InvalidPhone);
-            }
-            Ok(Action::LoginPhone(phone))
+            Ok(Action::LoginPhone(format!("{PHONE_PREFIX}{number}")))
         }
         // Neither setup field may dispatch by itself, even if an old host
         // accidentally invokes the single-input path for that native EDIT.
@@ -426,6 +435,7 @@ pub(super) enum Hit {
     Qr,
     Submit,
     RefreshQr,
+    ChangePhone,
     Proxy,
     Language,
     RetrySetup,
@@ -447,6 +457,7 @@ pub(super) struct Input {
 struct Field {
     label: Rect,
     border: Rect,
+    prefix: Option<Rect>,
     input: Input,
 }
 
@@ -563,18 +574,27 @@ impl Layout {
             _ => &[],
         };
         let field_caption_h = p(22);
-        let field_h = p(42);
+        let field_h = p(50);
         let field_block_h = field_caption_h + field_h;
         let place_field = |x, y, w, kind| {
             let border = Rect::new(x, y + field_caption_h, w, field_h);
+            let mut viewport = border.inset(p(11), p(6));
+            let prefix = (kind == InputKind::Phone).then(|| {
+                let prefix = Rect::new(viewport.x, viewport.y, p(16), viewport.h);
+                let reserved = p(23);
+                viewport.x += reserved;
+                viewport.w = (viewport.w - reserved).max(0);
+                prefix
+            });
             Field {
                 label: Rect::new(x, y, w, p(20)),
                 border,
+                prefix,
                 input: Input {
                     // The EDIT HWND is individually clipped by Win32 and kept
                     // off the rounded corners. Keep enough vertical pixels for
                     // the whole glyph plus its caret instead of a narrow strip.
-                    rect: border.inset(p(11), p(6)),
+                    rect: viewport,
                     kind,
                 },
             }
@@ -684,6 +704,10 @@ impl Layout {
                 Some(Field {
                     label: shown_body(f.label)?,
                     border: shown_body(f.border)?,
+                    prefix: match f.prefix {
+                        Some(rect) => Some(shown_body(rect)?),
+                        None => None,
+                    },
                     input: Input {
                         rect: shown_body(f.input.rect)?,
                         ..f.input
@@ -799,6 +823,9 @@ impl Layout {
     pub(super) fn inputs(&self) -> &[Input] {
         &self.native_inputs
     }
+    pub(super) fn phone_prefix(&self) -> Option<Rect> {
+        self.fields.iter().find_map(|field| field.prefix)
+    }
     pub(super) fn field_border(&self, kind: InputKind) -> Option<Rect> {
         self.fields
             .iter()
@@ -834,7 +861,11 @@ fn actions(model: &Model<'_>) -> (Option<Hit>, Option<Hit>) {
     let config = model.can_open_config.then_some(Hit::OpenTelegramConfig);
     match model.page {
         Page::Welcome => (Some(Hit::OpenTelegram), None),
-        Page::Phone | Page::Code | Page::Password => (Some(Hit::Submit), None),
+        Page::Phone | Page::Password => (Some(Hit::Submit), None),
+        Page::Code => (
+            Some(Hit::Submit),
+            model.can_change_phone.then_some(Hit::ChangePhone),
+        ),
         Page::Qr => (Some(Hit::RefreshQr), None),
         Page::Setup => (model.can_retry_setup.then_some(Hit::RetrySetup), None),
         Page::Unconfigured => (config.map(|_| Hit::Submit).or(retry), config.and(retry)),
@@ -957,6 +988,7 @@ pub(super) fn button_text(hit: Hit, model: &Model<'_>, has_qr: bool) -> &'static
 fn action_text(hit: Hit, l: Language, page: Page) -> &'static str {
     match hit {
         Hit::OpenTelegramConfig => l.text("Open configuration", "Открыть конфигурацию"),
+        Hit::ChangePhone => l.text("Change number", "Изменить номер"),
         Hit::RetryConnection if page == Page::Unconfigured => {
             l.text("Check again", "Проверить снова")
         }
@@ -1317,6 +1349,17 @@ pub(super) unsafe fn render(
                 pal.high_contrast,
             );
         }
+        if let Some(prefix) = l.phone_prefix() {
+            label(
+                dc,
+                prefix,
+                PHONE_PREFIX,
+                f.0[1],
+                if model.busy { secondary } else { fg },
+                true,
+                false,
+            );
+        }
         let qr = l.qr.and_then(|slot| qr_matrix(model, slot));
         if let Some(slot) = l.qr {
             if let Some(matrix) = qr {
@@ -1528,6 +1571,7 @@ mod tests {
             busy: false,
             can_proxy: true,
             can_qr: true,
+            can_change_phone: true,
             can_retry_setup: true,
             can_open_config: true,
             can_retry_connection: true,
@@ -1675,6 +1719,102 @@ mod tests {
     }
 
     #[test]
+    fn fixed_prefix_is_not_in_number_editor_and_change_number_is_code_only() {
+        for dpi in [96, 120, 144, 192] {
+            let p = |n| px(dpi, n);
+            let client = Rect::new(3, 7, p(756), p(480));
+            let mut vm = view(Page::Phone);
+            vm.can_open_offline = true;
+            vm.feedback = Some(Feedback::InvalidPhone);
+            let phone = Layout::new(client, dpi, &vm);
+            let prefix = phone.phone_prefix().expect("visible fixed leading '+'");
+            let editor = phone.input().expect("separate native phone EDIT");
+            let border = phone.field_border(InputKind::Phone).unwrap();
+            assert!(covers(border.inset(p(9), p(5)), prefix));
+            assert!(covers(border.inset(p(9), p(5)), editor.rect));
+            assert!(prefix.right() < editor.rect.x);
+            assert!(editor.rect.h >= p(INPUT_FONT_DIP + 10));
+            assert_eq!(phone.field_hit(prefix.x, prefix.y), Some(InputKind::Phone));
+            assert!(editor.kind.numeric() && !editor.kind.secure());
+            assert!(!editor.kind.cue(vm.language).contains(PHONE_PREFIX));
+            assert!(!phone.targets().iter().any(|t| t.hit == Hit::ChangePhone));
+
+            vm.page = Page::Code;
+            vm.feedback = Some(Feedback::InvalidCode);
+            let code = Layout::new(client, dpi, &vm);
+            assert!(code.phone_prefix().is_none());
+            assert_eq!(code.input().unwrap().kind, InputKind::Code);
+            let submit = code
+                .targets()
+                .iter()
+                .find(|t| t.hit == Hit::Submit)
+                .unwrap();
+            let change = code
+                .targets()
+                .iter()
+                .find(|t| t.hit == Hit::ChangePhone)
+                .unwrap();
+            assert!(submit.rect.bottom() < change.rect.y);
+            assert!(covers(client, change.rect) && change.rect.bottom() < code.footer.y);
+            assert_eq!(
+                code.hit(change.rect.x + p(2), change.rect.y + p(2)),
+                Some(Hit::ChangePhone)
+            );
+            assert_eq!(button_text(Hit::ChangePhone, &vm, false), "Изменить номер");
+            vm.busy = true;
+            assert!(Layout::new(client, dpi, &vm).targets().is_empty());
+            vm.busy = false;
+            vm.can_change_phone = false;
+            assert!(
+                !Layout::new(client, dpi, &vm)
+                    .targets()
+                    .iter()
+                    .any(|t| t.hit == Hit::ChangePhone)
+            );
+        }
+    }
+
+    #[test]
+    fn formatted_phone_paste_normalizes_without_changing_validation() {
+        for source in [
+            "1234567890",
+            "+1 (234) 567-890",
+            " (+1)\u{a0}234 567\u{202f}890 ",
+        ] {
+            assert_eq!(normalize_phone(source).as_deref(), Some("1234567890"));
+            assert!(
+                matches!(submit(InputKind::Phone, source.into()), Ok(Action::LoginPhone(n)) if n == "+1234567890")
+            );
+        }
+        for source in [
+            "",
+            "+",
+            "++123456",
+            "12+3456",
+            "+123x456",
+            "+١٢٣٤٥٦",
+            "+1234567890123456",
+        ] {
+            assert!(normalize_phone(source).is_none());
+            assert!(matches!(
+                submit(InputKind::Phone, source.into()),
+                Err(Feedback::InvalidPhone)
+            ));
+        }
+        for editable_but_incomplete in ["1", "+12345", "0123456"] {
+            assert!(normalize_phone(editable_but_incomplete).is_some());
+            assert!(matches!(
+                submit(InputKind::Phone, editable_but_incomplete.into()),
+                Err(Feedback::InvalidPhone)
+            ));
+        }
+        assert!(matches!(
+            submit(InputKind::Phone, "123456789012345".into()),
+            Ok(Action::LoginPhone(n)) if n == "+123456789012345"
+        ));
+    }
+
+    #[test]
     fn expiry_modes_and_shape_hide_the_local_qr() {
         let local_stub = QrCode {
             matrix: vec![vec![false; 105]; 105],
@@ -1774,7 +1914,7 @@ mod tests {
                 for field in &layout.fields {
                     assert!(covers(layout.card, field.border));
                     assert!(covers(field.border.inset(p(9), p(5)), field.input.rect));
-                    assert!(field.input.rect.h >= p(INPUT_FONT_DIP + 12));
+                    assert!(field.input.rect.h >= p(INPUT_FONT_DIP + 11));
                     assert!(field.label.bottom() <= field.border.y);
                 }
                 for target in [Hit::Submit, Hit::RetryConnection, Hit::OpenOffline] {

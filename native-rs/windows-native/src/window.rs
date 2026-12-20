@@ -954,7 +954,10 @@ impl State {
         if let Some(output) = input_dialog(h, self.depth, title, label, "", secure) {
             let action = match auth {
                 Auth::Phone => Action::LoginPhone(output),
-                Auth::Code => Action::LoginCode(output),
+                Auth::Code => Action::VerifyPhoneCode {
+                    code: output,
+                    challenge: self.ctl.snapshot().login_challenge,
+                },
                 Auth::Password => Action::LoginPassword(output),
                 _ => return,
             };
@@ -3247,6 +3250,11 @@ pub fn run(
         Some(LoginStartupCase::InvalidConfigExistingLocal) => Some(crate::motion::Policy::Reduced),
         _ => None,
     };
+    let phone_trial = onboarding
+        .login_fixture
+        .as_ref()
+        .map(|(case, _)| *case)
+        .filter(|case| case.is_phone_trial());
     let mut login_probe = onboarding
         .login_fixture
         .map(|(case, path)| (welcome_smoke::LoginStartupSmoke::new(case), path));
@@ -3358,6 +3366,30 @@ pub fn run(
         {
             DestroyWindow(win);
             return Err("The desktop work area could not host the native resize smoke.".into());
+        }
+        if let Some(case) = phone_trial {
+            let work = monitor_work(win);
+            let dpi = effective_dpi(win, 96);
+            let compact = case == LoginStartupCase::PhoneReadyDark;
+            let w = paint::px(dpi, if compact { 790 } else { 870 }).min(work.w - 16);
+            let h = paint::px(dpi, if compact { 530 } else { 655 }).min(work.h - 16);
+            if w < 600
+                || h < 470
+                || SetWindowPos(
+                    win,
+                    null_mut(),
+                    work.x + 8,
+                    work.y + 8,
+                    w,
+                    h,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                ) == 0
+            {
+                DestroyWindow(win);
+                return Err(
+                    "The isolated desktop could not show both native phone densities.".into(),
+                );
+            }
         }
         if smoke_test {
             let scroll_workload = data.state.borrow().smoke_drive_only;

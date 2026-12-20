@@ -353,7 +353,9 @@ mod entry {
         use crate::window::LoginStartupCase;
         let controller = match onboarding.login_fixture.as_ref().map(|(case, _)| *case) {
             Some(
-                case @ (LoginStartupCase::TransportFailureRetry | LoginStartupCase::PhoneReady),
+                case @ (LoginStartupCase::TransportFailureRetry
+                | LoginStartupCase::PhoneReady
+                | LoginStartupCase::PhoneReadyDark),
             ) => crate::controller::Controller::start_login_fixture(profile, case)?,
             _ => crate::controller::Controller::start(profile, live, options.writable)?,
         };

@@ -224,6 +224,7 @@ pub enum LoginStartupCase {
     InvalidConfigExistingLocal,
     TransportFailureRetry,
     PhoneReady,
+    PhoneReadyDark,
 }
 impl LoginStartupCase {
     pub fn from_fixture_value(value: &std::ffi::OsStr) -> Option<Self> {
@@ -232,8 +233,12 @@ impl LoginStartupCase {
             "invalid-config-existing" => Self::InvalidConfigExistingLocal,
             "transport-failure-retry" => Self::TransportFailureRetry,
             "phone-ready" => Self::PhoneReady,
+            "phone-ready-dark" => Self::PhoneReadyDark,
             _ => return None,
         })
+    }
+    pub fn is_phone_trial(self) -> bool {
+        matches!(self, Self::PhoneReady | Self::PhoneReadyDark)
     }
     pub fn label(self) -> &'static str {
         match self {
@@ -241,6 +246,7 @@ impl LoginStartupCase {
             Self::InvalidConfigExistingLocal => "invalid-config-existing",
             Self::TransportFailureRetry => "transport-failure-retry",
             Self::PhoneReady => "phone-ready",
+            Self::PhoneReadyDark => "phone-ready-dark",
         }
     }
 }
@@ -517,6 +523,8 @@ pub struct Snapshot {
     pub auth: Auth,
     pub login_issue: Option<LoginIssue>,
     pub login_attempt: u64,
+    /// Active phone-code form generation, or zero outside that form.
+    pub login_challenge: u64,
     pub login_recovery: bool,
     pub category: Option<FileCategory>,
     pub filters: SearchFilters,
@@ -556,6 +564,7 @@ impl Snapshot {
             auth: Auth::Starting,
             login_issue: None,
             login_attempt: 0,
+            login_challenge: 0,
             login_recovery: false,
             category: None,
             filters: SearchFilters::default(),
@@ -616,6 +625,12 @@ impl Snapshot {
             && !self.ready
             && !self.busy
             && (self.proxy.editable || self.proxy.feedback.is_some())
+    }
+    pub fn current_phone_challenge(&self, expected: u64) -> bool {
+        self.mode.is_telegram()
+            && self.auth == Auth::Code
+            && expected != 0
+            && expected == self.login_challenge
     }
     pub fn thumbnail(&self, id: &str) -> Option<&Thumbnail> {
         self.thumbnails.get(id)
@@ -692,7 +707,15 @@ pub enum Action {
     },
     RetryTelegram,
     LoginPhone(String),
+    /// Local form's validated draft; never reaches the storage actor.
     LoginCode(String),
+    VerifyPhoneCode {
+        code: String,
+        challenge: u64,
+    },
+    ChangePhone {
+        challenge: u64,
+    },
     LoginPassword(String),
     LoginQr,
     Logout,
@@ -722,7 +745,8 @@ impl Action {
                 | Self::ConfigureTelegram { .. }
                 | Self::RetryTelegram
                 | Self::LoginPhone(_)
-                | Self::LoginCode(_)
+                | Self::VerifyPhoneCode { .. }
+                | Self::ChangePhone { .. }
                 | Self::LoginPassword(_)
                 | Self::LoginQr
                 | Self::Logout
@@ -732,6 +756,7 @@ impl Action {
 pub(crate) struct Model {
     pub(crate) frame: Snapshot,
     anchor: Option<String>,
+    phone_challenge_cursor: u64,
     selected: BTreeSet<String>,
 }
 impl Model {
@@ -739,6 +764,7 @@ impl Model {
         Self {
             frame: Snapshot::starting(mode),
             anchor: None,
+            phone_challenge_cursor: 0,
             selected: BTreeSet::new(),
         }
     }
@@ -746,6 +772,15 @@ impl Model {
         let now = Auth::from_wire(v["auth"].as_str().unwrap_or_default());
         if self.frame.auth == Auth::Ready && now != Auth::Ready {
             self.navigate(Scope::Drive);
+        }
+        if now == Auth::Code && self.frame.auth != Auth::Code {
+            // Never recycle a form ID (including on overflow).
+            self.frame.login_challenge = self.phone_challenge_cursor.checked_add(1).unwrap_or(0);
+            if self.frame.login_challenge != 0 {
+                self.phone_challenge_cursor = self.frame.login_challenge;
+            }
+        } else if now != Auth::Code {
+            self.frame.login_challenge = 0;
         }
         self.frame.auth = now;
         self.frame.ready = now == Auth::Ready;
