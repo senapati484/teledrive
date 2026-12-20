@@ -28,6 +28,8 @@ use tokio::{io::AsyncWriteExt, sync::Mutex};
 use tower_http::services::ServeDir;
 #[path = "blobs.rs"]
 mod blobs;
+#[path = "device_cloud.rs"]
+mod device_cloud;
 #[path = "media.rs"]
 mod media;
 #[path = "recovery.rs"]

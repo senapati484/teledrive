@@ -414,6 +414,24 @@ impl Session {
         self.app.native_write_enabled()
     }
 
+    /// Publish an immutable device snapshot to its explicitly bound private drive.
+    ///
+    /// # Errors
+    /// Returns an error for a stale drive, invalid destination, failed transfer,
+    /// catalog conflict, or failed read-back when cleanup was requested.
+    pub async fn mirror_backup(
+        &mut self,
+        channel: i64,
+        relative: &str,
+        hash: &str,
+        file: std::fs::File,
+        verify: bool,
+    ) -> Result<(), SessionError> {
+        self.app
+            .mirror_backup(channel, relative, hash, file, verify)
+            .await
+    }
+
     /// Snapshot of the current catalog. Until an explicit live sync, it may be empty.
     pub fn files(&self) -> &[TeleFile] {
         self.app.native_files()
