@@ -77,31 +77,15 @@ jobs:
           python native-rs/windows-native/ci/package.py --exe "$exe" --license LICENSE --quickstart native-rs/windows-native/START-RU.md --out "$package" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Portable native package failed.' }
 
-      - name: Resize and verify the packaged Win32 GUI offline
+      - name: Resize and reopen the packaged Win32 GUI offline
         shell: pwsh
+        timeout-minutes: 4
         run: |
           $profileDir = Join-Path $env:RUNNER_TEMP 're-teledrive-native-smoke-profile'
           New-Item -ItemType Directory -Path $profileDir -ErrorAction Stop | Out-Null
           $profile = Join-Path $profileDir 'profile'
-          $report = Join-Path $profileDir 'resize-smoke.json'
-          if (Test-Path -LiteralPath $report) { throw 'Resize smoke evidence already exists.' }
           $package = Join-Path $env:RUNNER_TEMP 're-teledrive-native-package'
           $exe = Join-Path $package 're-teledrive-native.exe'
-          $start = [System.Diagnostics.ProcessStartInfo]::new()
-          $start.FileName = $exe
-          $start.WorkingDirectory = $profileDir
-          $start.UseShellExecute = $false
-          $start.RedirectStandardError = $true
-          $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
-          $start.ArgumentList.Add('--smoke-test')
-          $start.ArgumentList.Add('--profile')
-          $start.ArgumentList.Add($profile)
-          # This run must use neither a connected Telegram account nor application
-          # credentials. The in-process smoke test must verify all four resize
-          # transitions and publish positive evidence; zero exit alone is not enough.
-          foreach ($key in @('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEDRIVE_CHANNEL_ID', 'TELEDRIVE_SOCKS5')) {
-            $start.Environment.Remove($key) | Out-Null
-          }
           $blocked = [regex]'(?i)webview|electron|chromium|webkit|libcef|mshtml|ieframe|chrome_elf|^(msedge|chrome|firefox|brave|opera|cefclient)\.exe$'
           # Warm the WMI provider before launching. During smoke, query only the
           # app's own descendant chain, never unrelated browser processes.
@@ -121,44 +105,6 @@ jobs:
               }
             }
           }
-          $proc = [System.Diagnostics.Process]::Start($start)
-          if ($null -eq $proc) { throw 'Failed to start packaged Windows GUI.' }
-          try {
-            $stderr = $proc.StandardError.ReadToEndAsync()
-            $clock = [System.Diagnostics.Stopwatch]::StartNew()
-            $windowAudited = $false
-            while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 45000) {
-              $proc.Refresh()
-              try {
-                $visibleWindow = $proc.MainWindowHandle -ne [IntPtr]::Zero
-                $modules = @()
-                if ($visibleWindow) { $modules = @($proc.Modules) }
-              } catch {
-                if ($proc.HasExited) { break }
-                throw
-              }
-              foreach ($module in $modules) {
-                if ($blocked.IsMatch($module.ModuleName)) { throw "Browser module loaded by Windows smoke test: $($module.ModuleName)." }
-              }
-              Assert-NoBrowserChild $proc.Id $blocked
-              if ($visibleWindow -and $modules.Count -gt 0) { $windowAudited = $true }
-              if ($proc.WaitForExit(75)) { break }
-            }
-            if (-not $proc.HasExited) { throw 'Windows GUI resize smoke did not finish within 45 seconds.' }
-            if ($proc.ExitCode -ne 0) {
-              if ($stderr.Wait(1000) -and $stderr.Result) { Write-Host $stderr.Result }
-              throw "Windows GUI resize smoke exited with code $($proc.ExitCode)."
-            }
-            if (-not $windowAudited) { throw 'The runner did not observe an active, auditable GUI window.' }
-            Write-Host 'App window, loaded modules and descendants sampled; checking the resize evidence.'
-          } finally {
-            try {
-              if (-not $proc.HasExited) { $proc.Kill($true); $proc.WaitForExit() }
-            } finally {
-              $proc.Dispose()
-            }
-          }
-
           $resizeEvidenceVerifier = @'
           import json
           from pathlib import Path
@@ -166,7 +112,7 @@ jobs:
           import sys
 
           stages = ["grow", "shrink", "maximize", "restore"]
-          checks = ["paint_checks", "hit_checks", "pixel_checks"]
+          checks = ["paint_checks", "edit_checks", "hit_checks", "pixel_checks"]
           try:
               path = Path(sys.argv[1])
               info = path.lstat()
@@ -182,6 +128,8 @@ jobs:
                   raise ValueError("expected resize smoke report schema 1")
               if report.get("status") != "passed" or report.get("steps") != stages:
                   raise ValueError("grow, shrink, maximize and restore must all pass in order")
+              if report.get("offline_ready") is not True:
+                  raise ValueError("normal offline library readiness was not confirmed")
               for check in checks:
                   count = report.get(check)
                   if type(count) is not int or count < len(stages):
@@ -189,11 +137,78 @@ jobs:
           except (OSError, ValueError) as e:
               print(f"Windows GUI resize evidence failed: {e}", file=sys.stderr)
               raise SystemExit(1) from None
-          print("Native Windows resize passed: " + ", ".join(stages) + "; " +
+          print("Native Windows offline library ready; resize passed: " + ", ".join(stages) + "; " +
                 ", ".join(f"{name}={report[name]}" for name in checks))
           '@
-          $resizeEvidenceVerifier | python - $report
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows GUI did not prove the required resize checks.' }
+
+          function Invoke-OfflineSmoke([string]$launchName) {
+            $report = Join-Path $profileDir ($launchName + '.resize-smoke.json')
+            if (Test-Path -LiteralPath $report) { throw "Smoke evidence already exists for $launchName." }
+            Write-Host "Launching packaged Windows GUI: $launchName."
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $exe
+            $start.WorkingDirectory = $profileDir
+            $start.UseShellExecute = $false
+            $start.RedirectStandardError = $true
+            $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
+            $start.ArgumentList.Add('--smoke-test')
+            $start.ArgumentList.Add('--profile')
+            $start.ArgumentList.Add($profile)
+            # This run must use neither a connected Telegram account nor application
+            # credentials. The in-process smoke test must verify all four resize
+            # transitions and publish positive evidence; zero exit alone is not enough.
+            foreach ($key in @('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEDRIVE_CHANNEL_ID', 'TELEDRIVE_SOCKS5')) {
+              $start.Environment.Remove($key) | Out-Null
+            }
+            $proc = [System.Diagnostics.Process]::Start($start)
+            if ($null -eq $proc) { throw 'Failed to start packaged Windows GUI.' }
+            try {
+              $stderr = $proc.StandardError.ReadToEndAsync()
+              $clock = [System.Diagnostics.Stopwatch]::StartNew()
+              $windowAudited = $false
+              while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 45000) {
+                $proc.Refresh()
+                try {
+                  $visibleWindow = $proc.MainWindowHandle -ne [IntPtr]::Zero
+                  $modules = @()
+                  if ($visibleWindow) { $modules = @($proc.Modules) }
+                } catch {
+                  if ($proc.HasExited) { break }
+                  throw
+                }
+                foreach ($module in $modules) {
+                  if ($blocked.IsMatch($module.ModuleName)) { throw "Browser module loaded by Windows smoke test: $($module.ModuleName)." }
+                }
+                Assert-NoBrowserChild $proc.Id $blocked
+                if ($visibleWindow -and $modules.Count -gt 0) { $windowAudited = $true }
+                if ($proc.WaitForExit(75)) { break }
+              }
+              if (-not $proc.HasExited) { throw 'Windows GUI resize smoke did not finish within 45 seconds.' }
+              if ($proc.ExitCode -ne 0) {
+                if ($stderr.Wait(1000) -and $stderr.Result) { Write-Host $stderr.Result }
+                throw "Windows GUI resize smoke exited with code $($proc.ExitCode)."
+              }
+              if (-not $windowAudited) { throw 'The runner did not observe an active, auditable GUI window.' }
+              Write-Host 'App window, loaded modules and descendants sampled; checking the resize evidence.'
+            } finally {
+              try {
+                if (-not $proc.HasExited) { $proc.Kill($true); $proc.WaitForExit() }
+              } finally {
+                $proc.Dispose()
+              }
+            }
+
+            $resizeEvidenceVerifier | python - $report
+            if ($LASTEXITCODE -ne 0) { throw "Packaged Windows GUI did not prove readiness and resize checks for $launchName." }
+          }
+
+          Invoke-OfflineSmoke 'initial-launch'
+          if (-not (Test-Path -LiteralPath $profile -PathType Container)) {
+            throw 'Initial smoke launch did not create its offline profile.'
+          }
+          # Run a separate process after the previous instance exited. Use the
+          # original application profile, not a new/clean profile for this check.
+          Invoke-OfflineSmoke 'reopen-same-profile'
 
       - name: Upload only the verified portable files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
