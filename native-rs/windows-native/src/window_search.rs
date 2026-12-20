@@ -19,8 +19,9 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        CreateSolidBrush, DC_BRUSH, DeleteObject, GetStockObject, HBRUSH, HDC, InvalidateRect,
-        OPAQUE, SetBkColor, SetBkMode, SetDCBrushColor, SetTextColor,
+        CreateSolidBrush, DC_BRUSH, DeleteObject, GetStockObject, HBRUSH, HDC, IntersectClipRect,
+        InvalidateRect, NULLREGION, OPAQUE, RestoreDC, SaveDC, SetBkColor, SetBkMode,
+        SetDCBrushColor, SetTextColor,
     },
     UI::{
         Controls::WM_MOUSELEAVE,
@@ -29,8 +30,9 @@ use windows_sys::Win32::{
         },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetCursorPos, GetParent, GetWindowRect, IsWindow, IsWindowVisible, PostMessageW,
-            WM_APP, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY, WM_SETFOCUS,
+            GetClientRect, GetCursorPos, GetParent, GetWindowRect, IsWindow, IsWindowVisible,
+            PostMessageW, WM_APP, WM_ERASEBKGND, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY,
+            WM_PRINTCLIENT, WM_SETFOCUS,
         },
     },
 };
@@ -102,6 +104,7 @@ pub(crate) struct SearchEditColors {
     edit: Cell<HWND>,
     owner: Cell<HWND>,
     parent_hovered: Cell<bool>,
+    published: Cell<SearchVisual>,
     slots: Cell<[ColorSlot; 3]>,
     // Brushes returned to the Win32 EDIT remain alive until the window's
     // data is dropped; theme changes do not delete a brush an outer native
@@ -124,6 +127,7 @@ impl SearchEditColors {
             edit: Cell::new(null_mut()),
             owner: Cell::new(null_mut()),
             parent_hovered: Cell::new(false),
+            published: Cell::new(SearchVisual::Idle),
             slots: Cell::new(SearchVisual::ALL.map(make_empty)),
             owned: RefCell::new(Vec::new()),
         };
@@ -151,6 +155,7 @@ impl SearchEditColors {
             // HWND as callback data, not a Rust reference or borrowed State.
             unsafe { SetWindowSubclass(edit, Some(search_edit_proc), SUBCLASS, owner as usize) };
         }
+        self.published.set(self.visual());
         self.invalidate_edit();
     }
 
@@ -195,14 +200,24 @@ impl SearchEditColors {
         self.invalidate_edit();
     }
 
-    /// Publisher for the owner-drawn portion (icon and pill padding). The
-    /// child edit's rectangular hover is sampled separately.
+    /// Set hover from the owner-drawn portion (icon and pill padding).
+    /// Returns whether the effective visual changed even when the stored
+    /// owner bit did not (e.g. leaving the child directly for inert chrome).
     pub(crate) fn set_hovered(&self, hovering: bool) -> bool {
-        let changed = self.parent_hovered.replace(hovering) != hovering;
-        if changed {
-            self.invalidate_edit();
+        self.parent_hovered.set(hovering);
+        self.refresh_visual()
+    }
+
+    /// Publish child mouse/focus events after the native EDIT has handled
+    /// them. Focus always wins: entering/leaving an already focused EDIT
+    /// does not erase/repaint it or need a chrome repaint from the owner.
+    pub(crate) fn refresh_visual(&self) -> bool {
+        let visual = self.visual();
+        if self.published.replace(visual) == visual {
+            return false;
         }
-        changed
+        self.invalidate_edit();
+        true
     }
 
     pub(crate) fn owns(&self, edit: HWND) -> bool {
@@ -212,9 +227,15 @@ impl SearchEditColors {
     pub(crate) fn invalidate_edit(&self) {
         let edit = self.edit.get();
         if !edit.is_null() {
-            // Asynchronous invalidation: don't reenter State / wndproc just
-            // to repaint a theme transition.
-            unsafe { InvalidateRect(edit, null(), 1) };
+            let mut client = RECT::default();
+            // Limit damage to the EDIT's client, never the rounded owner
+            // shell. The standard single-line EDIT paints its own text and
+            // reflected background together; no separate erase frame.
+            unsafe {
+                if IsWindowVisible(edit) != 0 && GetClientRect(edit, &mut client) != 0 {
+                    InvalidateRect(edit, &client, 0);
+                }
+            }
         }
     }
 
@@ -300,6 +321,34 @@ unsafe extern "system" fn search_edit_proc(
     id: usize,
     parent: usize,
 ) -> LRESULT {
+    // Search is a borderless *single-line* native EDIT. Its client paint
+    // draws the same reflected fill as the owner shell. Never put a class
+    // background on screen in a separate erase pass.
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
+    // WM_PRINTCLIENT DCs belong to the caller (e.g. a parent screenshot or
+    // offscreen preview); their clips can exceed this child, unlike the
+    // ordinary USER32 WM_PAINT DC. Bound them and restore the exact DC state.
+    if msg == WM_PRINTCLIENT && w != 0 {
+        let dc = w as HDC;
+        let mut client = RECT::default();
+        let saved = unsafe { SaveDC(dc) };
+        if saved == 0 {
+            return 0;
+        }
+        let result = if unsafe { GetClientRect(edit, &mut client) } != 0
+            && unsafe {
+                IntersectClipRect(dc, client.left, client.top, client.right, client.bottom)
+            } > NULLREGION as i32
+        {
+            unsafe { DefSubclassProc(edit, msg, w, l) }
+        } else {
+            0
+        };
+        unsafe { RestoreDC(dc, saved) };
+        return result;
+    }
     let notify = match msg {
         WM_MOUSEMOVE => {
             let mut query = TRACKMOUSEEVENT {
@@ -331,8 +380,8 @@ unsafe extern "system" fn search_edit_proc(
         }
         _ => false,
     };
-    // Forward every native message, including initial focus, IME, selection,
-    // keyboard input and destruction, to the real EDIT procedure.
+    // All ordinary native paint, cursor, focus, IME, selection, keyboard
+    // and destruction messages still reach the real EDIT procedure.
     let result = unsafe { DefSubclassProc(edit, msg, w, l) };
     if notify && parent != 0 && unsafe { IsWindow(edit) } != 0 {
         unsafe { PostMessageW(parent as HWND, SEARCH_EDIT_CHANGED, 0, edit as LPARAM) };
@@ -343,11 +392,15 @@ unsafe extern "system" fn search_edit_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::wide;
+    use crate::{
+        motion_surface::tests::{OLD, Pixels},
+        theme::wide,
+    };
     use windows_sys::Win32::{
         Foundation::HINSTANCE,
         Graphics::Gdi::{
-            CreateCompatibleDC, DeleteDC, GetBkColor, GetObjectW, GetTextColor, LOGBRUSH,
+            CreateCompatibleDC, DeleteDC, GdiFlush, GetBkColor, GetClipBox, GetObjectW,
+            GetTextColor, LOGBRUSH, SetViewportOrgEx,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -358,7 +411,7 @@ mod tests {
                 GWLP_USERDATA, GetWindowLongPtrW, GetWindowTextW, PRF_CLIENT, PRF_ERASEBKGND,
                 RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW, ShowWindow,
                 UnregisterClassW, WM_CHAR, WM_CTLCOLOREDIT, WM_NCCREATE, WM_PRINTCLIENT, WNDCLASSW,
-                WS_CHILD, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
+                WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
             },
         },
     };
@@ -443,6 +496,46 @@ mod tests {
         response
     }
 
+    /// Real EDIT to a caller-owned DIB with a translated viewport. A non-edit
+    /// sentinel surrounds all four sides; both the standalone erase and the
+    /// complete native client paint must leave it untouched. The painted
+    /// interior and the restored caller clip are positive evidence, not a
+    /// check that only succeeds when the edit did not draw at all.
+    fn assert_footprint(edit: HWND, tone: SearchTone) {
+        let pixels = Pixels::new(140, 60);
+        let (ox, oy) = (16, 14);
+        let dc = pixels.dc;
+        let mut bounds = RECT::default();
+        let mut clip_before = RECT::default();
+        let mut clip_after = RECT::default();
+        unsafe {
+            assert_ne!(GetClientRect(edit, &mut bounds), 0);
+            assert_ne!(SetViewportOrgEx(dc, ox, oy, null_mut()), 0);
+            assert!(GetClipBox(dc, &mut clip_before) > NULLREGION as i32);
+            assert_ne!(SendMessageW(edit, WM_ERASEBKGND, dc as WPARAM, 0), 0);
+            assert_eq!(pixels.pixel(bounds.right / 2, bounds.bottom / 2), OLD);
+            SendMessageW(
+                edit,
+                WM_PRINTCLIENT,
+                dc as WPARAM,
+                (PRF_CLIENT | PRF_ERASEBKGND) as LPARAM,
+            );
+            assert_ne!(GdiFlush(), 0);
+            assert!(GetClipBox(dc, &mut clip_after) > NULLREGION as i32);
+        }
+        let rect = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        assert_eq!(rect(clip_before), rect(clip_after));
+        let (w, h) = (bounds.right, bounds.bottom);
+        assert_eq!(pixels.pixel(w / 2, h / 2), tone.fill);
+        for point in [(-1, h / 2), (w, h / 2), (w / 2, -1), (w / 2, h)] {
+            assert_eq!(
+                pixels.pixel(point.0, point.1),
+                OLD,
+                "EDIT leaked at {point:?}"
+            );
+        }
+    }
+
     #[test]
     fn reference_tones_keep_light_white_and_dark_focus_dark() {
         let light = Palette::standard(false);
@@ -509,7 +602,7 @@ mod tests {
                 0,
                 windows.class.as_ptr(),
                 wide("").as_ptr(),
-                WS_POPUP,
+                WS_POPUP | WS_CLIPCHILDREN,
                 -25_000,
                 -25_000,
                 130,
@@ -526,7 +619,7 @@ mod tests {
                 0,
                 wide("EDIT").as_ptr(),
                 wide("").as_ptr(),
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                 2,
                 2,
                 104,
@@ -555,6 +648,8 @@ mod tests {
         data.search.set_palette(dark);
         let held = data.simulated_busy.borrow_mut();
         // Before showing/focusing, no edit focus and no cursor can be over it.
+        assert!(!data.search.refresh_visual());
+        assert_footprint(edit, data.search.tone());
         let idle = reflected(
             windows.owner,
             windows.dc,
@@ -562,6 +657,8 @@ mod tests {
             SearchTone::for_palette(dark, SearchVisual::Idle),
         );
         assert!(data.search.set_hovered(true));
+        assert!(!data.search.refresh_visual());
+        assert_footprint(edit, data.search.tone());
         reflected(
             windows.owner,
             windows.dc,
@@ -578,6 +675,14 @@ mod tests {
             edit,
             "same-thread synthetic EDIT could not be focused"
         );
+        assert!(data.search.refresh_visual());
+        assert!(!data.search.refresh_visual());
+        assert!(
+            !data.search.set_hovered(true),
+            "focused hover must not repaint"
+        );
+        assert!(!data.search.set_hovered(false));
+        assert_footprint(edit, data.search.tone());
         let focused = reflected(
             windows.owner,
             windows.dc,
@@ -585,16 +690,8 @@ mod tests {
             SearchTone::for_palette(dark, SearchVisual::Focused),
         );
         assert_ne!(idle, focused);
-        // Ask the actual EDIT to paint on a disposable memory DC as well.
-        unsafe {
-            SendMessageW(
-                edit,
-                WM_PRINTCLIENT,
-                windows.dc as WPARAM,
-                (PRF_CLIENT | PRF_ERASEBKGND) as LPARAM,
-            )
-        };
         data.search.set_palette(light);
+        assert_footprint(edit, data.search.tone());
         reflected(
             windows.owner,
             windows.dc,
@@ -627,6 +724,8 @@ mod tests {
         assert_eq!(&text[..n as usize], &['Ж' as u16]);
         unsafe { SetFocus(windows.owner) };
         assert_eq!(data.search.visual(), SearchVisual::Idle);
+        assert!(data.search.refresh_visual());
+        assert!(!data.search.refresh_visual());
 
         let owned = data.search.owned.borrow().len();
         assert!(owned >= 3, "fixture did not allocate the shared brushes");
