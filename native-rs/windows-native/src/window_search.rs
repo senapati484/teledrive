@@ -5,6 +5,12 @@
 //! WM_CTLCOLOREDIT is synchronous and can arrive while SetFocus, layout, a
 //! font update, or a nested modal loop already owns that application state.
 
+#[path = "window_search_suggestion_state.rs"]
+mod suggestion_state;
+pub(crate) use suggestion_state::{
+    SEARCH_QUERY_LIMIT, SuggestionPick, SuggestionRequest, SuggestionState, SuggestionView,
+};
+
 use crate::theme::{Palette, color, mix};
 use std::{
     cell::{Cell, RefCell},
