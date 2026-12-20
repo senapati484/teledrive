@@ -498,7 +498,7 @@ impl Layout {
         let dpi = dpi.clamp(48, 768);
         let p = |n| px(dpi, n);
         let compact = client.h < p(550) || client.w < p(440);
-        let pad = p(if compact { 14 } else { 20 });
+        let pad = p(if compact { 12 } else { 20 });
         let max_w = p(if client.w < p(420) { 340 } else { 390 });
         let w = (client.w - p(24)).clamp(0, max_w);
         let brand_h = p(if compact { 41 } else { 49 });
@@ -548,7 +548,13 @@ impl Layout {
         let subtitle = row(
             y,
             p(match model.page {
-                Page::Unconfigured => 43,
+                Page::Unconfigured => {
+                    if compact {
+                        39
+                    } else {
+                        43
+                    }
+                }
                 Page::Unavailable => 33,
                 _ => 28,
             }),
@@ -573,12 +579,15 @@ impl Layout {
             }
             _ => &[],
         };
-        let field_caption_h = p(22);
-        let field_h = p(50);
+        let field_caption_h = p(if compact { 20 } else { 22 });
+        // The actual Google Sans GDI line and caret are taller than its em.
+        // A 58-DIP frame with safe side/vertical padding gives the intended
+        // 18-DIP font room without removing compact secondary actions.
+        let field_h = p(58);
         let field_block_h = field_caption_h + field_h;
         let place_field = |x, y, w, kind| {
             let border = Rect::new(x, y + field_caption_h, w, field_h);
-            let mut viewport = border.inset(p(11), p(6));
+            let mut viewport = border.inset(p(11), p(4));
             let prefix = (kind == InputKind::Phone).then(|| {
                 let prefix = Rect::new(viewport.x, viewport.y, p(16), viewport.h);
                 let reserved = p(23);

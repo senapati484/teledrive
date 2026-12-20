@@ -1248,7 +1248,10 @@ impl PhoneFlow {
                     || proof["text_line_height_px"].as_i64().unwrap_or(0)
                         < i64::from(paint::px(dpi, 17))
                 {
-                    return Err("The actual phone EDIT still uses the old small text line.".into());
+                    return Err(format!(
+                        "The phone EDIT em size is too small: actual={} px, line={} px, child height={} px, DPI={dpi}.",
+                        proof["font_height_px"], proof["text_line_height_px"], child.h,
+                    ));
                 }
                 proof["border_and_hit_geometry"] = probe_field_border(h, &layout, Phone, s.colors)?;
                 self.pasted_witness = Some(proof);
