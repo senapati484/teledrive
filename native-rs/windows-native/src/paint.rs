@@ -140,7 +140,7 @@ fn measure_chip_widths(dpi: u32, s: &Snapshot) -> [i32; CHIP_COUNT] {
             return widths;
         }
         unsafe {
-            // Same Segoe UI face, size, weight and mapping as the renderer.
+            // Same loaded face, size, weight and mapping as the renderer.
             // Two fonts for seven bounded labels, then cache the pixel
             // advances so normal hover/animation never creates measure DCs.
             let dc = CreateCompatibleDC(null_mut());
@@ -4049,8 +4049,28 @@ mod tests {
                 s.filters.size = SizeRange::Medium;
                 let c = Layout::new(client, dpi, &s, 0);
                 assert!(c.chips.date.w > a.chips.date.w);
-                assert!(c.chips.size.x > a.chips.size.x);
                 assert!(c.chips.size.w > a.chips.size.w);
+                // A wider date caption moves Size right if the pair fits,
+                // but can instead move it onto the next flex row. Google Sans
+                // can legitimately cross that boundary in a longer locale.
+                // Prove the exact gap and row in both states, not only x.
+                let gap = px(dpi, 8);
+                for layout in [a, c] {
+                    let date = layout.chips.date;
+                    let size = layout.chips.size;
+                    let after_date = date.right() + gap;
+                    let lane_end = layout.chips.sort.x - gap;
+                    let expected = if after_date + size.w <= lane_end {
+                        (after_date, date.y)
+                    } else {
+                        (layout.list.x, date.bottom() + gap)
+                    };
+                    assert_eq!(
+                        (size.x, size.y),
+                        expected,
+                        "adjacent range chips: {lang:?} at {dpi} DPI"
+                    );
+                }
 
                 let captions = chip_captions(&s);
                 assert_eq!(captions[5].label, "Last 30 days");
