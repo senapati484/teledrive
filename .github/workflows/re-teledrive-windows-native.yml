@@ -781,6 +781,22 @@ jobs:
                 $login.transport_attempts -ne $attempts -or $login.typed_issue -ne $typedIssue) {
               throw "Incomplete native Telegram startup evidence ($scenario): $($login | ConvertTo-Json -Compress -Depth 12)"
             }
+            if ($production) {
+              $fields = $login.rendered_controls.configured_native_input_witness
+              $language = $login.rendered_controls.native_language_popup_witness
+              if (-not $fields.distinct_edit_hwnds -or -not $fields.api_id_numeric_only -or
+                  -not $fields.api_hash_masked -or -not $fields.numeric_wrong_character_rejected -or
+                  -not $fields.ctrl_a_exact_id_and_hash -or -not $fields.tab_id_to_hash_to_next -or
+                  -not $fields.synthetic_inputs_cleared -or
+                  -not $fields.native_id.glyphs_inside_vertical_clip -or
+                  -not $fields.native_hash.glyphs_inside_vertical_clip -or
+                  ($fields.layout_only_dpi_checks -join ',') -ne '120,144,192' -or
+                  -not $language.shared_sort_popup -or -not $language.native_locale_applied -or
+                  -not $language.mouse_open_hover_escape -or -not $language.keyboard_open_move_select -or
+                  $language.applied_language -eq $language.initial_language) {
+                throw "The native API Edit or shared language menu proof was incomplete: $scenario."
+              }
+            }
             if ($scenario -eq 'transport-failure-retry' -and
                 ($login.retry.click_pairs -ne 1 -or $login.retry.first_attempt -ne 1 -or $login.retry.second_attempt -ne 2 -or
                  $login.retry.second_failure_paint_serial -le $login.retry.first_failure_paint_serial)) {

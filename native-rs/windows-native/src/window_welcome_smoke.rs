@@ -6,7 +6,14 @@ use super::window_welcome::{Hit as WelcomeHit, Page};
 use super::*;
 use crate::state::{LoginIssue, LoginStartupCase};
 use serde_json::{Value, json};
-use windows_sys::Win32::Foundation::COLORREF;
+use windows_sys::Win32::{
+    Foundation::COLORREF,
+    System::{DataExchange::GetClipboardSequenceNumber, Threading::GetCurrentThreadId},
+    UI::{
+        Controls::{EM_EMPTYUNDOBUFFER, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETSEL},
+        Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState},
+    },
+};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const QUIET_AFTER_DRIVE: Duration = Duration::from_millis(150);
@@ -219,6 +226,842 @@ impl WelcomeSmoke {
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(35);
 
+const INPUT_WAIT: Duration = Duration::from_millis(75);
+const SYNTHETIC_ID_CHARS: [u8; 4] = *b"73x5";
+const SYNTHETIC_HASH_CHARS: [u8; 3] = *b"a5b"; // deliberately never 32 chars
+const SYNTHETIC_DIGITS: u32 = 3;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ConfigInputStep {
+    #[default]
+    Begin,
+    IdPaint,
+    NeedHashFocus,
+    HashPaint,
+    NextFocus,
+    Done,
+}
+
+#[derive(Default)]
+struct ConfigInputProof {
+    step: ConfigInputStep,
+    since: Option<Instant>,
+    id: Option<HWND>,
+    hash: Option<HWND>,
+    id_witness: Option<Value>,
+    hash_witness: Option<Value>,
+    clipboard_unchanged: Option<bool>,
+}
+
+impl ConfigInputProof {
+    fn step(&mut self, next: ConfigInputStep) {
+        self.step = next;
+        self.since = Some(Instant::now());
+    }
+
+    fn ready_for_probe(&self) -> bool {
+        self.since.is_some_and(|time| time.elapsed() >= INPUT_WAIT)
+    }
+
+    unsafe fn advance(
+        &mut self,
+        h: HWND,
+        s: &State,
+        l: &window_welcome::Layout,
+        client: Rect,
+        dpi: u32,
+    ) -> Result<Option<Value>, String> {
+        use window_welcome::InputKind::{TelegramHash, TelegramId};
+        let (id, id_view) = verify_config_editor(h, s, l, client, TelegramId, false, true, dpi)?;
+        let (hash, hash_view) =
+            verify_config_editor(h, s, l, client, TelegramHash, true, false, dpi)?;
+        if id == hash || !edit_visual_order(id_view, hash_view) {
+            return Err(
+                "API ID and API hash did not realize distinct, non-overlapping native EDITs."
+                    .into(),
+            );
+        }
+        if *self.id.get_or_insert(id) != id || *self.hash.get_or_insert(hash) != hash {
+            return Err("The onboarding configuration unexpectedly replaced a native EDIT during ordinary focus traversal.".into());
+        }
+        match self.step {
+            ConfigInputStep::Begin => {
+                if GetWindowTextLengthW(id) != 0 || GetWindowTextLengthW(hash) != 0 {
+                    return Err("Disposable API setup started with prefilled field values.".into());
+                }
+                SetFocus(id);
+                if GetFocus() != id {
+                    return Err("Could not focus the actual numeric API ID EDIT.".into());
+                }
+                post_chars(id, &SYNTHETIC_ID_CHARS)?;
+                self.step(ConfigInputStep::IdPaint);
+            }
+            ConfigInputStep::IdPaint if self.ready_for_probe() => {
+                if GetFocus() != id || GetWindowTextLengthW(id) != SYNTHETIC_DIGITS as i32 {
+                    return Err(
+                        "The real numeric API ID EDIT did not reject the synthetic letter.".into(),
+                    );
+                }
+                let mut witness = probe_native_edit(id, id_view, s.colors, dpi)?;
+                witness["border_and_hit_geometry"] =
+                    probe_field_border(h, l, TelegramId, s.colors)?;
+                self.id_witness = Some(witness);
+                select_all_focused_edit(id, SYNTHETIC_DIGITS)?;
+                // Leave wrapper state untouched; let ordinary key pretranslation
+                // deliver Tab from the real input queue in the next UI turn.
+                queue_key(id, VK_TAB)?;
+                self.step(ConfigInputStep::NeedHashFocus);
+            }
+            ConfigInputStep::NeedHashFocus if self.ready_for_probe() => {
+                if GetFocus() != hash {
+                    return Err(
+                        "Tab did not move from API ID into the actual API hash EDIT.".into(),
+                    );
+                }
+                post_chars(hash, &SYNTHETIC_HASH_CHARS)?;
+                self.step(ConfigInputStep::HashPaint);
+            }
+            ConfigInputStep::HashPaint if self.ready_for_probe() => {
+                let n = SYNTHETIC_HASH_CHARS.len() as u32;
+                if GetFocus() != hash || GetWindowTextLengthW(hash) != n as i32 {
+                    return Err("The masked API hash EDIT did not retain exactly the intentionally short fixture input.".into());
+                }
+                let mut witness = probe_native_edit(hash, hash_view, s.colors, dpi)?;
+                witness["border_and_hit_geometry"] =
+                    probe_field_border(h, l, TelegramHash, s.colors)?;
+                self.hash_witness = Some(witness);
+                select_all_focused_edit(hash, n)?;
+                // Do not open/read the clipboard or log text; the test pushes
+                // only a short synthetic string to an authorized isolated EDIT.
+                // A broken copy guard changes native sequence metadata.
+                let before = GetClipboardSequenceNumber();
+                SendMessageW(hash, WM_COPY, 0, 0);
+                let after = GetClipboardSequenceNumber();
+                if before != after {
+                    return Err("The secure API hash EDIT modified clipboard state on Copy.".into());
+                }
+                self.clipboard_unchanged = (before != 0).then_some(true);
+                queue_key(hash, VK_TAB)?;
+                self.step(ConfigInputStep::NextFocus);
+            }
+            ConfigInputStep::NextFocus if self.ready_for_probe() => {
+                if GetFocus() != h || s.welcome_focused_control() != Some(WelcomeHit::Submit) {
+                    return Err(
+                        "Tab did not leave the API hash EDIT for the actual Submit action.".into(),
+                    );
+                }
+                clear_fixture_edit(id)?;
+                clear_fixture_edit(hash)?;
+                self.step(ConfigInputStep::Done);
+            }
+            _ => {}
+        }
+        if self.step != ConfigInputStep::Done {
+            return Ok(None);
+        }
+        let model = s
+            .welcome_model()
+            .ok_or("The API form disappeared during input verification.")?;
+        let mut dpi_layouts = Vec::with_capacity(3);
+        for requested in [120, 144, 192] {
+            let p = |n| paint::px(requested, n);
+            let viewport = Rect::new(0, 0, p(756), p(520));
+            let layout = window_welcome::Layout::new(viewport, requested, &model);
+            let a = numeric_geometry(&layout, TelegramId)?;
+            let b = numeric_geometry(&layout, TelegramHash)?;
+            if !inside(viewport, a)
+                || !inside(viewport, b)
+                || !edit_visual_order(a, b)
+                || a.h < p(14)
+                || b.h < p(14)
+            {
+                return Err(format!(
+                    "API input layout clipped or overlapped at synthetic DPI {requested}."
+                ));
+            }
+            dpi_layouts.push(requested);
+        }
+        Ok(Some(json!({
+            "distinct_edit_hwnds": true,
+            "api_id_numeric_only": true,
+            "api_hash_masked": true,
+            "numeric_wrong_character_rejected": true,
+            "ctrl_a_exact_id_and_hash": true,
+            "tab_id_to_hash_to_next": true,
+            "hash_copy_sequence_unchanged": self.clipboard_unchanged,
+            "synthetic_inputs_cleared": true,
+            "actual_dpi": dpi,
+            "layout_only_dpi_checks": dpi_layouts,
+            "native_id": self.id_witness,
+            "native_hash": self.hash_witness,
+        })))
+    }
+}
+
+fn edit_visual_order(first: Rect, second: Rect) -> bool {
+    (first.right() < second.x && first.y < second.bottom() && second.y < first.bottom())
+        || (first.bottom() < second.y && first.x < second.right() && second.x < first.right())
+}
+
+unsafe fn probe_field_border(
+    h: HWND,
+    layout: &window_welcome::Layout,
+    kind: window_welcome::InputKind,
+    p: Palette,
+) -> Result<Value, String> {
+    let field = layout
+        .field_border(kind)
+        .ok_or("The native API EDIT lacks an enclosing field.")?;
+    let viewport = numeric_geometry(layout, kind)?;
+    let center_x = field.x + field.w / 2;
+    let panel_hit = layout.field_hit(center_x, field.y) == Some(kind)
+        && layout.field_hit(center_x, field.bottom() - 1) == Some(kind);
+    let boundary = ClientDc::open(h)?;
+    let physical = GetPixel(boundary.1, center_x, field.y);
+    if !panel_hit
+        || !inside(field, viewport)
+        || physical == CLR_INVALID
+        || rgb_distance(physical, p.border) > 18
+    {
+        return Err(format!(
+            "The native {kind:?} field envelope or actual border ink did not cover its intended physical hit geometry."
+        ));
+    }
+    Ok(json!({"field_size_px": [field.w, field.h], "field_hit_and_painted_border": true}))
+}
+
+fn numeric_geometry(
+    layout: &window_welcome::Layout,
+    kind: window_welcome::InputKind,
+) -> Result<Rect, String> {
+    let mut fields = layout.inputs().iter().filter(|input| input.kind == kind);
+    let first = fields
+        .next()
+        .ok_or_else(|| format!("Missing actual {kind:?} input geometry."))?;
+    if fields.next().is_some() {
+        return Err(format!("Duplicate actual {kind:?} native input geometry."));
+    }
+    Ok(first.rect)
+}
+
+unsafe fn verify_config_editor(
+    h: HWND,
+    s: &State,
+    layout: &window_welcome::Layout,
+    client: Rect,
+    kind: window_welcome::InputKind,
+    masked: bool,
+    numeric: bool,
+    dpi: u32,
+) -> Result<(HWND, Rect), String> {
+    let wanted = numeric_geometry(layout, kind)?;
+    let edit = s.welcome.editor_for(kind);
+    let child =
+        child_rect(h, edit).ok_or_else(|| format!("No actual native EDIT for {kind:?}."))?;
+    let style = GetWindowLongPtrW(edit, GWL_STYLE) as u32;
+    let password = SendMessageW(edit, EM_GETPASSWORDCHAR, 0, 0);
+    let expected_mask = if masked { 0x2022 } else { 0 };
+    if IsWindowVisible(edit) == 0
+        || IsWindowEnabled(edit) == 0
+        || !inside(client, wanted)
+        || !inside(wanted, child)
+        || child.h < paint::px(dpi, 14)
+        || (style & ES_PASSWORD as u32 != 0) != masked
+        || password != expected_mask
+        || (style & ES_NUMBER as u32 != 0) != numeric
+    {
+        return Err(format!(
+            "Native {kind:?} EDIT is hidden, disabled, clipped, incorrectly numeric or incorrectly masked: child={child:?}, viewport={wanted:?}, native password-mask code={password:#x}."
+        ));
+    }
+    Ok((edit, child))
+}
+
+unsafe fn queue_key(h: HWND, key: u16) -> Result<(), String> {
+    if PostMessageW(h, WM_KEYDOWN, key as usize, 1) == 0
+        || PostMessageW(h, WM_KEYUP, key as usize, (1u32 | (3 << 30)) as isize) == 0
+    {
+        return Err("Could not queue the real native onboarding key press and release.".into());
+    }
+    Ok(())
+}
+
+unsafe fn post_chars(h: HWND, chars: &[u8]) -> Result<(), String> {
+    if chars
+        .iter()
+        .any(|ch| PostMessageW(h, WM_CHAR, *ch as usize, 1) == 0)
+    {
+        return Err("Could not queue isolated native onboarding test input.".into());
+    }
+    Ok(())
+}
+
+struct ThreadKeys([u8; 256]);
+impl Drop for ThreadKeys {
+    fn drop(&mut self) {
+        // SetKeyboardState changes only this UI thread's queue state; no
+        // SendInput/global physical keys or changes to user's settings.
+        unsafe { SetKeyboardState(self.0.as_ptr()) };
+    }
+}
+
+unsafe fn select_all_focused_edit(edit: HWND, len: u32) -> Result<(), String> {
+    if GetFocus() != edit || len == 0 {
+        return Err("Ctrl+A witness lost the known synthetic EDIT focus.".into());
+    }
+    SendMessageW(edit, EM_SETSEL, len as usize, len as isize);
+    let mut prior = [0; 256];
+    if GetKeyboardState(prior.as_mut_ptr()) == 0 {
+        return Err("Could not read the isolated UI thread's keyboard state.".into());
+    }
+    let prior = ThreadKeys(prior);
+    let mut ctrl = prior.0;
+    ctrl[VK_CONTROL as usize] |= 0x80;
+    if SetKeyboardState(ctrl.as_ptr()) == 0 {
+        return Err("Could not set temporary Ctrl on the isolated UI thread.".into());
+    }
+    SendMessageW(edit, WM_KEYDOWN, b'A' as usize, 1);
+    SendMessageW(edit, WM_KEYUP, b'A' as usize, (1u32 | (3 << 30)) as isize);
+    drop(prior);
+    let (mut start, mut end) = (u32::MAX, u32::MAX);
+    SendMessageW(
+        edit,
+        EM_GETSEL,
+        (&mut start as *mut u32) as usize,
+        (&mut end as *mut u32) as isize,
+    );
+    if (start, end) != (0, len) {
+        return Err(format!(
+            "Ctrl+A did not select the whole {len}-unit synthetic field: selection={start}..{end}."
+        ));
+    }
+    Ok(())
+}
+
+unsafe fn clear_fixture_edit(edit: HWND) -> Result<(), String> {
+    SetWindowTextW(edit, [0u16].as_ptr());
+    SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+    if GetWindowTextLengthW(edit) != 0 {
+        return Err("The isolated synthetic onboarding input could not be cleared.".into());
+    }
+    Ok(())
+}
+
+unsafe fn probe_native_edit(
+    edit: HWND,
+    child: Rect,
+    p: Palette,
+    dpi: u32,
+) -> Result<Value, String> {
+    let mut gui = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    let mut rc = RECT::default();
+    if GetGUIThreadInfo(GetCurrentThreadId(), &mut gui) == 0
+        || gui.hwndCaret != edit
+        || GetClientRect(edit, &mut rc) == 0
+    {
+        return Err(
+            "The focused native configuration EDIT did not produce a real Win32 caret.".into(),
+        );
+    }
+    let client = Rect::from_win(rc);
+    let caret = Rect::from_win(gui.rcCaret);
+    if !inside(client, caret) || caret.h < paint::px(dpi, 9) || caret.h > child.h {
+        return Err(format!(
+            "The native configuration caret was clipped: {caret:?}, client={client:?}."
+        ));
+    }
+
+    let dc = ClientDc::open(edit)?;
+    let font = SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT;
+    if font.is_null() {
+        return Err("The focused native configuration EDIT has no real font.".into());
+    }
+    let old = SelectObject(dc.1, font);
+    if old.is_null() || old as isize == -1 {
+        return Err("Could not select the actual EDT font for line measurement.".into());
+    }
+    let mut tm = TEXTMETRICW::default();
+    let metrics = GetTextMetricsW(dc.1, &mut tm) != 0;
+    SelectObject(dc.1, old);
+    if !metrics || tm.tmHeight < paint::px(dpi, 10) || tm.tmHeight > client.h {
+        return Err("The native configuration EDIT does not fully fit its text line.".into());
+    }
+
+    // Inspect visible synthetic ink only after actual child paints, without
+    // preserving or returning any raster. Restrict bounds to text preceding
+    // the caret, so a flashing cursor is not mistaken for glyph content.
+    let crop = Rect::new(0, 0, caret.x.clamp(0, client.w), client.h);
+    if crop.w == 0 || i64::from(crop.w) * i64::from(crop.h) > MAX_PROBE_PIXELS as i64 {
+        return Err("The synthetic credentials had no bounded visible EDIT glyph cells.".into());
+    }
+    UpdateWindow(edit);
+    let stage = crate::motion_surface::Surface::new(dc.1, crop)
+        .ok_or("Could not allocate bounded native EDIT ink evidence.")?;
+    if BitBlt(stage.dc, 0, 0, crop.w, crop.h, dc.1, 0, 0, SRCCOPY) == 0 {
+        return Err("Could not sample actual native EDIT glyph coverage.".into());
+    }
+    let mut ink = 0;
+    let (mut first_y, mut last_y) = (crop.bottom(), -1);
+    for y in 0..crop.h {
+        for x in 0..crop.w {
+            let pixel = GetPixel(stage.dc, x, y);
+            if pixel == CLR_INVALID {
+                return Err("Could not read a synthetic EDIT probe pixel.".into());
+            }
+            if pixel != p.background && measure_contrast(pixel, p.background) >= 3.0 {
+                ink += 1;
+                first_y = first_y.min(y);
+                last_y = last_y.max(y);
+            }
+        }
+    }
+    if ink < 4 || first_y == 0 || last_y >= crop.bottom() - 1 {
+        return Err(format!(
+            "The native EDIT glyph line contacted/clipped a physical edge: h={}, ink={ink}, vertical={first_y}..{last_y}.",
+            crop.h
+        ));
+    }
+    Ok(json!({
+        "child_size_px": [client.w, client.h],
+        "text_line_height_px": tm.tmHeight,
+        "native_caret_size_px": [caret.w, caret.h],
+        "glyph_ink_pixels": ink,
+        "glyph_top_bottom_px": [first_y, last_y],
+        "glyphs_inside_vertical_clip": true,
+    }))
+}
+
+const LANGUAGE_WATCHDOG: usize = 0x5245_4c57;
+const LANGUAGE_LIMIT: Duration = Duration::from_secs(4);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PopupTrialMode {
+    Pointer,
+    Keyboard,
+}
+
+struct PopupTrial {
+    mode: PopupTrialMode,
+    owner: HWND,
+    popup: HWND,
+    anchor: Rect,
+    dpi: u32,
+    selected: usize,
+    current: Option<usize>,
+    initial_hover: Option<usize>,
+    fired: Instant,
+    saw_intermediate_pose: bool,
+    saved_pointer: Option<(POINT, POINT)>,
+    result: Option<Result<Value, String>>,
+}
+
+impl PopupTrial {
+    unsafe fn restore_pointer(&mut self) {
+        if let Some((original, synthetic)) = self.saved_pointer.take() {
+            let mut actual = POINT::default();
+            if GetCursorPos(&mut actual) != 0 && (actual.x, actual.y) == (synthetic.x, synthetic.y)
+            {
+                SetCursorPos(original.x, original.y);
+            }
+        }
+    }
+}
+impl Drop for PopupTrial {
+    fn drop(&mut self) {
+        unsafe {
+            KillTimer(self.owner, LANGUAGE_WATCHDOG);
+            self.restore_pointer();
+        }
+    }
+}
+thread_local! {
+    static LANGUAGE_TRIAL: RefCell<Option<PopupTrial>> = const { RefCell::new(None) };
+}
+
+unsafe extern "system" fn language_watchdog(owner: HWND, _: u32, id: usize, _: u32) {
+    if id != LANGUAGE_WATCHDOG {
+        return;
+    }
+    LANGUAGE_TRIAL.with(|trial| {
+        let Ok(mut item) = trial.try_borrow_mut() else { return; };
+        let Some(item) = item.as_mut().filter(|item| item.owner == owner) else { return; };
+        if item.result.is_none() && item.fired.elapsed() >= LANGUAGE_LIMIT {
+            item.result = Some(Err(format!(
+                "Live native language popup {:?} did not complete (opened={}, hover/keyboard target={:?}, actual intermediate pose={}).",
+                item.mode, !item.popup.is_null(), item.current, item.saw_intermediate_pose
+            )));
+            if !item.popup.is_null() && IsWindow(item.popup) != 0 {
+                PostMessageW(item.popup, WM_CANCELMODE, 0, 0);
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct LanguagePopupProof {
+    mouse: Option<Value>,
+    keyboard: Option<Value>,
+    armed: bool,
+    initial: Option<Language>,
+    chosen: Option<Language>,
+}
+impl LanguagePopupProof {
+    unsafe fn advance(
+        &mut self,
+        h: HWND,
+        s: &State,
+        layout: &window_welcome::Layout,
+        client: Rect,
+        dpi: u32,
+    ) -> Result<Option<Value>, String> {
+        let lang = s
+            .welcome_model()
+            .ok_or("Native language chooser lost its owner panel.")?
+            .language;
+        let initial = *self.initial.get_or_insert(lang);
+        if self.armed {
+            let result = LANGUAGE_TRIAL.with(|stored| {
+                let mut stored = stored.borrow_mut();
+                if stored.as_ref().is_none_or(|t| t.result.is_some()) {
+                    stored.take().and_then(|mut t| t.result.take())
+                } else {
+                    None
+                }
+            });
+            let Some(result) = result else {
+                return Ok(None);
+            };
+            self.armed = false;
+            if self.mouse.is_none() {
+                if lang != initial {
+                    return Err(
+                        "Escape in the real language popup unexpectedly changed the locale.".into(),
+                    );
+                }
+                self.mouse = Some(result?);
+            } else {
+                let result = result?;
+                let chosen = result["target_language_index"]
+                    .as_u64()
+                    .and_then(|i| Language::ALL.get(i as usize))
+                    .copied()
+                    .ok_or("Could not identify the real keyboard-selected language.")?;
+                if lang != chosen || lang == initial {
+                    return Err("The real language popup keyboard selection did not update the native login locale.".into());
+                }
+                self.chosen = Some(chosen);
+                self.keyboard = Some(result);
+                // The modal did close; allow the actual owner re-layout and
+                // post-modal paint to reach the ordinary loop before probing
+                // the final independent literal in this selected language.
+                return Ok(None);
+            }
+        }
+
+        if let Some(chosen) = self.chosen {
+            if GetUpdateRect(h, null_mut(), 0) != 0 {
+                return Ok(None);
+            }
+            return Ok(Some(json!({
+                "mouse_open_hover_escape": self.mouse,
+                "keyboard_open_move_select": self.keyboard,
+                "initial_language": initial.as_str(),
+                "applied_language": chosen.as_str(),
+                "native_locale_applied": true,
+                "shared_sort_popup": true,
+            })));
+        }
+
+        let control = target(layout, client, WelcomeHit::Language)?;
+        let mode = if self.mouse.is_none() {
+            PopupTrialMode::Pointer
+        } else {
+            PopupTrialMode::Keyboard
+        };
+        if GetForegroundWindow() != h {
+            SetForegroundWindow(h);
+            if GetForegroundWindow() != h {
+                return Err(
+                    "The isolated native owner was not foreground for the real language menu."
+                        .into(),
+                );
+            }
+        }
+        if mode == PopupTrialMode::Keyboard
+            && (GetFocus() != h || s.welcome_focused_control() != Some(WelcomeHit::Language))
+        {
+            return Err("Closing the real language popup did not retain the correct keyboard trigger focus.".into());
+        }
+        let selected = Language::ALL
+            .iter()
+            .position(|&l| l == initial)
+            .ok_or("The starting native locale is not an enabled menu row.")?;
+        let mut tl = POINT {
+            x: control.x,
+            y: control.y,
+        };
+        let mut br = POINT {
+            x: control.right(),
+            y: control.bottom(),
+        };
+        if ClientToScreen(h, &mut tl) == 0 || ClientToScreen(h, &mut br) == 0 {
+            return Err(
+                "Could not resolve the actual language trigger on the isolated desktop.".into(),
+            );
+        }
+        let arm = LANGUAGE_TRIAL.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_some() || SetTimer(h, LANGUAGE_WATCHDOG, 50, Some(language_watchdog)) == 0 {
+                return false;
+            }
+            *slot = Some(PopupTrial {
+                mode,
+                owner: h,
+                popup: null_mut(),
+                anchor: Rect::new(tl.x, tl.y, br.x - tl.x, br.y - tl.y),
+                dpi,
+                selected,
+                current: None,
+                initial_hover: None,
+                fired: Instant::now(),
+                saw_intermediate_pose: false,
+                saved_pointer: None,
+                result: None,
+            });
+            true
+        });
+        if !arm {
+            return Err("Could not arm the isolated native language-popup witness timer.".into());
+        }
+        self.armed = true;
+        let input = if mode == PopupTrialMode::Pointer {
+            let (x, y) = midpoint(control);
+            post_local_click(h, x, y)
+        } else {
+            queue_key(h, VK_RETURN)
+        };
+        if let Err(e) = input {
+            LANGUAGE_TRIAL.with(|slot| {
+                slot.borrow_mut().take();
+            });
+            return Err(e);
+        }
+        Ok(None)
+    }
+}
+
+fn expected_popup_box(anchor: Rect, work: Rect, dpi: u32) -> Option<Rect> {
+    let p = |n| paint::px(dpi, n);
+    let border = p(4);
+    let available_w = work.w - p(8);
+    let available_h = work.h - p(8);
+    if available_w < p(90) || available_h < p(40) {
+        return None;
+    }
+    let width = p(192).min(available_w);
+    let height = (p(32) * Language::ALL.len() as i32 + 2 * p(4))
+        .min(available_h)
+        .min(p(540));
+    let below = anchor.bottom() + p(4);
+    let above = anchor.y - p(4) - height;
+    let flip = below + height > work.bottom() - border && above >= work.y + border;
+    let x = (anchor.right() - width).clamp(work.x + border, work.right() - border - width);
+    let y =
+        (if flip { above } else { below }).clamp(work.y + border, work.bottom() - border - height);
+    Some(Rect::new(x, y, width, height))
+}
+
+/// Called only by the shared modal's genuine successful presentation callback.
+/// Runs on its own UI thread; no owner app State borrow or captured edit data.
+pub(super) fn observe_active_language_popup(owner: HWND, proof: drive_popup::PopupProof) {
+    LANGUAGE_TRIAL.with(|cell| {
+        let Ok(mut item) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(item) = item
+            .as_mut()
+            .filter(|x| x.owner == owner && x.result.is_none())
+        else {
+            return;
+        };
+        let worked = unsafe { inspect_modal_popup(item, proof) };
+        match worked {
+            Ok(None) => {}
+            Ok(Some(report)) => item.result = Some(Ok(report)),
+            Err(error) => {
+                item.result = Some(Err(error));
+                unsafe {
+                    if !item.popup.is_null() && IsWindow(item.popup) != 0 {
+                        PostMessageW(item.popup, WM_CANCELMODE, 0, 0);
+                    }
+                }
+            }
+        }
+    });
+}
+
+unsafe fn inspect_modal_popup(
+    trial: &mut PopupTrial,
+    proof: drive_popup::PopupProof,
+) -> Result<Option<Value>, String> {
+    if proof.hwnd.is_null()
+        || proof.hwnd == trial.owner
+        || GetWindow(proof.hwnd, GW_OWNER) != trial.owner
+        || GetWindowThreadProcessId(proof.hwnd, null_mut()) != GetCurrentThreadId()
+    {
+        return Err(
+            "The language observer did not receive the actual owned native modal popup.".into(),
+        );
+    }
+    if trial.popup.is_null() {
+        trial.popup = proof.hwnd;
+        trial.initial_hover = proof.hot;
+    } else if proof.hwnd != trial.popup {
+        return Err("A single language popup presentation unexpectedly changed HWNDs.".into());
+    }
+    if proof.selected != Some(trial.selected)
+        || proof.row_count != Language::ALL.len()
+        || proof.checkmarks != 1
+        || proof.row_height != paint::px(trial.dpi, 32)
+    {
+        return Err("The real native language menu did not share Sort rows or the single current-locale check.".into());
+    }
+    if proof.opacity != 255 || proof.scale != 1.0 || proof.dy != 0 {
+        if !proof.animated {
+            return Err("The reduced-motion language popup published an animated pose.".into());
+        }
+        trial.saw_intermediate_pose |= proof.opacity > 0;
+        return Ok(None);
+    }
+    if proof.animated && !trial.saw_intermediate_pose {
+        return Err(
+            "The animated language popup did not publish a genuine intermediate frame.".into(),
+        );
+    }
+    let anchor = trial.anchor.win();
+    let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+        return Err("Could not verify the language popup seam against its actual monitor.".into());
+    }
+    let panel = Rect::from_win(proof.panel);
+    if expected_popup_box(trial.anchor, Rect::from_win(info.rcWork), trial.dpi) != Some(panel) {
+        return Err(format!(
+            "Native language popup did not preserve Sort's end-aligned 4-DIP gutter: actual={panel:?}, anchor={:?}.",
+            trial.anchor
+        ));
+    }
+    let pixels = proof
+        .pixels
+        .ok_or("A settled language popup did not provide its actual published surface samples.")?;
+    let p = proof.palette;
+    let body = if p.high_contrast {
+        p.surface
+    } else {
+        p.by_theme(0xffffff, 0x141518)
+    };
+    let hover = if p.high_contrast {
+        p.active
+    } else {
+        p.by_theme(0xf1f1f1, 0x1f2124)
+    };
+    if pixels.body != body || pixels.rounded_corner_alpha >= 255 {
+        return Err("The presented language popup did not use the same settled Sort surface and rounded transparency.".into());
+    }
+    if trial.current.is_none() {
+        if trial.initial_hover != Some(trial.selected) {
+            return Err(
+                "The native language popup did not first focus the existing language.".into(),
+            );
+        }
+        let index = match trial.mode {
+            PopupTrialMode::Pointer => (0..proof.row_count)
+                .filter(|&i| i != trial.selected)
+                .find(|&i| {
+                    proof
+                        .row_rect(i)
+                        .is_some_and(|r| r.bottom - r.top == proof.row_height)
+                })
+                .ok_or(
+                    "No distinct visible language row was available for actual pointer hover.",
+                )?,
+            PopupTrialMode::Keyboard => (proof.hot.unwrap_or(trial.selected) + 1) % proof.row_count,
+        };
+        trial.current = Some(index);
+        if trial.mode == PopupTrialMode::Pointer {
+            let row = Rect::from_win(
+                proof
+                    .row_rect(index)
+                    .ok_or("The hover target row was clipped.")?,
+            );
+            if !inside(panel, row) {
+                return Err(
+                    "The requested real hover point was outside the native language popup.".into(),
+                );
+            }
+            let mut saved = POINT::default();
+            if GetCursorPos(&mut saved) == 0 {
+                return Err(
+                    "Could not preserve the isolated pointer before testing language hover.".into(),
+                );
+            }
+            let (x, y) = midpoint(row);
+            let hovered = POINT { x, y };
+            if SetCursorPos(x, y) == 0 {
+                return Err(
+                    "Could not move the actual dedicated runner pointer into the language row."
+                        .into(),
+                );
+            }
+            trial.saved_pointer = Some((saved, hovered));
+        } else {
+            queue_key(trial.popup, VK_DOWN)?;
+        }
+        return Ok(None);
+    }
+    let index = trial.current.unwrap();
+    if proof.hot != Some(index) {
+        return Ok(None);
+    }
+    if proof
+        .row_rect(index)
+        .is_none_or(|r| !inside(panel, Rect::from_win(r)))
+        || pixels.hot != Some(hover)
+    {
+        return Err("The actual hovered/focused language row did not paint its shared Sort hover style inside the hitbox.".into());
+    }
+    queue_key(
+        trial.popup,
+        if trial.mode == PopupTrialMode::Pointer {
+            VK_ESCAPE
+        } else {
+            VK_RETURN
+        },
+    )?;
+    Ok(Some(json!({
+        "real_popup_presented": true,
+        "menu_width_px": panel.w,
+        "row_height_px": proof.row_height,
+        "row_count": proof.row_count,
+        "selection_check_count": proof.checkmarks,
+        "initial_language_index": trial.selected,
+        "target_language_index": index,
+        "real_sort_anchor_and_hit_seam": true,
+        "actual_layer_body_rgb": hex(pixels.body),
+        "actual_hover_rgb": hex(hover),
+        "rounded_corner_alpha": pixels.rounded_corner_alpha,
+        "theme": if p.dark { "dark" } else { "light" },
+        "reduced_motion": !proof.animated,
+        "intermediate_native_pose_seen": trial.saw_intermediate_pose,
+    })))
+}
+
 const fn login_terminal(case: LoginStartupCase) -> (Page, Auth, Option<LoginIssue>, u64) {
     match case {
         LoginStartupCase::MissingConfigFresh => (
@@ -267,6 +1110,10 @@ pub(super) struct LoginStartupSmoke {
     started: Instant,
     hwnd: Option<HWND>,
     retry: Option<RetryWitness>,
+    config_input: ConfigInputProof,
+    language_popup: LanguagePopupProof,
+    config_evidence: Option<Value>,
+    language_evidence: Option<Value>,
 }
 
 impl LoginStartupSmoke {
@@ -276,6 +1123,10 @@ impl LoginStartupSmoke {
             started: Instant::now(),
             hwnd: None,
             retry: None,
+            config_input: ConfigInputProof::default(),
+            language_popup: LanguagePopupProof::default(),
+            config_evidence: None,
+            language_evidence: None,
         }
     }
 
@@ -388,6 +1239,20 @@ impl LoginStartupSmoke {
         let client = Rect::from_win(client);
         let dpi = effective_dpi(h, s.depth);
         let editor = s.welcome.editor_handle();
+        if page == Page::Unconfigured {
+            if self.config_evidence.is_none() {
+                self.config_evidence = self.config_input.advance(h, s, &layout, client, dpi)?;
+                if self.config_evidence.is_none() {
+                    return Ok(None);
+                }
+            }
+            if self.language_evidence.is_none() {
+                self.language_evidence = self.language_popup.advance(h, s, &layout, client, dpi)?;
+                if self.language_evidence.is_none() {
+                    return Ok(None);
+                }
+            }
+        }
         let mut reference =
             verify_login_paint(h, &layout, client, model.language, page, s.colors, dpi)?;
         if self.case == LoginStartupCase::PhoneReady {
@@ -414,19 +1279,24 @@ impl LoginStartupSmoke {
             let offline = target(&layout, client, WelcomeHit::OpenOffline)?;
             reference["explicit_local_drive_only"] = Value::Bool(true);
             if page == Page::Unconfigured {
-                verify_login_editor(
-                    h,
-                    editor,
-                    &layout,
-                    window_welcome::InputKind::TelegramApi,
-                    true,
-                )?;
+                use window_welcome::InputKind::{TelegramHash, TelegramId};
+                let (id, _) =
+                    verify_config_editor(h, s, &layout, client, TelegramId, false, true, dpi)?;
+                let (hash, _) =
+                    verify_config_editor(h, s, &layout, client, TelegramHash, true, false, dpi)?;
+                if GetWindowTextLengthW(id) != 0 || GetWindowTextLengthW(hash) != 0 {
+                    return Err("The isolated configuration fields were not cleared before the final language paint.".into());
+                }
                 let config = target(&layout, client, WelcomeHit::Submit)?;
                 if !separated(config, offline) {
                     return Err("The Telegram configuration target overlaps its explicit Local Drive fallback.".into());
                 }
                 reference["config_target_visible"] = Value::Bool(true);
                 reference["blank_masked_config_edit_visible"] = Value::Bool(true);
+                reference["configured_native_input_witness"] =
+                    self.config_evidence.clone().unwrap_or(Value::Null);
+                reference["native_language_popup_witness"] =
+                    self.language_evidence.clone().unwrap_or(Value::Null);
                 if self.case == LoginStartupCase::InvalidConfigExistingLocal {
                     use window_welcome::Feedback;
                     if model.feedback != Some(Feedback::InvalidConfiguration) {
@@ -576,7 +1446,7 @@ unsafe fn verify_login_editor(
     if editor.is_null()
         || IsWindowVisible(editor) == 0
         || IsWindowEnabled(editor) == 0
-        || child_rect(h, editor) != Some(input.rect)
+        || child_rect(h, editor).is_none_or(|r| !inside(input.rect, r))
         || GetWindowTextLengthW(editor) != 0
         || (GetWindowLongPtrW(editor, GWL_STYLE) as u32 & ES_PASSWORD as u32 != 0) != masked
     {
@@ -1236,5 +2106,30 @@ mod tests {
         assert!(failure.proves(Page::Unavailable, 9));
         assert!(!failure.proves(Page::Unavailable, 11));
         assert!(!failure.proves(Page::Unavailable, 12));
+    }
+
+    #[test]
+    fn boxed_fields_accept_normal_stack_or_compact_left_then_right() {
+        let id = Rect::new(10, 10, 42, 20);
+        assert!(edit_visual_order(id, Rect::new(10, 42, 80, 20)));
+        assert!(edit_visual_order(id, Rect::new(60, 10, 80, 20)));
+        assert!(!edit_visual_order(id, Rect::new(44, 28, 80, 20)));
+        assert!(!edit_visual_order(id, Rect::new(5, 2, 42, 20)));
+    }
+
+    #[test]
+    fn shared_sort_seam_aligns_right_all_the_way_to_the_work_area() {
+        let work = Rect::new(0, 0, 1280, 720);
+        let upper = Rect::new(1140, 20, 110, 36);
+        assert_eq!(
+            expected_popup_box(upper, work, 96),
+            Some(Rect::new(1058, 60, 192, 360))
+        );
+        let lower = Rect::new(1230, 650, 50, 34);
+        assert_eq!(
+            expected_popup_box(lower, work, 96),
+            Some(Rect::new(1084, 286, 192, 360))
+        );
+        assert!(expected_popup_box(upper, Rect::new(0, 0, 60, 36), 96).is_none());
     }
 }
