@@ -19,6 +19,9 @@ use windows_sys::Win32::{
     },
 };
 
+#[path = "paint_drive_header.rs"]
+mod drive_header;
+
 const HEADER_BRAND: &str = "RE-TeleDrive";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -563,8 +566,8 @@ impl Layout {
             (client.w - nav - p(16)).max(40),
             (client.h - header - p(16)).max(40),
         );
-        let list_x = sheet.x + p(26);
-        let list_width = (sheet.w - p(52)).max(20);
+        let list_x = sheet.x + p(24);
+        let list_width = (sheet.w - 2 * p(24)).max(20);
         let widths = if s.ready && s.scope != Scope::Settings {
             measure_chip_widths(dpi, s)
         } else {
@@ -578,29 +581,25 @@ impl Layout {
         let header_tools = HeaderTools::new(client.right(), header, dpi, s.ready);
         // A live storage has no banner/separator above the Drive content.
         // Keep the local-only profile notice as a distinct useful state.
-        let content_top = sheet.y - if s.mode.is_telegram() { p(34) } else { 0 };
+        let content_top = sheet.y + p(24) + if s.mode.is_telegram() { 0 } else { p(34) };
+        let nested = drive_header::has_path(s);
+        let chips_top = content_top + p(if nested { 74 } else { 46 });
         let drive_tools = DriveTools::new(
             list_x,
-            content_top + p(57),
+            content_top + p(if nested { 28 } else { 14 }),
             list_width,
             dpi,
             (s.ready && s.scope == Scope::Drive).then_some(folder_width),
         );
         let chips = DriveChips::new(
             list_x,
-            content_top + p(88),
+            chips_top,
             list_width,
             dpi,
             widths,
             sort_width,
         );
-        let body_top = content_top
-            + p(if s.grid || s.rows.is_empty() {
-                134
-            } else {
-                176
-            })
-            + chips.extra;
+        let body_top = chips_top + p(if s.grid || s.rows.is_empty() { 46 } else { 88 }) + chips.extra;
         let list = Rect::new(
             list_x,
             body_top,
@@ -857,27 +856,6 @@ impl Layout {
     fn sort(self) -> Rect {
         self.chips.sort
     }
-    fn crumbs(self, s: &Snapshot) -> impl Iterator<Item = (usize, Rect)> {
-        let n = s.breadcrumbs.len().min(3);
-        let width = (self.drive_tools.first_x() - self.list.x - self.p(12)).max(self.p(40));
-        let slot = if n > 0 { width / n as i32 } else { width };
-        (0..n).map(move |i| {
-            let index = if i == 0 {
-                0
-            } else {
-                s.breadcrumbs.len() - n + i
-            };
-            (
-                index,
-                Rect::new(
-                    self.list.x + i as i32 * slot,
-                    self.content_top + self.p(38),
-                    slot - self.p(5),
-                    self.p(38),
-                ),
-            )
-        })
-    }
     fn settings_option(self, row: i32, col: i32) -> Rect {
         Rect::new(
             self.list.x + self.p(12 + col * 108),
@@ -926,12 +904,7 @@ impl Layout {
             Hit::SizeFilter if self.chips.size.w > 0 => self.chips.size,
             Hit::Filters | Hit::DateFilter | Hit::SizeFilter => return None,
             Hit::Category(i) => *self.chips.categories.get(i)?,
-            Hit::Bread(_) => Rect::new(
-                self.list.x,
-                self.content_top + self.p(38),
-                self.drive_tools.first_x() - self.list.x - self.p(12),
-                self.p(38),
-            ),
+            Hit::Bread(_) => self.path_band(),
             Hit::Cell(i) | Hit::Check(i) if i < self.row_count => self.cell(i),
             Hit::Cell(_) | Hit::Check(_) => return None,
             Hit::RowMenu(i) => return self.row_menu_button(i),
@@ -1232,9 +1205,11 @@ impl Layout {
         if self.drive_tools.toggle.contains(x, y) {
             return Hit::ToggleView;
         }
-        for (i, r) in self.crumbs(s) {
-            if r.contains(x, y) {
-                return Hit::Bread(i);
+        if drive_header::has_path(s) && self.path_band().contains(x, y) {
+            for (i, r) in self.crumbs(s) {
+                if i + 1 < s.breadcrumbs.len() && r.contains(x, y) {
+                    return Hit::Bread(i);
+                }
             }
         }
         for i in 0..CATEGORIES.len() {
@@ -4071,36 +4046,7 @@ unsafe fn paint_body(
                 );
             }
         } else {
-            if s.breadcrumbs.is_empty() {
-                text(
-                    dc,
-                    Rect::new(
-                        l.list.x,
-                        l.content_top + l.p(40),
-                        l.drive_tools.first_x() - l.list.x - l.p(12),
-                        l.p(35),
-                    ),
-                    label(lang, s.scope),
-                    f.title,
-                    p.text,
-                    false,
-                );
-            } else {
-                for (i, r) in l.crumbs(s) {
-                    let c = &s.breadcrumbs[i];
-                    if h == Hit::Bread(i) {
-                        round(dc, r, l.p(11), p.muted);
-                    }
-                    text(
-                        dc,
-                        r.inset(l.p(4), 0),
-                        &c.name,
-                        if i == 0 { f.title } else { f.regular },
-                        p.text,
-                        false,
-                    );
-                }
-            }
+            drive_header::paint(dc, l, s, h, &f, p);
             ghost_control(
                 dc,
                 l,
