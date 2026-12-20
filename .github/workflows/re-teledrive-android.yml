@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 55
     env:
       ABI_PROFILE: "${{ inputs.abis || 'arm64' }}"
-      ANDROID_PLATFORM: "37"
+      ANDROID_PLATFORM: "37.0"
       BUILD_TOOLS: "36.0.0"
       NDK_VERSION: "28.2.13676358"
       TAURI_CLI_VERSION: "2.13.1"

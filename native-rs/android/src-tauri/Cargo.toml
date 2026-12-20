@@ -24,3 +24,8 @@ tempfile = "3"
 [profile.release]
 strip = "debuginfo"
 lto = "thin"
+
+# Preserve dev assertions and debug APK signing while omitting native symbol tables.
+[profile.dev]
+debug = 0
+strip = "debuginfo"
