@@ -10,7 +10,7 @@ use crate::state::{
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_session::{
-    OwnedConnectionRoute, ProfileOpenIssue, Session, classify_profile_open,
+    LocalFolderImportError, OwnedConnectionRoute, ProfileOpenIssue, Session, classify_profile_open,
 };
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -668,7 +668,7 @@ async fn run_actor(
         let io = action.is_io();
         let refresh = matches!(action, Action::Refresh);
         let transfer = match &action {
-            Action::Upload(_) => Some(TransferNotice::Uploaded),
+            Action::Upload(_) | Action::UploadFolder(_) => Some(TransferNotice::Uploaded),
             Action::Download { .. } => Some(TransferNotice::Downloaded),
             _ => None,
         };
@@ -681,7 +681,7 @@ async fn run_actor(
         }
         let rebuild = match action {
             action if action.is_io() => {
-                let result = io_action(action, &mut session, &mut m, out).await;
+                let result = io_action(action, &mut session, &mut m, &profile, out).await;
                 if refresh {
                     sync.ran(tokio::time::Instant::now(), result.is_ok());
                 }
@@ -937,6 +937,7 @@ async fn io_action(
     action: Action,
     session: &mut Session,
     m: &mut Model,
+    profile: &std::path::Path,
     out: &Shared,
 ) -> Result<String, String> {
     let l = m.frame.language;
@@ -1053,6 +1054,63 @@ async fn io_action(
                 l.text("Files uploaded:", "Файлов загружено:")
             ))
         }
+        Action::UploadFolder(source) => {
+            if !m.frame.can_import_local_folder() {
+                return Err(l
+                    .text(
+                        "Folder upload is available only in the local Drive.",
+                        "Загрузка папки доступна только на локальном диске.",
+                    )
+                    .into());
+            }
+            let folder = folder_id(session.files(), m.frame.path())?;
+            let profile = profile.to_path_buf();
+            progress(
+                out,
+                l.text(
+                    "Checking the selected folder…",
+                    "Проверяем выбранную папку…",
+                )
+                .into(),
+            );
+            use crate::folder_source::FolderSourceError;
+            let tree = match tokio::task::spawn_blocking(move || crate::folder_source::preflight(&source, &profile)).await {
+                Ok(Ok(tree)) => tree,
+                Ok(Err(FolderSourceError::Limit)) => return Err(l.text(
+                    "Folder limit: 256 entries, 24 levels, 4 GiB per file and 8 GiB total. Nothing was copied.",
+                    "Лимит: 256 файлов и папок, 24 уровня, 4 ГиБ на файл и 8 ГиБ всего. Ничего не скопировано.",
+                ).into()),
+                Ok(Err(FolderSourceError::ProtectedOverlap)) => return Err(l.text(
+                    "Choose a folder outside RE-TeleDrive's profile. Nothing was copied.",
+                    "Выберите папку вне профиля RE-TeleDrive. Ничего не скопировано.",
+                ).into()),
+                _ => return Err(l.text(
+                    "The source folder could not be imported safely. Nothing was copied.",
+                    "Не удалось безопасно импортировать исходную папку. Ничего не скопировано.",
+                ).into()),
+            };
+            progress(out, l.text("Copying the folder…", "Копируем папку…").into());
+            let report = session.import_local_folder(tree, folder.as_deref()).await.map_err(|err| {
+                match err.downcast_ref::<LocalFolderImportError>() {
+                    Some(LocalFolderImportError::DestinationConflict) => l.text(
+                        "The destination already has a folder or file with this name. Nothing was replaced.",
+                        "В месте назначения уже есть папка или файл с таким именем. Ничего не заменено.",
+                    ),
+                    Some(LocalFolderImportError::PublicationUnverified) => l.text(
+                        "Could not confirm the catalog update. Reopen the Drive before retrying.",
+                        "Не удалось подтвердить обновление каталога. Перезапустите приложение перед повторной попыткой.",
+                    ),
+                    _ => l.text(
+                        "Could not copy the full folder. The source was not changed.",
+                        "Не удалось скопировать всю папку. Исходные файлы не изменены.",
+                    ),
+                }.to_owned()
+            })?;
+            Ok(match l {
+                Language::Russian => format!("Папок: {}, файлов: {}", report.folders, report.files),
+                _ => format!("Folders: {}, files: {}", report.folders, report.files),
+            })
+        }
         Action::Download { id, path } => {
             permits(m, "download")?;
             let f = m
@@ -1168,6 +1226,10 @@ async fn io_action(
         _ => Err("This action is not available".into()),
     }
 }
+
+#[cfg(test)]
+#[path = "controller_folder_tests.rs"]
+mod folder_tests;
 
 #[cfg(test)]
 mod tests {

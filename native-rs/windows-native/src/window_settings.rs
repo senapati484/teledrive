@@ -9,12 +9,16 @@ use crate::{
 };
 use re_teledrive_native::backup_engine::{BackupStatus, Schedule};
 use re_teledrive_native::proxy_config::ProxyRoute;
-use std::os::windows::ffi::OsStrExt;
+use std::{
+    os::windows::ffi::OsStrExt,
+    path::{Component, Path, Prefix},
+};
 use windows_sys::Win32::{
+    Storage::FileSystem::GetDriveTypeW,
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
     UI::Shell::{
-        BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
-        SHGetPathFromIDListW,
+        BIF_NEWDIALOGSTYLE, BIF_NONEWFOLDERBUTTON, BIF_NOTRANSLATETARGETS, BIF_RETURNONLYFSDIRS,
+        BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
     },
 };
 
@@ -596,7 +600,56 @@ impl State {
     }
 }
 
+/// Pick an existing filesystem folder, not a target to create. No contents or
+/// metadata paths are traversed here; the upload worker reopens the exact
+/// choice through its authoritative no-follow source and overlap checks.
+pub(super) unsafe fn choose_local_upload_folder(h: HWND, title: &str) -> Option<PathBuf> {
+    if h.is_null() || IsWindow(h) == 0 {
+        return None;
+    }
+    let selected =
+        choose_filesystem_folder(h, title, BIF_NONEWFOLDERBUTTON | BIF_NOTRANSLATETARGETS)?;
+    local_upload_selection(selected, |root| GetDriveTypeW(root.as_ptr()))
+}
+
+fn local_upload_selection(
+    selected: PathBuf,
+    drive_type: impl FnOnce(&[u16; 4]) -> u32,
+) -> Option<PathBuf> {
+    let root = upload_drive_root(&selected)?;
+    // Windows drive types: 2 removable, 3 fixed, 6 RAM disk. Refuse mapped
+    // remote, unknown and no-root drives without opening any selected path.
+    matches!(drive_type(&root), 2 | 3 | 6).then_some(selected)
+}
+
+fn upload_drive_root(selected: &Path) -> Option<[u16; 4]> {
+    let mut parts = selected.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return None;
+    };
+    let letter = match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter.to_ascii_uppercase(),
+        _ => return None, // UNC, device namespace or a volume alias.
+    };
+    if parts.next() != Some(Component::RootDir) {
+        return None; // Drive-relative paths are not selected filesystem folders.
+    }
+    let mut ordinary_folder = false;
+    for component in parts {
+        if !matches!(component, Component::Normal(_)) {
+            return None;
+        }
+        ordinary_folder = true;
+    }
+    // Do not arm an upload of the whole drive when the user clicked its root.
+    ordinary_folder.then_some([u16::from(letter), b':' as u16, b'\\' as u16, 0])
+}
+
 unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
+    choose_filesystem_folder(h, title, 0)
+}
+
+unsafe fn choose_filesystem_folder(h: HWND, title: &str, extra_flags: u32) -> Option<PathBuf> {
     let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
     if hr < 0 {
         return None;
@@ -608,7 +661,7 @@ unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
         pidlRoot: null_mut(),
         pszDisplayName: display.as_mut_ptr(),
         lpszTitle: title.as_ptr(),
-        ulFlags: (BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE) as u32,
+        ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | extra_flags,
         lpfn: None,
         lParam: 0,
         iImage: 0,
@@ -620,10 +673,17 @@ unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
         CoTaskMemFree(id.cast());
     }
     CoUninitialize();
+    filesystem_folder_result(extracted, &path)
+}
+
+fn filesystem_folder_result(extracted: bool, path: &[u16]) -> Option<PathBuf> {
     if !extracted {
         return None;
     }
     let len = path.iter().position(|unit| *unit == 0)?;
+    if len == 0 {
+        return None;
+    }
     let folder = PathBuf::from(OsString::from_wide(&path[..len]));
     folder.is_absolute().then_some(folder)
 }
@@ -651,4 +711,53 @@ unsafe fn copy_text(h: HWND, value: &str) -> bool {
     }
     CloseClipboard();
     success
+}
+
+#[cfg(test)]
+mod folder_picker_tests {
+    use super::*;
+
+    #[test]
+    fn shell_cancel_or_invalid_output_never_produces_a_folder() {
+        let ordinary = wide(r"C:\Temp\Upload");
+        assert_eq!(
+            filesystem_folder_result(true, &ordinary),
+            Some(PathBuf::from(r"C:\Temp\Upload"))
+        );
+        assert!(filesystem_folder_result(false, &ordinary).is_none());
+        assert!(filesystem_folder_result(true, &[0]).is_none());
+        assert!(filesystem_folder_result(true, &ordinary[..ordinary.len() - 1]).is_none());
+        assert!(filesystem_folder_result(true, &wide(r"temp\upload")).is_none());
+    }
+
+    #[test]
+    fn upload_chooser_queries_only_lettered_local_drive_roots() {
+        for ordinary in [r"c:\Temp\Загрузки", r"\\?\C:\Temp\Close"] {
+            let selected = PathBuf::from(ordinary);
+            assert_eq!(
+                local_upload_selection(selected.clone(), |root| {
+                    assert_eq!(root, &[b'C' as u16, b':' as u16, b'\\' as u16, 0]);
+                    3
+                }),
+                Some(selected.clone()),
+            );
+            assert!(local_upload_selection(selected, |_| 4).is_none()); // Mapped drive.
+        }
+        for untrusted in [
+            r"\\server\share\folder",
+            r"\\?\UNC\server\share\folder",
+            r"\\.\C:\Temp",
+            r"\Temp\Upload",
+            r"C:Temp\Upload",
+            r"C:\",
+            r"C:\Temp\..\Upload",
+        ] {
+            assert!(
+                local_upload_selection(PathBuf::from(untrusted), |_| {
+                    panic!("an unsuitable path must not cause a drive or path lookup");
+                })
+                .is_none()
+            );
+        }
+    }
 }

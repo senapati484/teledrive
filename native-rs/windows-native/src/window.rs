@@ -814,7 +814,7 @@ impl State {
                 Icon::Folder,
                 false,
                 false,
-                false,
+                f.can_import_local_folder(),
             ),
         ];
         let anchor = self.popup_anchor(h, Hit::New, pos);
@@ -835,6 +835,17 @@ impl State {
                 let paths = file_dialog(h, false, None);
                 if !paths.is_empty() {
                     self.dispatch(h, Action::Upload(paths));
+                }
+            }
+            Some(2) if self.ctl.snapshot().can_import_local_folder() => {
+                if let Some(path) = settings_host::choose_local_upload_folder(
+                    h,
+                    lang.text(
+                        "Choose a folder to upload to the local Drive",
+                        "Выберите папку для загрузки на локальный диск",
+                    ),
+                ) {
+                    self.dispatch(h, Action::UploadFolder(path));
                 }
             }
             _ => {}

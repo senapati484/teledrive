@@ -540,6 +540,13 @@ impl Snapshot {
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|f| f.id == id)
     }
+    pub fn can_import_local_folder(&self) -> bool {
+        self.mode == Mode::Offline
+            && self.ready
+            && !self.busy
+            && self.permits("create_folder")
+            && self.permits("upload")
+    }
     pub fn can_open_login_network_settings(&self) -> bool {
         self.mode.is_telegram()
             && !self.ready
@@ -601,6 +608,7 @@ pub enum Action {
     Restore(Vec<String>),
     Delete(Vec<String>),
     Upload(Vec<PathBuf>),
+    UploadFolder(PathBuf),
     Download {
         id: String,
         path: PathBuf,
@@ -632,6 +640,7 @@ impl Action {
                 | Self::Restore(_)
                 | Self::Delete(_)
                 | Self::Upload(_)
+                | Self::UploadFolder(_)
                 | Self::Download { .. }
                 | Self::Preview(_)
                 | Self::SetTheme(_)

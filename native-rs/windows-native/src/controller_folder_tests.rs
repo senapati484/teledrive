@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise the same Controller/Session boundary as the native folder picker.
+//! Every path is disposable. None of these fixtures starts a Telegram session.
+
+use super::Controller;
+use crate::state::{Action, Auth, Mode, Row, Scope, TransferNotice};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
+
+const DEADLINE: Duration = Duration::from_secs(12);
+
+fn wait(controller: &mut Controller, done: impl Fn(&Controller) -> bool) {
+    let until = Instant::now() + DEADLINE;
+    loop {
+        controller.poll();
+        if done(controller) {
+            return;
+        }
+        assert!(
+            Instant::now() < until,
+            "folder actor did not settle: {}",
+            controller.snapshot().status
+        );
+        thread::sleep(Duration::from_millis(8));
+    }
+}
+
+fn complete(controller: &mut Controller) {
+    wait(controller, |c| !c.has_pending() && !c.snapshot().busy);
+}
+
+fn open_offline(profile: &Path) -> Controller {
+    let mut controller = Controller::start(profile.to_path_buf(), false, false).unwrap();
+    wait(&mut controller, |c| {
+        let s = c.snapshot();
+        s.mode == Mode::Offline && s.auth == Auth::Ready && s.ready && s.catalog_loaded && !s.busy
+    });
+    assert!(controller.snapshot().can_import_local_folder());
+    controller
+}
+
+fn shutdown(mut controller: Controller) {
+    controller.request_shutdown();
+    wait(&mut controller, Controller::shutdown_ready);
+}
+
+fn row<'a>(controller: &'a Controller, name: &str, folder: bool) -> &'a Row {
+    let mut matches = controller
+        .snapshot()
+        .rows
+        .iter()
+        .filter(|r| r.name == name && r.is_dir == folder);
+    let r = matches.next().unwrap_or_else(|| {
+        panic!(
+            "missing {name:?} in {:?}; status: {}",
+            controller.snapshot().path(),
+            controller.snapshot().status
+        )
+    });
+    assert!(matches.next().is_none(), "duplicate visible row {name:?}");
+    r
+}
+
+fn open(controller: &mut Controller, name: &str, path: &str) {
+    let id = row(controller, name, true).id.clone();
+    controller.dispatch(Action::Open(id)).unwrap();
+    complete(controller);
+    assert_eq!(controller.snapshot().path(), path);
+}
+
+fn root(controller: &mut Controller) {
+    controller.dispatch(Action::Navigate(Scope::Drive)).unwrap();
+    complete(controller);
+    assert_eq!(controller.snapshot().path(), "/");
+}
+
+fn listed(controller: &Controller) -> Vec<(&str, bool)> {
+    let mut result: Vec<_> = controller
+        .snapshot()
+        .rows
+        .iter()
+        .map(|r| (r.name.as_str(), r.is_dir))
+        .collect();
+    result.sort_unstable();
+    result
+}
+
+fn create_folder(controller: &mut Controller, name: &str) {
+    controller
+        .dispatch(Action::CreateFolder(name.to_owned()))
+        .unwrap();
+    complete(controller);
+    row(controller, name, true);
+}
+
+fn download(controller: &mut Controller, name: &str, output: &Path, bytes: &[u8]) {
+    let file = row(controller, name, false);
+    assert_eq!(file.size, bytes.len() as u64);
+    let id = file.id.clone();
+    assert!(!output.exists());
+    controller
+        .dispatch(Action::Download {
+            id,
+            path: output.to_owned(),
+        })
+        .unwrap();
+    complete(controller);
+    assert_eq!(fs::read(output).unwrap(), bytes, "wrong downloaded bytes");
+    assert!(matches!(
+        controller.snapshot().transfer_notice,
+        Some((_, TransferNotice::Downloaded))
+    ));
+}
+
+type StoredEntries = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+/// Fixture files are small. Snapshot bytes as well as names so a replacement,
+/// leaking temp file, or partly staged payload cannot pass an unchanged count.
+fn entries(dir: &Path) -> StoredEntries {
+    fn scan(base: &Path, at: &Path, entries: &mut StoredEntries) {
+        let children = match fs::read_dir(at) {
+            Ok(children) => children,
+            Err(e) if e.kind() == ErrorKind::NotFound && at == base => return,
+            Err(e) => panic!("cannot enumerate fixture directory: {e}"),
+        };
+        for child in children {
+            let child = child.unwrap();
+            let ty = child.file_type().unwrap();
+            let path = child.path();
+            let relative = path.strip_prefix(base).unwrap().to_owned();
+            if ty.is_dir() {
+                entries.push((relative, None));
+                scan(base, &path, entries);
+            } else {
+                assert!(ty.is_file(), "unexpected staged entry {relative:?}");
+                entries.push((relative, Some(fs::read(&path).unwrap())));
+            }
+        }
+    }
+    let mut observed = Vec::new();
+    scan(dir, dir, &mut observed);
+    observed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    observed
+}
+
+fn storage(profile: &Path) -> (Vec<u8>, StoredEntries, Vec<PathBuf>) {
+    let mut names: Vec<_> = fs::read_dir(profile)
+        .unwrap()
+        .map(|child| PathBuf::from(child.unwrap().file_name()))
+        // An empty object container is not a committed/staged payload.
+        .filter(|child| child != Path::new("objects"))
+        .collect();
+    names.sort_unstable();
+    (
+        fs::read(profile.join("catalog.json")).unwrap(),
+        entries(&profile.join("objects")),
+        names,
+    )
+}
+
+fn rejected(controller: &mut Controller, profile: &Path, selected: PathBuf) {
+    let before = storage(profile);
+    let notices = controller.snapshot().transfer_notice;
+    let previous: Vec<_> = listed(controller)
+        .into_iter()
+        .map(|(name, is_dir)| (name.to_owned(), is_dir))
+        .collect();
+    let candidate = selected.file_name().unwrap().to_owned();
+    if controller.dispatch(Action::UploadFolder(selected)).is_ok() {
+        complete(controller);
+    }
+    assert_eq!(
+        controller.snapshot().transfer_notice,
+        notices,
+        "rejected synthetic folder {candidate:?} was reported as uploaded"
+    );
+    assert_eq!(
+        listed(controller),
+        previous
+            .iter()
+            .map(|(name, is_dir)| (name.as_str(), *is_dir))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        storage(profile),
+        before,
+        "rejection changed the catalog or left staged payloads"
+    );
+}
+
+#[test]
+fn uploads_unicode_tree_in_the_actor_selected_folder_and_reopens_exact_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("private-profile");
+    let selected = temp.path().join("Проект");
+    let nested = selected.join("Вложено");
+    fs::create_dir_all(nested.join("Пусто")).unwrap();
+    fs::create_dir(selected.join("Пустая папка")).unwrap();
+    let main = [b'R', 0, 0xff, b'D', 0x7f];
+    let text = "Содержимое вложенного документа.
+"
+    .as_bytes();
+    fs::write(selected.join("raw.bin"), main).unwrap();
+    fs::write(selected.join("zero.dat"), []).unwrap();
+    fs::write(nested.join("данные.txt"), text).unwrap();
+
+    let mut actor = open_offline(&profile);
+    create_folder(&mut actor, "Соседняя");
+    create_folder(&mut actor, "Назначение");
+    open(&mut actor, "Соседняя", "/Соседняя");
+    assert!(actor.snapshot().rows.is_empty());
+    root(&mut actor);
+
+    // Deliberately queue the upload without waiting for the Open snapshot.
+    // The authoritative actor must use the newly entered folder, never the
+    // frontend's still-visible root nor the previously visited sibling.
+    let target = row(&actor, "Назначение", true).id.clone();
+    actor.dispatch(Action::Open(target)).unwrap();
+    assert_eq!(actor.snapshot().path(), "/");
+    actor
+        .dispatch(Action::UploadFolder(selected.clone()))
+        .unwrap();
+    wait(&mut actor, |c| {
+        if c.snapshot().busy {
+            assert!(!c.snapshot().rows.iter().any(|r| r.name == "Проект"));
+        }
+        !c.has_pending() && !c.snapshot().busy
+    });
+    assert_eq!(actor.snapshot().path(), "/Назначение");
+    assert_eq!(listed(&actor), [("Проект", true)]);
+    assert!(matches!(
+        actor.snapshot().transfer_notice,
+        Some((_, TransferNotice::Uploaded))
+    ));
+
+    open(&mut actor, "Проект", "/Назначение/Проект");
+    assert_eq!(
+        listed(&actor),
+        [
+            ("raw.bin", false),
+            ("zero.dat", false),
+            ("Вложено", true),
+            ("Пустая папка", true),
+        ]
+    );
+    let project_id = actor.snapshot().breadcrumbs.last().unwrap().path.clone();
+    open(
+        &mut actor,
+        "Пустая папка",
+        "/Назначение/Проект/Пустая папка",
+    );
+    assert!(actor.snapshot().rows.is_empty());
+    root(&mut actor);
+    assert_eq!(listed(&actor), [("Назначение", true), ("Соседняя", true)]);
+    open(&mut actor, "Соседняя", "/Соседняя");
+    assert!(actor.snapshot().rows.is_empty());
+    let saved = storage(&profile);
+    shutdown(actor);
+    assert_eq!(fs::read(selected.join("raw.bin")).unwrap(), main);
+
+    // Removal of only the disposable fixture proves the reopened Drive reads
+    // its private protected copies, not the original paths or an in-memory icon.
+    fs::remove_dir_all(selected).unwrap();
+    let mut reopened = open_offline(&profile);
+    assert_eq!(storage(&profile), saved);
+    open(&mut reopened, "Назначение", "/Назначение");
+    open(&mut reopened, "Проект", &project_id);
+    download(
+        &mut reopened,
+        "raw.bin",
+        &temp.path().join("raw.out"),
+        &main,
+    );
+    download(
+        &mut reopened,
+        "zero.dat",
+        &temp.path().join("zero.out"),
+        b"",
+    );
+    open(&mut reopened, "Вложено", "/Назначение/Проект/Вложено");
+    download(
+        &mut reopened,
+        "данные.txt",
+        &temp.path().join("encoded.out"),
+        text,
+    );
+    open(&mut reopened, "Пусто", "/Назначение/Проект/Вложено/Пусто");
+    assert!(reopened.snapshot().rows.is_empty());
+    shutdown(reopened);
+}
+
+#[test]
+fn rejects_case_and_exact_root_collisions_without_replacing_original_payload() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("private-profile");
+    let original = temp.path().join("original").join("Package");
+    let exact = temp.path().join("same").join("Package");
+    let folded = temp.path().join("different").join("pAcKaGe");
+    for (folder, bytes) in [
+        (&original, b"Unchanged original".as_slice()),
+        (&exact, b"Conflicting exact replacement".as_slice()),
+        (&folded, b"Conflicting case replacement".as_slice()),
+    ] {
+        fs::create_dir_all(folder.join("New nested child")).unwrap();
+        fs::write(folder.join("payload.bin"), bytes).unwrap();
+    }
+
+    let mut actor = open_offline(&profile);
+    create_folder(&mut actor, "Target");
+    open(&mut actor, "Target", "/Target");
+    actor.dispatch(Action::UploadFolder(original)).unwrap();
+    complete(&mut actor);
+    assert_eq!(listed(&actor), [("Package", true)]);
+    let id = row(&actor, "Package", true).id.clone();
+    rejected(&mut actor, &profile, exact);
+    rejected(&mut actor, &profile, folded);
+    assert_eq!(row(&actor, "Package", true).id, id);
+    open(&mut actor, "Package", "/Target/Package");
+    download(
+        &mut actor,
+        "payload.bin",
+        &temp.path().join("original-download"),
+        b"Unchanged original",
+    );
+    shutdown(actor);
+}
+
+#[test]
+fn rejects_profile_source_overlap_and_link_without_partial_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let owner = temp.path().join("owner");
+    fs::create_dir(&owner).unwrap();
+    let profile = owner.join("private-profile");
+    let mut actor = open_offline(&profile);
+    let inside = profile.join("inside-fixture");
+    fs::create_dir(&inside).unwrap();
+    fs::write(inside.join("must-not-copy.bin"), b"Inside profile").unwrap();
+    fs::write(owner.join("sibling.txt"), b"An unrelated synthetic file").unwrap();
+    rejected(&mut actor, &profile, owner.clone());
+    rejected(&mut actor, &profile, profile.clone());
+    rejected(&mut actor, &profile, inside);
+
+    let selected = owner.join("SelectedFolder");
+    fs::create_dir(&selected).unwrap();
+    fs::write(
+        selected.join("aaa-legitimate.txt"),
+        b"Must not be partially copied",
+    )
+    .unwrap();
+    let target = owner.join("sibling.txt");
+    let link = selected.join("zzz-link.txt");
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&target, &link);
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_file(&target, &link);
+    #[cfg(any(unix, windows))]
+    match created {
+        Ok(()) => rejected(&mut actor, &profile, selected),
+        // Hosted Windows runners may have neither Developer Mode nor the
+        // symbolic-link privilege. No escalation or system change in tests.
+        #[cfg(windows)]
+        Err(e) if e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(1314) => {}
+        Err(e) => panic!("synthetic symbolic link could not be created: {e}"),
+    }
+    // On Windows a synthetic hard link usually requires no elevated
+    // symbolic-link privilege; verify the independent file-identity guard.
+    let selected = owner.join("SelectedHardlink");
+    fs::create_dir(&selected).unwrap();
+    fs::write(selected.join("aaa-legitimate.txt"), b"No partial copy").unwrap();
+    match fs::hard_link(&target, selected.join("zzz-alias.txt")) {
+        Ok(()) => rejected(&mut actor, &profile, selected),
+        Err(e) if e.kind() == ErrorKind::Unsupported => {}
+        Err(e) => panic!("synthetic hard link could not be created: {e}"),
+    }
+    assert_eq!(fs::read(target).unwrap(), b"An unrelated synthetic file");
+    assert!(actor.snapshot().rows.is_empty());
+    shutdown(actor);
+}
+
+#[test]
+fn read_only_unavailable_live_profile_refuses_local_folder_before_account_open() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = temp.path().join("unavailable-profile");
+    fs::create_dir(&profile).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&profile, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let proxy = profile.join("telegram-proxy.json");
+    let invalid = b"intentionally invalid configuration; no route can be selected";
+    fs::write(&proxy, invalid).unwrap();
+    let selected = temp.path().join("local-source");
+    fs::create_dir(&selected).unwrap();
+    fs::write(selected.join("untouched.txt"), b"Do not open an account").unwrap();
+    // Route selection deterministically fails before an application ID, SQLite
+    // account, or network route is consulted. No environment changes required.
+    let mut actor = Controller::start(profile.clone(), true, false).unwrap();
+    wait(&mut actor, |c| {
+        c.snapshot().auth == Auth::Unavailable && !c.snapshot().busy
+    });
+    assert_eq!(actor.snapshot().mode, Mode::TelegramReadOnly);
+    assert!(!actor.snapshot().can_import_local_folder());
+    assert!(!profile.join("account").exists());
+    if actor.dispatch(Action::UploadFolder(selected)).is_ok() {
+        complete(&mut actor);
+    }
+    assert!(actor.snapshot().transfer_notice.is_none());
+    assert!(actor.snapshot().rows.is_empty());
+    assert_eq!(fs::read(proxy).unwrap(), invalid);
+    for relative in ["account", "catalog.json", "objects"] {
+        assert!(!profile.join(relative).exists());
+    }
+    shutdown(actor);
+}

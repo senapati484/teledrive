@@ -2,6 +2,7 @@
 pub mod backup_engine;
 mod backup_runtime;
 pub mod controller;
+mod folder_source;
 mod localization;
 pub mod proxy_config;
 mod proxy_probe;

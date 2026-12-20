@@ -132,8 +132,8 @@ impl BackupView {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-struct FileIdentity {
-    volume: u64,
+pub(crate) struct FileIdentity {
+    pub(crate) volume: u64,
     file: u64,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -512,17 +512,17 @@ fn plain_name(name: &OsStr) -> bool {
             && (!cfg!(windows) || (!s.contains(':') && !s.ends_with([' ', '.'])))
     }) && matches!(Path::new(name).components().next(), Some(Component::Normal(n)) if n == name)
 }
-struct OpenedDirectory {
-    path: PathBuf,
-    file: File,
-    chain: Vec<FileIdentity>,
+pub(crate) struct OpenedDirectory {
+    pub(crate) path: PathBuf,
+    pub(crate) file: File,
+    pub(crate) chain: Vec<FileIdentity>,
 }
 impl OpenedDirectory {
-    fn identity(&self) -> FileIdentity {
+    pub(crate) fn identity(&self) -> FileIdentity {
         *self.chain.last().expect("directory has an identity")
     }
 }
-fn open_chain(path: &Path) -> io::Result<OpenedDirectory> {
+pub(crate) fn open_chain(path: &Path) -> io::Result<OpenedDirectory> {
     if !valid_absolute(path) {
         return Err(bad("invalid local backup folder"));
     }
@@ -546,7 +546,7 @@ fn open_chain(path: &Path) -> io::Result<OpenedDirectory> {
 }
 
 #[cfg(windows)]
-fn known_local_app_data() -> io::Result<OpenedDirectory> {
+pub(crate) fn known_local_app_data() -> io::Result<OpenedDirectory> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr::null_mut, slice};
     use windows_sys::Win32::{
         System::Com::CoTaskMemFree,
@@ -686,7 +686,7 @@ fn sync_dir(path: &Path) -> io::Result<()> {
     let _ = path;
     Ok(())
 }
-fn open_directory(parent: &File, leaf: &OsStr) -> io::Result<File> {
+pub(crate) fn open_directory(parent: &File, leaf: &OsStr) -> io::Result<File> {
     if !plain_name(leaf) {
         return Err(bad("invalid local backup directory component"));
     }
@@ -694,14 +694,14 @@ fn open_directory(parent: &File, leaf: &OsStr) -> io::Result<File> {
     directory_identity(&file)?;
     Ok(file)
 }
-fn directory_identity(file: &File) -> io::Result<FileIdentity> {
+pub(crate) fn directory_identity(file: &File) -> io::Result<FileIdentity> {
     let m = file.metadata()?;
     if !m.is_dir() || unsafe_link(&m) {
         return Err(bad("linked local backup directory"));
     }
     Ok(identity(file, &m)?.0)
 }
-fn open_regular(parent: &File, leaf: &OsStr) -> io::Result<File> {
+pub(crate) fn open_regular(parent: &File, leaf: &OsStr) -> io::Result<File> {
     if !plain_name(leaf) {
         return Err(bad("invalid local backup file component"));
     }
@@ -727,7 +727,7 @@ fn open_regular(parent: &File, leaf: &OsStr) -> io::Result<File> {
     Ok(f)
 }
 #[cfg(unix)]
-fn identity(_f: &File, m: &Metadata) -> io::Result<(FileIdentity, u64)> {
+pub(crate) fn identity(_f: &File, m: &Metadata) -> io::Result<(FileIdentity, u64)> {
     use std::os::unix::fs::MetadataExt;
     Ok((
         FileIdentity {
@@ -738,7 +738,7 @@ fn identity(_f: &File, m: &Metadata) -> io::Result<(FileIdentity, u64)> {
     ))
 }
 #[cfg(windows)]
-fn identity(f: &File, _m: &Metadata) -> io::Result<(FileIdentity, u64)> {
+pub(crate) fn identity(f: &File, _m: &Metadata) -> io::Result<(FileIdentity, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
