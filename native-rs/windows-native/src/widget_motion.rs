@@ -866,13 +866,14 @@ mod gdi {
     /// Animate only the already-laid-out Settings flow. The destination is
     /// the caller's private frame, painted with fixed chrome (not body).
     /// Its rounded sheet, AA border, header, rail and other dirty clipping
-    /// are never sent through a scaled bitmap. A failed capture writes no
-    /// pixels; the caller can draw the ordinary body on that same frame.
+    /// are never sent through a scaled bitmap. A failed transformed capture
+    /// writes no pixels to the target. A quantized identity pose is drawn
+    /// directly into the caller's private frame, with the same clipping.
     ///
     /// # Safety
     /// The target DC belongs to this thread. The callback draws only moving
-    /// content in client coordinates into the bounded scratch DC. It must
-    /// not retain the DC nor clip to the original (untransformed) viewport.
+    /// content in client coordinates. It must not retain the DC nor clip to
+    /// the original viewport when drawing into a transformed scratch DC.
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn composite_settings_body(
         target: HDC,
@@ -890,9 +891,7 @@ mod gdi {
         if m.alpha == 0 {
             return true;
         }
-        if m.alpha == 255 && m.destination == content {
-            return false;
-        }
+        let identity = m.alpha == 255 && m.destination == content;
         let Some(visible) = clip.intersect(m.destination) else {
             return true;
         };
@@ -900,7 +899,7 @@ mod gdi {
             let Some(_saved) = Saved::new(target) else {
                 return false;
             };
-            let c = clip.rect().win();
+            let c = (if identity { visible } else { clip }).rect().win();
             let clipped = IntersectClipRect(target, c.left, c.top, c.right, c.bottom);
             if clipped == RGN_ERROR {
                 return false;
@@ -914,6 +913,12 @@ mod gdi {
                     Some(false) => return true,
                     None => return false,
                 }
+            }
+            if identity {
+                // The easing can round to full alpha and no pixel movement
+                // before its 450 ms deadline. This is a valid active frame,
+                // not a failed capture. Avoid a bitmap that cannot change it.
+                return draw_body(target);
             }
             // Also honor the existing paint's dirty clip, without allocating
             // for the rest of the flow or redisplaying the fixed chrome.
@@ -1135,6 +1140,101 @@ mod tests {
             assert!(m.contains(r.x + 1, r.y + sh / 2));
             assert!(!m.contains(r.x, r.y + sh / 2));
             assert!(!m.contains(r.x + sh / 2, r.y));
+        }
+    }
+
+    fn final_active_settings_sample() -> Frame {
+        let started = Instant::now();
+        let mut entrance = SettingsEntrance::default();
+        assert!(entrance.set_page(Some(1), started, Policy::Full));
+        let frame = entrance.frame(started + ms(425), Policy::Full).unwrap();
+        assert_ne!(frame, Frame::SHOWN);
+        assert_eq!(entrance.frame(started + ms(450), Policy::Full), None);
+        frame
+    }
+
+    #[test]
+    fn settings_can_quantize_to_identity_before_the_entrance_is_complete() {
+        let frame = final_active_settings_sample();
+        for (dpi, scale) in [(96, 2), (144, 3)] {
+            let clip = DeviceRect::new(125 * scale, 30 * scale, 300 * scale, 255 * scale);
+            let content = DeviceRect::new(148 * scale, -40 * scale, 284 * scale, 470 * scale);
+            let pose = PanelPlacement::for_content(clip, content, dpi, frame).unwrap();
+            assert_eq!(pose.alpha, 255);
+            assert_eq!(pose.destination, content);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn final_active_settings_identity_draws_directly_with_corner_and_dirty_clips() {
+        use crate::{
+            motion_surface::{fill, tests::Pixels},
+            paint::Rect,
+        };
+        use windows_sys::Win32::Graphics::Gdi::{ExcludeClipRect, PtVisible, RestoreDC, SaveDC};
+        let frame = final_active_settings_sample();
+        for (dpi, scale) in [(96, 2), (144, 3)] {
+            let client = Rect::new(0, 0, 65 * scale, 60 * scale);
+            let target = Pixels::new(client.w, client.h);
+            let sheet = Rect::new(6 * scale, 4 * scale, 51 * scale, 48 * scale);
+            let corner = 10 * scale;
+            let contour =
+                PanelContour::new(DeviceRect::new(sheet.x, sheet.y, sheet.w, sheet.h), corner);
+            let clip = DeviceRect::new(sheet.x + 1, sheet.y + 1, sheet.w - 2, sheet.h - 2);
+            let hole = Rect::new(20 * scale, 21 * scale, 3 * scale, 4 * scale).win();
+            let (parent, surface, stroke, mark) = (0x00fdfaf8, 0x00ffffff, 0x00e1e1e1, 0x0051300a);
+            unsafe {
+                assert!(fill(target.dc, client, parent));
+                assert!(crate::native_aa::rounded_box(
+                    target.dc,
+                    sheet.win(),
+                    corner,
+                    surface,
+                    Some(stroke)
+                ));
+                let mut protected = Vec::new();
+                for x in 0..corner {
+                    for y in 0..corner {
+                        for xx in [sheet.x + x, sheet.x + sheet.w - 1 - x] {
+                            for yy in [sheet.y + y, sheet.y + sheet.h - 1 - y] {
+                                if !contour.contains(xx, yy) {
+                                    protected.push((xx, yy, target.pixel(xx, yy)));
+                                }
+                            }
+                        }
+                    }
+                }
+                let saved = SaveDC(target.dc);
+                assert_ne!(saved, 0);
+                assert!(
+                    ExcludeClipRect(target.dc, hole.left, hole.top, hole.right, hole.bottom) > 1
+                );
+                assert!(composite_settings_body(
+                    target.dc,
+                    clip,
+                    clip,
+                    Some(contour),
+                    dpi,
+                    frame,
+                    surface,
+                    |direct| {
+                        assert_eq!(direct, target.dc, "identity must not allocate a capture");
+                        fill(direct, client, mark)
+                    },
+                ));
+                // Restore the caller's complex dirty clip, not the rounded
+                // intersection passed temporarily to the direct body painter.
+                assert_ne!(PtVisible(target.dc, sheet.x, sheet.y), 0);
+                assert_eq!(PtVisible(target.dc, hole.left, hole.top), 0);
+                assert_ne!(RestoreDC(target.dc, saved), 0);
+                assert_eq!(target.pixel(30 * scale, 28 * scale), mark);
+                assert_eq!(target.pixel(hole.left, hole.top), surface);
+                assert_eq!(target.pixel(0, 0), parent);
+                for (x, y, pixel) in protected {
+                    assert_eq!(target.pixel(x, y), pixel, "dpi={dpi} pixel {x} {y}");
+                }
+            }
         }
     }
 
