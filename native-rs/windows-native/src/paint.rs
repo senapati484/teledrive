@@ -551,6 +551,7 @@ pub struct Layout {
     category_blend: Option<[u8; CATEGORIES.len()]>,
     filter_press: Option<(Hit, f32)>,
     new_visible: bool,
+    content_top: i32,
 }
 impl Layout {
     pub fn new(client: Rect, dpi: u32, s: &Snapshot, scroll: i32) -> Self {
@@ -576,16 +577,26 @@ impl Layout {
             (p(102), p(122))
         };
         let header_tools = HeaderTools::new(client.right(), header, dpi, s.ready);
+        // A live storage has no banner/separator above the Drive content.
+        // Keep the local-only profile notice as a distinct useful state.
+        let content_top = sheet.y - if s.mode.is_telegram() { p(34) } else { 0 };
         let drive_tools = DriveTools::new(
             list_x,
-            sheet.y + p(57),
+            content_top + p(57),
             list_width,
             dpi,
             (s.ready && s.scope == Scope::Drive).then_some(folder_width),
         );
-        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi, widths, sort_width);
+        let chips = DriveChips::new(
+            list_x,
+            content_top + p(88),
+            list_width,
+            dpi,
+            widths,
+            sort_width,
+        );
         let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
-        let body_top = sheet.y
+        let body_top = content_top
             + p(if s.grid || s.rows.is_empty() {
                 134
             } else {
@@ -677,6 +688,7 @@ impl Layout {
             category_blend: None,
             filter_press: None,
             new_visible: new_visible(s),
+            content_top,
         }
     }
     pub fn scrollbar(self) -> Option<Scrollbar> {
@@ -863,7 +875,7 @@ impl Layout {
                 index,
                 Rect::new(
                     self.list.x + i as i32 * slot,
-                    self.sheet.y + self.p(38),
+                    self.content_top + self.p(38),
                     slot - self.p(5),
                     self.p(38),
                 ),
@@ -873,7 +885,7 @@ impl Layout {
     fn selection(self, i: u8) -> Rect {
         Rect::new(
             self.list.x + self.p(if i == 0 { 0 } else { 40 }),
-            self.sheet.y + self.p(126) + self.chips.extra,
+            self.content_top + self.p(126) + self.chips.extra,
             self.p(if i == 0 { 38 } else { 156 }),
             self.p(37),
         )
@@ -928,7 +940,7 @@ impl Layout {
             Hit::Category(i) => *self.chips.categories.get(i)?,
             Hit::Bread(_) => Rect::new(
                 self.list.x,
-                self.sheet.y + self.p(38),
+                self.content_top + self.p(38),
                 self.drive_tools.first_x() - self.list.x - self.p(12),
                 self.p(38),
             ),
@@ -3903,28 +3915,25 @@ unsafe fn paint_body(
         storage_card(dc, l, s, &f, p);
         round(dc, l.sheet, l.p(20), p.sheet_border());
         round(dc, l.sheet.inset(1, 1), l.p(19), p.surface);
-        let flag = if matches!(s.mode, crate::state::Mode::Offline) {
-            t(
-                lang,
-                "Local catalog · offline. Changes stay in this profile.",
-                "Локальный каталог · офлайн. Изменения остаются в этом профиле.",
-            )
-        } else {
-            t(lang, "Telegram Cloud Storage", "Хранилище Telegram")
-        };
-        text(
-            dc,
-            Rect::new(l.list.x, l.sheet.y + l.p(7), l.list.w, l.p(24)),
-            flag,
-            f.small,
-            p.secondary_text,
-            false,
-        );
-        fill(
-            dc,
-            Rect::new(l.list.x, l.sheet.y + l.p(34), l.list.w, 1),
-            p.border,
-        );
+        if s.mode == crate::state::Mode::Offline {
+            text(
+                dc,
+                Rect::new(l.list.x, l.sheet.y + l.p(7), l.list.w, l.p(24)),
+                t(
+                    lang,
+                    "Local catalog · offline. Changes stay in this profile.",
+                    "Локальный каталог · офлайн. Изменения остаются в этом профиле.",
+                ),
+                f.small,
+                p.secondary_text,
+                false,
+            );
+            fill(
+                dc,
+                Rect::new(l.list.x, l.sheet.y + l.p(34), l.list.w, 1),
+                p.border,
+            );
+        }
         if l.settings {
             text(
                 dc,
@@ -4014,7 +4023,7 @@ unsafe fn paint_body(
                     dc,
                     Rect::new(
                         l.list.x,
-                        l.sheet.y + l.p(40),
+                        l.content_top + l.p(40),
                         l.drive_tools.first_x() - l.list.x - l.p(12),
                         l.p(35),
                     ),
@@ -4213,7 +4222,7 @@ unsafe fn paint_body(
             if l.selected {
                 let bar = Rect::new(
                     l.list.x,
-                    l.sheet.y + l.p(124) + l.chips.extra,
+                    l.content_top + l.p(124) + l.chips.extra,
                     l.list.w,
                     l.p(40),
                 );
@@ -4850,6 +4859,36 @@ mod tests {
                 typed.hit(r.x + r.w / 2, r.y + r.h / 2, &s),
                 Hit::SearchClear
             );
+        }
+    }
+
+    #[test]
+    fn telegram_storage_banner_no_longer_reserves_space_above_drive_tabs() {
+        for (w, h) in [(774, 493), (1080, 680)] {
+            for dpi in [96, 120, 144] {
+                let client = Rect::new(0, 0, px(dpi, w), px(dpi, h));
+                let mut local = Snapshot::starting(crate::state::Mode::Offline);
+                local.ready = true;
+                local.catalog_loaded = true;
+                let mut live = local.clone();
+                live.mode = crate::state::Mode::TelegramReadOnly;
+                let ordinary = Layout::new(client, dpi, &local, 0);
+                let compact = Layout::new(client, dpi, &live, 0);
+                let gap = px(dpi, 34);
+                assert_eq!(ordinary.sheet, compact.sheet);
+                assert_eq!(ordinary.list.y - compact.list.y, gap);
+                assert_eq!(
+                    ordinary.drive_tools.toggle.y - compact.drive_tools.toggle.y,
+                    gap
+                );
+                let first = compact.hover_rect(Hit::Category(0)).unwrap();
+                assert!(first.y > compact.sheet.y);
+                assert!(compact.list.y >= first.bottom());
+                assert_eq!(
+                    compact.hit(first.x + first.w / 2, first.y + first.h / 2, &live),
+                    Hit::Category(0),
+                );
+            }
         }
     }
 
