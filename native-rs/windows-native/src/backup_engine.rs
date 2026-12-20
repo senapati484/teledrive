@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Opt-in, offline device backups. The native actor owns the private profile
+//! Local stage of opt-in device backups. The native actor owns the private profile
 //! lock. Blocking calls here belong on a worker, not the window thread.
 //! Snapshots are plain local bytes, protected by their per-user directory;
-//! they are not encrypted at rest and are not sent to Telegram.
+//! only a separately confirmed binding permits the actor to mirror them.
+#[path = "backup_mirror.rs"]
+pub(crate) mod mirror;
 
 use cap_primitives::fs::{FollowSymlinks, OpenOptions, open, open_dir_nofollow};
 use cap_std::{ambient_authority, fs::Dir};
@@ -120,6 +122,10 @@ pub struct BackupRun {
 
 #[derive(Debug, Clone)]
 pub struct BackupView {
+    /// Selected private channel, or local copies only.
+    pub mirror_channel: Option<i64>,
+    /// Delete unchanged originals only after downloading and verifying each remote copy.
+    pub cleanup: bool,
     /// User-defined glob patterns relative to each source.
     pub exclusions: Vec<String>,
     pub sources: Vec<BackupSource>,
@@ -149,6 +155,12 @@ struct Source {
 #[derive(Debug, Serialize, Deserialize)]
 struct Config {
     #[serde(default)]
+    mirror_channel: Option<i64>,
+    #[serde(default)]
+    device: String,
+    #[serde(default)]
+    cleanup: bool,
+    #[serde(default)]
     exclusions: Vec<String>,
     version: u8,
     next_id: u64,
@@ -159,6 +171,9 @@ struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            mirror_channel: None,
+            device: String::new(),
+            cleanup: false,
             exclusions: Vec::new(),
             version: 1,
             next_id: 1,
@@ -255,6 +270,10 @@ impl BackupEngine {
         let mut ids = HashSet::new();
         let mut roots = HashSet::new();
         if config.version != 1
+            || (config.cleanup && config.mirror_channel.is_none())
+            || (config.mirror_channel.is_some()
+                && (config.device.len() != 16
+                    || !config.device.bytes().all(|b| b.is_ascii_hexdigit())))
             || config.next_id == 0
             || config.sources.len() > MAX_ROOTS
             || config.sources.iter().any(|s| {
@@ -336,6 +355,8 @@ impl BackupEngine {
             ))
         };
         Ok(BackupView {
+            mirror_channel: config.mirror_channel,
+            cleanup: config.cleanup,
             exclusions: config.exclusions,
             sources: config
                 .sources
@@ -384,6 +405,7 @@ impl BackupEngine {
             identity: dir.identity(),
             path: dir.path,
         });
+        config.cleanup = false;
         self.write_config(&config)?;
         self.view_config(config)
     }
@@ -406,6 +428,7 @@ impl BackupEngine {
         let _guard = self.lock()?;
         let mut config = self.config()?;
         config.exclusions = patterns;
+        config.cleanup = false;
         self.write_config(&config)?;
         self.view_config(config)
     }
@@ -1242,7 +1265,7 @@ impl<R: Read, W: Write> Read for CopyReader<'_, R, W> {
 mod tests {
     use super::*;
 
-    fn setup() -> (tempfile::TempDir, BackupEngine, PathBuf) {
+    pub(super) fn setup() -> (tempfile::TempDir, BackupEngine, PathBuf) {
         #[cfg(windows)]
         let tmp = tempfile::tempdir_in(known_local_app_data().unwrap().path).unwrap();
         #[cfg(not(windows))]

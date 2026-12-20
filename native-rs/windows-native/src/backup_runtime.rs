@@ -13,6 +13,10 @@ use tokio::task::JoinHandle;
 
 #[derive(Clone, Debug)]
 pub enum BackupRequest {
+    /// Bind a private Telegram destination; None means local-only.
+    Mirror(Option<i64>),
+    /// Change the separately confirmed cleanup preference.
+    Cleanup(bool),
     /// Replace all relative exclude rules after validation.
     Exclusions(Vec<String>),
     /// Verify objects against the manifest and re-copy damaged entries.
@@ -26,6 +30,7 @@ pub enum BackupRequest {
 
 #[derive(Clone, Debug, Default)]
 pub struct BackupSnapshot {
+    pub(crate) cancel: Option<Arc<AtomicBool>>,
     pub view: Option<Arc<BackupView>>,
     pub running: bool,
     pub cancelling: bool,
@@ -41,6 +46,7 @@ pub(crate) struct BackupRuntime {
     pending: Option<JoinHandle<io::Result<BackupView>>>,
     cancel: Option<Arc<AtomicBool>>,
     retry_after: u64,
+    mirrored: Option<(i64, u64, bool)>,
 }
 impl BackupRuntime {
     pub async fn open(profile: PathBuf) -> Self {
@@ -85,6 +91,8 @@ impl BackupRuntime {
         }
 
         let outcome = tokio::task::spawn_blocking(move || match request {
+            BackupRequest::Mirror(channel) => engine.set_mirror(channel),
+            BackupRequest::Cleanup(on) => engine.set_cleanup(on),
             BackupRequest::Add(path) => engine.add_source(&path),
             BackupRequest::Remove(id) => engine.remove_source(id),
             BackupRequest::SetSchedule(schedule) => engine.set_schedule(schedule),
@@ -94,6 +102,7 @@ impl BackupRuntime {
         .await;
         match outcome {
             Ok(Ok(view)) => {
+                self.mirrored = None;
                 self.snapshot.view = Some(Arc::new(view));
                 self.retry_after = 0;
             }
@@ -113,6 +122,7 @@ impl BackupRuntime {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(Arc::clone(&cancel));
+        self.snapshot.cancel = Some(Arc::clone(&cancel));
         self.snapshot.running = true;
         self.snapshot.cancelling = false;
         self.pending = Some(tokio::task::spawn_blocking(move || {
@@ -163,9 +173,36 @@ impl BackupRuntime {
         }
     }
 
-    pub fn finished(&mut self, result: RunResult) {
+    pub async fn finished(
+        &mut self,
+        result: RunResult,
+        session: &mut re_teledrive::native_session::Session,
+    ) {
         self.pending.take();
+        if let (Ok(Ok(view)), Some(engine), Some(cancel)) = (&result, &self.engine, &self.cancel)
+            && let Some(channel) = view.mirror_channel
+            && let Some(run) = view
+                .last_run
+                .as_ref()
+                .filter(|run| run.status == crate::backup_engine::BackupStatus::Success)
+            && self.mirrored != Some((channel, run.completed_unix_ms, view.cleanup))
+        {
+            if engine
+                .mirror(session, channel, view.cleanup, cancel)
+                .await
+                .is_err()
+                || cancel.load(Ordering::Acquire)
+            {
+                self.snapshot.error = Some(
+                    "Telegram backup incomplete. Check the selected channel and write access; retry from Backup.",
+                );
+            } else {
+                self.snapshot.error = None;
+                self.mirrored = Some((channel, run.completed_unix_ms, view.cleanup));
+            }
+        }
         self.cancel = None;
+        self.snapshot.cancel = None;
         self.snapshot.running = false;
         self.snapshot.cancelling = false;
         match result {

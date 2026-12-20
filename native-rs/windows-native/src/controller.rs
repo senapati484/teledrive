@@ -360,6 +360,11 @@ impl Controller {
     }
 
     pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
+        if matches!(action, Action::Backup(crate::state::BackupRequest::Cancel))
+            && let Some(cancel) = &self.snapshot.backup.cancel
+        {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
         }
@@ -1151,7 +1156,13 @@ async fn run_actor(
                 _=stop.changed()=>break,
                 a=rx.recv()=>a,
                 result=backup.completed()=>{
-                    backup.finished(result);
+                    backup.finished(result,&mut session).await;
+                    if backup.snapshot.view.as_ref().is_some_and(|v|v.mirror_channel.is_some()) {
+                        storage_summary(&mut session,&mut m).await;
+                        m.project_folders(session.files());
+                        quick_catalog.invalidate();
+                        if m.project(session.files(),now()).is_err() { m.frame.rows.clear(); }
+                    }
                     m.frame.backup = backup.snapshot.clone();
                     publish(out, m.frame.clone(), false, 0);
                     continue;
