@@ -4,13 +4,14 @@
 use crate::backup_runtime::{BackupRuntime, wait_tick};
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
-    Action, Auth, Language, Mode, Model, Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope,
-    SearchSuggestions, Snapshot,
+    Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model, Preview, ProxyChange,
+    ProxyFeedback, QrCode, Row, Scope, SearchSuggestions, Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_session::{
-    LocalFolderImportError, OwnedConnectionRoute, ProfileOpenIssue, Session, classify_profile_open,
+    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, OwnedConnectionRoute,
+    ProfileOpenIssue, Session, TelegramApplication, classify_profile_open,
 };
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -167,6 +168,18 @@ pub struct Controller {
 }
 impl Controller {
     pub fn start(profile: PathBuf, live: bool, writable: bool) -> Result<Self, String> {
+        Self::start_worker(profile, live, writable, None)
+    }
+    #[cfg(windows)]
+    pub fn start_login_fixture(profile: PathBuf, case: LoginStartupCase) -> Result<Self, String> {
+        Self::start_worker(profile, true, false, Some(case))
+    }
+    fn start_worker(
+        profile: PathBuf,
+        live: bool,
+        writable: bool,
+        fixture: Option<LoginStartupCase>,
+    ) -> Result<Self, String> {
         let mode = Mode::from_flags(live, writable)?;
         let (sender, rx) = mpsc::channel(QUEUE_LIMIT);
         let (stop, halt) = watch::channel(false);
@@ -182,12 +195,20 @@ impl Controller {
                     .enable_all()
                     .build()
                 {
-                    Ok(rt) => rt.block_on(run_actor(
-                        profile, mode, rx, halt, &out, quick_rx, &quick_out,
-                    )),
+                    Ok(rt) => {
+                        if let Some(case) = fixture {
+                            rt.block_on(run_login_fixture(case, rx, halt, &out));
+                        } else {
+                            rt.block_on(run_actor(
+                                profile, mode, rx, halt, &out, quick_rx, &quick_out,
+                            ));
+                        }
+                    }
                     Err(_) => {
                         let mut s = Snapshot::starting(mode);
                         s.auth = Auth::Unavailable;
+                        s.login_issue =
+                            mode.is_telegram().then_some(LoginIssue::ProfileUnavailable);
                         s.busy = false;
                         s.status = "Could not start the storage worker".into();
                         publish(&out, s, true, 0);
@@ -439,12 +460,18 @@ impl Controller {
         if worker_finished && mailbox_read {
             let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
             self.sender = None;
+            self.snapshot.login_recovery = false;
             self.pending_views = 0;
             self.pending_thumbnails = false;
             self.quick_pending = false;
             self.quick_displayed = None;
             if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
                 self.snapshot.auth = Auth::Unavailable;
+                self.snapshot.login_issue = self
+                    .snapshot
+                    .mode
+                    .is_telegram()
+                    .then_some(LoginIssue::ProfileUnavailable);
                 self.snapshot.ready = false;
                 self.snapshot.catalog_loaded = false;
                 self.snapshot.capabilities = Default::default();
@@ -509,6 +536,9 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
         .await
         .map_err(|_| "Could not read the private profile".to_owned())?;
     m.refresh_state(&v);
+    let (issue, attempt) = session.native_login_outcome();
+    m.frame.login_issue = issue.map(login_issue);
+    m.frame.login_attempt = attempt;
     if m.frame.auth == Auth::Unavailable {
         // The native recovery view holds the exclusive profile but exposes
         // no catalog/read/write commands to the client.
@@ -623,20 +653,11 @@ async fn open_profile(
             return None;
         }
         let mut loaded = None;
-        let attempt = Session::open_native_configured(
+        let attempt = Session::open_native_login(
             profile.to_path_buf(),
             mode.is_telegram(),
             mode == Mode::TelegramWritable,
-            |locked_profile| {
-                let route = ProxyRoute::load(locked_profile)?;
-                let selected = match &route {
-                    ProxyRoute::Environment => OwnedConnectionRoute::Environment,
-                    ProxyRoute::Direct => OwnedConnectionRoute::Direct,
-                    ProxyRoute::Socks5(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
-                };
-                loaded = Some(route);
-                Ok(selected)
-            },
+            |locked_profile| select_login(locked_profile, &mut loaded),
         );
         let result = tokio::select! {biased;_=stop.changed()=>return None,r=attempt=>r};
         match result {
@@ -667,6 +688,110 @@ async fn open_profile(
         }
     }
 }
+fn login_issue(issue: NativeConnectIssue) -> LoginIssue {
+    match issue {
+        NativeConnectIssue::MissingConfiguration => LoginIssue::MissingConfiguration,
+        NativeConnectIssue::InvalidConfiguration => LoginIssue::InvalidConfiguration,
+        NativeConnectIssue::ConfigurationUnavailable => LoginIssue::ConfigurationUnavailable,
+        NativeConnectIssue::RouteUnavailable => LoginIssue::RouteUnavailable,
+        NativeConnectIssue::SessionUnavailable => LoginIssue::SessionUnavailable,
+        NativeConnectIssue::ApplicationRejected => LoginIssue::ApplicationRejected,
+        NativeConnectIssue::ConnectionUnavailable => LoginIssue::ConnectionUnavailable,
+    }
+}
+
+fn select_login(
+    path: &std::path::Path,
+    loaded: &mut Option<ProxyRoute>,
+) -> Result<NativeTelegramSettings, NativeConnectIssue> {
+    let route = ProxyRoute::load(path).map_err(|_| NativeConnectIssue::RouteUnavailable)?;
+    let selected = match &route {
+        ProxyRoute::Environment => OwnedConnectionRoute::Environment,
+        ProxyRoute::Direct => OwnedConnectionRoute::Direct,
+        ProxyRoute::Socks5(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
+    };
+    *loaded = Some(route);
+    let application = crate::telegram_setup::load(path)?;
+    Ok(NativeTelegramSettings {
+        route: selected,
+        application,
+    })
+}
+
+fn login_proxy_state(frame: &mut Snapshot, route: Option<ProxyRoute>) {
+    if !frame.mode.is_telegram() {
+        return;
+    }
+    frame.proxy.editable = route.is_some();
+    frame.proxy.saved = route;
+    frame.proxy.feedback = match frame.login_issue {
+        Some(LoginIssue::RouteUnavailable) => Some(ProxyFeedback::Unreadable),
+        Some(LoginIssue::ConnectionUnavailable) => Some(ProxyFeedback::NoConnection),
+        _ => None,
+    };
+    if matches!(frame.auth, Auth::Ready | Auth::Phone) {
+        frame.proxy.running = frame.proxy.saved.clone();
+    }
+}
+
+// This packaged fixture is never an SDK, credential-store, or profile
+// emulation. It only injects closed outcomes and uses the real UI actor queue
+// and paint paths. Main admits it on specially named disposable local roots.
+async fn run_login_fixture(
+    case: LoginStartupCase,
+    mut rx: mpsc::Receiver<QueueItem>,
+    mut stop: watch::Receiver<bool>,
+    out: &Shared,
+) {
+    let mut m = Model::new(Mode::TelegramReadOnly);
+    m.frame.language = startup_language();
+    m.frame.login_recovery = true;
+    let settle = |m: &mut Model| {
+        let (issue, auth) = match case {
+            LoginStartupCase::MissingConfigFresh => {
+                (Some(LoginIssue::MissingConfiguration), Auth::Unavailable)
+            }
+            LoginStartupCase::InvalidConfigExistingLocal => {
+                (Some(LoginIssue::InvalidConfiguration), Auth::Unavailable)
+            }
+            LoginStartupCase::TransportFailureRetry => {
+                (Some(LoginIssue::ConnectionUnavailable), Auth::Unavailable)
+            }
+            LoginStartupCase::PhoneReady => (None, Auth::Phone),
+        };
+        m.refresh_state(&json!({"auth":auth.as_str(),"mode":"telegram","language":m.frame.language.as_str(),
+            "theme": if auth == Auth::Phone { "light" } else { "dark" }, "capabilities":if auth == Auth::Phone { vec!["login_qr"] } else { vec![] }}));
+        m.frame.login_issue = issue;
+        m.frame.busy = false;
+        m.frame.status = ready_text(m);
+        publish(out, m.frame.clone(), true, 0);
+    };
+    if matches!(
+        case,
+        LoginStartupCase::TransportFailureRetry | LoginStartupCase::PhoneReady
+    ) {
+        m.frame.login_attempt = 1;
+    }
+    settle(&mut m);
+    loop {
+        match tokio::select! { biased; _=stop.changed()=>None, value=rx.recv()=>value } {
+            None => return,
+            Some(QueueItem::Action(Action::RetryTelegram))
+                if case == LoginStartupCase::TransportFailureRetry =>
+            {
+                m.frame.login_attempt += 1;
+                m.frame.auth = Auth::Starting;
+                m.frame.login_issue = None;
+                m.frame.busy = true;
+                publish(out, m.frame.clone(), false, 0);
+                tokio::select! { biased; _=stop.changed()=>return, _=tokio::time::sleep(Duration::from_millis(250))=>{} }
+                settle(&mut m);
+            }
+            _ => publish(out, m.frame.clone(), true, 0),
+        }
+    }
+}
+
 async fn change_proxy(
     profile: &std::path::Path,
     m: &mut Model,
@@ -712,15 +837,13 @@ async fn run_actor(
                 m.frame.language = language;
                 m.frame.status = startup_failure(language, issue).into();
                 m.frame.auth = Auth::Unavailable;
+                m.frame.login_issue = mode.is_telegram().then_some(LoginIssue::ProfileUnavailable);
                 m.frame.busy = false;
                 publish(out, m.frame, true, 0);
                 return;
             }
         };
-    if mode.is_telegram() {
-        m.frame.proxy.editable = loaded_route.is_some();
-        m.frame.proxy.saved = loaded_route;
-    }
+    m.frame.login_recovery = mode.is_telegram();
     let boot = async {
         state(&mut session, &mut m).await?;
         if m.frame.ready {
@@ -733,17 +856,7 @@ async fn run_actor(
         Ok::<_, String>(())
     };
     let result = tokio::select! {biased;_=stop.changed()=>return,r=boot=>r};
-    if mode.is_telegram() {
-        if m.frame.auth == Auth::Unavailable {
-            m.frame.proxy.feedback = Some(if m.frame.proxy.editable {
-                ProxyFeedback::NoConnection
-            } else {
-                ProxyFeedback::Unreadable
-            });
-        } else if matches!(m.frame.auth, Auth::Ready | Auth::Phone) {
-            m.frame.proxy.running = m.frame.proxy.saved.clone();
-        }
-    }
+    login_proxy_state(&mut m.frame, loaded_route);
     let mut backup = BackupRuntime::open(profile.clone(), !mode.is_telegram()).await;
     m.frame.backup = backup.snapshot.clone();
     m.frame.busy = false;
@@ -880,6 +993,41 @@ async fn run_actor(
             QueueItem::Action(action) => action,
         };
         action = match action {
+            Action::RetryTelegram | Action::ConfigureTelegram { .. } => {
+                if !m.frame.login_recovery || m.frame.auth != Auth::Unavailable {
+                    publish(out, m.frame.clone(), true, 0);
+                    continue;
+                }
+                if let Action::ConfigureTelegram { input } = action {
+                    let configured = TelegramApplication::parse(&input)
+                        .and_then(|settings| crate::telegram_setup::save(&profile, &settings));
+                    if let Err(issue) = configured {
+                        m.frame.login_issue = Some(login_issue(issue));
+                        m.frame.status = ready_text(&m);
+                        m.frame.busy = false;
+                        publish(out, m.frame.clone(), true, 0);
+                        continue;
+                    }
+                }
+                m.frame.auth = Auth::Starting;
+                m.frame.login_issue = None;
+                m.frame.busy = true;
+                publish(out, m.frame.clone(), false, 0);
+                let mut route = None;
+                tokio::select! {biased; _=stop.changed()=>break, _=session.retry_native_login(|locked| select_login(locked, &mut route))=>{}}
+                let mut result = state(&mut session, &mut m).await;
+                if result.is_ok() && m.frame.auth == Auth::Ready {
+                    result = tokio::select! {biased; _=stop.changed()=>break, result=sync_catalog(&mut session,&mut m)=>result};
+                }
+                login_proxy_state(&mut m.frame, route);
+                m.project_folders(session.files());
+                let view = m.project(session.files(), now());
+                quick_catalog.invalidate();
+                m.frame.status = result.and(view).err().unwrap_or_else(|| ready_text(&m));
+                m.frame.busy = false;
+                publish(out, m.frame.clone(), true, 0);
+                continue;
+            }
             Action::SetProxy(change) => {
                 // Testing does not replace or close the current SDK session.
                 // A proxy rejection must leave the previous choice unchanged.
@@ -1122,10 +1270,20 @@ fn ready_text(m: &Model) -> String {
             l.text("Telegram · read only", "Telegram · только чтение")
         }
         Auth::Ready => l.text("Telegram · write enabled", "Telegram · запись разрешена"),
+        Auth::Unavailable
+            if m.frame
+                .login_issue
+                .is_some_and(LoginIssue::needs_configuration) =>
+        {
+            l.text(
+                "Telegram application settings required",
+                "Нужны настройки приложения Telegram",
+            )
+        }
         Auth::Unavailable if m.frame.mode.is_telegram() && m.frame.proxy.feedback.is_some() => l
             .text(
-                "Telegram unavailable. See Network settings.",
-                "Telegram недоступен. Проверьте настройки сети.",
+                "Telegram connection unavailable",
+                "Подключение к Telegram недоступно",
             ),
         _ => l.text("Private profile unavailable", "Профиль недоступен"),
     }

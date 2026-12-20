@@ -195,6 +195,56 @@ impl Language {
             .unwrap_or_default()
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginIssue {
+    MissingConfiguration,
+    InvalidConfiguration,
+    ConfigurationUnavailable,
+    RouteUnavailable,
+    SessionUnavailable,
+    ConnectionUnavailable,
+    ApplicationRejected,
+    ProfileUnavailable,
+}
+impl LoginIssue {
+    pub fn needs_configuration(self) -> bool {
+        matches!(
+            self,
+            Self::MissingConfiguration
+                | Self::InvalidConfiguration
+                | Self::ConfigurationUnavailable
+                | Self::ApplicationRejected
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginStartupCase {
+    MissingConfigFresh,
+    InvalidConfigExistingLocal,
+    TransportFailureRetry,
+    PhoneReady,
+}
+impl LoginStartupCase {
+    pub fn from_fixture_value(value: &std::ffi::OsStr) -> Option<Self> {
+        Some(match value.to_str()? {
+            "missing-config-fresh" => Self::MissingConfigFresh,
+            "invalid-config-existing" => Self::InvalidConfigExistingLocal,
+            "transport-failure-retry" => Self::TransportFailureRetry,
+            "phone-ready" => Self::PhoneReady,
+            _ => return None,
+        })
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::MissingConfigFresh => "missing-config-fresh",
+            Self::InvalidConfigExistingLocal => "invalid-config-existing",
+            Self::TransportFailureRetry => "transport-failure-retry",
+            Self::PhoneReady => "phone-ready",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Auth {
     #[default]
@@ -465,6 +515,9 @@ pub struct Snapshot {
     pub desktop: DesktopPrefs,
     pub transfer_notice: Option<(u64, TransferNotice)>,
     pub auth: Auth,
+    pub login_issue: Option<LoginIssue>,
+    pub login_attempt: u64,
+    pub login_recovery: bool,
     pub category: Option<FileCategory>,
     pub filters: SearchFilters,
     pub sort: ViewSort,
@@ -501,6 +554,9 @@ impl Snapshot {
             desktop: DesktopPrefs::default(),
             transfer_notice: None,
             auth: Auth::Starting,
+            login_issue: None,
+            login_attempt: 0,
+            login_recovery: false,
             category: None,
             filters: SearchFilters::default(),
             sort: ViewSort::NameAsc,
@@ -631,6 +687,10 @@ pub enum Action {
     SetLanguage(Language),
     SetSyncInterval(SyncInterval),
     SetDesktopPreference(DesktopPreference, bool),
+    ConfigureTelegram {
+        input: String,
+    },
+    RetryTelegram,
     LoginPhone(String),
     LoginCode(String),
     LoginPassword(String),
@@ -659,6 +719,8 @@ impl Action {
                 | Self::SetLanguage(_)
                 | Self::SetSyncInterval(_)
                 | Self::SetDesktopPreference(_, _)
+                | Self::ConfigureTelegram { .. }
+                | Self::RetryTelegram
                 | Self::LoginPhone(_)
                 | Self::LoginCode(_)
                 | Self::LoginPassword(_)
