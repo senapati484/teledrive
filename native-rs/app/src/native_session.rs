@@ -427,6 +427,17 @@ impl Session {
             return Err("Telegram connection is unavailable; check the selected route".into());
         }
         match action {
+            Some("windows_switch_channel") => {
+                let target = request["target"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+                    .ok_or("invalid channel target")?;
+                return tokio::time::timeout(
+                    std::time::Duration::from_secs(60),
+                    self.app.switch_native_channel(target),
+                )
+                .await?;
+            }
             Some("windows_settings") => return self.app.native_windows_settings(),
             Some("set_windows_setting") => return self.app.native_set_windows_setting(&request),
             Some("windows_storage_summary") => {

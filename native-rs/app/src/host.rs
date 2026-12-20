@@ -839,6 +839,33 @@ impl App {
         }
         Ok(())
     }
+    pub(crate) async fn switch_native_channel(&mut self, target: &str) -> Result<Value, E> {
+        self.check_ready()?;
+        if !self.native_login_configured || (self.writable && self.native_write_binding.is_none()) {
+            return Err("switching requires a native Telegram profile".into());
+        }
+        let t = self.telegram.as_deref().ok_or("not connected")?;
+        let account = t.account_identity().await?.id;
+        let requested = t.select_channel(target).await?;
+        let (channel, snapshot, _) = crate::commit::load_native_owned(t, requested.id).await?;
+        if account != t.account_identity().await?.id {
+            return Err("account changed during channel selection".into());
+        }
+        // Persist only after checking ownership, audience and the complete index.
+        let mut next = self.prefs.clone();
+        next["nativeStorage"] = json!({"account":account, "channel":channel.id});
+        storage::file_json(&self.profile, "settings.json", &next)?;
+        self.revoke_native_write_access();
+        self.prefs = next;
+        self.media.clear();
+        self.tickets.clear();
+        self.files = snapshot.into_iter().flat_map(|r| r.chunk.files).collect();
+        self.snapshot.clear();
+        self.channel = Some(channel);
+        self.loaded = true;
+        Ok(self.state())
+    }
+
     async fn reload(&mut self, force: bool) -> Result<(), E> {
         if let Some(t) = &self.telegram
             && (!self.loaded || force)
@@ -873,7 +900,22 @@ impl App {
                 self.snapshot = snap;
                 self.channel = Some(c);
             } else {
-                let (c, files) = remote::catalog(t).await?;
+                let saved = &self.prefs["nativeStorage"];
+                let (c, files) = if self.native_login_configured
+                    && !saved.is_null()
+                    && saved["account"].as_i64() == Some(t.account_identity().await?.id)
+                {
+                    let id = saved["channel"]
+                        .as_i64()
+                        .ok_or("invalid storage preference")?;
+                    let (channel, rows, _) = crate::commit::load_native_owned(t, id).await?;
+                    (
+                        channel,
+                        rows.into_iter().flat_map(|r| r.chunk.files).collect(),
+                    )
+                } else {
+                    remote::catalog(t).await?
+                };
                 if self
                     .channel
                     .as_ref()

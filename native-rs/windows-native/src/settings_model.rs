@@ -386,13 +386,13 @@ const ACCOUNT: &[SettingRow] = &[
         "telegram_account_switch",
         "session",
         Action,
-        Unavailable,
+        Ready,
         None,
         "account.accounts.title",
         "Add or switch accounts",
         "Добавить или сменить аккаунт",
-        "Saved-account switching has not been ported. Separate native profiles do not reuse saved credentials.",
-        "Переключение сохранённых аккаунтов не перенесено. Нативные профили не используют общие сохранённые данные входа."
+        "Open a saved Telegram profile or sign into a new one in a separate window.",
+        "Открыть сохранённый профиль или войти в новый аккаунт в отдельном окне."
     ),
     row!(
         "telegram_logout",
@@ -446,13 +446,13 @@ const ACCOUNT: &[SettingRow] = &[
         "change_channel",
         "channel",
         Action,
-        Unavailable,
+        Telegram,
         None,
         "account.switchChannel",
         "Switch / bind storage channel",
         "Сменить канал хранения",
-        "Interactive channel discovery and rebinding are not implemented in this Windows profile.",
-        "Поиск и смена канала через интерфейс не перенесены в этот профиль Windows."
+        "Select your private channel by ID or link. Its index must be complete.",
+        "Укажите ID или ссылку на свой закрытый канал с полным индексом."
     ),
 ];
 const BACKUP: &[SettingRow] = &[
@@ -972,13 +972,13 @@ const STORAGE: &[SettingRow] = &[
         "change_channel",
         "channel",
         Action,
-        Unavailable,
+        Telegram,
         None,
         "account.switchChannel",
         "Switch storage channel",
         "Сменить канал хранения",
-        "Interactive rebinding is not available in this native window.",
-        "Смена канала через интерфейс недоступна в этом нативном окне."
+        "Select an existing private channel with a complete index.",
+        "Выберите свой закрытый канал с полным индексом."
     ),
 ];
 const ABOUT: &[SettingRow] = &[

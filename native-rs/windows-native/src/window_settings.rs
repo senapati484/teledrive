@@ -533,12 +533,115 @@ impl State {
         false
     }
 
+    fn choose_account(&mut self, h: HWND) {
+        let lang = self.ctl.snapshot().language;
+        let Some(root) = std::env::var_os("LOCALAPPDATA") else {
+            return;
+        };
+        let base = PathBuf::from(root)
+            .join("RE-TeleDrive Native")
+            .join("Telegram");
+        let mut profiles = Vec::new();
+        let mut free = None;
+        for n in 1..=20 {
+            let path = base.join(if n == 1 {
+                "default".to_owned()
+            } else {
+                format!("account-{n}")
+            });
+            if path.is_dir() {
+                profiles.push((n, path));
+            } else if free.is_none() && !path.exists() {
+                free = Some((n, path));
+            }
+        }
+        let saved = profiles.len();
+        profiles.extend(free);
+        // SAFETY: menu and its copied UTF-16 labels live through the synchronous
+        // selection. The owner is the current UI thread's top-level window.
+        let selected = unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            for (index, (n, path)) in profiles.iter().enumerate() {
+                let title = if index == saved {
+                    lang.text("Add account", "Добавить аккаунт").to_owned()
+                } else {
+                    format!("{} {n}", lang.text("Telegram profile", "Профиль Telegram"))
+                };
+                let flags = if path == &self.profile {
+                    MF_CHECKED | MF_GRAYED
+                } else {
+                    MF_STRING
+                };
+                AppendMenuW(menu, flags, index + 1, wide(&title).as_ptr());
+            }
+            let mut rect = RECT::default();
+            GetWindowRect(h, &mut rect);
+            let choice = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_NONOTIFY,
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                0,
+                h,
+                null(),
+            );
+            DestroyMenu(menu);
+            usize::try_from(choice).ok().and_then(|i| i.checked_sub(1))
+        };
+        let Some((_, path)) = selected.and_then(|i| profiles.get(i)) else {
+            return;
+        };
+        if path == &self.profile {
+            return;
+        }
+        let opened = std::env::current_exe().and_then(|exe| {
+            std::process::Command::new(exe)
+                .args(["--telegram", "--profile"])
+                .arg(path)
+                .env_remove("RE_TELEDRIVE_LOGIN_STARTUP_FIXTURE")
+                .env_remove("RE_TELEDRIVE_LOGIN_STARTUP_REPORT")
+                .spawn()
+        });
+        if opened.is_err() {
+            self.error = lang
+                .text(
+                    "Could not open the selected profile.",
+                    "Не удалось открыть выбранный профиль.",
+                )
+                .into();
+        }
+    }
+
     pub(super) unsafe fn settings_action(&mut self, h: HWND, hit: SettingsHit) {
         self.settings_scroll_warm_dirty();
         self.error.clear();
         let frame = self.ctl.snapshot();
         let lang = frame.language;
         match hit {
+            SettingsHit::SwitchChannel
+                if frame.mode.is_telegram() && frame.permits("refresh") && !frame.busy =>
+            {
+                if let Some(target) = input_dialog(
+                    h,
+                    self.depth,
+                    lang.text("Switch storage channel", "Сменить канал хранения"),
+                    lang.text(
+                        "Your private channel ID or t.me/c/ link",
+                        "ID вашего закрытого канала или ссылка t.me/c/",
+                    ),
+                    "",
+                    false,
+                ) {
+                    self.dispatch(h, Action::SwitchChannel(target));
+                    self.reset_settings_scroll();
+                }
+            }
+            SettingsHit::SwitchAccount if !frame.busy && !frame.backup.running && !self.smoke => {
+                self.choose_account(h);
+            }
             SettingsHit::LockMethod(_)
             | SettingsHit::LockNow
             | SettingsHit::LockMinutes(_)

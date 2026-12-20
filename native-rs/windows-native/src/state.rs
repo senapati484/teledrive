@@ -755,6 +755,8 @@ pub enum Action {
     SetTheme(Theme),
     SetLanguage(Language),
     SetSyncInterval(SyncInterval),
+    /// Select an existing owned private channel after checking its catalog.
+    SwitchChannel(String),
     SetDesktopPreference(DesktopPreference, bool),
     ConfigureTelegram {
         input: String,
@@ -797,6 +799,7 @@ impl Action {
                 | Self::SetTheme(_)
                 | Self::SetLanguage(_)
                 | Self::SetSyncInterval(_)
+                | Self::SwitchChannel(_)
                 | Self::SetDesktopPreference(_, _)
                 | Self::ConfigureTelegram { .. }
                 | Self::RetryTelegram

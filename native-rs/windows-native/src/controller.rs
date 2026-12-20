@@ -1409,7 +1409,9 @@ async fn run_actor(
                     Action::PrepareRemoteWrites => {
                         m.frame.native_write_notice = None;
                         let result = tokio::select! { biased; _ = stop.changed() => break, r = verify_drive(&mut session, &m.frame) => r };
-                        result.map(|_| String::new()).map_err(|issue| native_write.notice(&mut m.frame, issue))
+                        result
+                            .map(|_| String::new())
+                            .map_err(|issue| native_write.notice(&mut m.frame, issue))
                     }
                     other => io_action(other, &mut session, &mut m, &profile, out).await,
                 };
@@ -1812,7 +1814,9 @@ impl NativeWriteFlow {
 }
 
 async fn verify_drive(session: &mut Session, frame: &Snapshot) -> Result<(), NativeWriteIssue> {
-    let channel = frame.storage_summary.and_then(|s| s.channel_id)
+    let channel = frame
+        .storage_summary
+        .and_then(|s| s.channel_id)
         .ok_or(NativeWriteIssue::Unavailable)?;
     let access = session.prepare_native_write_access().await?;
     if channel != access.channel_id() {
@@ -2132,7 +2136,10 @@ async fn io_action(
                             "Следующую загрузку не удалось подтвердить.",
                         ),
                     };
-                    return Err(format!("{} {i}/{total}. {reason}", l.text("Uploaded", "Загружено")));
+                    return Err(format!(
+                        "{} {i}/{total}. {reason}",
+                        l.text("Uploaded", "Загружено")
+                    ));
                 }
             }
             Ok(format!(
@@ -2236,10 +2243,12 @@ async fn io_action(
                 }
                 _ => session.download_zip(&ids, &path).await,
             };
-            result.map_err(|_| l.text(
-                "Could not download the selection. No file was overwritten.",
-                "Не удалось скачать выбранное. Существующие файлы не изменены.",
-            ))?;
+            result.map_err(|_| {
+                l.text(
+                    "Could not download the selection. No file was overwritten.",
+                    "Не удалось скачать выбранное. Существующие файлы не изменены.",
+                )
+            })?;
             m.clear_selection();
             Ok(l.text("Download finished", "Скачивание завершено").into())
         }
@@ -2285,6 +2294,21 @@ async fn io_action(
             )
             .await?;
             Ok(lang.text("Language saved", "Язык сохранён").into())
+        }
+        Action::SwitchChannel(target) => {
+            permits(m, "refresh")?;
+            session.command(json!({"action":"windows_switch_channel","target":target})).await
+                .map_err(|_| l.text("Choose your own private channel with a complete TeleDrive index. The current drive was not changed.", "Нужен ваш личный закрытый канал с полным индексом TeleDrive. Текущий диск не изменён.").to_owned())?;
+            m.navigate(Scope::Settings);
+            m.frame.catalog_loaded = true;
+            m.frame.native_write_notice = None;
+            storage_summary(session, m).await;
+            // Reload is read-only until the new channel passes the normal write checks.
+            if let Err(issue) = verify_drive(session, &m.frame).await {
+                return Ok(native_write_feedback(l, issue).into());
+            }
+            Ok(l.text("Storage channel changed", "Канал хранения изменён")
+                .into())
         }
         Action::SetSyncInterval(interval) => {
             if !m.frame.mode.is_telegram() || m.frame.auth != Auth::Ready {

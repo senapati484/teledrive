@@ -47,6 +47,8 @@ pub enum SettingsHit {
     ShowBackups,
     TelegramSignIn,
     OpenTelegram,
+    SwitchAccount,
+    SwitchChannel,
     CopyChannelId(i64),
     LogoutConfirm,
     OpenLink(&'static str),
@@ -2226,6 +2228,12 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             return None;
         }
         match key {
+            "change_channel" if self.s.mode.is_telegram() && self.s.permits("refresh") => {
+                Some(SettingsHit::SwitchChannel)
+            }
+            "telegram_account_switch" if self.s.ready && !self.s.backup.running => {
+                Some(SettingsHit::SwitchAccount)
+            }
             "lock_now" if self.c.lock_method.is_some() => Some(SettingsHit::LockNow),
             "change_passcode" => self
                 .c
@@ -2438,6 +2446,9 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     }
                     let hit = self.action(row.key);
                     let label = match hit {
+                        Some(SettingsHit::SwitchAccount | SettingsHit::SwitchChannel) => {
+                            lang.text("Switch", "Выбрать")
+                        }
                         Some(SettingsHit::LockNow) => lang.text("Lock", "Заблокировать"),
                         Some(SettingsHit::LockMethod(_)) => lang.text("Change", "Изменить"),
                         Some(SettingsHit::TelegramSignIn) => lang.text("Connect", "Подключить"),
