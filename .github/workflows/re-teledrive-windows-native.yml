@@ -77,23 +77,28 @@ jobs:
           python native-rs/windows-native/ci/package.py --exe "$exe" --license LICENSE --quickstart native-rs/windows-native/START-RU.md --out "$package" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Portable native package failed.' }
 
-      - name: Launch the packaged Win32 GUI using a disposable offline profile
+      - name: Resize and verify the packaged Win32 GUI offline
         shell: pwsh
         run: |
           $profileDir = Join-Path $env:RUNNER_TEMP 're-teledrive-native-smoke-profile'
           New-Item -ItemType Directory -Path $profileDir -ErrorAction Stop | Out-Null
           $profile = Join-Path $profileDir 'profile'
+          $report = Join-Path $profileDir 'resize-smoke.json'
+          if (Test-Path -LiteralPath $report) { throw 'Resize smoke evidence already exists.' }
           $package = Join-Path $env:RUNNER_TEMP 're-teledrive-native-package'
           $exe = Join-Path $package 're-teledrive-native.exe'
           $start = [System.Diagnostics.ProcessStartInfo]::new()
           $start.FileName = $exe
           $start.WorkingDirectory = $profileDir
           $start.UseShellExecute = $false
+          $start.RedirectStandardError = $true
+          $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
           $start.ArgumentList.Add('--smoke-test')
           $start.ArgumentList.Add('--profile')
           $start.ArgumentList.Add($profile)
           # This run must use neither a connected Telegram account nor application
-          # credentials. The in-process smoke test must verify window paint/close.
+          # credentials. The in-process smoke test must verify all four resize
+          # transitions and publish positive evidence; zero exit alone is not enough.
           foreach ($key in @('TELEGRAM_API_ID', 'TELEGRAM_API_HASH', 'TELEDRIVE_CHANNEL_ID', 'TELEDRIVE_SOCKS5')) {
             $start.Environment.Remove($key) | Out-Null
           }
@@ -119,9 +124,10 @@ jobs:
           $proc = [System.Diagnostics.Process]::Start($start)
           if ($null -eq $proc) { throw 'Failed to start packaged Windows GUI.' }
           try {
+            $stderr = $proc.StandardError.ReadToEndAsync()
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
             $windowAudited = $false
-            while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 30000) {
+            while (-not $proc.HasExited -and $clock.ElapsedMilliseconds -lt 45000) {
               $proc.Refresh()
               try {
                 $visibleWindow = $proc.MainWindowHandle -ne [IntPtr]::Zero
@@ -138,10 +144,13 @@ jobs:
               if ($visibleWindow -and $modules.Count -gt 0) { $windowAudited = $true }
               if ($proc.WaitForExit(75)) { break }
             }
-            if (-not $proc.HasExited) { throw 'Windows GUI smoke test did not finish within 30 seconds.' }
-            if ($proc.ExitCode -ne 0) { throw "Windows GUI smoke test exited with code $($proc.ExitCode)." }
+            if (-not $proc.HasExited) { throw 'Windows GUI resize smoke did not finish within 45 seconds.' }
+            if ($proc.ExitCode -ne 0) {
+              if ($stderr.Wait(1000) -and $stderr.Result) { Write-Host $stderr.Result }
+              throw "Windows GUI resize smoke exited with code $($proc.ExitCode)."
+            }
             if (-not $windowAudited) { throw 'The runner did not observe an active, auditable GUI window.' }
-            Write-Host 'Packaged Windows GUI smoke test passed; app window, loaded modules and descendants sampled.'
+            Write-Host 'App window, loaded modules and descendants sampled; checking the resize evidence.'
           } finally {
             try {
               if (-not $proc.HasExited) { $proc.Kill($true); $proc.WaitForExit() }
@@ -149,6 +158,42 @@ jobs:
               $proc.Dispose()
             }
           }
+
+          $resizeEvidenceVerifier = @'
+          import json
+          from pathlib import Path
+          import stat
+          import sys
+
+          stages = ["grow", "shrink", "maximize", "restore"]
+          checks = ["paint_checks", "hit_checks", "pixel_checks"]
+          try:
+              path = Path(sys.argv[1])
+              info = path.lstat()
+              reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+              if not stat.S_ISREG(info.st_mode) or reparse or info.st_size > 4096:
+                  raise ValueError("expected a fresh regular report no larger than 4 KiB")
+              with path.open("rb") as file:
+                  raw = file.read(4097)
+              if len(raw) > 4096:
+                  raise ValueError("resize smoke report exceeds 4 KiB")
+              report = json.loads(raw.decode("utf-8"))
+              if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
+                  raise ValueError("expected resize smoke report schema 1")
+              if report.get("status") != "passed" or report.get("steps") != stages:
+                  raise ValueError("grow, shrink, maximize and restore must all pass in order")
+              for check in checks:
+                  count = report.get(check)
+                  if type(count) is not int or count < len(stages):
+                      raise ValueError(f"{check} did not cover all four window transitions")
+          except (OSError, ValueError) as e:
+              print(f"Windows GUI resize evidence failed: {e}", file=sys.stderr)
+              raise SystemExit(1) from None
+          print("Native Windows resize passed: " + ", ".join(stages) + "; " +
+                ", ".join(f"{name}={report[name]}" for name in checks))
+          '@
+          $resizeEvidenceVerifier | python - $report
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged Windows GUI did not prove the required resize checks.' }
 
       - name: Upload only the verified portable files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

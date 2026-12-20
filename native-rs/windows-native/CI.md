@@ -24,12 +24,19 @@ platform builds can coexist on `rust-port`.
    `START-RU.md`. The quickstart points to the exact matching fork commit.
 5. Launch the **staged executable** outside the repository with
    `--smoke-test --profile <absolute disposable directory>`, without Telegram
-   credentials or account connection. The app’s smoke path is expected to create
-   and paint the Win32 window, request close, and exit successfully. A runner
-   sample must capture the app's own visible window. It inspects loaded modules
-   and walks the smoke process's descendant chain, ignoring unrelated processes,
-   and enforces a 30-second deadline. The job uploads the three files only after
-   every gate passes; find the ZIP in that run’s **Artifacts**, not **Releases**.
+   credentials or account connection. The in-process regression test drives an
+   actual Win32 window through grow, shrink, maximize and restore; it checks
+   client dimensions, paint events, control placement and hit targets, and GDI
+   pixel evidence after each transition. The runner also samples the app's own
+   visible window, its loaded modules, and only its descendants, ignoring
+   unrelated processes. It enforces a 45-second deadline.
+6. Independently require the fresh JSON report at the runner's disposable
+   `RE_TELEDRIVE_RESIZE_SMOKE_REPORT` path. A zero exit code without successful
+   measurements does not pass. Schema 1 must report `status: "passed"`, the
+   exact sequence `["grow","shrink","maximize","restore"]`, and integer
+   `paint_checks`, `hit_checks`, and `pixel_checks` counts of at least four.
+   This report stays in runner temporary storage; the three-file ZIP uploads
+   only after all gates pass. Find it in **Artifacts**, not **Releases**.
 
 The checks catch accidental reintroduction of known web shells; they do not
 prove arbitrary native code never dynamically loads an unknown component or
@@ -59,10 +66,17 @@ cargo build --locked --release --manifest-path $manifest -p re-teledrive-native 
 
 $exe = Join-Path $env:CARGO_TARGET_DIR "$target/release/re-teledrive-native.exe"
 python -B native-rs/windows-native/ci/audit.py pe $exe
-$profile = Join-Path $env:TEMP ('retd-smoke-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $profile | Out-Null
-$p = Start-Process -FilePath $exe -WorkingDirectory $profile -ArgumentList @('--smoke-test', '--profile', ('"' + $profile + '"')) -Wait -PassThru
-if ($p.ExitCode -ne 0) { throw "Native GUI smoke failed: $($p.ExitCode)" }
+$smoke = Join-Path $env:TEMP ('retd-smoke-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $smoke | Out-Null
+$profile = Join-Path $smoke 'profile'
+$env:RE_TELEDRIVE_RESIZE_SMOKE_REPORT = Join-Path $smoke 'resize-smoke.json'
+try {
+    $p = Start-Process -FilePath $exe -WorkingDirectory $smoke -ArgumentList @('--smoke-test', '--profile', ('"' + $profile + '"')) -Wait -PassThru
+    if ($p.ExitCode -ne 0) { throw "Native GUI resize smoke failed: $($p.ExitCode)" }
+    Get-Content -LiteralPath $env:RE_TELEDRIVE_RESIZE_SMOKE_REPORT -Raw
+} finally {
+    Remove-Item Env:RE_TELEDRIVE_RESIZE_SMOKE_REPORT
+}
 ```
 
 A manual dispatch is additionally branch-gated. GitHub may require the workflow
