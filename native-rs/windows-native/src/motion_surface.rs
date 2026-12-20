@@ -1,7 +1,10 @@
 //! Bounded offscreen GDI surfaces. The destination receives only complete pixels.
 use crate::{motion::Frame, paint::Rect};
-use std::ptr::null_mut;
-use windows_sys::Win32::{Foundation::COLORREF, Graphics::Gdi::*};
+use std::ptr::{null, null_mut};
+use windows_sys::Win32::{
+    Foundation::{COLORREF, POINT, RECT},
+    Graphics::Gdi::*,
+};
 
 const MAX_CLIENT_PIXELS: i64 = 16_777_216; // up to 64 MiB at 32 bits per pixel
 
@@ -99,6 +102,88 @@ pub(crate) unsafe fn blend(
             target, dest.x, dest.y, dest.w, dest.h, source.dc, region.x, region.y, region.w,
             region.h, operation,
         ) != 0
+    }
+}
+
+/// Intersect the current DC clip with a bounded, vertically sorted set of
+/// non-overlapping physical-pixel bands expressed in client coordinates.
+/// One immutable GDI region, no per-row handles and no bitmap alpha writes.
+pub(crate) unsafe fn intersect_pixel_bands(
+    target: HDC,
+    bands: impl Iterator<Item = Rect>,
+) -> Option<bool> {
+    // Native Settings rounds at most 64 pixels per corner. One full middle
+    // band and one scanline for each opaque row at the top and bottom.
+    const MAX_BANDS: usize = 129;
+    #[repr(C)]
+    struct Data {
+        header: RGNDATAHEADER,
+        rects: [RECT; MAX_BANDS],
+    }
+    let mut data = Data {
+        header: RGNDATAHEADER::default(),
+        rects: [RECT::default(); MAX_BANDS],
+    };
+    let mut origin = [POINT { x: 0, y: 0 }, POINT { x: 1, y: 1 }];
+    // ExtSelectClipRgn consumes device pixels; support the ordinary client
+    // origin or a translated backing DC, not an arbitrary scaled context.
+    if unsafe { LPtoDP(target, origin.as_mut_ptr(), 2) } == 0
+        || origin[1].x.checked_sub(origin[0].x) != Some(1)
+        || origin[1].y.checked_sub(origin[0].y) != Some(1)
+    {
+        return None;
+    }
+    let mut len = 0usize;
+    let mut bounds = RECT::default();
+    for band in bands.filter(|r| r.w > 0 && r.h > 0) {
+        let left = band.x.checked_add(origin[0].x)?;
+        let top = band.y.checked_add(origin[0].y)?;
+        let right = left.checked_add(band.w)?;
+        let bottom = top.checked_add(band.h)?;
+        let r = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        if len == 0 {
+            bounds = r;
+        } else {
+            bounds.left = bounds.left.min(left);
+            bounds.right = bounds.right.max(right);
+            bounds.bottom = bounds.bottom.max(bottom);
+            let prev = &mut data.rects[len - 1];
+            if prev.left == left && prev.right == right && prev.bottom == top {
+                prev.bottom = bottom;
+                continue;
+            }
+        }
+        *data.rects.get_mut(len)? = r;
+        len += 1;
+    }
+    if len == 0 {
+        return Some(false);
+    }
+    let entries = (len * size_of::<RECT>()) as u32;
+    data.header = RGNDATAHEADER {
+        dwSize: size_of::<RGNDATAHEADER>() as u32,
+        iType: RDH_RECTANGLES,
+        nCount: len as u32,
+        nRgnSize: entries,
+        rcBound: bounds,
+    };
+    unsafe {
+        let region = ExtCreateRegion(
+            null(),
+            data.header.dwSize + entries,
+            (&data as *const Data).cast(),
+        );
+        if region.is_null() {
+            return None;
+        }
+        let result = ExtSelectClipRgn(target, region, RGN_AND);
+        DeleteObject(region);
+        (result != RGN_ERROR).then_some(result > NULLREGION as i32)
     }
 }
 

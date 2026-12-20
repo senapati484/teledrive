@@ -537,69 +537,205 @@ impl DeviceRect {
             && x < self.x.saturating_add(self.w)
             && y < self.y.saturating_add(self.h)
     }
+
+    fn edges(self) -> Option<(i32, i32)> {
+        if self.w <= 0 || self.h <= 0 {
+            return None;
+        }
+        Some((self.x.checked_add(self.w)?, self.y.checked_add(self.h)?))
+    }
+
+    fn intersect(self, other: Self) -> Option<Self> {
+        let (ar, ab) = self.edges()?;
+        let (br, bb) = other.edges()?;
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let w = ar.min(br).checked_sub(x)?;
+        let h = ab.min(bb).checked_sub(y)?;
+        (w > 0 && h > 0).then_some(Self::new(x, y, w, h))
+    }
+
+    fn within_budget(self) -> bool {
+        self.edges().is_some() && i64::from(self.w) * i64::from(self.h) <= MAX_PANEL_PIXELS as i64
+    }
 }
-/// Up to 16 MiB of compatible bitmap data for one short-lived transition,
-/// excluding GDI metadata. Oversized displays paint their complete static body.
+/// Up to 16 MiB of compatible bitmap data for one visible animation sample.
+/// The virtual scrolled content and main window need not fit this budget.
 pub const MAX_PANEL_PIXELS: u64 = 4_194_304;
+
+/// The painted outer Settings card, including its one-device-pixel border.
+/// Compact Settings has no rounded card: pass None instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelContour {
+    panel: DeviceRect,
+    radius: i32,
+}
+impl PanelContour {
+    pub const fn new(panel: DeviceRect, radius_px: i32) -> Self {
+        Self {
+            panel,
+            radius: radius_px,
+        }
+    }
+
+    fn inner(self) -> Option<(DeviceRect, i32)> {
+        self.panel.edges()?;
+        let rect = DeviceRect::new(
+            self.panel.x.checked_add(1)?,
+            self.panel.y.checked_add(1)?,
+            self.panel.w.checked_sub(2)?,
+            self.panel.h.checked_sub(2)?,
+        );
+        rect.edges()?;
+        let radius = self
+            .radius
+            .saturating_sub(1)
+            .min(rect.w / 2)
+            .min(rect.h / 2)
+            .clamp(0, 64);
+        Some((rect, radius))
+    }
+
+    fn span(radius: i32, edge_y: i32) -> i32 {
+        if radius <= 1 || edge_y >= radius {
+            return 0;
+        }
+        // native_aa::corner samples 4×4 subpixels. Use the furthest one
+        // in this quadrant to admit only full coverage, not the AA fringe.
+        // That preserves the actual existing stroke and card/background
+        // pixels regardless of palette or draft source content.
+        let limit = radius * 8;
+        let row = limit - (edge_y * 8 + 1);
+        (0..radius)
+            .find(|&x| {
+                let col = limit - (x * 8 + 1);
+                col * col + row * row <= limit * limit
+            })
+            .unwrap_or(radius)
+    }
+
+    /// Hit-test the same full-opacity inner silhouette used by the compositor.
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        let Some((rect, radius)) = self.inner() else {
+            return false;
+        };
+        if !rect.contains(x, y) {
+            return false;
+        }
+        let row = (y - rect.y).min(rect.y + rect.h - 1 - y);
+        let left = Self::span(radius, row);
+        x >= rect.x + left && x < rect.x + rect.w - left
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelPlacement {
     pub viewport: DeviceRect,
+    pub content: DeviceRect,
     pub destination: DeviceRect,
     pub alpha: u8,
 }
 impl PanelPlacement {
-    /// Pixel-exact GDI rectangle mapping: apply CSS translation in DIPs and
-    /// bounding box scale about the visible settings viewport's center.
+    /// Backward-compatible rectangular movement, e.g. the Drive empty panel.
     pub fn new(viewport: DeviceRect, dpi: u32, frame: Frame) -> Option<Self> {
-        if viewport.w <= 0
-            || viewport.h <= 0
-            || !frame.opacity.is_finite()
+        viewport.within_budget().then_some(())?;
+        Self::for_content(viewport, viewport, dpi, frame)
+    }
+
+    /// Scale about the natural content box, not the parent sheet or visible
+    /// scroll viewport. The content coordinates already include scroll.
+    pub fn for_content(
+        clip: DeviceRect,
+        content: DeviceRect,
+        dpi: u32,
+        frame: Frame,
+    ) -> Option<Self> {
+        clip.edges()?;
+        content.edges()?;
+        if !frame.opacity.is_finite()
             || !frame.scale.is_finite()
             || !frame.offset_x.is_finite()
             || !frame.offset_y.is_finite()
-            || u64::from(viewport.w as u32) * u64::from(viewport.h as u32) > MAX_PANEL_PIXELS
         {
             return None;
         }
         let pixels = f64::from(dpi.clamp(48, 768)) / 96.0;
-        let w = (f64::from(viewport.w) * f64::from(frame.scale.clamp(0.01, 1.0))).round() as i32;
-        let h = (f64::from(viewport.h) * f64::from(frame.scale.clamp(0.01, 1.0))).round() as i32;
+        let w = (f64::from(content.w) * f64::from(frame.scale.clamp(0.01, 1.0))).round() as i32;
+        let h = (f64::from(content.h) * f64::from(frame.scale.clamp(0.01, 1.0))).round() as i32;
         let w = w.max(1);
         let h = h.max(1);
         let off_x = (f64::from(frame.offset_x) * pixels).round() as i32;
         let off_y = (f64::from(frame.offset_y) * pixels).round() as i32;
         let destination = DeviceRect::new(
-            viewport
+            content
                 .x
-                .checked_add((viewport.w - w) / 2)?
+                .checked_add((content.w - w) / 2)?
                 .checked_add(off_x)?,
-            viewport
+            content
                 .y
-                .checked_add((viewport.h - h) / 2)?
+                .checked_add((content.h - h) / 2)?
                 .checked_add(off_y)?,
             w,
             h,
         );
-        // Prove bounds are valid before a Win32 RECT is formed.
-        viewport.x.checked_add(viewport.w)?;
-        viewport.y.checked_add(viewport.h)?;
-        destination.x.checked_add(destination.w)?;
-        destination.y.checked_add(destination.h)?;
+        destination.edges()?;
         Some(Self {
-            viewport,
+            viewport: clip,
+            content,
             destination,
             alpha: (frame.opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
         })
     }
-    /// Convert a click on the *drawn* Settings content back to layout pixels.
-    /// Clipped and fully transparent content has no pointer hit target.
+
+    /// Crop to the inverse-visible source plus one destination pixel's worth
+    /// of padding for rounding/filtering; never allocate a huge virtual pane.
+    fn raster_crop(self, visible: DeviceRect) -> Option<(DeviceRect, DeviceRect)> {
+        fn span(
+            visible: i32,
+            count: i32,
+            src: i32,
+            raw: i32,
+            dst: i32,
+            scaled: i32,
+        ) -> Option<((i32, i32), (i32, i32))> {
+            let a = i64::from(visible) - i64::from(dst);
+            let b = a + i64::from(count);
+            let raw64 = i64::from(raw);
+            let scaled64 = i64::from(scaled);
+            if !(0 <= a && a < b && b <= scaled64) {
+                return None;
+            }
+            let pad = (raw64 + scaled64 - 1) / scaled64 + 1;
+            let l = (a * raw64 / scaled64 - pad).max(0);
+            let r = ((b * raw64 + scaled64 - 1) / scaled64 + pad).min(raw64);
+            let project =
+                |n: i64| i32::try_from(i64::from(dst) + (n * scaled64 + raw64 / 2) / raw64).ok();
+            let dl = project(l)?;
+            let dr = project(r)?;
+            Some((
+                (
+                    src.checked_add(i32::try_from(l).ok()?)?,
+                    i32::try_from(r - l).ok()?,
+                ),
+                (dl, dr.checked_sub(dl)?),
+            ))
+        }
+        let d = self.destination;
+        let s = self.content;
+        let ((sx, sw), (dx, dw)) = span(visible.x, visible.w, s.x, s.w, d.x, d.w)?;
+        let ((sy, sh), (dy, dh)) = span(visible.y, visible.h, s.y, s.h, d.y, d.h)?;
+        let source = DeviceRect::new(sx, sy, sw, sh);
+        let projected = DeviceRect::new(dx, dy, dw, dh);
+        (source.within_budget() && projected.edges().is_some()).then_some((source, projected))
+    }
+
+    /// Clipped or fully transparent content has no pointer hit target.
     pub fn to_layout(self, x: i32, y: i32) -> Option<(i32, i32)> {
         if self.alpha == 0 || !self.viewport.contains(x, y) || !self.destination.contains(x, y) {
             return None;
         }
         let d = self.destination;
-        let a = self.viewport;
+        let a = self.content;
         let x = i64::from(x - d.x) * i64::from(a.w) / i64::from(d.w);
         let y = i64::from(y - d.y) * i64::from(a.h) / i64::from(d.h);
         Some((
@@ -639,10 +775,13 @@ fn centered_rotation(slot: DeviceRect, degrees: f32) -> Option<Rotation> {
 mod gdi {
     use super::*;
     use crate::{
-        motion_surface::{Surface, blend, buffered_frame, fill},
+        motion_surface::{Surface, blend, buffered_frame, fill, intersect_pixel_bands},
         paint::Rect,
     };
-    use windows_sys::Win32::{Foundation::COLORREF, Graphics::Gdi::*};
+    use windows_sys::Win32::{
+        Foundation::{COLORREF, RECT},
+        Graphics::Gdi::*,
+    };
 
     impl DeviceRect {
         fn rect(self) -> Rect {
@@ -709,6 +848,105 @@ mod gdi {
         }
     }
 
+    unsafe fn clip_panel(target: HDC, contour: PanelContour) -> Option<bool> {
+        let (r, radius) = contour.inner()?;
+        if radius <= 1 {
+            return unsafe { intersect_pixel_bands(target, std::iter::once(r.rect())) };
+        }
+        let band = |row, y| {
+            let skip = PanelContour::span(radius, row);
+            Rect::new(r.x + skip, y, r.w - 2 * skip, 1)
+        };
+        let tops = (0..radius).map(|row| band(row, r.y + row));
+        let middle = std::iter::once(Rect::new(r.x, r.y + radius, r.w, r.h - 2 * radius));
+        let tails = (0..radius).rev().map(|row| band(row, r.y + r.h - 1 - row));
+        unsafe { intersect_pixel_bands(target, tops.chain(middle).chain(tails)) }
+    }
+
+    /// Animate only the already-laid-out Settings flow. The destination is
+    /// the caller's private frame, painted with fixed chrome (not body).
+    /// Its rounded sheet, AA border, header, rail and other dirty clipping
+    /// are never sent through a scaled bitmap. A failed capture writes no
+    /// pixels; the caller can draw the ordinary body on that same frame.
+    ///
+    /// # Safety
+    /// The target DC belongs to this thread. The callback draws only moving
+    /// content in client coordinates into the bounded scratch DC. It must
+    /// not retain the DC nor clip to the original (untransformed) viewport.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn composite_settings_body(
+        target: HDC,
+        clip: DeviceRect,
+        content: DeviceRect,
+        contour: Option<PanelContour>,
+        dpi: u32,
+        frame: Frame,
+        background: COLORREF,
+        draw_body: impl FnOnce(HDC) -> bool,
+    ) -> bool {
+        let Some(m) = PanelPlacement::for_content(clip, content, dpi, frame) else {
+            return false;
+        };
+        if m.alpha == 0 {
+            return true;
+        }
+        if m.alpha == 255 && m.destination == content {
+            return false;
+        }
+        let Some(visible) = clip.intersect(m.destination) else {
+            return true;
+        };
+        unsafe {
+            let Some(_saved) = Saved::new(target) else {
+                return false;
+            };
+            let c = clip.rect().win();
+            let clipped = IntersectClipRect(target, c.left, c.top, c.right, c.bottom);
+            if clipped == RGN_ERROR {
+                return false;
+            }
+            if clipped == NULLREGION as i32 {
+                return true;
+            }
+            if let Some(mask) = contour {
+                match clip_panel(target, mask) {
+                    Some(true) => {}
+                    Some(false) => return true,
+                    None => return false,
+                }
+            }
+            // Also honor the existing paint's dirty clip, without allocating
+            // for the rest of the flow or redisplaying the fixed chrome.
+            let mut dirty = RECT::default();
+            let kind = GetClipBox(target, &mut dirty);
+            if kind == RGN_ERROR {
+                return false;
+            }
+            if kind == NULLREGION as i32 {
+                return true;
+            }
+            let dirty = Rect::from_win(dirty);
+            let Some(visible) =
+                visible.intersect(DeviceRect::new(dirty.x, dirty.y, dirty.w, dirty.h))
+            else {
+                return true;
+            };
+            let Some((crop, at)) = m.raster_crop(visible) else {
+                return false;
+            };
+            let crop = crop.rect();
+            let Some(source) = Surface::new(target, crop) else {
+                return false;
+            };
+            if !fill(source.dc, crop, background) || !draw_body(source.dc) {
+                return false;
+            }
+            // Source pixels are opaque; constant alpha is applied once by
+            // GDI. No per-pixel premultiplication of 0-alpha DDB bytes.
+            blend(target, at.rect(), &source, crop, m.alpha)
+        }
+    }
+
     /// Draw the existing Lucide refresh glyph on its actual hit slot. This
     /// does not rotate controls, focus rings, or hit regions. Falls back to a
     /// static glyph on incompatible DCs; caller doesn't need a second pass.
@@ -749,7 +987,7 @@ mod gdi {
     }
 }
 #[cfg(windows)]
-pub use gdi::{composite_settings, draw_refresh_rotated};
+pub use gdi::{composite_settings, composite_settings_body, draw_refresh_rotated};
 
 #[cfg(test)]
 mod tests {
@@ -850,6 +1088,240 @@ mod tests {
             assert_eq!(dest.pixel(7, 7), BODY);
             assert_eq!(dest.pixel(7, 17), OLD);
             assert_eq!(dest.pixel(16, 9), u32::MAX); // original target clip was not modified
+        }
+    }
+
+    #[test]
+    fn settings_transform_uses_natural_scroll_box_and_crops_only_visible_source() {
+        let clip = DeviceRect::new(260, 64, 1080, 630);
+        let content = DeviceRect::new(284, -2000, 896, 14000);
+        let frame = Frame {
+            opacity: 0.5,
+            offset_y: 12.0,
+            scale: 0.99,
+            ..Frame::SHOWN
+        };
+        let m = PanelPlacement::for_content(clip, content, 96, frame).unwrap();
+        assert_ne!(m.destination.x, clip.x);
+        assert_eq!(m.destination.x, 288); // center of the w-max-4xl content, not the card
+        assert!(!content.within_budget());
+        let visible = clip.intersect(m.destination).unwrap();
+        let (crop, at) = m.raster_crop(visible).unwrap();
+        assert!(crop.h < clip.h + 18);
+        assert!(crop.within_budget());
+        assert_eq!(at.intersect(visible), Some(visible));
+        assert!(m.to_layout(295, 100).is_some());
+        assert!(m.to_layout(265, 100).is_none());
+        let narrow = DeviceRect::new(260, 64, 370, 410);
+        let mn = PanelPlacement::for_content(narrow, content, 96, frame).unwrap();
+        let vis = mn.destination.intersect(narrow).unwrap();
+        let ((sc, dc), (_, old)) = (mn.raster_crop(vis).unwrap(), crop.edges().unwrap());
+        assert_eq!(dc.intersect(vis), Some(vis));
+        assert!(sc.w < crop.w && sc.h < crop.h && sc.y < old);
+        assert!(mn.to_layout(700, 110).is_none());
+    }
+
+    #[test]
+    fn rounded_panel_contour_is_symmetric_and_protects_the_border_at_both_dpis() {
+        for (sh, n) in [(100, 20), (150, 30)] {
+            let r = DeviceRect::new(18, 27, sh, sh);
+            let m = PanelContour::new(r, n);
+            for x in [r.x + 1, r.x + r.w - 2] {
+                for y in [r.y + 1, r.y + r.h - 2] {
+                    assert!(!m.contains(x, y));
+                }
+            }
+            assert!(m.contains(r.x + sh / 2, r.y + 1));
+            assert!(m.contains(r.x + 1, r.y + sh / 2));
+            assert!(!m.contains(r.x, r.y + sh / 2));
+            assert!(!m.contains(r.x + sh / 2, r.y));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn moving_settings_preserves_all_rounded_corners_in_committed_gdi_pixels() {
+        use crate::{
+            motion_surface::{fill, tests::Pixels},
+            paint::Rect,
+        };
+        use windows_sys::Win32::Graphics::Gdi::{IntersectClipRect, RestoreDC, SaveDC};
+        assert_eq!(crate::native_aa::SAMPLE, 4);
+        for dpi in [96u32, 144] {
+            let px = |dip: i32| (dip * dpi as i32 + 48) / 96;
+            for dark in [false, true] {
+                // Match real light/dark Settings surface and workspace colors.
+                let (parent, surface, stroke, mark) = if dark {
+                    (0x00000000, 0x000a0a0a, 0x00232323, 0x00cc9051)
+                } else {
+                    (0x00fdfaf8, 0x00ffffff, 0x00e1e1e1, 0x0051300a)
+                };
+                for width in [224, 173] {
+                    // ensure clipping is rebuilt after resize
+                    let target = Pixels::new(px(260), px(204));
+                    let client = Rect::new(0, 0, px(260), px(204));
+                    let sheet = DeviceRect::new(px(16), px(18), px(width), px(170));
+                    let contour = PanelContour::new(sheet, px(20));
+                    let clip = DeviceRect::new(
+                        sheet.x + 1,
+                        sheet.y + 1,
+                        sheet.w - 2 - px(12),
+                        sheet.h - 2,
+                    );
+                    let content = DeviceRect::new(clip.x, clip.y, clip.w, clip.h);
+                    let clientsheet = Rect::new(sheet.x, sheet.y, sheet.w, sheet.h);
+                    unsafe {
+                        let base = || {
+                            assert!(fill(target.dc, client, parent));
+                            assert!(crate::native_aa::rounded_box(
+                                target.dc,
+                                clientsheet.win(),
+                                px(20),
+                                surface,
+                                Some(stroke)
+                            ));
+                        };
+                        base();
+                        let corner_px = px(20);
+                        let mut protected = Vec::new();
+                        for y in 0..corner_px {
+                            for x in 0..corner_px {
+                                for (xx, yy) in [
+                                    (sheet.x + x, sheet.y + y),
+                                    (sheet.x + sheet.w - 1 - x, sheet.y + y),
+                                    (sheet.x + x, sheet.y + sheet.h - 1 - y),
+                                    (sheet.x + sheet.w - 1 - x, sheet.y + sheet.h - 1 - y),
+                                ] {
+                                    if !contour.contains(xx, yy) {
+                                        protected.push((xx, yy, target.pixel(xx, yy)));
+                                    }
+                                }
+                            }
+                        }
+                        assert!(protected.iter().any(|p| p.2 == parent));
+                        assert!(
+                            protected
+                                .iter()
+                                .any(|p| p.2 != parent && p.2 != stroke && p.2 != surface)
+                        );
+                        assert!(composite_settings_body(
+                            target.dc,
+                            clip,
+                            content,
+                            Some(contour),
+                            dpi,
+                            Frame::HIDDEN,
+                            surface,
+                            |_| panic!("zero alpha must not allocate or capture"),
+                        ));
+                        let crowd = Frame {
+                            opacity: 0.55,
+                            scale: 0.99,
+                            ..Frame::SHOWN
+                        };
+                        assert!(composite_settings_body(
+                            target.dc,
+                            clip,
+                            content,
+                            Some(contour),
+                            dpi,
+                            crowd,
+                            surface,
+                            |dc| {
+                                fill(
+                                    dc,
+                                    Rect::new(content.x, content.y, content.w, content.h),
+                                    mark,
+                                )
+                            }
+                        ));
+                        assert_ne!(
+                            target.pixel(clip.x + clip.w / 2, clip.y + clip.h / 2),
+                            surface
+                        );
+                        for &(x, y, value) in &protected {
+                            assert_eq!(
+                                target.pixel(x, y),
+                                value,
+                                "dpi={dpi}, dark={dark}, w={width}, pixel {x} {y}"
+                            );
+                        }
+                        // The scrollbar/margin remains outside the motion clip.
+                        assert_eq!(
+                            target.pixel(clip.x + clip.w + 2, clip.y + clip.h / 2),
+                            surface
+                        );
+
+                        base();
+                        let tag = Rect::new(content.x + px(36), content.y + px(44), px(38), px(5));
+                        let frame = Frame {
+                            offset_y: 12.0,
+                            opacity: 0.75,
+                            scale: 0.99,
+                            ..Frame::SHOWN
+                        };
+                        let x = tag.x + tag.w / 2;
+                        let newy = tag.y + px(12) + px(2);
+                        let untouched_x = tag.x + px(2);
+                        let status = SaveDC(target.dc);
+                        assert!(status != 0);
+                        assert!(IntersectClipRect(target.dc, x - 1, newy - 2, x + 6, newy + 3) > 1);
+                        assert!(composite_settings_body(
+                            target.dc,
+                            clip,
+                            content,
+                            Some(contour),
+                            dpi,
+                            frame,
+                            surface,
+                            |dc| { fill(dc, tag, mark) }
+                        ));
+                        assert_ne!(target.pixel(x, newy), surface); // content really moved
+                        assert!(RestoreDC(target.dc, status) != 0);
+                        assert_eq!(target.pixel(x, tag.y + px(2)), surface);
+                        assert_eq!(target.pixel(untouched_x, newy), surface); // parent dirty clip not enlarged
+                        for &(a, b, value) in &protected {
+                            assert_eq!(target.pixel(a, b), value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn compact_settings_keeps_its_intentionally_unrounded_content_clip() {
+        use crate::motion_surface::{
+            fill,
+            tests::{BACK, BODY, OLD, Pixels},
+        };
+        use crate::paint::Rect;
+        let target = Pixels::new(46, 46);
+        let crop = DeviceRect::new(4, 7, 29, 29);
+        unsafe {
+            assert!(fill(
+                target.dc,
+                Rect::new(crop.x, crop.y, crop.w, crop.h),
+                BACK
+            ));
+            assert!(composite_settings_body(
+                target.dc,
+                crop,
+                crop,
+                None,
+                96,
+                Frame {
+                    opacity: 0.5,
+                    ..Frame::SHOWN
+                },
+                BACK,
+                |dc| fill(dc, Rect::new(crop.x, crop.y, crop.w, crop.h), BODY)
+            ));
+            let corner = target.pixel(crop.x, crop.y);
+            assert_ne!(corner, BACK);
+            assert_ne!(corner, OLD);
+            assert_eq!(target.pixel(crop.x - 1, crop.y), OLD);
         }
     }
 
