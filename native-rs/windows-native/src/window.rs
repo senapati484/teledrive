@@ -80,6 +80,7 @@ struct WindowData {
     search: Rc<SearchEditColors>,
     clock: Rc<frame_clock::FrameClock>,
     settings_back_buffer: RefCell<crate::motion_surface::MotionBackBuffer>,
+    settings_retirement_pending: Cell<bool>,
     geometry_pending: Cell<bool>,
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
@@ -94,6 +95,7 @@ impl WindowData {
             search: Rc::clone(&state.search_edit),
             clock: Rc::clone(&state.frame_clock),
             settings_back_buffer: RefCell::default(),
+            settings_retirement_pending: Cell::new(false),
             state: RefCell::new(state),
             geometry_pending: Cell::new(false),
             geometry_posted: Cell::new(false),
@@ -112,12 +114,24 @@ impl WindowData {
         self.search_pending.set(true);
         self.flush(h);
     }
+    fn queue_settings_retirement(&self, h: HWND) {
+        self.settings_retirement_pending.set(true);
+        self.flush(h);
+    }
     fn flush(&self, h: HWND) {
         // A nested menu can dispatch a posted notification while a caller
         // legitimately owns State. Retry when that caller actually releases
         // the borrow, not immediately in the nested message pump.
         if self.state.try_borrow().is_err() {
             return;
+        }
+        if self.settings_retirement_pending.get()
+            && let Ok(mut state) = self.state.try_borrow_mut()
+            && let Ok(mut buffer) = self.settings_back_buffer.try_borrow_mut()
+        {
+            self.settings_retirement_pending.set(false);
+            buffer.clear();
+            state.retire_settings_rasters();
         }
         unsafe {
             if self.geometry_pending.get()
@@ -1562,17 +1576,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             data.clock.output_changed(h, msg == WM_DISPLAYCHANGE);
             // Settings scratch bitmaps are compatible with one output/mode
             // only and are not needed while that window is hidden.
-            if let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut() {
-                buffer.clear();
-            }
+            data.queue_settings_retirement(h);
         }
         WM_SIZE | WM_EXITSIZEMOVE => {
             data.clock.output_changed(h, false);
-            if msg == WM_SIZE
-                && w as u32 == SIZE_MINIMIZED
-                && let Ok(mut buffer) = data.settings_back_buffer.try_borrow_mut()
-            {
-                buffer.clear();
+            if msg == WM_SIZE && w as u32 == SIZE_MINIMIZED {
+                data.queue_settings_retirement(h);
             }
             data.queue_geometry(h);
             if w as u32 != SIZE_MINIMIZED && IsIconic(h) == 0 {
@@ -1582,6 +1591,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_DPICHANGED => {
             data.clock.output_changed(h, false);
+            data.queue_settings_retirement(h);
             if l != 0 {
                 data.dpi_rect.set(Some(*(l as *const RECT)));
             }
