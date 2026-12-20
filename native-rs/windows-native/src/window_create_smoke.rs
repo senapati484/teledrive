@@ -218,7 +218,10 @@ fn anchor(l: Layout, frame: &Snapshot, active: bool) -> Result<Rect, String> {
 
 fn presented(s: &State, l: Layout) -> bool {
     s.last_full_paint.is_some_and(|p| {
-        p.serial > s.smoke_create.serial_before
+        // The actor can publish the new route after WM_PAINT has already
+        // flushed a queued repaint of the old one at this exact geometry.
+        p.scope == s.ctl.snapshot().scope
+            && p.serial > s.smoke_create.serial_before
             && p.geometry == s.geometry_seq
             && p.client == l.client
             && p.dpi == l.dpi
@@ -297,7 +300,15 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
         .is_some_and(|t| now.saturating_duration_since(t) > LIMIT)
     {
         s.smoke_create.popup_watch.take();
-        return Err(format!("Create smoke timed out in {phase:?}."));
+        let last = s
+            .last_full_paint
+            .map(|p| (p.scope, p.serial, p.geometry, p.dpi, p.cleared));
+        return Err(format!(
+            "Create smoke timed out in {phase:?}; route={:?}, need paint after serial {} at geometry {}, last paint (scope, serial, geometry, DPI, cleared)={last:?}.",
+            s.ctl.snapshot().scope,
+            s.smoke_create.serial_before,
+            s.geometry_seq,
+        ));
     }
     let frame = s.ctl.snapshot();
     let l = unsafe { s.layout(h) };
