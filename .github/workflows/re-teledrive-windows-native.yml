@@ -153,6 +153,13 @@ jobs:
                   pace = panes.get("timing", {})
                   if pace.get("interval_samples", 0) < 10 or any(pace.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
                       raise ValueError("not enough real within-transition EndPaint interval samples")
+                  unprobed = panes.get("unprobed_cadence", {})
+                  if set(unprobed.get("settled_sections", [])) != {"account", "backup", "appearance", "language"}:
+                      raise ValueError("the separate no-pixel-probe cadence pass did not settle all representative panes")
+                  for stats, count_key in ((unprobed.get("end_paint_intervals", {}), "interval_samples"),
+                                           (unprobed.get("active_wm_paint_to_end_paint", {}), "sample_count")):
+                      if stats.get(count_key, 0) < 12 or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
+                          raise ValueError("not enough independent no-probe frame duration samples")
                   if report.get("search_hover_dark") is not True or report.get("search_hover_light") is not True or report.get("search_hover_outside_checks", 0) < 4:
                       raise ValueError("physical Search hover did not preserve the outside pixels in both palettes")
                   if report.get("settings_exercised") is not True:

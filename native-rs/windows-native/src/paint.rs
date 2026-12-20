@@ -1652,7 +1652,7 @@ impl Drop for Fonts {
         }
     }
 }
-fn font_quality() -> u32 {
+pub(crate) fn font_quality() -> u32 {
     // A real user preference to disable smoothing takes precedence. When it
     // remains on, explicitly use grayscale: no RGB-fringe subpixel hinting
     // survives our composited GDI frame/animation/resize scale.
@@ -1674,7 +1674,7 @@ fn font_quality() -> u32 {
 pub fn font(dpi: u32, n: i32, weight: i32) -> HFONT {
     font_with_quality(dpi, n, weight, font_quality())
 }
-fn font_with_quality(dpi: u32, n: i32, weight: i32, quality: u32) -> HFONT {
+pub(crate) fn font_with_quality(dpi: u32, n: i32, weight: i32, quality: u32) -> HFONT {
     font_px(px(dpi, n), weight, quality)
 }
 fn font_px(height: i32, weight: i32, quality: u32) -> HFONT {

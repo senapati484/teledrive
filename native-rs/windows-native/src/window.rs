@@ -461,7 +461,7 @@ impl State {
             }
         }
         let smoke_limit = if search_host::synthetic_suggestions_enabled() {
-            28
+            33
         } else {
             12
         };
@@ -1637,6 +1637,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // Normal caption drawing, sizing and hit testing remain Win32-owned.
         }
         WM_PAINT => {
+            let paint_started = a.smoke.then(Instant::now);
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
             let mut suggestions_drawn = None;
@@ -1649,7 +1650,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 // publish to damage; only the moving content is cropped in
                 // the inner compositor. A sliced/uninitialized canvas at an
                 // outer edge must not produce a different native fallback.
-                let client = a.layout(h).client;
+                let mut bounds = RECT::default();
+                GetClientRect(h, &mut bounds);
+                let client = Rect::from_win(bounds);
                 if !crate::motion_surface::buffered_frame(dc, client, |buffer| {
                     composited = a.paint_settings_frame(h, buffer, sample);
                     true
@@ -1660,8 +1663,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     composited = false;
                 }
                 EndPaint(h, &ps);
-                if a.smoke
-                    && let Err(error) = settings_smoke::record_tab(h, &mut a, sample, composited)
+                if let Some(started) = paint_started
+                    && let Err(error) = settings_smoke::record_tab(
+                        h,
+                        &mut a,
+                        sample,
+                        composited,
+                        started,
+                        Instant::now(),
+                    )
                 {
                     a.smoke_error = Some(error);
                     PostMessageW(h, WM_CLOSE, 0, 0);
@@ -2267,7 +2277,6 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
         if !offline_ready || s.ctl.has_pending() {
             return;
         }
-        let l = s.layout(h);
         if s.smoke_results.len() == SMOKE_STEPS.len()
             && s.ready_at
                 .is_some_and(|time| time.elapsed() >= Duration::from_millis(2250))
@@ -2291,7 +2300,7 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                             }
                         }
                     }
-                    if let Err(error) = visual_smoke(h, &s, l) {
+                    if let Err(error) = visual_smoke(h, &s, s.layout(h)) {
                         s.smoke_error = Some(error);
                     } else {
                         s.confirmed_smoke = true;
@@ -2302,6 +2311,7 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                 }
             }
         }
+        let l = s.layout(h);
         let Some(paint) = s
             .last_full_paint
             .filter(|e| e.client == l.client && e.dpi == l.dpi)
