@@ -1024,6 +1024,9 @@ impl App {
         let before = source.metadata().await?;
         let expected = before.len();
         let ceiling = if self.telegram.is_some() { 2u64 } else { 4u64 } * 1024 * 1024 * 1024;
+        if self.live_requested && (expected == 0 || expected > ceiling) {
+            return Err(LocalFolderImportError::RemoteFileLimit.into());
+        }
         if expected > ceiling {
             return Err("file exceeds upload limit".into());
         }
@@ -1047,9 +1050,6 @@ impl App {
         let id = uuid::Uuid::new_v4().to_string();
         let row = native_folder::file_record(&dir, name, &id, expected, now());
         if self.live_requested {
-            if expected == 0 {
-                return Err(LocalFolderImportError::RemoteFileLimit.into());
-            }
             self.publish_upload(native_folder::UploadBatch {
                 records: vec![row],
                 payloads: vec![(id.clone(), tmp)],

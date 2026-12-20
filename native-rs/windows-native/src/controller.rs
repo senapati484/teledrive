@@ -6,16 +6,14 @@ use crate::file_info_model::{FileInfo, FileInfoIssue, FileInfoReply, project_fil
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
     AccountPresentation, Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model,
-    Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions,
-    Snapshot,
+    Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions, Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_avatar::CurrentAccount;
 use re_teledrive::native_session::{
-    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings,
-    NativeWriteIssue, OwnedConnectionRoute, ProfileOpenIssue, Session, TelegramApplication,
-    classify_profile_open,
+    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, NativeWriteIssue,
+    OwnedConnectionRoute, ProfileOpenIssue, Session, TelegramApplication, classify_profile_open,
 };
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -1809,7 +1807,6 @@ impl NativeWriteFlow {
         });
         body.into()
     }
-
 }
 
 async fn verify_drive(session: &mut Session, frame: &Snapshot) -> Result<(), NativeWriteIssue> {
@@ -2115,18 +2112,25 @@ async fn io_action(
                     out,
                     format!("{} {}/{total}", l.text("Uploading", "Загрузка"), i + 1),
                 );
-                if session.upload_path(path, folder.as_deref()).await.is_err() {
-                    if m.frame.mode.is_telegram() {
-                        m.frame.catalog_loaded = false;
-                    }
-                    return Err(format!(
-                        "{} {i}/{total}. {}",
-                        l.text("Uploaded", "Загружено"),
-                        l.text(
+                if let Err(err) = session.upload_path(path, folder.as_deref()).await {
+                    let reason = match err.downcast_ref::<LocalFolderImportError>() {
+                        Some(LocalFolderImportError::RemoteFileLimit) => l.text(
+                            "Telegram requires nonempty files up to 2 GiB each.",
+                            "Для Telegram нужны непустые файлы до 2 ГиБ каждый.",
+                        ),
+                        Some(LocalFolderImportError::RemoteUnverified) => {
+                            m.frame.catalog_loaded = false;
+                            l.text(
+                                "Check the channel and refresh before retrying.",
+                                "Проверьте канал и обновите диск перед повтором.",
+                            )
+                        }
+                        _ => l.text(
                             "The next upload could not be confirmed.",
-                            "Следующую загрузку не удалось подтвердить."
-                        )
-                    ));
+                            "Следующую загрузку не удалось подтвердить.",
+                        ),
+                    };
+                    return Err(format!("{} {i}/{total}. {reason}", l.text("Uploaded", "Загружено")));
                 }
             }
             Ok(format!(
