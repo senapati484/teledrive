@@ -4,7 +4,8 @@ use crate::{
     icons::Icon,
     paint::{Rect, px},
     settings_model::{
-        Availability, LANGUAGES, SECTIONS, Section, SettingKind, SettingRow, link_for, rows,
+        Availability, BACKUP_INTERVALS, LANGUAGES, SECTIONS, Section, SettingKind, SettingRow,
+        link_for, rows,
     },
     state::{Auth, Language, Snapshot, Theme},
 };
@@ -12,6 +13,10 @@ use crate::{
 use crate::{
     paint::font,
     theme::{Palette, wide},
+};
+use std::{
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -35,6 +40,12 @@ pub enum SettingsHit {
     SetNotificationsEnabled(bool),
     SetNotificationsBackgroundOnly(bool),
     TestNotification,
+    BackupAddRoot,
+    BackupRemoveRoot(u64),
+    BackupSetSchedule(u32),
+    BackupRunNow,
+    BackupCancel,
+    BackupOpenFolder,
 }
 
 /// Features are enabled only by the owning host when it can perform the indicated action.
@@ -91,6 +102,45 @@ impl Default for PanelCaps {
         }
     }
 }
+/// Native shell projection of the local adapter. Absence means status is
+/// unavailable, not an empty or completed backup. Paths are display-only.
+#[derive(Clone, Debug, Default)]
+pub struct BackupPanelStatus {
+    pub sources: Vec<BackupSourceStatus>,
+    pub schedule_minutes: u32,
+    pub output: PathBuf,
+    pub output_exists: bool,
+    pub last_run: Option<BackupCompletedRun>,
+    pub next_due_unix_ms: Option<u64>,
+    pub running: bool,
+    pub cancelling: bool,
+    pub can_edit: bool,
+    pub can_run: bool,
+    pub can_cancel: bool,
+    pub can_open_folder: bool,
+}
+#[derive(Clone, Debug)]
+pub struct BackupSourceStatus {
+    pub id: u64,
+    pub path: PathBuf,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupCompletion {
+    Success,
+    Partial,
+    Failed,
+    Cancelled,
+}
+#[derive(Clone, Debug)]
+pub struct BackupCompletedRun {
+    pub status: BackupCompletion,
+    pub copied: u64,
+    pub skipped: u64,
+    pub failed: u64,
+    pub missing_roots: u64,
+    pub completed_unix_ms: u64,
+    pub warning: Option<String>,
+}
 #[derive(Clone, Debug)]
 pub struct SettingsTarget {
     pub hit: SettingsHit,
@@ -98,7 +148,7 @@ pub struct SettingsTarget {
     pub label: String,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Background,
     Surface,
@@ -108,8 +158,12 @@ enum Tone {
     Secondary,
     Primary,
     OnPrimary,
-    Active,
-    OnActive,
+    AccentInk,
+    NeutralWell,
+    Selected,
+    SelectedInk,
+    SelectedAccent,
+    SelectionOutline,
     Danger,
 }
 impl Tone {
@@ -124,8 +178,32 @@ impl Tone {
             Self::Secondary => p.secondary_text,
             Self::Primary => p.primary,
             Self::OnPrimary => p.primary_text,
-            Self::Active => p.active,
-            Self::OnActive => p.active_text,
+            Self::AccentInk => {
+                if p.high_contrast {
+                    p.text
+                } else {
+                    p.primary
+                }
+            }
+            Self::NeutralWell => p.muted,
+            // Shared neutral selection in both themes; these are the OS
+            // Highlight/HighlightText colors in Windows High Contrast.
+            Self::Selected => p.active,
+            Self::SelectedInk => p.active_text,
+            Self::SelectedAccent => {
+                if p.high_contrast {
+                    p.active_text
+                } else {
+                    p.primary
+                }
+            }
+            Self::SelectionOutline => {
+                if p.high_contrast {
+                    p.active_text
+                } else {
+                    p.by_theme(0x777777, 0x898989)
+                }
+            }
             Self::Danger => p.danger,
         }
     }
@@ -206,6 +284,56 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
     );
     (w > 0 && h > 0).then(|| Rect::new(x, y, w, h))
 }
+/// The same physical viewport geometry is used for painting and dragging.
+/// `grip` is the pointer's vertical offset within the thumb in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SettingsScrollbar {
+    pub track: Rect,
+    pub thumb: Rect,
+    max_scroll: i32,
+}
+impl SettingsScrollbar {
+    fn new(viewport: Rect, scroll: i32, max_scroll: i32, dpi: u32) -> Option<Self> {
+        if max_scroll <= 0 {
+            return None;
+        }
+        let p = |n| px(dpi, n);
+        let inset = p(8);
+        let track = Rect::new(
+            right(viewport).saturating_sub(p(13)),
+            viewport.y.saturating_add(inset),
+            p(11),
+            viewport.h.saturating_sub(inset * 2),
+        );
+        if track.h <= p(24) || viewport.w <= p(24) {
+            return None;
+        }
+        let total = i64::from(viewport.h) + i64::from(max_scroll);
+        let ratio = (i64::from(track.h) * i64::from(viewport.h) / total) as i32;
+        let thumb_h = ratio.clamp(p(24), track.h - 1);
+        let travel = track.h - thumb_h;
+        let span = i64::from(max_scroll);
+        let top =
+            ((i64::from(travel) * i64::from(scroll.clamp(0, max_scroll)) + span / 2) / span) as i32;
+        let thumb = Rect::new(track.x, track.y.saturating_add(top), track.w, thumb_h);
+        Some(Self {
+            track,
+            thumb,
+            max_scroll,
+        })
+    }
+
+    pub fn offset_at(self, pointer_y: i32, grip: i32) -> i32 {
+        let travel = i64::from(self.track.h) - i64::from(self.thumb.h);
+        if travel <= 0 || self.thumb.h <= 0 {
+            return 0;
+        }
+        let grip = i64::from(grip.clamp(0, self.thumb.h - 1));
+        let offset = (i64::from(pointer_y) - grip - i64::from(self.track.y)).clamp(0, travel);
+        ((offset * i64::from(self.max_scroll) + travel / 2) / travel) as i32
+    }
+}
+
 pub struct SettingsLayout {
     pub client: Rect,
     pub viewport: Rect,
@@ -217,6 +345,7 @@ pub struct SettingsLayout {
     static_items: Vec<Item>,
     body_items: Vec<Item>,
     targets: Vec<SettingsTarget>,
+    scrollbar: Option<SettingsScrollbar>,
 }
 impl SettingsLayout {
     pub fn new(
@@ -226,6 +355,18 @@ impl SettingsLayout {
         scroll: i32,
         s: &Snapshot,
         c: PanelCaps,
+    ) -> Self {
+        Self::new_with_backup(client, dpi, section, scroll, s, c, None)
+    }
+
+    pub fn new_with_backup(
+        client: Rect,
+        dpi: u32,
+        section: Section,
+        scroll: i32,
+        s: &Snapshot,
+        c: PanelCaps,
+        backup: Option<&BackupPanelStatus>,
     ) -> Self {
         let dpi = dpi.clamp(48, 768);
         let p = |v| px(dpi, v);
@@ -287,8 +428,7 @@ impl SettingsLayout {
             label,
         );
         let logo = Rect::new(client.x + p(68), client.y + p(18), p(28), p(28));
-        chrome.shape(logo, p(9), Tone::Primary, None);
-        chrome.glyph(logo, Icon::Cloud, 17, Tone::OnPrimary);
+        chrome.glyph(logo, Icon::Cloud, 22, Tone::AccentInk);
         chrome.text(
             Rect::new(
                 client.x + p(105),
@@ -384,7 +524,7 @@ impl SettingsLayout {
                 s,
                 c,
             };
-            flow.section(section);
+            flow.section(section, backup);
             full_height = (flow.y + pad - viewport.y).max(0);
         }
         let max_scroll = (full_height - viewport.h).max(0);
@@ -404,18 +544,7 @@ impl SettingsLayout {
             t.rect = intersection(viewport, t.rect)?;
             Some(t)
         }));
-        if !menu && max_scroll > 0 && viewport.h > p(50) {
-            let h = viewport.h;
-            let thumb = (i64::from(h) * i64::from(h) / i64::from(full_height.max(1))) as i32;
-            let thumb = thumb.clamp(p(18).min(h), h);
-            let off = (i64::from(h - thumb) * i64::from(scroll) / i64::from(max_scroll)) as i32;
-            chrome.shape(
-                Rect::new(right(viewport) - p(5), viewport.y + off, p(3), thumb),
-                p(2),
-                Tone::Border,
-                None,
-            );
-        }
+        let scrollbar = SettingsScrollbar::new(viewport, scroll, max_scroll, dpi);
         Self {
             client,
             viewport,
@@ -427,7 +556,11 @@ impl SettingsLayout {
             static_items: chrome.items,
             body_items: body.items,
             targets,
+            scrollbar,
         }
+    }
+    pub fn scrollbar(&self) -> Option<SettingsScrollbar> {
+        self.scrollbar
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<SettingsHit> {
         self.targets
@@ -465,7 +598,7 @@ fn tab_item(
 ) {
     let selected = tab == current && !mobile;
     if selected {
-        l.shape(r, p(20), Tone::Active, None);
+        l.shape(r, p(20), Tone::Selected, None);
     }
     let glyph = Rect::new(r.x + p(14), r.y, p(20), r.h);
     l.glyph(
@@ -473,7 +606,7 @@ fn tab_item(
         icon(tab),
         18,
         if selected {
-            Tone::Primary
+            Tone::SelectedAccent
         } else {
             Tone::Secondary
         },
@@ -489,7 +622,7 @@ fn tab_item(
         section_label(tab, lang),
         if selected { Type::Label } else { Type::Body },
         if selected {
-            Tone::OnActive
+            Tone::SelectedInk
         } else {
             Tone::Secondary
         },
@@ -531,6 +664,53 @@ fn logout_item(l: &mut Layer, r: Rect, s: &Snapshot, c: PanelCaps, p: impl Fn(i3
     l.target(enabled.then_some(SettingsHit::LogoutConfirm), r, t);
 }
 
+const MAX_VISIBLE_BACKUP_SOURCES: usize = 5;
+
+fn backup_schedule_minutes(key: &str) -> Option<u32> {
+    match key {
+        "off" => Some(0),
+        "6h" => Some(360),
+        "12h" => Some(720),
+        "24h" => Some(1440),
+        _ => None,
+    }
+}
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(u128::from(u64::MAX)) as u64
+}
+fn duration_label(ms: u64, l: Language, round_up: bool) -> String {
+    let min = if round_up {
+        ms.div_ceil(60_000)
+    } else {
+        ms / 60_000
+    };
+    if min >= 60 {
+        format!(
+            "{} {} {} {}",
+            min / 60,
+            l.text("h", "ч"),
+            min % 60,
+            l.text("min", "мин")
+        )
+    } else if min > 0 {
+        format!("{min} {}", l.text("min", "мин"))
+    } else {
+        l.text("less than a minute", "менее минуты").to_owned()
+    }
+}
+fn completion_label(s: BackupCompletion, l: Language) -> &'static str {
+    match s {
+        BackupCompletion::Success => l.text("Completed", "Завершено"),
+        BackupCompletion::Partial => l.text("Partially completed", "Завершено частично"),
+        BackupCompletion::Failed => l.text("Failed", "Ошибка"),
+        BackupCompletion::Cancelled => l.text("Cancelled", "Отменено"),
+    }
+}
+
 struct Flow<'a, P: Fn(i32) -> i32 + Copy> {
     items: &'a mut Layer,
     p: P,
@@ -544,7 +724,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     fn r(&self, x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect::new(self.x + x, self.y + y, w.max(0), h.max(0))
     }
-    fn section(&mut self, section: Section) {
+    fn section(&mut self, section: Section, backup: Option<&BackupPanelStatus>) {
         let p = self.p;
         let lang = self.s.language;
         let title = section_label(section, lang);
@@ -560,6 +740,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         match section {
             Section::Appearance => self.themes(),
             Section::Language => self.languages(),
+            Section::Backup => self.backup_view(backup),
             _ => {
                 if section == Section::Account {
                     self.account_status();
@@ -593,7 +774,6 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     from = end;
                 }
                 match section {
-                    Section::Backup=>self.notice(lang.text("The native build does not run device backups or remove any source files.","Нативная сборка не запускает резервное копирование устройства и не удаляет исходные файлы.")),
                     Section::Security=>self.notice(lang.text("This screen does not enable an app lock or shield the window unless the operating-system integration is available.","Этот экран не включает блокировку и не скрывает содержимое окна без работающей интеграции с Windows.")),
                     Section::Network=>self.notice(lang.text("The native Telegram connection does not use these proxy controls yet. No network settings are changed here.","Нативное подключение Telegram пока не использует эти настройки прокси. Сетевые параметры здесь не изменяются.")),
                     _=>{}
@@ -601,20 +781,434 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             }
         }
     }
+    fn backup_view(&mut self, backup: Option<&BackupPanelStatus>) {
+        let lang = self.s.language;
+        if let Some(backup) = backup {
+            self.backup_sources(backup);
+            self.backup_destination(backup);
+            self.backup_schedule(backup);
+            self.backup_activity(backup);
+            self.notice(lang.text(
+                "Automatic runs work only while RE-TeleDrive is open, including in the tray. File watching and exclusion rules are not available.",
+                "Копии по расписанию создаются, пока RE-TeleDrive открыт, в том числе в трее. Отслеживание изменений и правила исключения недоступны.",
+            ));
+        } else {
+            self.notice(lang.text(
+                "Local backup controls are not available in this session.",
+                "Локальное резервное копирование недоступно в этом сеансе.",
+            ));
+        }
+        if let Some(row) = rows(Section::Backup)
+            .iter()
+            .find(|row| row.key == "backup_view")
+        {
+            self.group(Section::Backup, "catalog", &[row]);
+        }
+    }
+
+    fn backup_button(
+        &mut self,
+        r: Rect,
+        label: &'static str,
+        hit: Option<SettingsHit>,
+        primary: bool,
+    ) {
+        let p = self.p;
+        let (tone, ink) = action_tones(hit.is_some(), primary);
+        self.items.shape(r, p(15), tone, Some(Tone::Border));
+        self.items.center(r.inset(p(6), 0), label, Type::Small, ink);
+        self.items.target(hit, r, label);
+    }
+
+    fn backup_editable(&self, backup: &BackupPanelStatus) -> bool {
+        self.s.ready && !self.s.busy && backup.can_edit && !backup.running && !backup.cancelling
+    }
+
+    fn backup_sources(&mut self, backup: &BackupPanelStatus) {
+        let p = self.p;
+        let lang = self.s.language;
+        let editable = self.backup_editable(backup);
+        let add = settings_text(lang, "backup.folders.add", "Add folder", "Добавить папку");
+        let row_h = p(44);
+        let rows_h = row_h * backup.sources.len().max(1).min(MAX_VISIBLE_BACKUP_SOURCES) as i32;
+        let body = p(86);
+        let h = body + rows_h + p(65);
+        self.begin_card(
+            settings_text(
+                lang,
+                "backup.folders.title",
+                "Source folders",
+                "Исходные папки",
+            ),
+            lang.text(
+                "Pick folders to copy. Removing a source does not delete any files.",
+                "Выберите папки для копирования. Удаление из списка не удаляет файлы.",
+            ),
+            h,
+        );
+        if backup.sources.is_empty() {
+            self.items.text(
+                self.r(p(24), body, self.w - p(48), row_h),
+                lang.text("No source folders selected.", "Исходные папки не выбраны."),
+                Type::Body,
+                Tone::Secondary,
+            );
+        }
+        for (idx, source) in backup
+            .sources
+            .iter()
+            .take(MAX_VISIBLE_BACKUP_SOURCES)
+            .enumerate()
+        {
+            let y = body + idx as i32 * row_h;
+            let end_w = p(86).min((self.w / 3).max(0));
+            let text = source.path.to_string_lossy();
+            self.items.shape(
+                self.r(p(20), y, self.w - p(40), p(1)),
+                0,
+                Tone::Border,
+                None,
+            );
+            self.items.glyph(
+                self.r(p(24), y, p(23), row_h),
+                Icon::Folder,
+                16,
+                Tone::Secondary,
+            );
+            self.items.text(
+                self.r(p(55), y, self.w - end_w - p(88), row_h),
+                text.as_ref(),
+                Type::Body,
+                Tone::Text,
+            );
+            let r = self.r(self.w - end_w - p(24), y + p(8), end_w, p(28));
+            let remove = lang.text("Remove", "Убрать");
+            if editable {
+                let (fill, ink) = action_tones(true, false);
+                self.items.shape(r, p(14), fill, Some(Tone::Border));
+                self.items
+                    .center(r.inset(p(3), 0), remove, Type::Small, ink);
+                self.items.target(
+                    Some(SettingsHit::BackupRemoveRoot(source.id)),
+                    r,
+                    format!("{remove}: {}", text.chars().take(160).collect::<String>()),
+                );
+            } else {
+                self.backup_button(r, remove, None, false);
+            }
+        }
+        let at_limit = backup.sources.len() >= MAX_VISIBLE_BACKUP_SOURCES;
+        self.backup_button(
+            self.r(
+                p(24),
+                body + rows_h + p(14),
+                p(150).min(self.w - p(48)),
+                p(32),
+            ),
+            add,
+            (editable && !at_limit).then_some(SettingsHit::BackupAddRoot),
+            false,
+        );
+        if at_limit {
+            self.items.text(
+                self.r(p(182), body + rows_h + p(14), self.w - p(206), p(32)),
+                lang.text("Source folder limit reached.", "Достигнут лимит папок."),
+                Type::Small,
+                Tone::Secondary,
+            );
+        }
+        self.y += h + p(20);
+    }
+
+    fn backup_destination(&mut self, backup: &BackupPanelStatus) {
+        let p = self.p;
+        let lang = self.s.language;
+        let h = p(143);
+        self.begin_card(
+            lang.text("Local backup folder", "Локальная папка копий"),
+            lang.text(
+                "Destination: this device, inside the current profile. Not Telegram.",
+                "Назначение: это устройство, внутри текущего профиля. Не Telegram.",
+            ),
+            h,
+        );
+        let destination = if backup.output.as_os_str().is_empty() {
+            std::borrow::Cow::Borrowed(
+                lang.text("Location not available.", "Расположение недоступно."),
+            )
+        } else {
+            backup.output.to_string_lossy()
+        };
+        self.items.glyph(
+            self.r(p(24), p(83), p(22), p(36)),
+            Icon::HardDrive,
+            16,
+            Tone::AccentInk,
+        );
+        let width = p(144).min((self.w / 3).max(0));
+        self.items.text(
+            self.r(p(55), p(83), self.w - width - p(91), p(36)),
+            destination.as_ref(),
+            Type::Body,
+            Tone::Text,
+        );
+        let open = self.s.ready
+            && backup.can_open_folder
+            && backup.output_exists
+            && !backup.output.as_os_str().is_empty();
+        self.backup_button(
+            self.r(self.w - width - p(24), p(87), width, p(29)),
+            lang.text("Open folder", "Открыть папку"),
+            open.then_some(SettingsHit::BackupOpenFolder),
+            false,
+        );
+        self.y += h + p(20);
+    }
+
+    fn backup_schedule(&mut self, backup: &BackupPanelStatus) {
+        let p = self.p;
+        let lang = self.s.language;
+        let runnable = self.backup_editable(backup);
+        let avail = (self.w - p(48)).max(0);
+        let columns = (avail / p(128).max(1)).clamp(1, 5) as usize;
+        let gap = p(8);
+        let width = grid_columns(avail, columns, gap);
+        let mut choices_y = p(79);
+        let chip_h = p(35);
+        let rows_h = BACKUP_INTERVALS.len().div_ceil(columns) as i32 * (chip_h + gap);
+        let h = choices_y + rows_h + p(73);
+        self.begin_card(
+            settings_text(lang,"backup.cadence.title","Backup cadence","Расписание копирования"),
+            lang.text("Choose a schedule for this local adapter. An automatic run never uploads files.","Выберите расписание для локального копирования. Автоматический запуск не отправляет файлы в сеть."),
+            h,
+        );
+        for (i, choice) in BACKUP_INTERVALS.iter().enumerate() {
+            choices_y = p(79) + (i / columns) as i32 * (chip_h + gap);
+            let r = self.r(
+                p(24) + (i % columns) as i32 * (width + gap),
+                choices_y,
+                width,
+                chip_h,
+            );
+            let label = choice.title.get(lang);
+            let minutes = backup_schedule_minutes(choice.value);
+            let current = minutes == Some(backup.schedule_minutes);
+            let hit = if runnable && choice.supported {
+                minutes.map(SettingsHit::BackupSetSchedule)
+            } else {
+                None
+            };
+            self.items.shape(
+                r,
+                p(10),
+                if current {
+                    Tone::Selected
+                } else {
+                    Tone::NeutralWell
+                },
+                Some(if current {
+                    Tone::SelectionOutline
+                } else {
+                    Tone::Border
+                }),
+            );
+            self.items.center(
+                r.inset(p(4), 0),
+                label,
+                Type::Small,
+                if current {
+                    Tone::SelectedInk
+                } else if hit.is_some() {
+                    Tone::Text
+                } else {
+                    Tone::Secondary
+                },
+            );
+            self.items.target(hit, r, label);
+        }
+        let base = p(80) + rows_h;
+        let next = if backup.schedule_minutes == 0 {
+            lang.text(
+                "Automatic backup is off.",
+                "Автоматическое копирование выключено.",
+            )
+            .to_owned()
+        } else if let Some(due) = backup.next_due_unix_ms {
+            let time = unix_now_ms();
+            if due <= time {
+                lang.text(
+                    "A scheduled backup is due when the app can run it.",
+                    "Запланированная копия ожидает запуска.",
+                )
+                .to_owned()
+            } else {
+                format!(
+                    "{} {}",
+                    lang.text("Next run in", "Следующий запуск через"),
+                    duration_label(due - time, lang, true)
+                )
+            }
+        } else {
+            lang.text(
+                "No next run has been reported.",
+                "Время следующего запуска не сообщено.",
+            )
+            .to_owned()
+        };
+        self.items.text(
+            self.r(p(24), base, self.w - p(48), p(24)),
+            next,
+            Type::Small,
+            Tone::Text,
+        );
+        self.items.wrap(
+            self.r(p(24), base + p(27), self.w - p(48), p(36)),
+            lang.text(
+                "Run-on-change is not available on Windows in this build.",
+                "Запуск при изменении файлов в этой сборке Windows не поддерживается.",
+            ),
+            Type::Small,
+            Tone::Secondary,
+        );
+        self.y += h + p(20);
+    }
+
+    fn backup_activity(&mut self, backup: &BackupPanelStatus) {
+        let p = self.p;
+        let lang = self.s.language;
+        let active = backup.running || backup.cancelling;
+        let run = self.s.ready
+            && !self.s.busy
+            && !active
+            && backup.can_run
+            && !backup.sources.is_empty()
+            && !backup.output.as_os_str().is_empty();
+        let cancel = self.s.ready && backup.running && !backup.cancelling && backup.can_cancel;
+        let result = backup.last_run.as_ref();
+        let has_warning = result
+            .and_then(|r| r.warning.as_ref())
+            .is_some_and(|s| !s.trim().is_empty());
+        let h = p(143 + if result.is_some() { 79 } else { 0 } + if has_warning { 53 } else { 0 });
+        self.begin_card(lang.text("Backup activity", "Резервное копирование"), "", h);
+        let status = if backup.cancelling {
+            lang.text("Cancellation requested…", "Запрошена остановка…")
+        } else if active {
+            lang.text("Local backup running…", "Идёт локальное копирование…")
+        } else if result.is_some() {
+            lang.text(
+                "No local backup is running.",
+                "Локальное копирование не запущено.",
+            )
+        } else {
+            lang.text(
+                "No local backup runs have been recorded.",
+                "Записей о локальном копировании пока нет.",
+            )
+        };
+        self.items.text(
+            self.r(p(24), p(44), self.w - p(48), p(24)),
+            status,
+            Type::Body,
+            Tone::Text,
+        );
+        if let Some(last) = result {
+            let past = unix_now_ms().saturating_sub(last.completed_unix_ms);
+            let report = format!(
+                "{} · {} · {} {}",
+                lang.text("Last run", "Последний запуск"),
+                completion_label(last.status, lang),
+                duration_label(past, lang, false),
+                lang.text("ago", "назад"),
+            );
+            self.items.text(
+                self.r(p(24), p(74), self.w - p(48), p(22)),
+                report,
+                Type::Small,
+                Tone::Secondary,
+            );
+            let gap = p(9);
+            let columns = grid_columns(self.w - p(48), 3, gap);
+            for (i, (count, caption)) in [
+                (last.copied, lang.text("Copied", "Скопировано")),
+                (last.skipped, lang.text("Unchanged", "Без изменений")),
+                (last.failed, lang.text("Failed", "Ошибки")),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = p(24) + i as i32 * (columns + gap);
+                self.items
+                    .shape(self.r(x, p(102), columns, p(53)), p(9), Tone::Muted, None);
+                self.items.center(
+                    self.r(x + p(4), p(108), columns - p(8), p(19)),
+                    count.to_string(),
+                    Type::Label,
+                    Tone::Text,
+                );
+                self.items.center(
+                    self.r(x + p(4), p(128), columns - p(8), p(18)),
+                    caption,
+                    Type::Small,
+                    Tone::Secondary,
+                );
+            }
+            if last.missing_roots > 0 {
+                self.items.text(
+                    self.r(p(24), p(157), self.w - p(48), p(21)),
+                    format!(
+                        "{}: {}",
+                        lang.text("Missing folders", "Недоступно папок"),
+                        last.missing_roots
+                    ),
+                    Type::Small,
+                    Tone::Secondary,
+                );
+            }
+            if let Some(warning) = last.warning.as_ref().filter(|s| !s.trim().is_empty()) {
+                let safe: String = warning
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(240)
+                    .collect();
+                self.items.wrap(
+                    self.r(p(24), p(181), self.w - p(48), p(36)),
+                    safe,
+                    Type::Small,
+                    Tone::Danger,
+                );
+            }
+        }
+        let w = p(144).min((self.w - p(60)) / 2);
+        self.backup_button(
+            self.r(p(24), h - p(56), w, p(34)),
+            settings_text(lang, "backup.runNow", "Run now", "Запустить сейчас"),
+            run.then_some(SettingsHit::BackupRunNow),
+            true,
+        );
+        if active {
+            self.backup_button(
+                self.r(p(35) + w, h - p(56), w, p(34)),
+                settings_text(lang, "backup.cancel", "Cancel", "Отменить"),
+                cancel.then_some(SettingsHit::BackupCancel),
+                false,
+            );
+        }
+        self.y += h + p(20);
+    }
     fn notice(&mut self, s: &str) {
         let p = self.p;
         let h = p(if self.w < p(450) { 76 } else { 60 });
         self.items.shape(
             self.r(0, 0, self.w, h),
             p(16),
-            Tone::Muted,
+            Tone::NeutralWell,
             Some(Tone::Border),
         );
         self.items.glyph(
             self.r(p(12), p(12), p(22), p(22)),
             Icon::Info,
             17,
-            Tone::Primary,
+            Tone::AccentInk,
         );
         self.items.wrap(
             self.r(p(42), p(12), self.w - p(56), h - p(23)),
@@ -732,14 +1326,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             Tone::Surface,
             Some(Tone::Border),
         );
-        self.items.shape(
-            self.r(p(20), p(17), p(44), p(44)),
-            p(12),
-            Tone::Active,
-            None,
-        );
         self.items
-            .glyph(self.r(p(20), p(17), p(44), p(44)), i, 22, Tone::OnActive);
+            .glyph(self.r(p(20), p(17), p(44), p(44)), i, 26, Tone::AccentInk);
         self.items.text(
             self.r(p(80), p(14), self.w - p(96), p(25)),
             title,
@@ -835,8 +1423,16 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.items.shape(
                 r,
                 p(12),
-                if chosen { Tone::Active } else { Tone::Muted },
-                Some(if chosen { Tone::Primary } else { Tone::Border }),
+                if chosen {
+                    Tone::Selected
+                } else {
+                    Tone::NeutralWell
+                },
+                Some(if chosen {
+                    Tone::SelectionOutline
+                } else {
+                    Tone::Border
+                }),
             );
             self.items
                 .items
@@ -852,7 +1448,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 ic,
                 17,
                 if chosen {
-                    Tone::OnActive
+                    Tone::SelectedAccent
                 } else {
                     Tone::Secondary
                 },
@@ -861,7 +1457,11 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 self.r(x + p(39), y + p(80), columns - p(76), p(24)),
                 label,
                 Type::Label,
-                if chosen { Tone::OnActive } else { Tone::Text },
+                if chosen {
+                    Tone::SelectedInk
+                } else {
+                    Tone::Text
+                },
             );
             check_radio(
                 self.items,
@@ -879,7 +1479,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 ),
                 Type::Small,
                 if chosen {
-                    Tone::OnActive
+                    Tone::SelectedInk
                 } else {
                     Tone::Secondary
                 },
@@ -929,15 +1529,23 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.items.shape(
                 r,
                 p(12),
-                if chosen { Tone::Active } else { Tone::Muted },
-                Some(if chosen { Tone::Primary } else { Tone::Border }),
+                if chosen {
+                    Tone::Selected
+                } else {
+                    Tone::NeutralWell
+                },
+                Some(if chosen {
+                    Tone::SelectionOutline
+                } else {
+                    Tone::Border
+                }),
             );
             self.items.glyph(
                 self.r(x + p(10), y, p(23), tile_h),
                 Icon::Languages,
                 15,
                 if chosen {
-                    Tone::OnActive
+                    Tone::SelectedAccent
                 } else {
                     Tone::Secondary
                 },
@@ -947,7 +1555,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 label,
                 Type::Small,
                 if chosen {
-                    Tone::OnActive
+                    Tone::SelectedInk
                 } else if enabled {
                     Tone::Text
                 } else {
@@ -1199,9 +1807,13 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         self.items.shape(
                             dest,
                             p(9),
-                            if selected { Tone::Active } else { Tone::Muted },
+                            if selected {
+                                Tone::Selected
+                            } else {
+                                Tone::NeutralWell
+                            },
                             Some(if selected {
-                                Tone::Primary
+                                Tone::SelectionOutline
                             } else {
                                 Tone::Border
                             }),
@@ -1211,7 +1823,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                             ch.title.get(lang),
                             Type::Small,
                             if selected {
-                                Tone::OnActive
+                                Tone::SelectedInk
                             } else if hit.is_some() {
                                 Tone::Text
                             } else {
@@ -1247,26 +1859,10 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         Some(SettingsHit::OpenLink(_)) => lang.text("Open", "Открыть"),
                         _ => lang.text("Unavailable", "Недоступно"),
                     };
-                    self.items.shape(
-                        dest,
-                        p(15),
-                        if hit.is_some() {
-                            Tone::Active
-                        } else {
-                            Tone::Muted
-                        },
-                        Some(Tone::Border),
-                    );
-                    self.items.center(
-                        dest.inset(p(3), 0),
-                        label,
-                        Type::Small,
-                        if hit.is_some() {
-                            Tone::OnActive
-                        } else {
-                            Tone::Secondary
-                        },
-                    );
+                    let (fill, ink) = action_tones(hit.is_some(), false);
+                    self.items.shape(dest, p(15), fill, Some(Tone::Border));
+                    self.items
+                        .center(dest.inset(p(3), 0), label, Type::Small, ink);
                     self.items.target(hit, dest, title);
                 }
                 SettingKind::Information => {}
@@ -1298,15 +1894,27 @@ impl RectHeight for Rect {
 fn grid_columns(width: i32, n: usize, gap: i32) -> i32 {
     (width - gap * (n.saturating_sub(1) as i32)).max(0) / (n.max(1) as i32)
 }
+fn action_tones(enabled: bool, primary: bool) -> (Tone, Tone) {
+    match (enabled, primary) {
+        (true, true) => (Tone::Primary, Tone::OnPrimary),
+        (true, false) => (Tone::Surface, Tone::AccentInk),
+        (false, _) => (Tone::Muted, Tone::Secondary),
+    }
+}
+
 fn check_radio(l: &mut Layer, r: Rect, yes: bool, p: impl Fn(i32) -> i32) {
     l.shape(
         r,
         p(8),
-        if yes { Tone::Primary } else { Tone::Surface },
-        Some(if yes { Tone::Primary } else { Tone::Border }),
+        if yes { Tone::Selected } else { Tone::Surface },
+        Some(if yes {
+            Tone::SelectionOutline
+        } else {
+            Tone::Border
+        }),
     );
     if yes {
-        l.glyph(r, Icon::Check, 10, Tone::OnPrimary);
+        l.glyph(r, Icon::Check, 10, Tone::SelectedAccent);
     }
 }
 fn format_usage(n: u64, lang: Language) -> String {
@@ -1334,6 +1942,10 @@ fn section_label(s: Section, l: Language) -> &'static str {
         .unwrap_or_else(|| s.label(l))
 }
 fn description(s: Section, l: Language) -> &'static str {
+    if s == Section::Backup {
+        return l.text("Copy selected folders to this device’s local backup folder. No backup data is sent to Telegram.",
+                      "Копируйте выбранные папки в локальное хранилище этого устройства. Копии не отправляются в Telegram.");
+    }
     if let Some(t) = l.settings_key(&format!("{}.description", s.key())) {
         if !t.contains('<') && !t.contains("{{") {
             return t;
@@ -1344,10 +1956,7 @@ fn description(s: Section, l: Language) -> &'static str {
             "Manage your connected Telegram credentials and cloud storage channel.",
             "Управление аккаунтом Telegram и каналом облачного хранилища.",
         ),
-        Section::Backup => l.text(
-            "Choose folders on this computer to mirror to your private Telegram storage channel.",
-            "Выберите папки для копирования в личный канал Telegram.",
-        ),
+        Section::Backup => unreachable!("local backup description handled above"),
         Section::Security => l.text(
             "Protect TeleDrive on this device when you step away.",
             "Настройки защиты TeleDrive на этом устройстве.",
@@ -1392,6 +2001,7 @@ fn group_heading(s: Section, key: &str, l: Language) -> &'static str {
             l.text("Backup status and actions", "Состояние и действия")
         }
         (Section::Backup, "maintenance") => l.text("Maintenance", "Обслуживание"),
+        (Section::Backup, "catalog") => l.text("Catalog backups", "Копии в каталоге"),
         (Section::Security, "authentication") => l.text("Unlock Method", "Способ разблокировки"),
         (Section::Security, "locking") => l.text("Locking Cadence", "Настройки блокировки"),
         (Section::General, "startup") => {
@@ -1477,6 +2087,19 @@ pub unsafe fn draw(
             let v = l.viewport;
             if v.w > 0 && v.h > 0 && IntersectClipRect(dc, v.x, v.y, right(v), bottom(v)) > 1 {
                 draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
+                if let Some(scrollbar) = l.scrollbar() {
+                    let p = |n| px(l.dpi, n);
+                    let rail = scrollbar.track.inset(p(3), 0);
+                    let thumb = scrollbar.thumb.inset(p(2), 0);
+                    shape(dc, rail, p(3), palette.muted, None);
+                    shape(
+                        dc,
+                        thumb,
+                        p(4),
+                        crate::theme::mix(palette.border, palette.secondary_text, 48),
+                        None,
+                    );
+                }
             }
             RestoreDC(dc, clip);
         }
@@ -1530,6 +2153,9 @@ unsafe fn shape(dc: HDC, r: Rect, radius: i32, background: u32, stroke: Option<u
         return;
     }
     unsafe {
+        if radius > 0 && crate::native_aa::rounded_box(dc, r.win(), radius, background, stroke) {
+            return;
+        }
         if radius == 0 && stroke.is_none() {
             // Clear every pixel of an opaque client/card fill, including the
             // final row and column. GDI Rectangle has different edge rules.
@@ -1659,6 +2285,102 @@ mod tests {
         s.capabilities.settings = true;
         s
     }
+    #[test]
+    fn header_and_status_glyphs_do_not_have_a_badge_behind_them() {
+        let s = snapshot();
+        let client = Rect::new(0, 0, 1100, 740);
+        for (section, status_icon) in [
+            (Section::Account, Icon::Smartphone),
+            (Section::Storage, Icon::HardDrive),
+            (Section::About, Icon::Cloud),
+        ] {
+            let layout = SettingsLayout::new(client, 96, section, 0, &s, PanelCaps::default());
+            for (list, icon) in [
+                (&layout.static_items, Icon::Cloud),
+                (&layout.body_items, status_icon),
+            ] {
+                let spot = list
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Glyph(r, i, _, Tone::AccentInk) if *i == icon => Some(*r),
+                        _ => None,
+                    })
+                    .expect("flat accented glyph");
+                assert!(!list.iter().any(|item| matches!(
+                    item, Item::Surface(r, _, _, _) if *r == spot
+                )));
+            }
+            let rail = layout
+                .targets()
+                .iter()
+                .find(|target| target.hit == SettingsHit::Navigate(section))
+                .unwrap();
+            assert!(layout.static_items.iter().any(|item| matches!(
+                item, Item::Surface(r, _, Tone::Selected, None) if *r == rail.rect
+            )));
+        }
+    }
+
+    #[test]
+    fn selected_previews_keep_outline_and_check_without_primary_fills() {
+        let mut s = snapshot();
+        s.theme = Theme::Dark;
+        s.language = Language::Russian;
+        let client = Rect::new(0, 0, 1100, 950);
+        let c = PanelCaps {
+            preferences: true,
+            ..PanelCaps::default()
+        };
+        for (section, hit) in [
+            (Section::Appearance, SettingsHit::SetTheme(Theme::Dark)),
+            (Section::Language, SettingsHit::SetLanguage("ru")),
+        ] {
+            let l = SettingsLayout::new(client, 96, section, 0, &s, c);
+            assert!(l.targets().iter().any(|target| target.hit == hit));
+            assert!(
+                !l.body_items
+                    .iter()
+                    .any(|i| matches!(i, Item::Surface(_, _, Tone::Primary, _)))
+            );
+            let mark = l
+                .body_items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Glyph(r, Icon::Check, _, Tone::SelectedAccent) => Some(*r),
+                    _ => None,
+                })
+                .expect("non-color check indicates selection");
+            assert!(l.body_items.iter().any(|i| matches!(
+                i, Item::Surface(r, _, Tone::Selected, Some(Tone::SelectionOutline))
+                    if *r != mark && intersection(*r, mark) == Some(mark)
+            )));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn selection_fills_are_neutral_but_accessible_contrast_colors_win() {
+        for dark in [false, true] {
+            let p = Palette::standard(dark);
+            for role in [Tone::Selected, Tone::NeutralWell, Tone::SelectionOutline] {
+                let [red, green, blue, _] = role.get(p).to_le_bytes();
+                assert_eq!([red, green], [blue; 2], "{role:?}, dark={dark}");
+            }
+            assert_eq!(Tone::AccentInk.get(p), p.primary);
+            let hc = Palette {
+                active: 0x00112233,
+                active_text: 0x00eeffcc,
+                text: 0x00ddeeaa,
+                high_contrast: true,
+                ..p
+            };
+            assert_eq!(Tone::Selected.get(hc), hc.active);
+            assert_eq!(Tone::SelectedAccent.get(hc), hc.active_text);
+            assert_eq!(Tone::SelectionOutline.get(hc), hc.active_text);
+            assert_eq!(Tone::AccentInk.get(hc), hc.text);
+        }
+    }
+
     #[test]
     fn settings_caps_prevent_inert_controls_becoming_clickable() {
         let s = snapshot();
@@ -1900,5 +2622,258 @@ mod tests {
             DeleteObject(bitmap);
             DeleteDC(dc);
         }
+    }
+    fn example_backup() -> BackupPanelStatus {
+        BackupPanelStatus {
+            sources: vec![
+                BackupSourceStatus {
+                    id: 82,
+                    path: PathBuf::from("C:/Sources/Reports"),
+                },
+                BackupSourceStatus {
+                    id: 15,
+                    path: PathBuf::from("D:/Source/Fotos"),
+                },
+            ],
+            schedule_minutes: 720,
+            output: PathBuf::from("C:/Profile/device_backup/objects"),
+            output_exists: true,
+            can_edit: true,
+            can_run: true,
+            can_cancel: true,
+            can_open_folder: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn backup_layout_routes_owned_stable_ids_minutes_and_distinct_folders() {
+        let s = snapshot();
+        let backup = example_backup();
+        let l = SettingsLayout::new_with_backup(
+            Rect::new(0, 0, 1200, 1510),
+            96,
+            Section::Backup,
+            0,
+            &s,
+            PanelCaps {
+                show_backups: true,
+                ..Default::default()
+            },
+            Some(&backup),
+        );
+        let hits: Vec<_> = l.targets().iter().map(|t| t.hit).collect();
+        assert!(hits.contains(&SettingsHit::BackupRemoveRoot(82)));
+        assert!(hits.contains(&SettingsHit::BackupRemoveRoot(15)));
+        assert!(!hits.contains(&SettingsHit::BackupRemoveRoot(0)));
+        assert!(hits.contains(&SettingsHit::BackupAddRoot));
+        assert!(hits.contains(&SettingsHit::BackupRunNow));
+        assert!(!hits.contains(&SettingsHit::BackupCancel));
+        assert!(hits.contains(&SettingsHit::BackupOpenFolder));
+        assert!(hits.contains(&SettingsHit::ShowBackups));
+        let mut schedule: Vec<_> = hits
+            .iter()
+            .filter_map(|hit| {
+                if let SettingsHit::BackupSetSchedule(minutes) = hit {
+                    Some(*minutes)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        schedule.sort_unstable();
+        assert_eq!(schedule, vec![0, 360, 720, 1440]);
+        for t in l.targets() {
+            let x = t.rect.x + t.rect.w / 2;
+            let y = t.rect.y + t.rect.h / 2;
+            assert_eq!(l.hit(x, y), Some(t.hit));
+        }
+    }
+
+    #[test]
+    fn backup_running_can_cancel_but_never_edit_or_start_a_second_run() {
+        let mut s = snapshot();
+        s.busy = true; // an in-flight actor command must not block cancellation
+        let mut backup = example_backup();
+        backup.running = true;
+        let caps = PanelCaps::default();
+        let layout = |b: &BackupPanelStatus| {
+            SettingsLayout::new_with_backup(
+                Rect::new(0, 0, 1000, 1440),
+                96,
+                Section::Backup,
+                0,
+                &s,
+                caps,
+                Some(b),
+            )
+        };
+        let t = layout(&backup);
+        assert!(
+            t.targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::BackupCancel)
+        );
+        assert!(!t.targets().iter().any(|t| matches!(
+            t.hit,
+            SettingsHit::BackupRunNow
+                | SettingsHit::BackupSetSchedule(_)
+                | SettingsHit::BackupAddRoot
+                | SettingsHit::BackupRemoveRoot(_)
+        )));
+        backup.cancelling = true;
+        assert!(
+            !layout(&backup)
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::BackupCancel)
+        );
+    }
+
+    #[test]
+    fn backup_without_confirmed_paths_or_status_has_no_open_or_run() {
+        let s = snapshot();
+        let c = PanelCaps {
+            show_backups: true,
+            ..Default::default()
+        };
+        let client = Rect::new(0, 0, 1000, 1530);
+        let missing = SettingsLayout::new(client, 96, Section::Backup, 0, &s, c);
+        let count = |l: &SettingsLayout| {
+            l.targets()
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.hit,
+                        SettingsHit::BackupOpenFolder | SettingsHit::BackupRunNow
+                    )
+                })
+                .count()
+        };
+        assert_eq!(count(&missing), 0);
+        let mut backup = example_backup();
+        backup.sources.clear();
+        backup.output_exists = false;
+        let empty =
+            SettingsLayout::new_with_backup(client, 96, Section::Backup, 0, &s, c, Some(&backup));
+        assert_eq!(count(&empty), 0);
+        assert!(
+            empty
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::BackupAddRoot)
+        );
+        assert!(
+            empty
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::ShowBackups)
+        );
+        assert!(empty.body_items.iter().any(
+            |i| matches!(i,Item::Text(_,v,..) if v=="No local backup runs have been recorded.")
+        ));
+        assert!(!empty.body_items.iter().any(
+            |i| matches!(i,Item::Text(_,v,..) if v.contains("Last run")&&v.contains("Completed"))
+        ));
+        backup.last_run = Some(BackupCompletedRun {
+            status: BackupCompletion::Partial,
+            copied: 4,
+            skipped: 9,
+            failed: 2,
+            missing_roots: 1,
+            completed_unix_ms: unix_now_ms(),
+            warning: Some("Source unavailable".into()),
+        });
+        let report =
+            SettingsLayout::new_with_backup(client, 96, Section::Backup, 0, &s, c, Some(&backup));
+        for expected in ["4", "9", "2", "Missing folders: 1", "Source unavailable"] {
+            assert!(
+                report
+                    .body_items
+                    .iter()
+                    .any(|i| matches!(i,Item::Text(_,v,..) if v==expected)),
+                "missing report field {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn backup_narrow_view_keeps_scroll_targets_within_viewport() {
+        let s = snapshot();
+        let c = PanelCaps::default();
+        let b = example_backup();
+        let client = Rect::new(20, 30, 500, 365);
+        let l = SettingsLayout::new_with_backup(
+            client,
+            144,
+            Section::Backup,
+            i32::MAX,
+            &s,
+            c,
+            Some(&b),
+        );
+        assert_eq!(l.scroll, l.max_scroll);
+        assert!(l.max_scroll > 0 && l.compact);
+        for target in l.targets().iter().filter(|t| {
+            matches!(
+                t.hit,
+                SettingsHit::BackupAddRoot
+                    | SettingsHit::BackupRemoveRoot(_)
+                    | SettingsHit::BackupSetSchedule(_)
+                    | SettingsHit::BackupRunNow
+                    | SettingsHit::BackupCancel
+                    | SettingsHit::BackupOpenFolder
+            )
+        }) {
+            assert_eq!(intersection(l.viewport, target.rect), Some(target.rect));
+        }
+    }
+    #[test]
+    fn settings_scrollbar_uses_actual_viewport_and_both_drag_endpoints() {
+        let s = snapshot();
+        let c = PanelCaps::default();
+        let b = example_backup();
+        let client = Rect::new(15, 20, 760, 415);
+        let max = SettingsLayout::new_with_backup(
+            client,
+            144,
+            Section::Backup,
+            i32::MAX,
+            &s,
+            c,
+            Some(&b),
+        );
+        let bar = max.scrollbar().expect("long view scrolls");
+        let track = bar.track;
+        assert_eq!(intersection(max.viewport, track), Some(track));
+        assert_eq!(bottom(track), bottom(bar.thumb));
+        assert_eq!(bar.offset_at(i32::MIN, 7), 0);
+        assert_eq!(bar.offset_at(i32::MAX, 7), max.max_scroll);
+        assert_eq!(bar.offset_at(track.y + 7, 7), 0);
+        assert_eq!(
+            bar.offset_at(bottom(track) - bar.thumb.h + 7, 7),
+            max.max_scroll
+        );
+        let mid = SettingsLayout::new_with_backup(
+            client,
+            144,
+            Section::Backup,
+            max.max_scroll / 2,
+            &s,
+            c,
+            Some(&b),
+        );
+        let middle = mid.scrollbar().unwrap();
+        let quantization = max.max_scroll / (track.h - bar.thumb.h) + 2;
+        assert!((middle.offset_at(middle.thumb.y + 3, 3) - mid.scroll).abs() <= quantization);
+        let large = SettingsLayout::new(
+            Rect::new(0, 0, 1200, 2000),
+            96,
+            Section::Appearance,
+            0,
+            &s,
+            c,
+        );
+        assert_eq!(large.scrollbar(), None);
     }
 }

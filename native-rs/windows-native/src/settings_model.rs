@@ -303,8 +303,8 @@ pub const SYNC_INTERVALS: &[Choice] = &[
         "storage.sync.manual"
     ),
 ];
-const BACKUP_INTERVALS: &[Choice] = &[
-    opt!("off", "Off", "Выключено", false, "backup.cadence.off"),
+pub const BACKUP_INTERVALS: &[Choice] = &[
+    opt!("off", "Off", "Выключено", true, "backup.cadence.off"),
     opt!(
         "on-change",
         "On change",
@@ -316,21 +316,21 @@ const BACKUP_INTERVALS: &[Choice] = &[
         "6h",
         "Every 6 hours",
         "Каждые 6 часов",
-        false,
+        true,
         "backup.cadence.every6h"
     ),
     opt!(
         "12h",
         "Every 12 hours",
         "Каждые 12 часов",
-        false,
+        true,
         "backup.cadence.every12h"
     ),
     opt!(
         "24h",
         "Every 24 hours",
         "Каждые 24 часа",
-        false,
+        true,
         "backup.cadence.every24h"
     ),
 ];
@@ -472,13 +472,13 @@ const BACKUP: &[SettingRow] = &[
         "backup_folders",
         "sources",
         Action,
-        Unavailable,
+        Conditional,
         Some("[]"),
         "backup.folders.title",
         "Choose backup folders",
         "Выбрать папки для копирования",
-        "Original accepts up to five sources. This client does not schedule device backup uploads.",
-        "Оригинал принимает до пяти папок. Эта версия не запускает автоматическую отправку резервных копий."
+        "Choose up to five source folders for local copies. Removing a source does not delete any files.",
+        "Выберите до пяти папок для локального копирования. Удаление папки из списка не удаляет файлы."
     ),
     row!(
         "backup_exclusions",
@@ -496,49 +496,49 @@ const BACKUP: &[SettingRow] = &[
         "backup_cadence",
         "schedule",
         SettingKind::Choice(BACKUP_INTERVALS),
-        Unavailable,
+        Conditional,
         Some("off"),
         "backup.cadence.title",
         "Backup schedule",
         "Расписание копирования",
-        "The native Windows backup scheduler and on-change watcher are not connected.",
-        "Планировщик и отслеживание изменений резервных копий не подключены."
+        "Schedule a local backup while this Windows app is running. Changes are not watched.",
+        "Локальные копии создаются по расписанию, пока работает приложение Windows. Изменения не отслеживаются."
     ),
     row!(
         "backup_last_result",
         "schedule",
         Information,
-        Unavailable,
+        Conditional,
         None,
         "backup.lastBackup",
         "Last backup and next run",
         "Последняя и следующая копия",
-        "Only a real backup runner can report this status.",
-        "Статус может сообщить только работающий модуль копирования."
+        "Shows the recorded outcome of the local adapter and its next scheduled time.",
+        "Показывает сохранённый результат локального копирования и время следующего запуска."
     ),
     row!(
         "backup_run",
         "operations",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "backup.runNow",
         "Run backup now",
         "Создать копию сейчас",
-        "Device backup upload is unavailable in this window.",
-        "Отправка резервной копии устройства недоступна в этом окне."
+        "Start a local backup of the selected source folders. Nothing is sent to Telegram.",
+        "Запустить локальное копирование выбранных папок. Данные не отправляются в Telegram."
     ),
     row!(
         "backup_cancel",
         "operations",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "backup.cancel",
         "Cancel current backup",
         "Отменить копирование",
-        "No device backup job is started by this settings screen.",
-        "Этот экран не запускает задания резервного копирования."
+        "Request cancellation of the current local run. Previously copied data is retained.",
+        "Запросить остановку текущего локального копирования. Готовые копии сохраняются."
     ),
     row!(
         "backup_view",
@@ -547,10 +547,10 @@ const BACKUP: &[SettingRow] = &[
         Ready,
         None,
         "backup.viewBackups",
-        "View existing backups",
-        "Открыть существующие копии",
-        "Browse backups already present in the loaded catalog.",
-        "Открывает резервные копии, уже имеющиеся в загруженном каталоге."
+        "View catalog backups",
+        "Открыть копии в каталоге",
+        "Open backups in the existing catalog, not the local backup folder.",
+        "Открывает копии в существующем каталоге, а не локальную папку."
     ),
     row!(
         "backup_delete_originals",
