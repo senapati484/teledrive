@@ -1,19 +1,100 @@
-use crate::{E, storage};
+use crate::{E, native_session::ConnectionRoute, storage};
 use re_teledrive_catalog::{IndexMessage, TeleFile, decode_chunk, select_snapshot};
 use re_teledrive_telegram::{StorageChannel, StorageMessage, Telegram};
-use std::{collections::HashMap, path::Path};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    net::{Ipv4Addr, Ipv6Addr},
+    path::Path,
+};
 use tokio::io::AsyncWrite;
 pub fn open(profile: &Path) -> Result<Telegram, E> {
+    let proxy = selected_proxy(ConnectionRoute::Environment)?;
+    open_resolved(profile, proxy.as_deref())
+}
+pub(crate) fn open_resolved(profile: &Path, proxy: Option<&str>) -> Result<Telegram, E> {
     storage::session_dir(profile)?;
     let id = std::env::var("TELEGRAM_API_ID")
         .map_err(|_| "set TELEGRAM_API_ID to your own Telegram application ID")?
         .parse()?;
-    let proxy = std::env::var("TELEDRIVE_SOCKS5").ok();
+    // Only Grammers establishes the connection. Configure one route up front;
+    // no direct fallback and no custom tunnel/authentication.
     Ok(Telegram::open_with_proxy(
         profile.join("account"),
         id,
-        proxy.as_deref(),
+        proxy,
     )?)
+}
+pub(crate) fn selected_proxy(route: ConnectionRoute<'_>) -> Result<Option<Cow<'_, str>>, E> {
+    resolve_proxy(route, || std::env::var("TELEDRIVE_SOCKS5").ok())
+}
+fn resolve_proxy<'a>(
+    route: ConnectionRoute<'a>,
+    legacy: impl FnOnce() -> Option<String>,
+) -> Result<Option<Cow<'a, str>>, E> {
+    match route {
+        ConnectionRoute::Environment => Ok(legacy().map(Cow::Owned)),
+        ConnectionRoute::Direct => Ok(None),
+        ConnectionRoute::Socks5(url) => {
+            if !anonymous_socks5(url) {
+                return Err("Use an anonymous SOCKS5 endpoint: socks5://host:port.".into());
+            }
+            Ok(Some(Cow::Borrowed(url)))
+        }
+    }
+}
+fn anonymous_socks5(url: &str) -> bool {
+    let Some(authority) = url.strip_prefix("socks5://") else {
+        return false;
+    };
+    if authority.len() > 260
+        || authority.is_empty()
+        || authority.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || b.is_ascii_control()
+                || matches!(b, b'@' | b'%' | b'/' | b'\\' | b'?' | b'#')
+        })
+    {
+        return false;
+    }
+    let port = if let Some(ip) = authority.strip_prefix('[') {
+        let Some((address, rest)) = ip.split_once(']') else {
+            return false;
+        };
+        if address.parse::<Ipv6Addr>().is_err() {
+            return false;
+        }
+        let Some(port) = rest.strip_prefix(':') else {
+            return false;
+        };
+        port
+    } else {
+        let Some((host, port)) = authority.rsplit_once(':') else {
+            return false;
+        };
+        if !valid_host(host) {
+            return false;
+        }
+        port
+    };
+    !port.is_empty()
+        && port.len() <= 5
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|n| n > 0)
+}
+fn valid_host(host: &str) -> bool {
+    if host.parse::<Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let h = host.strip_suffix('.').unwrap_or(host);
+    !h.is_empty() && h.len()<=253
+        // Do not pass numeric shorthand/address ambiguity to the resolver.
+        && !h.bytes().all(|b|b.is_ascii_digit() || b==b'.')
+        && h.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+            && !part.starts_with('-') && !part.ends_with('-')
+            && part.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-')
+        })
 }
 fn parse(m: StorageMessage) -> Option<IndexMessage> {
     Some(IndexMessage {
@@ -160,4 +241,78 @@ pub async fn stream_range<W: AsyncWrite + Unpin>(
         return Err("incomplete download".into());
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn route_precedence_does_not_consult_legacy_for_explicit_choices() {
+        let plan = resolve_proxy(ConnectionRoute::Direct, || {
+            panic!("unexpected legacy lookup")
+        })
+        .unwrap();
+        assert!(plan.is_none());
+        let plan = resolve_proxy(
+            ConnectionRoute::Socks5("socks5://proxy.invalid:1080"),
+            || panic!("unexpected legacy lookup"),
+        )
+        .unwrap();
+        assert_eq!(plan.as_deref(), Some("socks5://proxy.invalid:1080"));
+        let called = Cell::new(0);
+        let v = resolve_proxy(ConnectionRoute::Environment, || {
+            called.set(called.get() + 1);
+            Some("socks5://legacy.invalid:1080".into())
+        })
+        .unwrap();
+        assert_eq!(called.get(), 1);
+        assert_eq!(v.as_deref(), Some("socks5://legacy.invalid:1080"));
+        assert_eq!(
+            resolve_proxy(ConnectionRoute::Environment, || None).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn anonymous_route_rejects_credentials_url_variants_and_bad_addresses() {
+        for ok in [
+            "socks5://proxy.invalid:1080",
+            "socks5://localhost:1",
+            "socks5://192.0.2.8:1080",
+            "socks5://[2001:db8::5]:65535",
+            "socks5://[::1]:1080",
+        ] {
+            assert!(anonymous_socks5(ok));
+        }
+        for bad in [
+            "socks5://proxy.invalid",
+            "http://proxy.invalid:1080",
+            "socks5://u:p@proxy.invalid:1080",
+            "socks5://u%40proxy.invalid:1080",
+            "socks5://proxy.invalid:1080/foo",
+            "socks5://proxy.invalid:1080#",
+            "socks5://proxy.invalid:1080?",
+            "socks5://proxy.invalid:0",
+            "socks5://proxy.invalid:65536",
+            "socks5://127.1:1080",
+            "socks5://[fe80::1%25x]:1080",
+            "socks5://2001:db8::5:1080",
+            "socks5://.invalid:1080",
+            "socks5://bad-.invalid:1080",
+            "socks5://proxy.invalid:1080 ",
+            "socks5://proxy.invalid:1080\\..",
+            "socks5://proxy.invalid:1080
+",
+        ] {
+            assert!(!anonymous_socks5(bad));
+            assert!(
+                resolve_proxy(ConnectionRoute::Socks5(bad), || panic!(
+                    "must not fall back"
+                ))
+                .is_err()
+            );
+        }
+    }
 }

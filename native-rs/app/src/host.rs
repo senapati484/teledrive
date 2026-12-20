@@ -1,4 +1,8 @@
-use crate::{E, remote, storage};
+use crate::{
+    E,
+    native_session::{ConnectionRoute, OwnedConnectionRoute},
+    remote, storage,
+};
 use axum::{
     Json, Router,
     body::Body,
@@ -14,7 +18,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 use tower_http::services::ServeDir;
@@ -40,6 +44,7 @@ fn strval<'a>(v: &'a Value, key: &str) -> Result<&'a str, E> {
 pub(crate) struct App {
     media: std::collections::HashMap<String, (String, u64)>,
     writable: bool,
+    live_requested: bool,
     snapshot: Vec<cat::IndexMessage>,
     profile: PathBuf,
     tickets: std::collections::HashMap<String, (String, u64)>,
@@ -110,22 +115,54 @@ fn rows(files: &[cat::TeleFile], r: &Value) -> Result<Value, E> {
         json!({"items":items.into_iter().map(|f|json!({"id":f.id(),"name":f.name(),"kind":if f.is_dir(){"folder"}else{"file"},"size":f.number("size"),"modified":f.number("uploadedAt"),"archived":f.flag("archived"),"starred":f.flag("starred"),"mime":f.mime()})).collect::<Vec<_>>()}),
     )
 }
+fn dedicated_live_profile(profile: &Path) -> Result<(), E> {
+    storage::session_dir(profile)?;
+    // Do not open an account even if the offline catalog is a dangling symlink.
+    match std::fs::symlink_metadata(profile.join("catalog.json")) {
+        Ok(_) => Err("use a separate private live profile, not your local working catalog".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+const NATIVE_CONNECT_LIMIT: Duration = Duration::from_secs(8);
+async fn bounded_auth<T>(
+    limit: Duration,
+    auth: impl std::future::Future<Output = Result<bool, T>>,
+) -> Option<&'static str> {
+    match tokio::time::timeout(limit, auth).await {
+        Ok(Ok(true)) => Some("ready"),
+        Ok(Ok(false)) => Some("phone"),
+        _ => None,
+    }
+}
+
 impl App {
     pub(crate) async fn open(profile: PathBuf, live: bool, writable: bool) -> Result<Self, E> {
+        Self::open_with_route(profile, live, writable, ConnectionRoute::Environment).await
+    }
+
+    pub(crate) async fn open_with_route(
+        profile: PathBuf,
+        live: bool,
+        writable: bool,
+        route: ConnectionRoute<'_>,
+    ) -> Result<Self, E> {
         if writable && !live {
             return Err("remote writes require a live profile".into());
         }
+        // Validate an explicit live route before touching its account directory.
+        // The offline branch intentionally does not even resolve the route.
+        let proxy = if live {
+            remote::selected_proxy(route)?
+        } else {
+            None
+        };
         if live {
-            storage::session_dir(&profile)?;
-            if profile.join("catalog.json").try_exists()? {
-                return Err(
-                    "use a separate private live profile, not your local working catalog".into(),
-                );
-            }
+            dedicated_live_profile(&profile)?;
         }
         let lock = storage::lock(&profile)?;
         let (telegram, files, auth) = if live {
-            let t = remote::open(&profile)?;
+            let t = remote::open_resolved(&profile, proxy.as_deref())?;
             let state = if t.is_authorized().await? {
                 "ready"
             } else {
@@ -136,23 +173,70 @@ impl App {
             (None, storage::files(&profile)?, "ready")
         };
         let prefs = storage::preferences(&profile)?;
-        Ok(Self {
+        let mut app = Self::blank(profile, lock, prefs, live, writable);
+        app.telegram = telegram;
+        app.files = files;
+        app.auth = auth;
+        Ok(app)
+    }
+
+    pub(crate) async fn open_native_configured<F>(
+        profile: PathBuf,
+        writable: bool,
+        select: F,
+    ) -> Result<Self, E>
+    where
+        F: FnOnce(&Path) -> Result<OwnedConnectionRoute, E>,
+    {
+        dedicated_live_profile(&profile)?;
+        let lock = storage::lock(&profile)?;
+        let prefs = storage::preferences(&profile)?;
+        let mut app = Self::blank(profile, lock, prefs, true, writable);
+        let attempt = (|| {
+            let route = select(&app.profile)?;
+            let proxy = remote::selected_proxy(route.as_route())?;
+            remote::open_resolved(&app.profile, proxy.as_deref())
+        })();
+        if let Ok(t) = attempt {
+            if let Some(auth) = bounded_auth(NATIVE_CONNECT_LIMIT, t.is_authorized()).await {
+                app.telegram = Some(Arc::new(t));
+                app.auth = auth;
+            } else {
+                // Cancel further SDK activity if the bounded probe failed.
+                t.disconnect();
+            }
+        }
+        Ok(app)
+    }
+    pub(crate) fn route_recovery_only(&self) -> bool {
+        self.live_requested && self.telegram.is_none()
+    }
+
+    fn blank(
+        profile: PathBuf,
+        lock: std::fs::File,
+        prefs: Value,
+        live: bool,
+        writable: bool,
+    ) -> Self {
+        Self {
             media: Default::default(),
             writable,
+            live_requested: live,
             snapshot: vec![],
             profile,
             tickets: Default::default(),
-            telegram,
+            telegram: None,
             channel: None,
-            auth,
-            files,
+            auth: if live { "unavailable" } else { "ready" },
+            files: Vec::new(),
             prefs,
             loaded: !live,
             _lock: lock,
-        })
+        }
     }
     fn state(&self) -> Value {
-        let remote = self.telegram.is_some();
+        let remote = self.live_requested;
         let mut caps = vec![];
         if remote && self.auth == "phone" {
             caps.push("login_qr");
@@ -179,7 +263,7 @@ impl App {
                 }
             }
         }
-        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if remote&&self.writable{"Telegram · writable preview"}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
+        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if self.route_recovery_only(){"Telegram · connection unavailable"}else if remote&&self.writable{"Telegram · writable preview"}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
     }
     pub(crate) async fn run(&mut self, q: &Value) -> Result<Value, E> {
         let a = strval(q, "action")?;
@@ -976,4 +1060,29 @@ pub fn print_preview(path: &Path) -> Result<(), E> {
     };
     println!("{}", serde_json::to_string_pretty(&p)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    #[tokio::test]
+    async fn configured_auth_probe_keeps_normal_auth_states_and_times_out_without_io() {
+        let instant = Duration::from_millis(25);
+        assert_eq!(
+            bounded_auth(instant, std::future::ready(Ok::<_, ()>(true))).await,
+            Some("ready")
+        );
+        assert_eq!(
+            bounded_auth(instant, std::future::ready(Ok::<_, ()>(false))).await,
+            Some("phone")
+        );
+        assert_eq!(
+            bounded_auth(instant, std::future::ready(Err::<bool, _>(()))).await,
+            None
+        );
+        assert_eq!(
+            bounded_auth(Duration::ZERO, std::future::pending::<Result<bool, ()>>()).await,
+            None
+        );
+    }
 }

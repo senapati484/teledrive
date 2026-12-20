@@ -17,6 +17,53 @@ use tokio::io::AsyncWriteExt;
 
 pub type SessionError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Which transport route a new live native session must use. This is separate
+/// from Telegram application credentials and never affects an offline profile.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum ConnectionRoute<'a> {
+    /// Preserve the original TELEDRIVE_SOCKS5 process configuration.
+    #[default]
+    Environment,
+    /// Do not consult the process's proxy setting.
+    Direct,
+    /// A validated, anonymous socks5://host:port endpoint. A failing proxy
+    /// is never retried using a direct route.
+    Socks5(&'a str),
+}
+impl std::fmt::Debug for ConnectionRoute<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Environment => "Environment",
+            Self::Direct => "Direct",
+            Self::Socks5(_) => "Socks5(<redacted>)",
+        })
+    }
+}
+
+/// The caller may select and own a route from a private configuration file
+/// after acquisition of the new session's exclusive local profile lock.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum OwnedConnectionRoute {
+    #[default]
+    Environment,
+    Direct,
+    Socks5(String),
+}
+impl OwnedConnectionRoute {
+    pub fn as_route(&self) -> ConnectionRoute<'_> {
+        match self {
+            Self::Environment => ConnectionRoute::Environment,
+            Self::Direct => ConnectionRoute::Direct,
+            Self::Socks5(s) => ConnectionRoute::Socks5(s),
+        }
+    }
+}
+impl std::fmt::Debug for OwnedConnectionRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.as_route(), f)
+    }
+}
+
 /// Non-sensitive diagnostics for opening a profile. Only a conflicting
 /// operating-system lock may be retried automatically by a frontend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +110,18 @@ impl Session {
     /// Use a new profile under the caller's private application-data directory.
     /// Live write access is an explicit opt-in plus existing channel ownership.
     pub async fn open(profile: PathBuf, live: bool, writable: bool) -> Result<Self, SessionError> {
+        Self::open_with_route(profile, live, writable, ConnectionRoute::Environment).await
+    }
+
+    /// Open a dedicated profile with a single selected route. Explicit routes
+    /// apply before the first Telegram request; an offline profile ignores even
+    /// an invalid route, with no authentication or network setup.
+    pub async fn open_with_route(
+        profile: PathBuf,
+        live: bool,
+        writable: bool,
+        route: ConnectionRoute<'_>,
+    ) -> Result<Self, SessionError> {
         if !live && !writable {
             match std::fs::symlink_metadata(&profile) {
                 Err(e) if e.kind() == ErrorKind::NotFound => storage::create(&profile, Vec::new())?,
@@ -71,9 +130,33 @@ impl Session {
             }
         }
         Ok(Self {
-            app: App::open(profile, live, writable).await?,
+            app: App::open_with_route(profile, live, writable, route).await?,
             #[cfg(feature = "native-thumbnails")]
             offline: !live && !writable,
+        })
+    }
+
+    /// Use the native UI's persisted route. The callback runs only after the
+    /// requested live profile is confirmed private and exclusively locked.
+    /// If the route or connection fails, retain that lock and expose only an
+    /// unavailable state so the owner can correct the route without races.
+    /// Offline uses the existing local path and never calls the selector.
+    pub async fn open_native_configured<F>(
+        profile: PathBuf,
+        live: bool,
+        writable: bool,
+        select: F,
+    ) -> Result<Self, SessionError>
+    where
+        F: FnOnce(&Path) -> Result<OwnedConnectionRoute, SessionError>,
+    {
+        if !live {
+            return Self::open(profile, false, writable).await;
+        }
+        Ok(Self {
+            app: App::open_native_configured(profile, writable, select).await?,
+            #[cfg(feature = "native-thumbnails")]
+            offline: false,
         })
     }
 
@@ -85,7 +168,11 @@ impl Session {
     /// Shared core actions for auth, snapshot, listing, operations and preferences.
     /// No web tickets are created and no browser URLs are returned.
     pub async fn command(&mut self, request: Value) -> Result<Value, SessionError> {
-        match request["action"].as_str() {
+        let action = request["action"].as_str();
+        if self.app.route_recovery_only() && action != Some("state") {
+            return Err("Telegram connection is unavailable; check the selected route".into());
+        }
+        match action {
             Some("windows_settings") => return self.app.native_windows_settings(),
             Some("set_windows_setting") => return self.app.native_set_windows_setting(&request),
             Some("windows_storage_summary") => {
@@ -131,6 +218,9 @@ impl Session {
         id: &str,
         new_destination: &Path,
     ) -> Result<(), SessionError> {
+        if self.app.route_recovery_only() {
+            return Err("Telegram connection is unavailable; check the selected route".into());
+        }
         let name = new_destination
             .file_name()
             .ok_or("select a new output file")?;
@@ -407,5 +497,158 @@ mod thumbnail_session_tests {
         // network connection, application ID, or real account.
         session.offline = false;
         assert!(session.thumbnail(id).await.is_none());
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn route_offline_is_ignored_and_never_opens_an_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("local");
+        // Intentionally invalid even for the strict explicit-route parser.
+        let mut a = Session::open_with_route(
+            target.clone(),
+            false,
+            false,
+            ConnectionRoute::Socks5("invalid"),
+        )
+        .await
+        .unwrap();
+        let state = a.command(json!({"action":"state"})).await.unwrap();
+        assert_eq!(state["mode"], "local");
+        assert_eq!(state["auth"], "ready");
+        assert!(!target.join("account").exists());
+        assert!(target.join("catalog.json").is_file());
+        drop(a);
+        let original = std::fs::read(target.join("catalog.json")).unwrap();
+        // Refuse before the live client is constructed or any endpoint is contacted.
+        let e = Session::open_with_route(target.clone(), true, false, ConnectionRoute::Direct)
+            .await
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("separate private live profile"));
+        assert_eq!(
+            std::fs::read(target.join("catalog.json")).unwrap(),
+            original
+        );
+        assert!(!target.join("account").exists());
+    }
+
+    #[tokio::test]
+    async fn invalid_explicit_live_route_fails_before_any_profile_artifact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("new-live");
+        let bad = "socks5://credential:private@proxy.invalid:1080";
+        let route = ConnectionRoute::Socks5(bad);
+        let e = Session::open_with_route(target.clone(), true, false, route)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            e.to_string(),
+            "Use an anonymous SOCKS5 endpoint: socks5://host:port."
+        );
+        assert!(!target.exists());
+        assert!(!format!("{route:?}").contains("private"));
+    }
+    #[tokio::test]
+    async fn configured_failure_retains_exclusive_lock_and_only_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("recovery");
+        let mut selected = false;
+        let mut a = Session::open_native_configured(profile.clone(), true, true, |locked| {
+            selected = true;
+            assert_eq!(locked, profile);
+            assert!(locked.join("instance.lock").is_file());
+            let err = storage::lock(locked).unwrap_err();
+            assert_eq!(classify_profile_open(&err), ProfileOpenIssue::InUse);
+            Err("deliberately unavailable test configuration".into())
+        })
+        .await
+        .unwrap();
+        assert!(selected);
+        let state = a.command(json!({"action":"state"})).await.unwrap();
+        assert_eq!(state["auth"], "unavailable");
+        assert_eq!(state["mode"], "telegram");
+        assert_eq!(state["capabilities"], json!([]));
+        assert!(a.files().is_empty());
+        for command in [
+            "windows_settings",
+            "set_windows_setting",
+            "windows_storage_summary",
+            "list",
+            "sync",
+            "preview",
+            "login_qr",
+            "logout",
+        ] {
+            assert!(a.command(json!({"action":command})).await.is_err());
+        }
+        assert!(!profile.join("account").exists());
+        assert!(!profile.join("catalog.json").exists());
+        let error = Session::open_native_configured(profile.clone(), true, false, |_| {
+            panic!("callback must not access a locked profile")
+        })
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(
+            classify_profile_open(error.as_ref()),
+            ProfileOpenIssue::InUse
+        );
+        drop(a);
+        assert!(storage::lock(&profile).is_ok());
+    }
+
+    #[tokio::test]
+    async fn configured_open_never_selects_route_for_offline_or_corrupt_preferences() {
+        let tmp = tempfile::tempdir().unwrap();
+        let offline = tmp.path().join("offline");
+        let mut owned = Session::open_native_configured(offline.clone(), false, false, |_| {
+            panic!("offline cannot inspect a live route")
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            owned.command(json!({"action":"state"})).await.unwrap()["mode"],
+            "local"
+        );
+        assert!(!offline.join("account").exists());
+
+        let invalid = tmp.path().join("corrupt-prefs");
+        storage::session_dir(&invalid).unwrap();
+        std::fs::write(invalid.join("settings.json"), b"{").unwrap();
+        let e = Session::open_native_configured(invalid.clone(), true, false, |_| {
+            panic!("route selector must not load when the profile cannot be opened")
+        })
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(
+            classify_profile_open(e.as_ref()),
+            ProfileOpenIssue::InvalidMetadata
+        );
+        assert!(!invalid.join("account").exists());
+    }
+
+    #[tokio::test]
+    async fn configured_socks_rejects_unvalidated_proxy_before_installing_client() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("invalid-route");
+        let mut a = Session::open_native_configured(profile.clone(), true, false, |_| {
+            Ok(OwnedConnectionRoute::Socks5(
+                "http://proxy.invalid:8080".to_owned(),
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            a.command(json!({"action":"state"})).await.unwrap()["auth"],
+            "unavailable"
+        );
+        assert!(!profile.join("account").exists());
     }
 }
