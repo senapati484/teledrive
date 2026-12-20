@@ -37,7 +37,7 @@ fn strval<'a>(v: &'a Value, key: &str) -> Result<&'a str, E> {
         .filter(|s| !s.is_empty() && s.len() <= 4096)
         .ok_or_else(|| "missing or invalid field".into())
 }
-struct App {
+pub(crate) struct App {
     media: std::collections::HashMap<String, (String, u64)>,
     writable: bool,
     snapshot: Vec<cat::IndexMessage>,
@@ -111,6 +111,46 @@ fn rows(files: &[cat::TeleFile], r: &Value) -> Result<Value, E> {
     )
 }
 impl App {
+    pub(crate) async fn open(profile: PathBuf, live: bool, writable: bool) -> Result<Self, E> {
+        if writable && !live {
+            return Err("remote writes require a live profile".into());
+        }
+        if live {
+            storage::session_dir(&profile)?;
+            if profile.join("catalog.json").try_exists()? {
+                return Err(
+                    "use a separate private live profile, not your local working catalog".into(),
+                );
+            }
+        }
+        let lock = storage::lock(&profile)?;
+        let (telegram, files, auth) = if live {
+            let t = remote::open(&profile)?;
+            let state = if t.is_authorized().await? {
+                "ready"
+            } else {
+                "phone"
+            };
+            (Some(Arc::new(t)), vec![], state)
+        } else {
+            (None, storage::files(&profile)?, "ready")
+        };
+        let prefs = storage::preferences(&profile)?;
+        Ok(Self {
+            media: Default::default(),
+            writable,
+            snapshot: vec![],
+            profile,
+            tickets: Default::default(),
+            telegram,
+            channel: None,
+            auth,
+            files,
+            prefs,
+            loaded: !live,
+            _lock: lock,
+        })
+    }
     fn state(&self) -> Value {
         let remote = self.telegram.is_some();
         let mut caps = vec![];
@@ -141,7 +181,7 @@ impl App {
         }
         json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if remote&&self.writable{"Telegram · writable preview"}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
     }
-    async fn run(&mut self, q: &Value) -> Result<Value, E> {
+    pub(crate) async fn run(&mut self, q: &Value) -> Result<Value, E> {
         let a = strval(q, "action")?;
         if a == "state" {
             return Ok(self.state());
@@ -228,23 +268,8 @@ impl App {
         if a == "preview" && self.loaded {
             return media::preview(self, q).await;
         }
-        if let Some(t) = &self.telegram {
-            if !self.loaded || a == "sync" {
-                if self.writable {
-                    let (c, snap) = crate::commit::load(t).await?;
-                    self.files = snap
-                        .iter()
-                        .flat_map(|r| r.chunk.files.iter().cloned())
-                        .collect();
-                    self.snapshot = snap;
-                    self.channel = Some(c);
-                } else {
-                    let (c, files) = remote::catalog(t).await?;
-                    self.channel = Some(c);
-                    self.files = files;
-                }
-                self.loaded = true;
-            }
+        if let Some(t) = self.telegram.clone() {
+            self.reload(a == "sync").await?;
             if a == "preview" {
                 let f = self
                     .files
@@ -259,7 +284,7 @@ impl App {
                 }
                 let mut bytes = vec![];
                 let n = remote::stream_item(
-                    t,
+                    &t,
                     self.channel.as_ref().ok_or("no channel")?,
                     f,
                     &mut bytes,
@@ -394,6 +419,191 @@ impl App {
             }
         }
         Ok(json!({"ok":true}))
+    }
+    fn check_ready(&self) -> Result<(), E> {
+        if self.auth != "ready" {
+            return Err("sign in first".into());
+        }
+        Ok(())
+    }
+    async fn reload(&mut self, force: bool) -> Result<(), E> {
+        if let Some(t) = &self.telegram
+            && (!self.loaded || force)
+        {
+            if self.writable {
+                let (c, snap) = crate::commit::load(t).await?;
+                self.files = snap
+                    .iter()
+                    .flat_map(|r| r.chunk.files.iter().cloned())
+                    .collect();
+                self.snapshot = snap;
+                self.channel = Some(c);
+            } else {
+                let (c, files) = remote::catalog(t).await?;
+                self.channel = Some(c);
+                self.files = files;
+            }
+            self.loaded = true;
+        }
+        Ok(())
+    }
+    pub(crate) fn native_files(&self) -> &[cat::TeleFile] {
+        &self.files
+    }
+    pub(crate) fn native_profile(&self) -> &Path {
+        &self.profile
+    }
+    pub(crate) async fn native_file(&mut self, id: &str) -> Result<cat::TeleFile, E> {
+        self.check_ready()?;
+        self.reload(false).await?;
+        self.files
+            .iter()
+            .find(|f| !f.is_dir() && f.id() == id)
+            .cloned()
+            .ok_or_else(|| "no such file".into())
+    }
+    pub(crate) async fn native_copy<W: tokio::io::AsyncWrite + Unpin>(
+        &self,
+        f: &cat::TeleFile,
+        output: &mut W,
+        limit: Option<u64>,
+    ) -> Result<u64, E> {
+        use tokio::io::{AsyncReadExt, BufReader};
+        self.check_ready()?;
+        if f.is_dir() || f.is_encrypted() {
+            return Err("encrypted or non-file item requires the original client".into());
+        }
+        let size = f.number("size");
+        let count = limit.unwrap_or(size).min(size);
+        let actual = if let Some(t) = &self.telegram {
+            remote::stream_item(
+                t,
+                self.channel.as_ref().ok_or("no channel")?,
+                f,
+                output,
+                limit,
+            )
+            .await?
+        } else {
+            storage::private_dir(&self.profile.join("objects"))?;
+            let path = blobs::path(&self.profile, f)?;
+            let source = ordinary_native_file(&path).await?;
+            let before = source.metadata().await?;
+            if before.len() != size {
+                return Err("local payload no longer matches its catalog size".into());
+            }
+            let mut reader = BufReader::with_capacity(256 * 1024, source.take(count));
+            let n = tokio::io::copy_buf(&mut reader, output).await?;
+            let after = reader.into_inner().into_inner().metadata().await?;
+            if native_source_changed(&before, &after) {
+                return Err("local payload changed while reading".into());
+            }
+            n
+        };
+        if actual != count {
+            return Err("incomplete or changing file; nothing was committed".into());
+        }
+        Ok(actual)
+    }
+    pub(crate) async fn native_upload(
+        &mut self,
+        source: &Path,
+        folder_id: Option<&str>,
+    ) -> Result<Value, E> {
+        use tokio::io::{AsyncReadExt, BufReader};
+        self.check_ready()?;
+        if self.telegram.is_some() && !self.writable {
+            return Err("remote catalog is read-only".into());
+        }
+        self.reload(false).await?;
+        if self.telegram.is_some()
+            && (!self.loaded || self.snapshot.iter().any(|r| r.chunk.e2ee.is_some()))
+        {
+            return Err("refusing to downgrade an encrypted or unknown remote catalog".into());
+        }
+        let name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid source name")?;
+        if name.trim().is_empty()
+            || name.len() > 255
+            || matches!(name, "." | "..")
+            || name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+        {
+            return Err("invalid source name".into());
+        }
+        let dir = folder(&self.files, &json!({"folderId":folder_id}))?;
+        if cat::under_backup(&dir)
+            || self
+                .files
+                .iter()
+                .any(|f| f.active() && f.folder_path() == dir && f.name() == name)
+        {
+            return Err("an item already has this name, or the folder is read-only".into());
+        }
+        let source = ordinary_native_file(source).await?;
+        let before = source.metadata().await?;
+        let expected = before.len();
+        let ceiling = if self.telegram.is_some() { 2u64 } else { 4u64 } * 1024 * 1024 * 1024;
+        if expected > ceiling {
+            return Err("file exceeds upload limit".into());
+        }
+        // A complete snapshot is staged before sending or committing. No source
+        // writes; a short or growing source leaves no visible catalog object.
+        let objects = self.profile.join("objects");
+        storage::session_dir(&objects)?;
+        let tmp = tempfile::NamedTempFile::new_in(&objects)?;
+        let mut dst = tokio::fs::File::from_std(tmp.reopen()?);
+        let mut src = BufReader::with_capacity(256 * 1024, source.take(expected + 1));
+        if tokio::io::copy_buf(&mut src, &mut dst).await? != expected {
+            return Err("source size changed during upload".into());
+        }
+        let after = src.into_inner().into_inner().metadata().await?;
+        if native_source_changed(&before, &after) {
+            return Err("source changed during upload".into());
+        }
+        dst.flush().await?;
+        dst.sync_all().await?;
+        drop(dst);
+        let id = uuid::Uuid::new_v4().to_string();
+        let mime = mime_guess::from_path(name)
+            .first_or_octet_stream()
+            .to_string();
+        let (message_id, channel_id, local) = if let Some(t) = &self.telegram {
+            let channel = self.channel.as_ref().ok_or("no channel")?;
+            if !channel.is_creator() || !channel.is_private_broadcast() {
+                return Err("explicit owned private channel required".into());
+            }
+            let mut caption = format!("teledrive_file:{}", json!({"folder":dir}));
+            if caption.encode_utf16().count() > 1024 {
+                caption = "teledrive_file:{\"folder\":\"/\"}".into()
+            }
+            let mid = t
+                .upload_file(channel, tmp.path(), name, &mime, &caption)
+                .await?;
+            (mid, channel.id.to_string(), false)
+        } else {
+            tmp.persist_noclobber(objects.join(&id))?;
+            (0, "local".into(), true)
+        };
+        let mut f: cat::TeleFile = serde_json::from_value(
+            json!({"id":id,"name":name,"folderPath":dir,"size":expected,"mime":mime,"uploadedAt":now(),"channelId":channel_id,"messageId":message_id,"starred":false,"archived":false,"trashed":false}),
+        )?;
+        if local {
+            f.set("nativeBlob", id.clone());
+        }
+        let mut files = self.files.clone();
+        files.push(f);
+        if let Err(e) = self.save(files).await {
+            // A manifest/catalog write can fail *after* its atomic publication
+            // or remote acceptance. Don't erase the staged payload on ambiguity.
+            return Err(
+                format!("catalog publication unverified; refresh before retrying: {e}").into(),
+            );
+        }
+        Ok(json!({"ok":true,"id":id,"size":expected}))
     }
     async fn save(&mut self, next: Vec<cat::TeleFile>) -> Result<(), E> {
         if let Some(t) = &self.telegram {
@@ -559,6 +769,21 @@ fn allowed_asset(p: &str) -> bool {
             .iter()
             .any(|e| n.ends_with(e))
 }
+fn native_source_changed(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
+    before.len() != after.len()
+        || matches!((before.modified(),after.modified()),(Ok(a),Ok(b)) if a!=b)
+}
+async fn ordinary_native_file(path: &Path) -> Result<tokio::fs::File, E> {
+    let meta = tokio::fs::symlink_metadata(path).await?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        return Err("source must be a regular non-symlink file".into());
+    }
+    let f = tokio::fs::File::open(path).await?;
+    if !f.metadata().await?.is_file() {
+        return Err("source was replaced".into());
+    }
+    Ok(f)
+}
 pub(crate) async fn prepare(
     profile: PathBuf,
     assets: PathBuf,
@@ -576,41 +801,7 @@ pub(crate) async fn prepare(
     if !assets.join("index.html").is_file() {
         return Err("build the Rust/WASM UI (Trunk) and specify its dist directory".into());
     }
-    if live {
-        storage::session_dir(&profile)?;
-        if profile.join("catalog.json").try_exists()? {
-            return Err(
-                "use a separate private live profile, not your local working catalog".into(),
-            );
-        }
-    }
-    let lock = storage::lock(&profile)?;
-    let (telegram, files, auth) = if live {
-        let t = remote::open(&profile)?;
-        let state = if t.is_authorized().await? {
-            "ready"
-        } else {
-            "phone"
-        };
-        (Some(Arc::new(t)), vec![], state)
-    } else {
-        (None, storage::files(&profile)?, "ready")
-    };
-    let prefs = storage::preferences(&profile)?;
-    let shared = Arc::new(Mutex::new(App {
-        media: Default::default(),
-        writable,
-        snapshot: vec![],
-        profile,
-        tickets: Default::default(),
-        telegram,
-        channel: None,
-        auth,
-        files,
-        prefs,
-        loaded: !live,
-        _lock: lock,
-    }));
+    let shared = Arc::new(Mutex::new(App::open(profile, live, writable).await?));
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?.to_string();
     let r = Router::new()

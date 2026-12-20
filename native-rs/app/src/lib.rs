@@ -3,6 +3,7 @@ type E = Box<dyn std::error::Error + Send + Sync>;
 mod commit;
 mod host;
 pub mod mobile;
+pub mod native_session;
 mod qr;
 mod remote;
 mod storage;
