@@ -2,8 +2,8 @@
 //! the current catalog through this trait. Uncommitted satellite messages can
 //! be observed after interruption; their mere presence must not reset a drive.
 use crate::{
-    encode_chunk, normalize_path, select_snapshot, Error, IndexChunk, IndexMessage, TeleFile,
-    INDEX_VERSION,
+    Error, INDEX_VERSION, IndexChunk, IndexMessage, TeleFile, encode_chunk, normalize_path,
+    select_snapshot,
 };
 use serde_json::Value;
 use std::{
@@ -63,9 +63,9 @@ impl From<Error> for CommitError {
 /// staging rows; unindexed file payloads are NOT candidates.
 pub trait IndexStore: Send {
     fn read_index(&mut self)
-        -> impl Future<Output = Result<Vec<IndexMessage>, CommitError>> + Send;
+    -> impl Future<Output = Result<Vec<IndexMessage>, CommitError>> + Send;
     fn post_index(&mut self, text: String)
-        -> impl Future<Output = Result<i64, CommitError>> + Send;
+    -> impl Future<Output = Result<i64, CommitError>> + Send;
     fn pin_index(&mut self, id: i64) -> impl Future<Output = Result<(), CommitError>> + Send;
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -265,7 +265,9 @@ fn validate_snapshot(rows: &[IndexMessage]) -> Result<(), CommitError> {
     }
     Ok(())
 }
-fn latest(rows: &[IndexMessage]) -> Result<Vec<IndexMessage>, CommitError> {
+/// Select and validate the exact current write baseline, not a tolerant
+/// read-only view. A newer unresolved anchor must block editing here too.
+pub fn current_write_snapshot(rows: &[IndexMessage]) -> Result<Vec<IndexMessage>, CommitError> {
     let mut seen = HashSet::new();
     for m in rows {
         if !seen.insert(m.msg_id) || !(1..=i32::MAX as i64).contains(&m.msg_id) {
@@ -433,7 +435,7 @@ pub async fn commit_catalog<S: IndexStore>(
 ) -> Result<CommitReceipt, CommitError> {
     validate_snapshot(expected)?;
     let before = store.read_index().await?;
-    let current = latest(&before)?;
+    let current = current_write_snapshot(&before)?;
     if !same_snapshot(&current, expected) {
         return Err(CommitError::Conflict);
     }
@@ -500,7 +502,7 @@ pub async fn commit_catalog<S: IndexStore>(
     }
     let anchor_text = encode_chunk(&plan.chunks[0])?;
     let check = store.read_index().await?;
-    if !same_snapshot(&latest(&check)?, expected) {
+    if !same_snapshot(&current_write_snapshot(&check)?, expected) {
         return Err(CommitError::Conflict);
     }
     let by_id = check
@@ -536,7 +538,7 @@ pub async fn commit_catalog<S: IndexStore>(
             anchor: Some(id),
             detail: e.to_string(),
         })?;
-    let snap = latest(&verify).map_err(|e| CommitError::PublicationUnknown {
+    let snap = current_write_snapshot(&verify).map_err(|e| CommitError::PublicationUnknown {
         anchor: Some(id),
         detail: e.to_string(),
     })?;

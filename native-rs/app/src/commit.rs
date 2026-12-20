@@ -1,8 +1,11 @@
 //! Opt-in, journal-compatible copy-on-write on ONE explicitly selected private channel.
-use super::{E, native_session::NativeWriteIssue};
+use super::{
+    E,
+    native_session::{NativeWriteIssue, NativeWriteLevel},
+};
 use re_teledrive_catalog::{
-    CommitError, IndexMessage, IndexStore, TeleFile, commit_catalog, decode_chunk_strict,
-    select_snapshot,
+    CommitError, IndexMessage, IndexStore, TeleFile, commit_catalog, current_write_snapshot,
+    decode_chunk_strict, select_snapshot,
 };
 use re_teledrive_telegram::{StorageChannel, StorageMessage, Telegram};
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,38 +131,91 @@ pub(crate) async fn owned_native_channel(
     }
 }
 
-fn native_snapshot(data: &[IndexMessage]) -> Result<Vec<IndexMessage>, NativeWriteIssue> {
-    let snap = select_snapshot(data).ok_or(NativeWriteIssue::CatalogUnavailable)?;
-    if snap.is_empty()
-        || !snap
-            .iter()
-            .all(|r| r.chunk.version <= 3 && r.chunk.e2ee.is_none())
-    {
-        return Err(NativeWriteIssue::CatalogUnavailable);
+fn classify_catalog_error(error: CommitError) -> NativeWriteIssue {
+    match error {
+        CommitError::Transport(_) => NativeWriteIssue::CatalogReadFailed,
+        CommitError::Conflict
+        | CommitError::NoCompleteSnapshot
+        | CommitError::Invalid(
+            "complete history unavailable; writes disabled" | "history cursor did not advance",
+        ) => NativeWriteIssue::CatalogIncomplete,
+        _ => NativeWriteIssue::CatalogUnsupported,
     }
-    Ok(snap)
 }
 
-/// Read and validate, never post/pin/initialize. In-app enablement does not
-/// advertise writes for encrypted or incomplete preview catalogs.
+fn native_snapshot(
+    data: &[IndexMessage],
+) -> Result<(Vec<IndexMessage>, NativeWriteLevel), NativeWriteIssue> {
+    if data.is_empty() {
+        // No index messages from this read is not proof of a brand-new
+        // channel: older data messages may still be present. Never publish.
+        return Err(NativeWriteIssue::CatalogMissing);
+    }
+    let snap = current_write_snapshot(data).map_err(classify_catalog_error)?;
+    let protected = snap.iter().any(|r| {
+        r.chunk.e2ee.is_some()
+            || r.chunk
+                .files
+                .iter()
+                .any(|f| f.0.get("enc").is_some_and(|value| !value.is_null()))
+    });
+    Ok((
+        snap,
+        if protected {
+            NativeWriteLevel::FoldersOnly
+        } else {
+            NativeWriteLevel::Full
+        },
+    ))
+}
+
+/// Read and validate an existing owned catalog, never post/pin/initialize.
 pub(crate) async fn load_native_owned(
     t: &Telegram,
     id: i64,
-) -> Result<(StorageChannel, Vec<IndexMessage>), NativeWriteIssue> {
+) -> Result<(StorageChannel, Vec<IndexMessage>, NativeWriteLevel), NativeWriteIssue> {
     let c = owned_native_channel(t, id).await?;
-    let mut b = Backend { tg: t, channel: &c };
-    let snapshot = inspect_native_catalog(&mut b).await?;
-    Ok((c, snapshot))
+    let (snapshot, level) = inspect_native_catalog(&mut Backend { tg: t, channel: &c }).await?;
+    Ok((c, snapshot, level))
 }
 
 async fn inspect_native_catalog<S: IndexStore>(
     store: &mut S,
-) -> Result<Vec<IndexMessage>, NativeWriteIssue> {
-    let data = store
-        .read_index()
-        .await
-        .map_err(|_| NativeWriteIssue::CatalogUnavailable)?;
+) -> Result<(Vec<IndexMessage>, NativeWriteLevel), NativeWriteIssue> {
+    let data = store.read_index().await.map_err(classify_catalog_error)?;
     native_snapshot(&data)
+}
+
+/// Extra write boundary for a vault-bearing or encrypted-file catalog:
+/// an exact append of one ordinary upstream directory record is the only
+/// admissible delta. No row, file envelope, or unknown field is rewritten.
+pub(crate) fn is_native_folder_append(
+    base: &[IndexMessage],
+    next: &[TeleFile],
+    channel_id: i64,
+) -> bool {
+    let mut allowed = base.iter().flat_map(|m| m.chunk.files.iter());
+    let Some((folder, existing)) = next.split_last() else {
+        return false;
+    };
+    if !existing.iter().eq(allowed.by_ref())
+        || !folder.is_dir()
+        || folder.text("channelId") != channel_id.to_string()
+        || folder.0.get("enc").is_some_and(|v| !v.is_null())
+        || folder.number("size") != 0
+        || folder.number("messageId") != 0
+    {
+        return false;
+    }
+    // The ordinary create-folder path builds exactly this record. Anything
+    // with extra payload metadata or an implicit namespace is rejected.
+    let expected = re_teledrive_catalog::folder_record(
+        folder.folder_path(),
+        folder.name(),
+        &channel_id.to_string(),
+        folder.number("uploadedAt"),
+    );
+    *folder == expected && !existing.iter().any(|row| row.id() == folder.id())
 }
 
 pub async fn save(
@@ -203,33 +259,206 @@ mod tests {
             }
         }
         let mut read = ReadOnlyWitness(0);
-        assert_eq!(inspect_native_catalog(&mut read).await.unwrap().len(), 1);
+        assert_eq!(inspect_native_catalog(&mut read).await.unwrap().0.len(), 1);
         assert_eq!(read.0, 1);
     }
 
-    #[test]
-    fn enabling_native_writes_requires_a_complete_supported_unencrypted_catalog() {
-        let record = |chunk| IndexMessage {
-            msg_id: 1,
-            edited_at: 1,
+    fn fixture(chunk: IndexChunk, msg_id: i64) -> IndexMessage {
+        IndexMessage {
+            msg_id,
+            edited_at: msg_id as u64,
             chunk,
-        };
+        }
+    }
+
+    #[test]
+    fn no_index_incomplete_newer_or_invalid_protection_are_not_an_empty_drive() {
         assert!(matches!(
             native_snapshot(&[]),
-            Err(NativeWriteIssue::CatalogUnavailable)
+            Err(NativeWriteIssue::CatalogMissing)
         ));
-        let incomplete = IndexChunk::new(0, 2, Vec::new());
+        let good = IndexChunk::new(0, 1, Vec::new());
+        let broken = IndexChunk::new(0, 2, Vec::new());
+        assert_eq!(
+            native_snapshot(&[fixture(good.clone(), 1)]).unwrap().1,
+            NativeWriteLevel::Full
+        );
         assert!(matches!(
-            native_snapshot(&[record(incomplete)]),
-            Err(NativeWriteIssue::CatalogUnavailable)
+            native_snapshot(&[fixture(good.clone(), 1), fixture(broken, 2)]),
+            Err(NativeWriteIssue::CatalogIncomplete)
         ));
-        let plain = IndexChunk::new(0, 1, Vec::new());
-        assert_eq!(native_snapshot(&[record(plain.clone())]).unwrap().len(), 1);
-        let mut encrypted = plain;
-        encrypted.e2ee = Some(serde_json::json!({"synthetic": true}));
+        let mut unsupported = good.clone();
+        unsupported.version = 9;
         assert!(matches!(
-            native_snapshot(&[record(encrypted)]),
-            Err(NativeWriteIssue::CatalogUnavailable)
+            native_snapshot(&[fixture(unsupported, 3)]),
+            Err(NativeWriteIssue::CatalogUnsupported)
         ));
+        let mut malformed = good;
+        malformed.e2ee = Some(serde_json::json!({"synthetic": true}));
+        assert!(matches!(
+            native_snapshot(&[fixture(malformed, 4)]),
+            Err(NativeWriteIssue::CatalogUnsupported)
+        ));
+        assert_eq!(
+            classify_catalog_error(CommitError::Transport("made-up".into())),
+            NativeWriteIssue::CatalogReadFailed
+        );
+    }
+
+    #[test]
+    fn original_vault_catalog_adds_only_an_ordinary_folder_without_modifying_any_protected_record()
+    {
+        const CHANNEL: i64 = -1_234_567_890_123;
+        let protected_file: TeleFile = serde_json::from_value(serde_json::json!({
+            "id":"fixture", "name":"unchanged.txt", "folderPath":"/", "channelId":CHANNEL.to_string(),
+            "size":6, "messageId":77, "uploadedAt":12, "mime":"text/plain",
+            "enc":{"v":1, "s":"fixture-envelope", "plainSize":2, "futureFixture":1},
+            "customFixture":true
+        })).unwrap();
+        let mut chunk = IndexChunk::new(0, 1, vec![protected_file.clone()]);
+        // An opaque, entirely invented serialized shape. No key material is
+        // decoded, generated, authenticated, replaced or used in this test.
+        let vault = serde_json::json!({
+            "v":1,"vaultId":"fixture","saltB64":"fixture","canaryIvB64":"fixture",
+            "canaryCtB64":"fixture","encryptNewUploads":false,"futureFixture":"unchanged"
+        });
+        chunk.e2ee = Some(vault.clone());
+        chunk.extra.insert("futureHeader".into(), 1.into());
+        let (base, level) = native_snapshot(&[fixture(chunk.clone(), 1)]).unwrap();
+        assert_eq!(level, NativeWriteLevel::FoldersOnly);
+        assert!(level.allows("create_folder"));
+        for action in [
+            "upload",
+            "load_file",
+            "rename",
+            "archive",
+            "trash",
+            "restore",
+            "delete",
+            "move",
+            "star",
+        ] {
+            assert!(!level.allows(action), "{action} changed scope");
+        }
+        chunk.e2ee = None;
+        assert_eq!(
+            native_snapshot(&[fixture(chunk, 1)]).unwrap().1,
+            NativeWriteLevel::FoldersOnly
+        );
+
+        let folder =
+            re_teledrive_catalog::folder_record("/", "Synthetic folder", &CHANNEL.to_string(), 22);
+        let rows = vec![protected_file.clone(), folder.clone()];
+        assert!(is_native_folder_append(&base, &rows, CHANNEL));
+        assert!(!is_native_folder_append(&base, &rows, CHANNEL + 1));
+        assert!(!is_native_folder_append(&base, &[folder.clone()], CHANNEL));
+        assert!(!is_native_folder_append(
+            &base,
+            &[protected_file.clone(), protected_file.clone()],
+            CHANNEL
+        ));
+        let mut touched = rows.clone();
+        touched[0].set("name", "not the same");
+        assert!(!is_native_folder_append(&base, &touched, CHANNEL));
+        let mut envelope_changed = rows.clone();
+        envelope_changed[0].0.remove("enc");
+        assert!(!is_native_folder_append(&base, &envelope_changed, CHANNEL));
+        let mut non_folder_metadata = rows.clone();
+        non_folder_metadata[1].set("extra", true);
+        assert!(!is_native_folder_append(
+            &base,
+            &non_folder_metadata,
+            CHANNEL
+        ));
+
+        let plan = re_teledrive_catalog::prepare_commit(&base, &rows, 40).unwrap();
+        assert_eq!(plan.chunks[0].e2ee, Some(vault));
+        assert_eq!(plan.chunks[0].extra, base[0].chunk.extra);
+        assert_eq!(
+            plan.chunks
+                .into_iter()
+                .flat_map(|c| c.files)
+                .collect::<Vec<_>>(),
+            rows
+        );
+    }
+
+    #[tokio::test]
+    async fn actual_cow_commit_publishes_only_the_folder_delta_and_pins_after_verification() {
+        struct MockStore {
+            rows: Vec<IndexMessage>,
+            posted: u32,
+            pinned: bool,
+        }
+        impl IndexStore for MockStore {
+            async fn read_index(&mut self) -> Result<Vec<IndexMessage>, CommitError> {
+                Ok(self.rows.clone())
+            }
+            async fn post_index(&mut self, text: String) -> Result<i64, CommitError> {
+                self.posted += 1;
+                let id = self.posted as i64 + 1;
+                self.rows.push(fixture(decode_chunk_strict(&text)?, id));
+                Ok(id)
+            }
+            async fn pin_index(&mut self, id: i64) -> Result<(), CommitError> {
+                assert_eq!(self.rows.last().unwrap().msg_id, id);
+                self.pinned = true;
+                Ok(())
+            }
+        }
+        const CHANNEL: i64 = -1_234_567_890_123;
+        let legacy = re_teledrive_catalog::folder_record("/", "Existing", &CHANNEL.to_string(), 5);
+        let mut chunk = IndexChunk::new(0, 1, vec![legacy.clone()]);
+        chunk.e2ee = Some(serde_json::json!({
+            "v":1, "vaultId":"synthetic", "saltB64":"synthetic", "canaryIvB64":"synthetic",
+            "canaryCtB64":"synthetic", "encryptNewUploads":true
+        }));
+        let original = fixture(chunk, 1);
+        let (base, level) = native_snapshot(&[original.clone()]).unwrap();
+        assert_eq!(level, NativeWriteLevel::FoldersOnly);
+        let mut next = vec![legacy];
+        re_teledrive_catalog::create_folder(
+            &mut next,
+            "/Existing",
+            "Subfolder",
+            &CHANNEL.to_string(),
+            25,
+        )
+        .unwrap();
+        assert!(is_native_folder_append(&base, &next, CHANNEL));
+
+        let mut concurrent = MockStore {
+            rows: vec![original.clone(), fixture(IndexChunk::new(0, 2, vec![]), 2)],
+            posted: 0,
+            pinned: false,
+        };
+        assert!(
+            commit_catalog(&mut concurrent, &base, &next, 44)
+                .await
+                .is_err()
+        );
+        assert_eq!(concurrent.posted, 0);
+        assert!(!concurrent.pinned);
+
+        let mut store = MockStore {
+            rows: vec![original.clone()],
+            posted: 0,
+            pinned: false,
+        };
+        let receipt = commit_catalog(&mut store, &base, &next, 44).await.unwrap();
+        assert_eq!(store.posted, 1);
+        assert!(store.pinned);
+        assert_eq!(store.rows[0].chunk, original.chunk);
+        assert_eq!(receipt.snapshot[0].chunk.e2ee, original.chunk.e2ee);
+        assert_eq!(receipt.snapshot[0].chunk.files, next);
+    }
+
+    #[test]
+    fn strict_catalog_inspection_never_normalizes_existing_user_rows() {
+        let mut file = re_teledrive_catalog::folder_record("/", "Fixture", "42", 7);
+        file.set("folderPath", "/unsafe//legacy/");
+        let text = re_teledrive_catalog::encode_chunk(&IndexChunk::new(0, 1, vec![file])).unwrap();
+        assert!(re_teledrive_catalog::decode_chunk(&text).is_ok());
+        assert!(decode_chunk_strict(&text).is_err());
     }
 }

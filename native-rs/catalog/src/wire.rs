@@ -1,6 +1,6 @@
-use crate::{normalize_path, Error, TeleFile};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use crate::{Error, TeleFile, normalize_path};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -155,10 +155,12 @@ fn decode(text: &str, strict: bool) -> Result<IndexChunk, Error> {
             .and_then(Value::as_str)
             .is_some_and(|s| !s.is_empty())
     });
-    for f in files {
-        let p = normalize_path(f.get("folderPath").and_then(Value::as_str).unwrap_or(""));
-        f["folderPath"] = Value::String(p);
-    }
+    if !strict {
+        for f in files {
+            let p = normalize_path(f.get("folderPath").and_then(Value::as_str).unwrap_or(""));
+            f["folderPath"] = Value::String(p);
+        }
+    } // The write validator rejects noncanonical values without altering them.
     let chunk: IndexChunk =
         serde_json::from_value(data).map_err(|_| Error("invalid index fields"))?;
     if !chunk.teledrive_index || chunk.chunk_index >= chunk.total_chunks {

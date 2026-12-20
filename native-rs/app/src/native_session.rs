@@ -160,6 +160,10 @@ pub enum NativeWriteIssue {
     OwnershipRequired,
     VerificationUnavailable,
     CatalogUnavailable,
+    CatalogMissing,
+    CatalogIncomplete,
+    CatalogUnsupported,
+    CatalogReadFailed,
     StaleOffer,
 }
 impl std::fmt::Display for NativeWriteIssue {
@@ -173,11 +177,41 @@ impl std::fmt::Display for NativeWriteIssue {
             Self::CatalogUnavailable => {
                 "A complete supported writable catalog could not be verified"
             }
+            Self::CatalogMissing => "No established catalog was found; storage was unchanged",
+            Self::CatalogIncomplete => "The complete current catalog could not be verified",
+            Self::CatalogUnsupported => "The original catalog contains unsupported entries",
+            Self::CatalogReadFailed => "The catalog could not be read from Telegram",
             Self::StaleOffer => "The storage confirmation has expired or the session changed",
         })
     }
 }
 impl std::error::Error for NativeWriteIssue {}
+
+/// The scope a verified native user is asked to grant. The limited mode
+/// writes only the original folder metadata; never plaintext file payloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWriteLevel {
+    Full,
+    FoldersOnly,
+}
+impl NativeWriteLevel {
+    pub(crate) fn allows(self, action: &str) -> bool {
+        match self {
+            Self::Full => matches!(
+                action,
+                "create_folder"
+                    | "rename"
+                    | "move"
+                    | "star"
+                    | "archive"
+                    | "trash"
+                    | "restore"
+                    | "load_file"
+            ),
+            Self::FoldersOnly => action == "create_folder",
+        }
+    }
+}
 
 /// One opaque consent candidate minted by the connected native Session.
 /// Kept in the actor; the window may display only its title and channel ID.
@@ -187,6 +221,7 @@ pub struct NativeWriteAccess {
     pub(crate) account_id: i64,
     pub(crate) channel_id: i64,
     pub(crate) title: String,
+    pub(crate) level: NativeWriteLevel,
     pub(crate) until: std::time::Instant,
 }
 impl NativeWriteAccess {
@@ -195,6 +230,9 @@ impl NativeWriteAccess {
     }
     pub fn title(&self) -> &str {
         &self.title
+    }
+    pub fn level(&self) -> NativeWriteLevel {
+        self.level
     }
     pub fn is_expired(&self) -> bool {
         std::time::Instant::now() >= self.until
@@ -827,6 +865,7 @@ mod route_tests {
             account_id: 1,
             channel_id,
             title: "Synthetic".into(),
+            level: NativeWriteLevel::FoldersOnly,
             until: now + Duration::from_secs(60),
         };
         assert!(offer.matches(&scope, channel_id));
@@ -850,6 +889,7 @@ mod route_tests {
             account_id: 1,
             channel_id,
             title: String::new(),
+            level: NativeWriteLevel::Full,
             until: now,
         };
         assert!(!expired.matches(&scope, channel_id));

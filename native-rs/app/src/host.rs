@@ -3,7 +3,7 @@ use crate::{
     native_session::{
         ConnectionRoute, LocalFolderImportError, LocalFolderImportReport, LocalFolderTree,
         NativeConnectIssue, NativeTelegramSettings, NativeWriteAccess, NativeWriteIssue,
-        OwnedConnectionRoute, TelegramApplication, native_folder,
+        NativeWriteLevel, OwnedConnectionRoute, TelegramApplication, native_folder,
     },
     remote, storage,
 };
@@ -71,6 +71,7 @@ type Shared = Arc<Mutex<App>>;
 struct NativeWriteBinding {
     account_id: i64,
     channel_id: i64,
+    level: NativeWriteLevel,
 }
 const NATIVE_WRITE_OFFER_TTL: Duration = Duration::from_secs(120);
 const NATIVE_WRITE_VERIFY_LIMIT: Duration = Duration::from_secs(25);
@@ -382,16 +383,17 @@ impl App {
         &self,
     ) -> Result<NativeWriteAccess, NativeWriteIssue> {
         let (t, channel_id) = self.native_readonly_channel()?;
-        let (account_id, verified) = tokio::time::timeout(NATIVE_WRITE_VERIFY_LIMIT, async {
-            let account = t
-                .account_identity()
-                .await
-                .map_err(|_| NativeWriteIssue::VerificationUnavailable)?;
-            let channel = crate::commit::owned_native_channel(t, channel_id).await?;
-            Ok::<_, NativeWriteIssue>((account.id, channel))
-        })
-        .await
-        .map_err(|_| NativeWriteIssue::VerificationUnavailable)??;
+        let (account_id, verified, level) =
+            tokio::time::timeout(NATIVE_WRITE_VERIFY_LIMIT, async {
+                let account = t
+                    .account_identity()
+                    .await
+                    .map_err(|_| NativeWriteIssue::VerificationUnavailable)?;
+                let (channel, _, level) = crate::commit::load_native_owned(t, channel_id).await?;
+                Ok::<_, NativeWriteIssue>((account.id, channel, level))
+            })
+            .await
+            .map_err(|_| NativeWriteIssue::VerificationUnavailable)??;
         // Prevent terminal/bidi control characters from obscuring the fixed
         // channel ID shown beside this remote-supplied display title.
         let title = verified.title.chars().filter(|c| !c.is_control() && !matches!(c,
@@ -402,6 +404,7 @@ impl App {
             account_id,
             channel_id,
             title: title.trim().to_owned(),
+            level,
             until: std::time::Instant::now() + NATIVE_WRITE_OFFER_TTL,
         })
     }
@@ -417,6 +420,7 @@ impl App {
         let binding = NativeWriteBinding {
             account_id: offer.account_id,
             channel_id: offer.channel_id,
+            level: offer.level,
         };
         let (channel, snapshot) = Self::verify_native_bound_catalog(t, binding).await?;
         if !offer.matches(&self.native_write_scope, channel.id) {
@@ -445,7 +449,12 @@ impl App {
             if account.id != binding.account_id {
                 return Err(NativeWriteIssue::StaleOffer);
             }
-            crate::commit::load_native_owned(t, binding.channel_id).await
+            let (channel, snapshot, level) =
+                crate::commit::load_native_owned(t, binding.channel_id).await?;
+            if level != binding.level {
+                return Err(NativeWriteIssue::StaleOffer);
+            }
+            Ok((channel, snapshot))
         })
         .await
         .map_err(|_| NativeWriteIssue::VerificationUnavailable)?
@@ -453,6 +462,14 @@ impl App {
 
     pub(crate) fn native_write_enabled(&self) -> bool {
         self.live_requested && self.writable
+    }
+
+    fn native_write_allows(&self, action: &str) -> bool {
+        self.writable
+            && self.native_write_binding.map_or_else(
+                || NativeWriteLevel::Full.allows(action),
+                |b| b.level.allows(action),
+            )
     }
 
     fn revoke_native_write_access(&mut self) {
@@ -537,24 +554,29 @@ impl App {
             if remote {
                 caps.extend(["logout", "sync"]);
             }
-            if !remote || self.writable {
-                caps.extend([
-                    "create_folder",
-                    "rename",
-                    "move",
-                    "star",
-                    "archive",
-                    "trash",
-                    "restore",
-                ]);
-                if !remote {
-                    caps.extend(["load_file", "delete"]);
-                } else if self.loaded && self.snapshot.iter().all(|r| r.chunk.e2ee.is_none()) {
-                    caps.push("load_file");
+            for action in [
+                "create_folder",
+                "rename",
+                "move",
+                "star",
+                "archive",
+                "trash",
+                "restore",
+            ] {
+                if !remote || self.native_write_allows(action) {
+                    caps.push(action);
                 }
             }
+            if !remote {
+                caps.extend(["load_file", "delete"]);
+            } else if self.native_write_allows("load_file")
+                && self.loaded
+                && self.snapshot.iter().all(|r| r.chunk.e2ee.is_none())
+            {
+                caps.push("load_file");
+            }
         }
-        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if self.route_recovery_only(){"Telegram · connection unavailable"}else if remote&&self.writable{"Telegram · writable preview"}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
+        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if self.route_recovery_only(){"Telegram · connection unavailable"}else if remote&&self.writable{if self.native_write_allows("load_file"){"Telegram · writable preview"}else{"Telegram · folder creation only"}}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
     }
     pub(crate) async fn run(&mut self, q: &Value) -> Result<Value, E> {
         let a = strval(q, "action")?;
@@ -685,7 +707,7 @@ impl App {
                     json!({"kind":"text","text":String::from_utf8_lossy(&bytes),"truncated":n<f.number("size")}),
                 );
             }
-            if !matches!(a, "list" | "sync") && (!self.writable || a == "delete") {
+            if !matches!(a, "list" | "sync") && !self.native_write_allows(a) {
                 return Err("remote catalog writes are not enabled in the preview".into());
             }
         }
@@ -971,7 +993,7 @@ impl App {
     ) -> Result<Value, E> {
         use tokio::io::{AsyncReadExt, BufReader};
         self.check_ready()?;
-        if self.telegram.is_some() && !self.writable {
+        if self.telegram.is_some() && !self.native_write_allows("load_file") {
             return Err("remote catalog is read-only".into());
         }
         self.reload(false).await?;
@@ -1106,6 +1128,26 @@ impl App {
                 return Err(NativeWriteIssue::StaleOffer.into());
             }
             let c = self.channel.as_ref().ok_or("no channel")?;
+            if let Some(binding) = self.native_write_binding
+                && binding.level == NativeWriteLevel::FoldersOnly
+            {
+                if !crate::commit::is_native_folder_append(
+                    &self.snapshot,
+                    &next,
+                    binding.channel_id,
+                ) {
+                    return Err("only one new ordinary folder is allowed in this catalog".into());
+                }
+                let current = tokio::time::timeout(NATIVE_WRITE_VERIFY_LIMIT, t.account_identity())
+                    .await
+                    .map_err(|_| NativeWriteIssue::VerificationUnavailable)?
+                    .map_err(|_| NativeWriteIssue::VerificationUnavailable)?;
+                if current.id != binding.account_id {
+                    self.revoke_native_write_access();
+                    self.loaded = false;
+                    return Err(NativeWriteIssue::StaleOffer.into());
+                }
+            }
             match crate::commit::save(t, c, &self.snapshot, &next).await {
                 Ok(s) => self.snapshot = s,
                 Err(e) => {
