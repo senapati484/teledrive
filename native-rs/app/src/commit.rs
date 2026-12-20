@@ -30,8 +30,11 @@ fn candidate(m: StorageMessage) -> Result<Option<IndexMessage>, CommitError> {
         chunk,
     }))
 }
-impl IndexStore for Backend<'_> {
-    async fn read_index(&mut self) -> Result<Vec<IndexMessage>, CommitError> {
+impl Backend<'_> {
+    pub(crate) async fn history(
+        &self,
+        mut observe: impl FnMut(&StorageMessage) + Send,
+    ) -> Result<Vec<IndexMessage>, CommitError> {
         let mut items = BTreeMap::new();
         let mut before = None;
         let mut finished = false;
@@ -45,13 +48,16 @@ impl IndexStore for Backend<'_> {
                 finished = true;
                 break;
             }
-            let end = page.last().unwrap().id;
+            let Some(end) = page.last().map(|m| m.id) else {
+                break;
+            };
             if before.is_some_and(|p| end >= p) {
                 return Err(CommitError::Invalid("history cursor did not advance"));
             }
             before = Some(end);
             let count = page.len();
             for m in page {
+                observe(&m);
                 if let Some(r) = candidate(m)? {
                     items.insert(r.msg_id, r);
                 }
@@ -84,6 +90,11 @@ impl IndexStore for Backend<'_> {
             }
         }
         Ok(items.into_values().collect())
+    }
+}
+impl IndexStore for Backend<'_> {
+    async fn read_index(&mut self) -> Result<Vec<IndexMessage>, CommitError> {
+        self.history(|_| {}).await
     }
     async fn post_index(&mut self, text: String) -> Result<i64, CommitError> {
         self.tg

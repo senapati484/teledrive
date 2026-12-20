@@ -427,6 +427,10 @@ impl Session {
             return Err("Telegram connection is unavailable; check the selected route".into());
         }
         match action {
+            Some("windows_scan_recovery") => {
+                return tokio::time::timeout(std::time::Duration::from_secs(120), self.app.scan_recovery()).await?;
+            }
+            Some("windows_restore_missing") => return self.app.restore_missing(&request).await,
             Some("windows_switch_channel") => {
                 let target = request["target"]
                     .as_str()

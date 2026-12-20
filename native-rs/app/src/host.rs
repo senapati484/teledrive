@@ -30,6 +30,8 @@ use tower_http::services::ServeDir;
 mod blobs;
 #[path = "media.rs"]
 mod media;
+#[path = "recovery.rs"]
+mod recovery;
 pub(crate) fn timestamp() -> u64 {
     now()
 }
@@ -59,6 +61,7 @@ pub(crate) struct App {
     native_login_configured: bool,
     native_write_scope: Arc<()>,
     native_write_binding: Option<NativeWriteBinding>,
+    recovery: Option<recovery::Preview>,
     channel: Option<StorageChannel>,
     auth: &'static str,
     files: Vec<cat::TeleFile>,
@@ -473,6 +476,7 @@ impl App {
     }
 
     fn revoke_native_write_access(&mut self) {
+        self.recovery = None;
         self.native_write_scope = Arc::new(());
         if self.native_write_binding.take().is_some() {
             self.writable = false;
@@ -535,6 +539,7 @@ impl App {
             native_login_configured: false,
             native_write_scope: Arc::new(()),
             native_write_binding: None,
+            recovery: None,
             channel: None,
             auth: if live { "unavailable" } else { "ready" },
             files: Vec::new(),
