@@ -182,6 +182,55 @@ fn measure_chip_widths(dpi: u32, s: &Snapshot) -> [i32; CHIP_COUNT] {
     })
 }
 
+type ToolbarMetrics = (u32, Language, ViewSort, i32, i32);
+thread_local! {
+    static TOOLBAR_METRICS: Cell<Option<ToolbarMetrics>> = const { Cell::new(None) };
+}
+fn measure_toolbar_widths(dpi: u32, language: Language, sort: ViewSort) -> (i32, i32) {
+    TOOLBAR_METRICS.with(|cache| {
+        if let Some((d, l, v, folder, sort_width)) = cache.get()
+            && d == dpi
+            && l == language
+            && v == sort
+        // list and grid use the same text widths
+        {
+            return (folder, sort_width);
+        }
+        let measure = |name: &str, dc: HDC, font: HFONT| {
+            let measured = if dc.is_null() || font.is_null() {
+                0
+            } else {
+                unsafe { text_advance(dc, font, name) }
+            };
+            let width = if measured > 0 {
+                measured + 1
+            } else {
+                px(dpi, 12) * name.chars().count().min(96) as i32
+            };
+            (
+                width + 2 * (px(dpi, 12) + px(dpi, 1)) + px(dpi, 14) + px(dpi, 6),
+                measured > 0,
+            )
+        };
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            let font = font_with_quality(dpi, 12, 500, font_quality());
+            let (folder, folder_exact) = measure(new_folder_label(language), dc, font);
+            let (sort_width, sort_exact) = measure(&sort_trigger_label(language, sort), dc, font);
+            if !font.is_null() {
+                DeleteObject(font);
+            }
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            if folder_exact && sort_exact {
+                cache.set(Some((dpi, language, sort, folder, sort_width)));
+            }
+            (folder, sort_width)
+        }
+    })
+}
+
 pub const SORTS: [ViewSort; 7] = [
     ViewSort::NameAsc,
     ViewSort::NameDesc,
@@ -198,12 +247,14 @@ pub enum Hit {
     Nav(usize),
     Brand,
     New,
+    NewFolderDialog,
     Search,
+    SearchClear,
+    AccountAvatar,
     Settings,
     Theme,
     Refresh,
-    List,
-    Grid,
+    ToggleView,
     Sort,
     Filters, // Legacy grouped fallback for unusually tiny clients.
     DateFilter,
@@ -291,22 +342,112 @@ impl Scrollbar {
 }
 
 #[derive(Clone, Copy)]
+struct HeaderTools {
+    theme: Rect,
+    settings: Rect,
+    avatar: Rect,
+    ready: bool,
+}
+impl HeaderTools {
+    fn new(right: i32, height: i32, dpi: u32, ready: bool) -> Self {
+        let p = |z| px(dpi, z);
+        let gap = p(8);
+        let left = right - p(16);
+        let centered =
+            |right, size| Rect::new(right - p(size), (height - p(size)) / 2, p(size), p(size));
+        let avatar = centered(left, 36);
+        let settings = if ready {
+            centered(avatar.x - gap, 40)
+        } else {
+            centered(left, 40)
+        };
+        let theme = centered(settings.x - gap, 40);
+        Self {
+            theme,
+            settings,
+            avatar,
+            ready,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct DriveTools {
+    refresh: Rect,
+    folder: Rect,
+    toggle: Rect,
+}
+impl DriveTools {
+    fn new(x: i32, y: i32, width: i32, dpi: u32, folder_width: Option<i32>) -> Self {
+        let p = |z| px(dpi, z);
+        let right = x + width;
+        let gap = p(6);
+        let centered = |left, width, height| Rect::new(left, y - p(height) / 2, width, p(height));
+        let toggle = centered(right - p(36), p(36), 36);
+        let max_folder = (toggle.x - p(10) - x - p(64)).max(0);
+        let folder = if let Some(w) = folder_width {
+            let w = w.min(max_folder);
+            centered(toggle.x - p(10) - w, w, 34)
+        } else {
+            Rect::new(toggle.x, toggle.y, 0, 0)
+        };
+        let next = if folder.w > 0 { folder.x } else { toggle.x };
+        let refresh_left = next - gap - p(36);
+        let refresh = if refresh_left >= x + p(72) {
+            centered(refresh_left, p(36), 36)
+        } else {
+            Rect::new(next, toggle.y, 0, 0)
+        };
+        Self {
+            refresh,
+            folder,
+            toggle,
+        }
+    }
+    fn first_x(self) -> i32 {
+        if self.refresh.w > 0 {
+            self.refresh.x
+        } else if self.folder.w > 0 {
+            self.folder.x
+        } else {
+            self.toggle.x
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct DriveChips {
     categories: [Rect; CATEGORIES.len()],
     date: Rect,
     size: Rect,
     grouped: Rect,
     sort: Rect,
+    compact_sort: bool,
     extra: i32,
 }
 impl DriveChips {
-    fn new(x: i32, y: i32, width: i32, dpi: u32, natural: [i32; CHIP_COUNT]) -> Self {
+    fn new(
+        x: i32,
+        y: i32,
+        width: i32,
+        dpi: u32,
+        natural: [i32; CHIP_COUNT],
+        sort_natural: i32,
+    ) -> Self {
         let p = |z| px(dpi, z);
         let gap = p(8);
         let height = p(30);
         let stride = height + gap;
-        let sort_width = p(if width >= p(543) { 120 } else { 40 }).min(width);
-        let sort = Rect::new(x + width - sort_width, y, sort_width, height);
+        let first_chip = natural[0].min(p(70));
+        let compact_sort = width < sort_natural + gap + first_chip;
+        let sort_width = if compact_sort { p(40) } else { sort_natural }.min(width);
+        let sort_height = p(32);
+        let sort = Rect::new(
+            x + width - sort_width,
+            y + (height - sort_height) / 2,
+            sort_width,
+            sort_height,
+        );
         let lane = (width - sort_width - gap).max(0);
         let compact_group = width < p(214);
         let empty = Rect::new(x, y, 0, height);
@@ -346,6 +487,7 @@ impl DriveChips {
             size,
             grouped,
             sort,
+            compact_sort,
             extra: row * stride,
         }
     }
@@ -393,6 +535,11 @@ pub struct Layout {
     pub settings: bool,
     bands: [Option<GridBand>; 2],
     chips: DriveChips,
+    header_tools: HeaderTools,
+    drive_tools: DriveTools,
+    search_focus: u8,
+    search_hover: bool,
+    search_has_query: bool,
     category_blend: Option<[u8; CATEGORIES.len()]>,
     filter_press: Option<(Hit, f32)>,
     new_visible: bool,
@@ -415,7 +562,20 @@ impl Layout {
         } else {
             [0; CHIP_COUNT]
         };
-        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi, widths);
+        let (folder_width, sort_width) = if s.ready {
+            measure_toolbar_widths(dpi, s.language, s.sort)
+        } else {
+            (p(102), p(122))
+        };
+        let header_tools = HeaderTools::new(client.right(), header, dpi, s.ready);
+        let drive_tools = DriveTools::new(
+            list_x,
+            sheet.y + p(57),
+            list_width,
+            dpi,
+            (s.ready && s.scope == Scope::Drive).then_some(folder_width),
+        );
+        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi, widths, sort_width);
         let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
         let body_top = sheet.y
             + p(if s.grid || s.rows.is_empty() {
@@ -478,13 +638,11 @@ impl Layout {
             (row_count.min(i32::MAX as usize) as i32).saturating_mul(row_h)
         };
         let max_scroll = extent.saturating_sub(list.h).max(0);
-        let search_w = (client.w - nav - p(184)).clamp(p(120), p(672));
-        let search = Rect::new(
-            (nav + p(21)).max((client.w - search_w) / 2),
-            p(10),
-            search_w,
-            p(45),
-        );
+        let search_left = nav + p(21);
+        let search_right = (header_tools.theme.x - p(12)).max(search_left);
+        let search_w = (search_right - search_left).min(p(672));
+        let search_x = ((client.w - search_w) / 2).clamp(search_left, search_right - search_w);
+        let search = Rect::new(search_x, (header - p(44)) / 2, search_w, p(44));
         Self {
             dpi,
             client,
@@ -503,6 +661,11 @@ impl Layout {
             settings: s.scope == Scope::Settings,
             bands,
             chips,
+            header_tools,
+            drive_tools,
+            search_focus: 0,
+            search_hover: false,
+            search_has_query: !s.query.is_empty(),
             category_blend: None,
             filter_press: None,
             new_visible: new_visible(s),
@@ -590,12 +753,29 @@ impl Layout {
             });
         Rect::new(first.x, first.y, right - first.x, bottom - first.y)
     }
+    pub fn with_search_visual(mut self, focus: u8, hover: bool, has_query: bool) -> Self {
+        self.search_focus = focus.min(100);
+        self.search_hover = hover;
+        self.search_has_query = has_query;
+        self
+    }
     pub fn edit(self) -> Rect {
+        let left = self.search.x + self.p(48);
+        let right = self.search_clear_rect().x - self.p(4);
         Rect::new(
-            self.search.x + self.p(42),
-            self.search.y + self.p(11),
-            self.search.w - self.p(56),
+            left,
+            self.search.y + (self.search.h - self.p(25)) / 2,
+            (right - left).max(0),
             self.p(25),
+        )
+    }
+    fn search_clear_rect(self) -> Rect {
+        let side = self.p(28);
+        Rect::new(
+            self.search.right() - self.p(16) - side,
+            self.search.y + (self.search.h - side) / 2,
+            side,
+            side,
         )
     }
     fn compact_sidebar(self) -> bool {
@@ -629,16 +809,6 @@ impl Layout {
     fn new_rect(self) -> Rect {
         Rect::new(self.p(16), self.header + self.p(8), self.p(142), self.p(56))
     }
-    fn tool(self, i: i32) -> Rect {
-        let size = self.p(40);
-        let gap = self.p(5);
-        Rect::new(
-            self.list.right() - 3 * size - 2 * gap + i * (size + gap),
-            self.sheet.y + self.p(37),
-            size,
-            size,
-        )
-    }
     fn centered_icon(self, slot: Rect, size_dip: i32) -> Rect {
         let size = self.p(size_dip).min(slot.w).min(slot.h);
         Rect::new(
@@ -652,14 +822,14 @@ impl Layout {
         self.chips.categories[i]
     }
     fn compact_sort(self) -> bool {
-        self.chips.sort.w <= self.p(40)
+        self.chips.compact_sort
     }
     fn sort(self) -> Rect {
         self.chips.sort
     }
     fn crumbs(self, s: &Snapshot) -> impl Iterator<Item = (usize, Rect)> {
         let n = s.breadcrumbs.len().min(3);
-        let width = (self.tool(0).x - self.list.x - self.p(12)).max(self.p(40));
+        let width = (self.drive_tools.first_x() - self.list.x - self.p(12)).max(self.p(40));
         let slot = if n > 0 { width / n as i32 } else { width };
         (0..n).map(move |i| {
             let index = if i == 0 {
@@ -704,15 +874,30 @@ impl Layout {
     }
     pub fn hover_rect(self, h: Hit) -> Option<Rect> {
         Some(match h {
-            Hit::Nothing | Hit::Brand | Hit::Search => return None,
+            Hit::Nothing | Hit::Brand => return None,
+            Hit::Search if self.header_tools.ready && !self.settings => self.search,
+            Hit::SearchClear
+                if self.header_tools.ready
+                    && !self.settings
+                    && self.search_has_query
+                    && self.edit().w > 0 =>
+            {
+                self.search_clear_rect()
+            }
+            Hit::Search | Hit::SearchClear => return None,
             Hit::Nav(i) => self.nav_rect(i),
             Hit::New if self.new_visible => self.new_rect(),
             Hit::New => return None,
-            Hit::Settings => Rect::new(self.client.w - self.p(51), 0, self.p(51), self.header),
-            Hit::Theme => Rect::new(self.client.w - self.p(97), 0, self.p(46), self.header),
-            Hit::Refresh => self.tool(0),
-            Hit::List => self.tool(1),
-            Hit::Grid => self.tool(2),
+            Hit::Settings => self.header_tools.settings,
+            Hit::Theme if self.header_tools.ready => self.header_tools.theme,
+            Hit::AccountAvatar if self.header_tools.ready => self.header_tools.avatar,
+            Hit::Theme | Hit::AccountAvatar => return None,
+            Hit::Refresh if !self.settings && self.drive_tools.refresh.w > 0 => {
+                self.drive_tools.refresh
+            }
+            Hit::NewFolderDialog if self.drive_tools.folder.w > 0 => self.drive_tools.folder,
+            Hit::ToggleView if self.header_tools.ready && !self.settings => self.drive_tools.toggle,
+            Hit::Refresh | Hit::NewFolderDialog | Hit::ToggleView => return None,
             Hit::Sort => self.sort(),
             Hit::Filters if self.chips.grouped.w > 0 => self.chips.grouped,
             Hit::DateFilter if self.chips.date.w > 0 => self.chips.date,
@@ -722,7 +907,7 @@ impl Layout {
             Hit::Bread(_) => Rect::new(
                 self.list.x,
                 self.sheet.y + self.p(38),
-                self.tool(0).x - self.list.x - self.p(12),
+                self.drive_tools.first_x() - self.list.x - self.p(12),
                 self.p(38),
             ),
             Hit::Cell(i) | Hit::Check(i) if i < self.row_count => self.cell(i),
@@ -779,10 +964,10 @@ impl Layout {
     pub fn smoke_hits(self, s: &Snapshot) -> bool {
         let edit = self.edit();
         let drive = self.nav_rect(0);
-        let list = self.tool(1);
+        let toggle = self.drive_tools.toggle;
         self.hit(edit.x + edit.w / 2, edit.y + edit.h / 2, s) == Hit::Search
             && self.hit(drive.x + drive.w / 2, drive.y + drive.h / 2, s) == Hit::Nav(0)
-            && self.hit(list.x + list.w / 2, list.y + list.h / 2, s) == Hit::List
+            && self.hit(toggle.x + toggle.w / 2, toggle.y + toggle.h / 2, s) == Hit::ToggleView
             && self.scroll <= self.max_scroll
             && edit.x >= self.search.x
             && edit.y >= self.search.y
@@ -963,17 +1148,26 @@ impl Layout {
             }
             return Hit::Nothing;
         }
+        if self
+            .hover_rect(Hit::SearchClear)
+            .is_some_and(|r| r.contains(x, y))
+        {
+            return Hit::SearchClear;
+        }
         if self.search.contains(x, y) {
             return Hit::Search;
         }
         if Rect::new(0, 0, self.nav, self.header).contains(x, y) {
             return Hit::Brand;
         }
-        if Rect::new(self.client.w - self.p(51), 0, self.p(51), self.header).contains(x, y) {
-            return Hit::Settings;
-        }
-        if Rect::new(self.client.w - self.p(97), 0, self.p(46), self.header).contains(x, y) {
-            return Hit::Theme;
+        for (r, hit) in [
+            (self.header_tools.theme, Hit::Theme),
+            (self.header_tools.settings, Hit::Settings),
+            (self.header_tools.avatar, Hit::AccountAvatar),
+        ] {
+            if r.contains(x, y) {
+                return hit;
+            }
         }
         if self.new_rect().contains(x, y) && can_new(s) {
             return Hit::New;
@@ -1005,10 +1199,14 @@ impl Layout {
             }
             return Hit::Nothing;
         }
-        for (i, h) in [Hit::Refresh, Hit::List, Hit::Grid].into_iter().enumerate() {
-            if self.tool(i as i32).contains(x, y) {
-                return h;
-            }
+        if self.drive_tools.folder.contains(x, y) && !s.busy && s.permits("create_folder") {
+            return Hit::NewFolderDialog;
+        }
+        if self.drive_tools.refresh.contains(x, y) {
+            return Hit::Refresh;
+        }
+        if self.drive_tools.toggle.contains(x, y) {
+            return Hit::ToggleView;
         }
         for (i, r) in self.crumbs(s) {
             if r.contains(x, y) {
@@ -1145,6 +1343,133 @@ pub fn sort_label(l: Language, sort: ViewSort) -> &'static str {
         ViewSort::Relevance => ("Relevance", "Релевантность"),
     };
     t(l, n.0, n.1)
+}
+pub fn new_folder_label(l: Language) -> &'static str {
+    t(l, "New Folder", "Новая папка")
+}
+pub fn view_toggle_label(l: Language, grid: bool) -> &'static str {
+    if grid {
+        t(l, "Switch to list view", "Переключить на список")
+    } else {
+        t(l, "Switch to grid view", "Переключить на сетку")
+    }
+}
+/// The desktop trigger uses the pinned locale's short label, not the long menu option.
+pub fn sort_trigger_label(l: Language, sort: ViewSort) -> String {
+    const PREFIX: [&str; 11] = [
+        "Sort: {{sort}}",
+        "Ordenar: {{sort}}",
+        "Ordenar: {{sort}}",
+        "排序：{{排序}}",
+        "排序：{{排序}}",
+        "क्रमबद्ध: {{sort}}",
+        "Trier : {{sort}}",
+        "Urutkan: {{sort}}",
+        "並べ替え: {{並べ替え}}",
+        "Sortieren: {{sort}}",
+        "Сортировка: {{sort}}",
+    ];
+    const SHORT: [[&str; 6]; 11] = [
+        [
+            "Name (A-Z)",
+            "Name (Z-A)",
+            "Newest",
+            "Oldest",
+            "Largest",
+            "Smallest",
+        ],
+        [
+            "Nome (A-Z)",
+            "Nome (Z-A)",
+            "Mais recentes",
+            "Mais antigos",
+            "Maiores",
+            "Menores",
+        ],
+        [
+            "Nombre (A-Z)",
+            "Nombre (Z-A)",
+            "Más reciente",
+            "Más antiguo",
+            "Más grande",
+            "Más pequeño",
+        ],
+        [
+            "姓名（A-Z）",
+            "姓名（Z-A）",
+            "最新",
+            "最古老的",
+            "最大",
+            "最小",
+        ],
+        [
+            "姓名（A-Z）",
+            "姓名（Z-A）",
+            "最新",
+            "最古老的",
+            "最大",
+            "最小",
+        ],
+        [
+            "नाम (A-Z)",
+            "नाम (Z-A)",
+            "नवीनतम",
+            "सबसे पुराना",
+            "सबसे बड़ा",
+            "सबसे छोटा",
+        ],
+        [
+            "Nom (A-Z)",
+            "Nom (Z-A)",
+            "Plus récent",
+            "Plus ancien",
+            "Plus volumineux",
+            "Plus léger",
+        ],
+        [
+            "Nama (A-Z)",
+            "Nama (Z-A)",
+            "Terbaru",
+            "Terlama",
+            "Terbesar",
+            "Terkecil",
+        ],
+        [
+            "名前 (A ～ Z)",
+            "名前 (Z-A)",
+            "最新",
+            "最古の",
+            "最大",
+            "最小",
+        ],
+        [
+            "Name (A-Z)",
+            "Name (Z-A)",
+            "Neueste",
+            "Älteste",
+            "Größte",
+            "Kleinste",
+        ],
+        [
+            "Имя (А-Я)",
+            "Имя (Я-А)",
+            "Новые",
+            "Старые",
+            "Большие",
+            "Маленькие",
+        ],
+    ];
+    let lang = Language::ALL.iter().position(|x| *x == l).unwrap_or(0);
+    let short = match sort {
+        ViewSort::NameAsc => SHORT[lang][0],
+        ViewSort::NameDesc => SHORT[lang][1],
+        ViewSort::DateDesc => SHORT[lang][2],
+        ViewSort::DateAsc => SHORT[lang][3],
+        ViewSort::SizeDesc => SHORT[lang][4],
+        ViewSort::SizeAsc => SHORT[lang][5],
+        ViewSort::Relevance => sort_label(l, sort),
+    };
+    PREFIX[lang].replace("{{sort}}", short)
 }
 pub fn size(n: u64) -> String {
     let units = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
@@ -2465,6 +2790,270 @@ unsafe fn create_plus(dc: HDC, l: Layout, cell: Rect, p: Palette, bg: u32, enabl
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchPaint {
+    pub fill: u32,
+    pub border: u32,
+    pub ink: u32,
+}
+/// The shell and the Win32 EDIT brush must share the exact same blended fill.
+pub fn search_palette(p: Palette, focus: u8, hover: bool) -> SearchPaint {
+    let f = u32::from(focus.min(100));
+    if p.high_contrast {
+        return SearchPaint {
+            fill: p.surface,
+            border: if f > 0 { p.active } else { p.border },
+            ink: p.text,
+        };
+    }
+    let (idle, idle_border, focused, focused_border, ink) = if p.dark {
+        (
+            if hover { p.muted } else { p.secondary },
+            mix(p.secondary, color(0xffffff), 8),
+            color(0x111318),
+            mix(color(0x111318), color(0xffffff), 14),
+            color(0xc4c7c5),
+        )
+    } else {
+        (
+            color(if hover { 0xe1e8f5 } else { 0xedf2fc }),
+            mix(color(0xedf2fc), color(0xe2e8f0), 70),
+            color(0xffffff),
+            mix(color(0xffffff), color(0xcbd5e1), 80),
+            color(0x444746),
+        )
+    };
+    SearchPaint {
+        fill: mix(idle, focused, f),
+        border: mix(idle_border, focused_border, f),
+        ink,
+    }
+}
+
+unsafe fn search_bar(dc: HDC, l: Layout, p: Palette, h: Hit) {
+    if l.search.w <= 0 {
+        return;
+    }
+    unsafe {
+        let tone = search_palette(p, l.search_focus, l.search_hover);
+        if l.search_focus > 0 && !p.high_contrast {
+            let ring = if p.dark {
+                mix(p.background, color(0x8ab4f8), 20)
+            } else {
+                mix(p.background, color(0x0b57d0), 15)
+            };
+            round(
+                dc,
+                l.search.inset(-1, -1),
+                l.search.h + 2,
+                mix(p.background, ring, u32::from(l.search_focus)),
+            );
+        }
+        round(dc, l.search, l.search.h, tone.border);
+        let fill = l.search.inset(1, 1);
+        round(dc, fill, fill.h, tone.fill);
+        draw_original_stroke(
+            dc,
+            Icon::Search,
+            Rect::new(l.search.x + l.p(16), l.search.y, l.p(20), l.search.h).win(),
+            20,
+            l.dpi,
+            tone.ink,
+        );
+        if let Some(clear) = l.hover_rect(Hit::SearchClear) {
+            if h == Hit::SearchClear {
+                round(
+                    dc,
+                    clear,
+                    clear.h,
+                    if p.high_contrast {
+                        p.muted
+                    } else if p.dark {
+                        color(0x1f2124)
+                    } else {
+                        mix(tone.fill, color(0x000000), 5)
+                    },
+                );
+            }
+            let ink = if h == Hit::SearchClear && !p.high_contrast {
+                p.text
+            } else {
+                tone.ink
+            };
+            draw_original_stroke(dc, Icon::X, clear.win(), 16, l.dpi, ink);
+        }
+    }
+}
+
+unsafe fn ghost_control(
+    dc: HDC,
+    l: Layout,
+    cell: Rect,
+    icon: Icon,
+    size: i32,
+    p: Palette,
+    hot: bool,
+) {
+    if cell.w <= 0 {
+        return;
+    }
+    let (fill, ink) = if p.high_contrast {
+        (p.muted, p.text)
+    } else {
+        (
+            color(if p.dark { 0x1f2124 } else { 0xe9eef6 }),
+            color(if p.dark { 0xc4c7c5 } else { 0x444746 }),
+        )
+    };
+    unsafe {
+        if hot {
+            round(dc, cell, cell.h, fill);
+        }
+    }
+    draw_original_stroke(dc, icon, cell.win(), size, l.dpi, ink);
+}
+
+unsafe fn labelled_outline(
+    dc: HDC,
+    l: Layout,
+    cell: Rect,
+    icon: Icon,
+    label: &str,
+    font: HFONT,
+    colors: (u32, u32, u32, u32),
+    full_round: bool,
+) {
+    if cell.w <= 0 {
+        return;
+    }
+    let (bg, edge, text_color, icon_color) = colors;
+    let diameter = if full_round { cell.h } else { l.p(24) };
+    unsafe {
+        round(dc, cell, diameter, edge);
+        round(dc, cell.inset(1, 1), (diameter - 2).max(1), bg);
+        if label.is_empty() {
+            draw_original_stroke(dc, icon, cell.win(), 14, l.dpi, icon_color);
+            return;
+        }
+        let left = cell.x + l.p(12) + l.p(1);
+        let glyph = Rect::new(left, cell.y, l.p(14), cell.h);
+        draw_original_stroke(dc, icon, glyph.win(), 14, l.dpi, icon_color);
+        let x = glyph.right() + l.p(6);
+        text(
+            dc,
+            Rect::new(
+                x,
+                cell.y,
+                (cell.right() - l.p(12) - l.p(1) - x).max(0),
+                cell.h,
+            ),
+            label,
+            font,
+            text_color,
+            false,
+        );
+    }
+}
+
+/// Per-pixel premultiplied diagonal gradient limited to the small native
+/// avatar square. A 4×4 subpixel grid preserves the circular edge at DPI.
+fn avatar_pixel(x: i32, y: i32, side: i32, border: u32) -> [u8; 4] {
+    let radius = side as f32 / 2.0;
+    let offset = |v, sample: f32| v as f32 + sample - radius;
+    let inner = (radius - 1.0).max(0.0);
+    let mut ring = 0u32;
+    let mut body = 0u32;
+    for sy in [0.125, 0.375, 0.625, 0.875] {
+        for sx in [0.125, 0.375, 0.625, 0.875] {
+            let xx = offset(x, sx);
+            let yy = offset(y, sy);
+            let r2 = xx * xx + yy * yy;
+            if r2 <= inner * inner {
+                body += 1;
+            } else if r2 <= radius * radius {
+                ring += 1;
+            }
+        }
+    }
+    let percent = (50.0 + 50.0 * (x - y) as f32 / side as f32)
+        .clamp(0.0, 100.0)
+        .round() as u32;
+    let tint = mix(color(0x0b57d0), color(0x1a73e8), percent);
+    let channel = |shift: u32| {
+        (((((tint >> shift) & 255u32) * body) + (((border >> shift) & 255u32) * ring) + 8u32)
+            / 16u32) as u8
+    };
+    [
+        channel(16),
+        channel(8),
+        channel(0),
+        (((ring + body) * 255 + 8) / 16) as u8,
+    ]
+}
+
+unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool) {
+    let r = l.header_tools.avatar;
+    if unsafe { RectVisible(dc, &r.win()) } == 0 {
+        return;
+    }
+    unsafe {
+        let mut drawn = false;
+        if !p.high_contrast
+            && let Some(layer) = BgraDib::new(r.w as u32, r.h as u32)
+        {
+            let bytes = std::slice::from_raw_parts_mut(layer.bits, (r.w * r.h * 4) as usize);
+            for (i, q) in bytes.chunks_exact_mut(4).enumerate() {
+                let i = i as i32;
+                q.copy_from_slice(&avatar_pixel(i % r.w, i / r.w, r.w, p.sheet_border()));
+            }
+            drawn = GdiAlphaBlend(
+                dc,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                layer.dc,
+                0,
+                0,
+                r.w,
+                r.h,
+                BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: if hot { 230 } else { 255 },
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                },
+            ) != 0;
+        }
+        if !drawn {
+            round(
+                dc,
+                r,
+                r.h,
+                if p.high_contrast {
+                    p.active
+                } else {
+                    color(0x0b57d0)
+                },
+            );
+        }
+        // No verified Telegram identity is exposed by Snapshot. This is the
+        // original TeleDrive initials fallback, never the screenshot's user.
+        text(
+            dc,
+            r,
+            "TD",
+            f.label,
+            if p.high_contrast {
+                p.active_text
+            } else {
+                color(0xffffff)
+            },
+            true,
+        );
+    }
+}
+
 unsafe fn paint_body(
     dc: HDC,
     l: Layout,
@@ -2485,7 +3074,7 @@ unsafe fn paint_body(
                 icon_button(
                     dc,
                     l,
-                    Rect::new(l.client.w - l.p(47), l.p(12), l.p(35), l.p(40)),
+                    l.header_tools.settings,
                     Icon::Settings,
                     20,
                     p,
@@ -2605,36 +3194,26 @@ unsafe fn paint_body(
             p.text,
             false,
         );
-        round(dc, l.search, l.p(24), p.sheet_border());
-        round(dc, l.search.inset(1, 1), l.p(24), p.secondary);
-        draw(
-            dc,
-            Icon::Search,
-            Rect::new(l.search.x + l.p(7), l.search.y, l.p(33), l.search.h).win(),
-            20,
-            l.dpi,
-            p.secondary_text,
-        );
-        icon_button(
+        search_bar(dc, l, p, h);
+        ghost_control(
             dc,
             l,
-            Rect::new(l.client.w - l.p(96), l.p(12), l.p(35), l.p(40)),
+            l.header_tools.theme,
             if p.dark { Icon::Sun } else { Icon::Moon },
             20,
             p,
-            false,
             h == Hit::Theme,
         );
-        icon_button(
+        ghost_control(
             dc,
             l,
-            Rect::new(l.client.w - l.p(47), l.p(12), l.p(35), l.p(40)),
+            l.header_tools.settings,
             Icon::Settings,
             20,
             p,
-            false,
             h == Hit::Settings,
         );
+        account_avatar(dc, l, &f, p, h == Hit::AccountAvatar);
         if l.new_visible {
             let enabled = can_new(s);
             let r = l.new_rect();
@@ -2840,7 +3419,7 @@ unsafe fn paint_body(
                     Rect::new(
                         l.list.x,
                         l.sheet.y + l.p(40),
-                        l.tool(0).x - l.list.x - l.p(12),
+                        l.drive_tools.first_x() - l.list.x - l.p(12),
                         l.p(35),
                     ),
                     label(lang, s.scope),
@@ -2864,27 +3443,79 @@ unsafe fn paint_body(
                     );
                 }
             }
-            for (i, (hit, active)) in [
-                (Hit::Refresh, false),
-                (Hit::List, !s.grid),
-                (Hit::Grid, s.grid),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let slot = l.tool(i as i32);
-                if active || h == hit {
-                    round(dc, slot, l.p(13), if active { p.active } else { p.muted });
-                }
-                draw(
-                    dc,
-                    [Icon::RefreshCw, Icon::List, Icon::Grid][i],
-                    slot.win(),
-                    22,
-                    l.dpi,
-                    if active { p.active_text } else { p.text },
-                );
-            }
+            ghost_control(
+                dc,
+                l,
+                l.drive_tools.refresh,
+                Icon::RefreshCw,
+                18,
+                p,
+                h == Hit::Refresh,
+            );
+            let folder_enabled = !s.busy && s.permits("create_folder");
+            let folder_hot = folder_enabled && h == Hit::NewFolderDialog;
+            let folder_colors = if p.high_contrast {
+                let ink = if folder_enabled {
+                    p.text
+                } else {
+                    p.secondary_text
+                };
+                (
+                    if folder_hot { p.muted } else { p.surface },
+                    p.border,
+                    ink,
+                    ink,
+                )
+            } else {
+                let bg = if p.dark {
+                    color(if folder_hot { 0x1f2124 } else { 0x161719 })
+                } else {
+                    color(if folder_hot { 0xf0f4f9 } else { 0xffffff })
+                };
+                let edge = if p.dark {
+                    mix(bg, color(0xffffff), 10)
+                } else {
+                    mix(bg, color(0xcbd5e1), 80)
+                };
+                (
+                    bg,
+                    edge,
+                    if folder_enabled {
+                        p.text
+                    } else {
+                        p.secondary_text
+                    },
+                    if folder_enabled {
+                        color(if p.dark { 0xa8c7fa } else { 0x0b57d0 })
+                    } else {
+                        p.secondary_text
+                    },
+                )
+            };
+            let folder_label = if l.drive_tools.folder.w >= l.p(60) {
+                new_folder_label(lang)
+            } else {
+                ""
+            };
+            labelled_outline(
+                dc,
+                l,
+                l.drive_tools.folder,
+                Icon::FolderPlus,
+                folder_label,
+                f.chip,
+                folder_colors,
+                true,
+            );
+            ghost_control(
+                dc,
+                l,
+                l.drive_tools.toggle,
+                if s.grid { Icon::List } else { Icon::Grid },
+                18,
+                p,
+                h == Hit::ToggleView,
+            );
             for (i, (en, ru)) in CATEGORY_CAPTIONS.into_iter().enumerate() {
                 let sel = s.category == CATEGORIES[i];
                 let strength = if p.high_contrast {
@@ -2941,25 +3572,48 @@ unsafe fn paint_body(
                 );
             }
             let sort = l.sort();
-            round(dc, sort, l.p(9), p.border);
-            round(
-                dc,
-                sort.inset(1, 1),
-                l.p(9),
-                if h == Hit::Sort { p.muted } else { p.surface },
-            );
-            if l.compact_sort() {
-                draw(dc, Icon::ArrowUpDown, sort.win(), 17, l.dpi, p.text);
+            let sort_caption = if l.compact_sort() {
+                String::new()
             } else {
-                text(
-                    dc,
-                    sort.inset(l.p(5), 0),
-                    sort_label(lang, s.sort),
-                    f.small,
+                sort_trigger_label(lang, s.sort)
+            };
+            let (fill, border, ink) = if p.high_contrast {
+                (
+                    if h == Hit::Sort { p.muted } else { p.surface },
+                    p.border,
                     p.text,
-                    true,
-                );
-            }
+                )
+            } else if p.dark {
+                (
+                    if h == Hit::Sort {
+                        color(0x1f2124)
+                    } else {
+                        p.surface
+                    },
+                    mix(p.surface, color(0xffffff), 4),
+                    color(0xc4c7c5),
+                )
+            } else {
+                (
+                    if h == Hit::Sort {
+                        color(0xf0f4f9)
+                    } else {
+                        p.surface
+                    },
+                    mix(p.surface, color(0xcbd5e1), 70),
+                    color(0x444746),
+                )
+            };
+            labelled_outline(
+                dc,
+                l,
+                sort,
+                Icon::ArrowUpDown,
+                &sort_caption,
+                f.chip,
+                (fill, border, ink, ink),
+                false,
+            );
             if l.selected {
                 let bar = Rect::new(
                     l.list.x,
@@ -3219,30 +3873,108 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_uses_one_hit_cell_and_balanced_glyph_margins() {
+    fn native_drive_toolbar_has_one_view_toggle_and_separate_real_actions() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.busy = false;
+        s.capabilities.create_folder = true;
+        s.language = Language::Russian;
+        for dpi in [96, 120, 144] {
+            for width in [752, 940, 1200] {
+                for grid in [false, true] {
+                    s.grid = grid;
+                    let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 505)), dpi, &s, 0);
+                    let toolbar = [Hit::Refresh, Hit::NewFolderDialog, Hit::ToggleView].map(|h| {
+                        let r = l.hover_rect(h).unwrap();
+                        assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), h);
+                        r
+                    });
+                    assert_eq!(toolbar[0].w, px(dpi, 36));
+                    assert_eq!(toolbar[1].h, px(dpi, 34));
+                    assert_eq!(toolbar[2].w, px(dpi, 36));
+                    assert_eq!(toolbar[2].h, px(dpi, 36));
+                    assert_eq!(toolbar[1].x - toolbar[0].right(), px(dpi, 6));
+                    assert_eq!(toolbar[2].x - toolbar[1].right(), px(dpi, 10));
+                    assert_eq!(toolbar[2].right(), l.list.right());
+                    assert_ne!(
+                        view_toggle_label(s.language, grid),
+                        view_toggle_label(s.language, !grid)
+                    );
+                    assert_eq!(
+                        sort_trigger_label(s.language, s.sort),
+                        "Сортировка: Имя (А-Я)"
+                    );
+                    assert!(!l.compact_sort());
+                    assert_eq!(l.sort().h, px(dpi, 32));
+                    for h in [Hit::Theme, Hit::Settings, Hit::AccountAvatar] {
+                        let target = l.hover_rect(h).unwrap();
+                        assert_eq!(
+                            l.hit(target.x + target.w / 2, target.y + target.h / 2, &s),
+                            h
+                        );
+                        assert!(l.search.right() <= target.x);
+                    }
+                    assert_eq!(l.hover_rect(Hit::AccountAvatar).unwrap().w, px(dpi, 36));
+                }
+            }
+        }
+        s.scope = Scope::Archived;
+        let archived = Layout::new(Rect::new(0, 0, 800, 540), 96, &s, 0);
+        assert_eq!(archived.hover_rect(Hit::NewFolderDialog), None);
+    }
+
+    #[test]
+    fn search_brush_tokens_and_clear_hit_are_shared_without_covering_the_edit() {
+        let dark = Palette::standard(true);
+        assert_eq!(search_palette(dark, 100, false).fill, color(0x111318));
+        assert_eq!(search_palette(dark, 0, true).fill, dark.muted);
+        assert_eq!(search_palette(dark, 0, false).fill, dark.secondary);
+        assert_eq!(search_palette(dark, 100, true).ink, color(0xc4c7c5));
+        assert_ne!(
+            search_palette(dark, 50, false).fill,
+            search_palette(dark, 0, false).fill
+        );
+        assert_ne!(
+            search_palette(dark, 50, false).fill,
+            search_palette(dark, 100, false).fill
+        );
+        let light = Palette::standard(false);
+        assert_eq!(search_palette(light, 0, false).fill, color(0xedf2fc));
+        assert_eq!(search_palette(light, 0, true).fill, color(0xe1e8f5));
+        assert_eq!(search_palette(light, 100, false).fill, color(0xffffff));
+        assert_eq!(search_palette(light, 100, true).ink, color(0x444746));
+
         let mut s = Snapshot::starting(crate::state::Mode::Offline);
         s.ready = true;
         for dpi in [96, 120, 144] {
-            for width in [752, 940, 1200] {
-                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 505)), dpi, &s, 0);
-                for (i, hit) in [Hit::Refresh, Hit::List, Hit::Grid].into_iter().enumerate() {
-                    let slot = l.tool(i as i32);
-                    let ink = l.centered_icon(slot, 22);
-                    assert_eq!((slot.w, slot.h), (px(dpi, 40), px(dpi, 40)));
-                    assert!(ink.w >= px(dpi, 22));
-                    assert!((ink.x - slot.x - (slot.right() - ink.right())).abs() <= 1);
-                    assert!((ink.y - slot.y - (slot.bottom() - ink.bottom())).abs() <= 1);
-                    assert_eq!(l.hit(slot.x + slot.w / 2, slot.y + slot.h / 2, &s), hit);
-                    assert_eq!(l.hover_rect(hit), Some(slot));
-                    if i > 0 {
-                        let prev = l.tool(i as i32 - 1);
-                        assert_eq!(slot.x - prev.right(), px(dpi, 5));
-                        assert_eq!(l.hit(prev.right(), slot.y + slot.h / 2, &s), Hit::Nothing);
-                    }
-                }
-                assert_eq!(l.tool(2).right(), l.list.right());
-            }
+            let l = Layout::new(Rect::new(0, 0, px(dpi, 752), px(dpi, 505)), dpi, &s, 0);
+            assert!(l.hover_rect(Hit::SearchClear).is_none());
+            assert_eq!(l.search.h, px(dpi, 44));
+            let typed = l.with_search_visual(100, true, true);
+            assert_eq!(typed.edit(), l.edit());
+            assert_eq!(typed.edit().x - l.search.x, px(dpi, 48));
+            let r = typed.hover_rect(Hit::SearchClear).unwrap();
+            assert_eq!((r.w, r.h), (px(dpi, 28), px(dpi, 28)));
+            assert!(r.x > typed.edit().right());
+            assert_eq!(
+                typed.hit(r.x + r.w / 2, r.y + r.h / 2, &s),
+                Hit::SearchClear
+            );
         }
+    }
+
+    #[test]
+    fn account_avatar_pixels_are_circular_and_follow_the_original_gradient() {
+        let border = color(0x323232);
+        assert_eq!(avatar_pixel(0, 0, 36, border), [0; 4]);
+        let from = avatar_pixel(9, 26, 36, border);
+        let to = avatar_pixel(26, 9, 36, border);
+        assert_eq!(from[3], 255);
+        assert_eq!(to[3], 255);
+        assert!(to[0] > from[0] && to[1] > from[1] && to[2] > from[2]);
+        let edge = avatar_pixel(0, 14, 36, border)[3];
+        assert!(edge > 0 && edge < 255);
     }
     #[test]
     fn filter_and_sort_hits_follow_the_real_chips_at_each_width_and_dpi() {
@@ -3279,7 +4011,7 @@ mod tests {
                 let sort = l.hover_rect(Hit::Sort).unwrap();
                 let last = l.category(CATEGORIES.len() - 1);
                 assert_eq!(sort.right(), l.list.right());
-                assert_eq!(sort.y, l.category(0).y);
+                assert!((sort.y + sort.h / 2 - l.category(0).y - l.category(0).h / 2).abs() <= 1);
                 assert_eq!(l.hover_rect(Hit::Filters), None);
                 let mut previous = l.category(0);
                 for next in (1..CATEGORIES.len())
@@ -3653,12 +4385,19 @@ mod tests {
             s.scope = Scope::Search;
             s.grid = false;
             let l = Layout::new(client, 96, &s, 0);
-            let list = l.tool(1);
+            let toggle = l.hover_rect(Hit::ToggleView).unwrap();
             assert_eq!(
-                sample(l, &s, p, Hit::Nothing, list.x + 6, list.y + list.h / 2),
-                p.active
+                sample(
+                    l,
+                    &s,
+                    p,
+                    Hit::Nothing,
+                    toggle.x + 6,
+                    toggle.y + toggle.h / 2
+                ),
+                p.surface
             );
-            let refresh = l.tool(0);
+            let refresh = l.hover_rect(Hit::Refresh).unwrap();
             assert_eq!(
                 sample(
                     l,
@@ -3668,7 +4407,7 @@ mod tests {
                     refresh.x + 6,
                     refresh.y + refresh.h / 2
                 ),
-                p.muted
+                color(if p.dark { 0x1f2124 } else { 0xe9eef6 })
             );
             let row = l.cell(0);
             let mark = table_cells(l, row).name.x + l.p(5);
@@ -3678,10 +4417,11 @@ mod tests {
             );
             s.grid = true;
             let l = Layout::new(client, 96, &s, 0);
-            let grid = l.tool(2);
+            let grid = l.hover_rect(Hit::ToggleView).unwrap();
+            assert_eq!(grid, toggle);
             assert_eq!(
                 sample(l, &s, p, Hit::Nothing, grid.x + 6, grid.y + grid.h / 2),
-                p.active
+                p.surface
             );
             let well = l.preview_well(l.cell(0));
             assert_eq!(

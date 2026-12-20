@@ -20,6 +20,7 @@ enum Stage {
     FilterReleased,
     CategoryReflow,
     CategoryRestore,
+    Search,
     Done,
 }
 
@@ -475,9 +476,14 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 return Err("Returning to All did not restore the original filter layout.".into());
             }
             s.smoke_settings.filter_reflow_verified = true;
-            s.smoke_settings.exercised = true;
-            s.smoke_settings.stage = Stage::Done;
-            return Ok(true);
+            s.smoke_settings.stage = Stage::Search;
+        }
+        Stage::Search => {
+            if search_smoke::advance(h, s)? {
+                s.smoke_settings.exercised = true;
+                s.smoke_settings.stage = Stage::Done;
+                return Ok(true);
+            }
         }
         Stage::Done => return Ok(true),
         _ => {}

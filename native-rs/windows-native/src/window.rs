@@ -4,10 +4,14 @@
 mod desktop_host;
 #[path = "window_drive_popup.rs"]
 mod drive_popup;
+#[path = "window_new_folder_dialog.rs"]
+mod new_folder_form;
 #[path = "window_proxy_dialog.rs"]
 mod proxy_dialog;
 #[path = "window_motion.rs"]
 mod scroll_host;
+#[path = "window_search_smoke.rs"]
+mod search_smoke;
 #[path = "window_settings.rs"]
 mod settings_host;
 #[path = "window_settings_smoke.rs"]
@@ -19,6 +23,7 @@ use crate::{
     paint::{self, Hit, Layout, Rect},
     state::{Action, Auth, DateRange, Language, Scope, SizeRange, Snapshot, Theme},
     theme::{Palette, wide},
+    window_search::{SEARCH_EDIT_CHANGED, SearchEditColors},
 };
 use drive_popup::{PopupKind, PopupRow};
 use std::{
@@ -28,6 +33,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr::{null, null_mut},
+    rc::Rc,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
@@ -59,6 +65,7 @@ const PREVIEW: u32 = WM_APP + 2;
 /// popup or an owned control update. Record them without borrowing app state.
 struct WindowData {
     state: RefCell<State>,
+    search: Rc<SearchEditColors>,
     geometry_pending: Cell<bool>,
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
@@ -67,6 +74,7 @@ struct WindowData {
 impl WindowData {
     fn new(state: State) -> Self {
         Self {
+            search: Rc::clone(&state.search_edit),
             state: RefCell::new(state),
             geometry_pending: Cell::new(false),
             geometry_posted: Cell::new(false),
@@ -194,7 +202,7 @@ struct State {
     depth: u32,
     font: HFONT,
     font_dpi: u32,
-    brush: HBRUSH,
+    search_edit: Rc<SearchEditColors>,
     colors: Palette,
     theme: Theme,
     scroll: i32,
@@ -210,6 +218,7 @@ struct State {
     smoke_error: Option<String>,
     smoke_offline_ready: bool,
     smoke_settings: settings_smoke::SettingsSmoke,
+    smoke_search: search_smoke::SearchSmoke,
     ignore_release: bool,
     filter_grab: Option<Hit>,
     smoke: bool,
@@ -224,6 +233,8 @@ impl State {
     fn new(ctl: Controller, smoke: bool) -> Self {
         let theme = ctl.snapshot().theme;
         let colors = Palette::for_theme(theme);
+        let search_edit = Rc::new(SearchEditColors::new());
+        search_edit.set_palette(colors);
         Self {
             ctl,
             settings: settings_host::SettingsUi::default(),
@@ -232,7 +243,7 @@ impl State {
             depth: 96,
             font: null_mut(),
             font_dpi: 0,
-            brush: null_mut(),
+            search_edit,
             colors,
             theme,
             scroll: 0,
@@ -248,6 +259,7 @@ impl State {
             smoke_error: None,
             smoke_offline_ready: false,
             smoke_settings: settings_smoke::SettingsSmoke::default(),
+            smoke_search: search_smoke::SearchSmoke::default(),
             ignore_release: false,
             filter_grab: None,
             smoke,
@@ -262,11 +274,21 @@ impl State {
     unsafe fn layout(&self, hwnd: HWND) -> Layout {
         let mut rc = RECT::default();
         GetClientRect(hwnd, &mut rc);
-        Layout::new(
+        let layout = Layout::new(
             Rect::from_win(rc),
             effective_dpi(hwnd, self.depth),
             self.ctl.snapshot(),
             self.scroll,
+        );
+        let visual = self.search_edit.visual();
+        layout.with_search_visual(
+            if visual == crate::window_search::SearchVisual::Focused {
+                100
+            } else {
+                0
+            },
+            visual == crate::window_search::SearchVisual::Hovered,
+            !self.edit.is_null() && GetWindowTextLengthW(self.edit) > 0,
         )
     }
     unsafe fn invalidate(&self, hwnd: HWND) {
@@ -275,10 +297,7 @@ impl State {
     unsafe fn refresh_colors(&mut self, hwnd: HWND) {
         self.theme = self.ctl.snapshot().theme;
         self.colors = Palette::for_theme(self.theme);
-        if !self.brush.is_null() {
-            DeleteObject(self.brush);
-        }
-        self.brush = CreateSolidBrush(self.colors.secondary);
+        self.search_edit.set_palette(self.colors);
         desktop_host::apply_window_chrome(hwnd, self.colors);
         self.invalidate(hwnd);
         if !self.edit.is_null() {
@@ -301,6 +320,7 @@ impl State {
             }
         }
         if self.ctl.snapshot().scope == Scope::Settings {
+            self.search_edit.set_hovered(false);
             if IsWindowVisible(self.edit) != 0 {
                 ShowWindow(self.edit, SW_HIDE);
             }
@@ -322,7 +342,7 @@ impl State {
             );
         }
         let frame = self.ctl.snapshot();
-        let cue = wide(frame.language.text("Search in Drive", "Поиск на Диске"));
+        let cue = wide(frame.language.text("Search in Drive", "Поиск на диске"));
         SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
         ShowWindow(
             self.edit,
@@ -458,14 +478,23 @@ impl State {
         SetFocus(h);
         self.dispatch(h, Action::Search(q));
     }
-    unsafe fn focus_search(&self) {
+    unsafe fn focus_search(&self, select_for_shortcut: bool) {
         if !self.edit.is_null() && self.ctl.snapshot().ready {
             SetFocus(self.edit);
-            SendMessageW(self.edit, EM_SETSEL, 0, -1);
+            if select_for_shortcut {
+                // Upstream selects the query only for its explicit Ctrl+F / /
+                // shortcut, not for a click or normal Tab navigation.
+                SendMessageW(self.edit, EM_SETSEL, 0, -1);
+            } else {
+                let end = GetWindowTextLengthW(self.edit).max(0);
+                SendMessageW(self.edit, EM_SETSEL, end as usize, end as isize);
+            }
         }
     }
     unsafe fn act_at(&mut self, h: HWND, hit: Hit, clicks: bool, pos: POINT) {
-        SetFocus(h);
+        if !matches!(hit, Hit::Search | Hit::SearchClear) {
+            SetFocus(h);
+        }
         let frame = self.ctl.snapshot();
         let ready = frame.ready;
         match hit {
@@ -483,8 +512,15 @@ impl State {
                 }
             }
             Hit::Brand => self.dispatch(h, Action::Navigate(Scope::Drive)),
-            Hit::Settings => self.open_settings(h),
-            Hit::Search => self.focus_search(),
+            Hit::Settings | Hit::AccountAvatar => self.open_settings(h),
+            Hit::Search => self.focus_search(false),
+            Hit::SearchClear => {
+                if !self.edit.is_null() {
+                    SetWindowTextW(self.edit, wide("").as_ptr());
+                    self.focus_search(false);
+                    self.invalidate(h);
+                }
+            }
             Hit::New => self.new_menu(h, pos),
             Hit::DateFilter => self.single_filter_menu(h, pos, true),
             Hit::SizeFilter => self.single_filter_menu(h, pos, false),
@@ -509,23 +545,8 @@ impl State {
                     }
                 }
             }
-            Hit::EmptyCreate => {
-                if frame.permits("create_folder") {
-                    let lang = frame.language;
-                    if let Some(name) = input_dialog(
-                        h,
-                        self.depth,
-                        lang.text("New folder", "Новая папка"),
-                        lang.text("Name", "Имя"),
-                        "",
-                        false,
-                    ) {
-                        self.dispatch(h, Action::CreateFolder(name));
-                    }
-                }
-            }
-            Hit::List => self.dispatch(h, Action::SetGrid(false)),
-            Hit::Grid => self.dispatch(h, Action::SetGrid(true)),
+            Hit::EmptyCreate | Hit::NewFolderDialog => self.new_folder(h),
+            Hit::ToggleView => self.dispatch(h, Action::SetGrid(!frame.grid)),
             Hit::Theme => {
                 if frame.permits("settings") {
                     self.dispatch(
@@ -645,10 +666,27 @@ impl State {
     unsafe fn sort_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
         let lang = f.language;
-        if let Some(i) = popup(
+        let rows: Vec<_> = paint::SORTS
+            .into_iter()
+            .enumerate()
+            .filter(|(_, s)| *s != crate::state::ViewSort::Relevance || f.scope == Scope::Search)
+            .map(|(id, sort)| PopupRow {
+                id,
+                label: paint::sort_label(lang, sort),
+                icon: None,
+                divider_before: false,
+                danger: false,
+                selected: f.sort == sort,
+                enabled: true,
+            })
+            .collect();
+        if let Some(i) = drive_popup::pick(
             h,
-            pos,
-            paint::SORTS.iter().map(|x| paint::sort_label(lang, *x)),
+            self.popup_anchor(h, Hit::Sort, pos),
+            self.depth,
+            self.colors,
+            PopupKind::Sort,
+            &rows,
         ) {
             self.dispatch(h, Action::SetSort(paint::SORTS[i]));
         }
@@ -819,18 +857,7 @@ impl State {
         ];
         let anchor = self.popup_anchor(h, Hit::New, pos);
         match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options) {
-            Some(0) => {
-                if let Some(name) = input_dialog(
-                    h,
-                    self.depth,
-                    lang.text("New folder", "Новая папка"),
-                    lang.text("Name", "Имя"),
-                    "",
-                    false,
-                ) {
-                    self.dispatch(h, Action::CreateFolder(name))
-                }
-            }
+            Some(0) => self.new_folder(h),
             Some(1) => {
                 let paths = file_dialog(h, false, None);
                 if !paths.is_empty() {
@@ -849,6 +876,47 @@ impl State {
                 }
             }
             _ => {}
+        }
+    }
+    unsafe fn new_folder(&mut self, h: HWND) {
+        let frame = self.ctl.snapshot();
+        if frame.busy || !frame.permits("create_folder") {
+            return;
+        }
+        let language = frame.language;
+        let l = self.layout(h);
+        let backdrop = crate::dialog_backdrop::Backdrop::capture(
+            l.client.w,
+            l.client.h,
+            l.dpi,
+            self.colors,
+            |dc| {
+                paint::render(
+                    dc,
+                    l,
+                    l.client,
+                    frame,
+                    Hit::Nothing,
+                    self.colors,
+                    &self.error,
+                    auth_label(frame),
+                    frame.permits("login_qr"),
+                    false,
+                )
+                .drawn
+            },
+        );
+        if let Some(name) = new_folder_form::prompt(
+            h,
+            l.dpi,
+            self.colors,
+            language,
+            self.motion_policy(),
+            backdrop,
+        ) {
+            self.dispatch(h, Action::CreateFolder(name));
+        } else {
+            self.invalidate(h);
         }
     }
     unsafe fn row_menu(&mut self, h: HWND, i: usize, pos: POINT, align_button: bool) {
@@ -1226,7 +1294,7 @@ impl State {
             None
         };
         match k {
-            0x46 | 0xbf if cmd || k == 0xbf => self.focus_search(),
+            0x46 | 0xbf if cmd || k == 0xbf => self.focus_search(true),
             0x41 if cmd => self.dispatch(h, Action::SelectAll),
             VK_ESCAPE => self.dispatch(h, Action::ClearSelection),
             VK_F5 => self.dispatch(h, Action::Refresh),
@@ -1312,9 +1380,6 @@ impl State {
 impl Drop for State {
     fn drop(&mut self) {
         unsafe {
-            if !self.brush.is_null() {
-                DeleteObject(self.brush);
-            }
             if !self.font.is_null() {
                 DeleteObject(self.font);
             }
@@ -1408,6 +1473,24 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             apply_geometry(h, data);
             return 0;
         }
+        WM_CTLCOLOREDIT => {
+            // EDIT can reflect this message synchronously during SetFocus or
+            // repositioning, while State is deliberately mutably borrowed.
+            if let Some(result) = data.search.reply(w, l) {
+                return result;
+            }
+        }
+        SEARCH_EDIT_CHANGED if data.search.owns(l as HWND) => {
+            data.search.invalidate_edit();
+            InvalidateRect(h, null(), 0);
+            return 0;
+        }
+        WM_COMMAND if data.search.owns(l as HWND) && ((w >> 16) & 0xffff) == EN_CHANGE as usize => {
+            // Draw/hit uses the live native EDIT value, not the last
+            // asynchronously committed catalog search.
+            InvalidateRect(h, null(), 0);
+            return 0;
+        }
         // The dirty region is always cleared and drawn by WM_PAINT (no
         // separate class background erase, avoiding flashes on every drag).
         WM_ERASEBKGND => return 1,
@@ -1445,6 +1528,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if a.edit.is_null() {
                 return -1;
             }
+            data.search.set_edit(a.edit);
             SendMessageW(a.edit, EM_SETLIMITTEXT, 256, 0);
             a.edit_layout(h, true);
             a.refresh_colors(h);
@@ -1464,12 +1548,6 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_NCACTIVATE => {
             desktop_host::apply_window_border(h, a.colors, w != 0);
             // Normal caption drawing, sizing and hit testing remain Win32-owned.
-        }
-        WM_CTLCOLOREDIT => {
-            let dc = w as HDC;
-            SetBkColor(dc, a.colors.secondary);
-            SetTextColor(dc, a.colors.text);
-            return a.brush as isize;
         }
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -1672,6 +1750,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             let next = a.content_hit(h, x, y);
+            if a.search_edit
+                .set_hovered(matches!(next, Hit::Search | Hit::SearchClear))
+            {
+                a.search_edit.invalidate_edit();
+            }
             if a.hover != next {
                 if a.hover == Hit::Nothing && next != Hit::Nothing {
                     let mut track = TRACKMOUSEEVENT {
@@ -1697,6 +1780,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_MOUSELEAVE => {
+            if a.search_edit.set_hovered(false) {
+                a.search_edit.invalidate_edit();
+            }
             if let Some(r) = a.layout(h).hover_dirty_rect(a.hover) {
                 InvalidateRect(h, &r.win(), 0);
             }
@@ -2098,6 +2184,7 @@ fn report_resize_smoke(
     steps: &[SmokeStep],
     offline_ready: bool,
     settings: &settings_smoke::SettingsSmoke,
+    search: &search_smoke::SearchSmoke,
     dpi: u32,
 ) -> Result<(), String> {
     let Some(path) = std::env::var_os("RE_TELEDRIVE_RESIZE_SMOKE_REPORT").map(PathBuf::from) else {
@@ -2114,7 +2201,8 @@ fn report_resize_smoke(
        "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
        "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
        "filter_press_paints":settings.filter_press_paints,"filter_release_paints":settings.filter_release_paints,
-       "filter_reflow_verified":settings.filter_reflow_verified,"per_monitor_v2":true,"window_dpi":dpi});
+       "filter_reflow_verified":settings.filter_reflow_verified,"search_dark_verified":search.verified_dark,
+       "search_light_verified":search.verified_light,"per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2206,6 +2294,10 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 // Native EDIT handles text, IME, Ctrl+A and clipboard itself.
                 if let Ok(mut s) = data.state.try_borrow_mut() {
                     let input = message.hwnd == s.edit && GetFocus() == s.edit;
+                    if input && message.wParam == b'F' as usize && down(VK_CONTROL) {
+                        s.focus_search(true);
+                        continue;
+                    }
                     if input && message.wParam as u16 == VK_RETURN {
                         s.search(win);
                         continue;
@@ -2219,7 +2311,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                         if input {
                             SetFocus(win);
                         } else {
-                            s.focus_search();
+                            s.focus_search(false);
                         }
                         continue;
                     }
@@ -2249,6 +2341,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 &s.smoke_results,
                 s.smoke_offline_ready,
                 &s.smoke_settings,
+                &s.smoke_search,
                 s.depth,
             )?;
         }

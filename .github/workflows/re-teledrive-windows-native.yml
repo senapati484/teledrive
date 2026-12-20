@@ -66,6 +66,10 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/re-teledrive-native-target
         run: |
+          $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
+          New-Item -ItemType Directory -Path $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR -ErrorAction Stop | Out-Null
+          cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_folder::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Native folder storage transaction tests failed on Windows.' }
           cargo test --locked --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --target "$env:TARGET"
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows tests failed.' }
           cargo build --locked --release --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --bin re-teledrive-native --target "$env:TARGET"
@@ -157,6 +161,8 @@ jobs:
                           raise ValueError(f"{check} did not prove visible intermediate filter pixels")
                   if report.get("filter_reflow_verified") is not True:
                       raise ValueError("Moving and restoring the checkmark did not reflow the real filter buttons")
+                  if report.get("search_dark_verified") is not True or report.get("search_light_verified") is not True:
+                      raise ValueError("Native Search did not verify both theme backgrounds, typed input, non-selecting clicks and Tab")
               elif sys.argv[2] == "reopen-same-profile":
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")
@@ -258,7 +264,8 @@ jobs:
           # original application profile, not a new/clean profile for this check.
           Invoke-OfflineSmoke 'reopen-same-profile'
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
-          python native-rs/windows-native/ci/visual.py "$visualFrames" "$visualOutput"
+          $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
+          python native-rs/windows-native/ci/visual.py "$visualFrames" "$visualOutput" --modal-dir "$dialogEvidence"
           if ($LASTEXITCODE -ne 0) { throw 'The native visual evidence could not be verified.' }
 
       - name: Upload synthetic dark and light client frames
@@ -275,6 +282,9 @@ jobs:
             ${{ runner.temp }}/re-teledrive-native-visual-check/tab-late.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/filter-before.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/filter-pressed.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-early.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-settled.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/folder-modal-exit.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-144.png

@@ -5,6 +5,8 @@ use re_teledrive_native::{controller, state};
 #[cfg(windows)]
 mod desktop_platform;
 #[cfg(windows)]
+mod dialog_backdrop;
+#[cfg(windows)]
 mod icons;
 #[cfg(windows)]
 mod motion;
@@ -26,6 +28,8 @@ mod visual_evidence;
 mod widget_motion;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod window_search;
 
 #[cfg(windows)]
 mod entry {

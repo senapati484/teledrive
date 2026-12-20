@@ -8,6 +8,7 @@ import zlib
 LIVE = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late",
         "tab-early", "tab-late", "filter-before", "filter-pressed")
 SCALING = ("drive-light-96", "drive-dark-96", "drive-light-144", "drive-dark-144")
+DIALOG = ("folder-modal-early", "folder-modal-settled", "folder-modal-exit")
 ALLOWED = (*LIVE, *SCALING)
 LIMIT = 12 * 1024**2 + 54
 
@@ -65,6 +66,7 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("source", type=pathlib.Path)
     cli.add_argument("output", type=pathlib.Path)
+    cli.add_argument("--modal-dir", type=pathlib.Path)
     args = cli.parse_args()
     frames = {name: parse(args.source / f"{name}.bmp") for name in ALLOWED}
     check(all(frames[name][:2] == frames[LIVE[0]][:2] for name in LIVE),
@@ -85,6 +87,15 @@ def main():
               f"physical {dpi} DPI light and dark frames must differ")
     for low, high in zip(frames["drive-light-96"][:2], frames["drive-light-144"][:2], strict=True):
         check(abs(2 * high - 3 * low) <= 2, "physical 144 DPI raster is not 1.5x the logical canvas")
+    if args.modal_dir:
+        modal = {name: parse(args.modal_dir / f"{name}.bmp") for name in DIALOG}
+        stable = modal["folder-modal-settled"]
+        check(all(scene[:2] == stable[:2] for scene in modal.values()),
+              "New Folder client changed size during a proof")
+        check(modal["folder-modal-early"][2] != stable[2] and
+              modal["folder-modal-exit"][2] != stable[2],
+              "New Folder must have distinct opening and closing evidence")
+        frames.update(modal)
     args.output.mkdir()
     for name, (w, h, bgra) in frames.items():
         with (args.output / f"{name}.png").open("xb") as f:
