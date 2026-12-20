@@ -21,12 +21,12 @@ pub(super) struct ContentMotion {
     settings: ScrollEase,
     drag: Option<ScrollDrag>,
     settings_tab: MountedEntrance<Section>,
+    settings_viewport: Option<Rect>,
     empty_tab: MountedEntrance<DrivePage>,
     drive_family: Option<DrivePage>,
     category: TabHighlight<usize>,
     category_visible: bool,
     filter_press: FilterPress<Hit>,
-    timer_running: bool,
     last_scope: Option<Scope>,
     last_path: String,
 }
@@ -110,6 +110,10 @@ impl<K: Copy + Eq> MountedEntrance<K> {
     }
 }
 
+pub(super) fn motion_device_rect(r: Rect) -> DeviceRect {
+    DeviceRect::new(r.x, r.y, r.w, r.h)
+}
+
 fn wheel_distance(dpi: u32, page: i32) -> i32 {
     let mut lines = 3u32;
     unsafe {
@@ -128,8 +132,8 @@ fn wheel_distance(dpi: u32, page: i32) -> i32 {
 }
 
 impl State {
-    /// Settings content has a stable desktop sidebar/header/scrollbar; only
-    /// the keyed panel inside its card follows the original 450 ms transition.
+    /// The stationary Settings clip excludes the scrollbar. It is not the
+    /// transform origin: the actual animated child is the natural flow box.
     pub(super) fn settings_body_rect(l: &SettingsLayout) -> DeviceRect {
         let mut v = l.viewport;
         if let Some(scrollbar) = l.scrollbar() {
@@ -184,16 +188,28 @@ impl State {
         }
         self.content_motion.category_visible = category_visible;
         self.content_motion.filter_press.apply_policy(policy);
-        let on_settings = scope == Scope::Settings;
-        let page = on_settings
-            .then(|| {
-                let settings = self.settings_layout(h);
-                (!settings.compact || !self.settings.menu).then_some(self.settings.active)
-            })
-            .flatten();
+        let page = if scope == Scope::Settings {
+            let settings = self.settings_layout(h);
+            let clip = Self::settings_body_rect(&settings);
+            self.content_motion.settings_viewport = Some(settings.viewport);
+            self.content_motion
+                .settings
+                .resize(settings.max_scroll, now, policy);
+            self.settings.scroll = self.content_motion.settings.position(now, policy);
+            if clip.w > 0 && clip.h > 0 {
+                settings.motion_content().map(|_| settings.section)
+            } else {
+                None
+            }
+        } else {
+            self.content_motion.settings_viewport = None;
+            None
+        };
+        // Budget begins once the real child layout is known, not while
+        // calculating a possibly long Backup/Storage settings document.
         self.content_motion
             .settings_tab
-            .observe(page, Effect::FadeUp, now, policy);
+            .observe(page, Effect::FadeUp, Instant::now(), policy);
 
         let frame = self.ctl.snapshot();
         let active_page = frame
@@ -304,10 +320,16 @@ impl State {
 
     pub(super) unsafe fn settings_pointer(&self, h: HWND, x: i32, y: i32) -> Option<SettingsHit> {
         let l = self.settings_layout(h);
-        let v = Self::settings_body_rect(&l);
-        let (x, y) = if v.contains(x, y) {
-            if let Some(frame) = self.settings_body_frame() {
-                PanelPlacement::new(v, l.dpi, frame)?.to_layout(x, y)?
+        let clip = Self::settings_body_rect(&l);
+        let (x, y) = if clip.contains(x, y) {
+            if let Some((frame, content)) = self.settings_body_frame().zip(l.motion_content()) {
+                if let Some(placement) =
+                    PanelPlacement::for_content(clip, motion_device_rect(content), l.dpi, frame)
+                {
+                    placement.to_layout(x, y)?
+                } else {
+                    (x, y) // no transform can be painted at this size
+                }
             } else {
                 (x, y)
             }
@@ -368,28 +390,23 @@ impl State {
     /// An unchanged backend poll or repeated paint must not restart Win32's
     /// timer interval. One owner keeps it armed only while pixels can change.
     unsafe fn sync_motion_timer(&mut self, h: HWND, now: Instant) {
-        let active = self.animation_active(now);
-        if active && !self.content_motion.timer_running {
-            self.content_motion.timer_running =
-                SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None) != 0;
-        } else if !active && self.content_motion.timer_running {
-            KillTimer(h, MOTION_TIMER);
-            self.content_motion.timer_running = false;
-        }
+        self.set_motion_clock(h, self.animation_active(now));
     }
 
     pub(super) unsafe fn animation_pulse(&mut self, h: HWND) {
         let now = Instant::now();
         let p = self.motion_policy();
-        let drive = self.layout(h);
-        if self.ctl.snapshot().scope == Scope::Settings {
-            let l = self.settings_layout(h);
-            self.content_motion.settings.resize(l.max_scroll, now, p);
+        let settings_damage = if self.ctl.snapshot().scope == Scope::Settings {
             self.settings.scroll = self.content_motion.settings.position(now, p);
+            // Accepted controller/layout changes refresh this geometry;
+            // an animation tick doesn't need to construct the controls.
+            self.content_motion.settings_viewport
         } else {
+            let drive = self.layout(h);
             self.content_motion.drive.resize(drive.max_scroll, now, p);
             self.scroll = self.content_motion.drive.position(now, p);
-        }
+            None
+        };
         if p == Policy::Reduced {
             self.content_motion.settings_tab.settle();
             self.content_motion.empty_tab.settle();
@@ -397,7 +414,13 @@ impl State {
         if !self.motion.as_ref().is_some_and(|m| m.is_active(now, p)) {
             self.motion = None;
         }
-        self.invalidate(h);
+        if let Some(r) = settings_damage {
+            if r.w > 0 && r.h > 0 {
+                InvalidateRect(h, &r.win(), 0);
+            }
+        } else {
+            self.invalidate(h);
+        }
         self.sync_motion_timer(h, now);
     }
 

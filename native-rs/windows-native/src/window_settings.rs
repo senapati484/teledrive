@@ -29,6 +29,7 @@ use crate::{
     settings_model::{self, Section},
     settings_panel::{self, PanelCaps, SettingsHit, SettingsLayout, StorageStats},
     state::{DesktopPreference, SyncInterval},
+    widget_motion::{PanelContour, composite_settings_body},
 };
 use windows_sys::Win32::Foundation::GlobalFree;
 use windows_sys::Win32::{
@@ -133,7 +134,8 @@ impl State {
         let s = self.ctl.snapshot();
         let live = s.mode.is_telegram() && s.auth == Auth::Ready;
         let tray = self.desktop.tray.is_some() && !self.smoke;
-        let notify = tray
+        let notify = section == Section::General
+            && tray
             && crate::desktop_platform::notification_status()
                 != NotificationAvailability::Unavailable;
         let storage = s.storage_summary;
@@ -168,44 +170,49 @@ impl State {
                 .then_some(s.desktop.notifications_background_only),
             notification_test: notify,
         };
-        let backup = s.backup.view.as_ref().map(|view| {
-            let last = view.last_run.as_ref().map(|last| BackupCompletedRun {
-                status: match last.status {
-                    BackupStatus::Success => BackupCompletion::Success,
-                    BackupStatus::Partial => BackupCompletion::Partial,
-                    BackupStatus::Failed => BackupCompletion::Failed,
-                    BackupStatus::Cancelled => BackupCompletion::Cancelled,
-                },
-                copied: last.copied,
-                skipped: last.skipped,
-                failed: last.failed,
-                missing_roots: last.missing_roots,
-                completed_unix_ms: last.completed_unix_ms,
-                warning: last.warning.clone(),
+        let backup = s
+            .backup
+            .view
+            .as_ref()
+            .filter(|_| section == Section::Backup)
+            .map(|view| {
+                let last = view.last_run.as_ref().map(|last| BackupCompletedRun {
+                    status: match last.status {
+                        BackupStatus::Success => BackupCompletion::Success,
+                        BackupStatus::Partial => BackupCompletion::Partial,
+                        BackupStatus::Failed => BackupCompletion::Failed,
+                        BackupStatus::Cancelled => BackupCompletion::Cancelled,
+                    },
+                    copied: last.copied,
+                    skipped: last.skipped,
+                    failed: last.failed,
+                    missing_roots: last.missing_roots,
+                    completed_unix_ms: last.completed_unix_ms,
+                    warning: last.warning.clone(),
+                });
+                BackupPanelStatus {
+                    sources: view
+                        .sources
+                        .iter()
+                        .map(|item| BackupSourceStatus {
+                            id: item.id,
+                            path: item.path.clone(),
+                        })
+                        .collect(),
+                    schedule_minutes: view.schedule.hours() * 60,
+                    output: view.output.clone(),
+                    output_exists: view.output_ready,
+                    last_run: last,
+                    next_due_unix_ms: view.next_due_unix_ms,
+                    running: s.backup.running,
+                    cancelling: s.backup.cancelling,
+                    can_edit: s.ready && !s.backup.running,
+                    can_run: s.ready && !s.backup.running && !view.sources.is_empty(),
+                    can_cancel: s.backup.running && !s.backup.cancelling,
+                    can_open_folder: view.output_ready,
+                }
             });
-            BackupPanelStatus {
-                sources: view
-                    .sources
-                    .iter()
-                    .map(|item| BackupSourceStatus {
-                        id: item.id,
-                        path: item.path.clone(),
-                    })
-                    .collect(),
-                schedule_minutes: view.schedule.hours() * 60,
-                output: view.output.clone(),
-                output_exists: view.output_ready,
-                last_run: last,
-                next_due_unix_ms: view.next_due_unix_ms,
-                running: s.backup.running,
-                cancelling: s.backup.cancelling,
-                can_edit: s.ready && !s.backup.running,
-                can_run: s.ready && !s.backup.running && !view.sources.is_empty(),
-                can_cancel: s.backup.running && !s.backup.cancelling,
-                can_open_folder: view.output_ready,
-            }
-        });
-        let proxy = ProxyPanelStatus {
+        let proxy = (section == Section::Network).then(|| ProxyPanelStatus {
             active: s.proxy.running.as_ref().map(proxy_route_display),
             saved: s.proxy.saved.as_ref().map(proxy_route_display),
             can_edit: s.proxy.editable && !self.smoke,
@@ -214,7 +221,7 @@ impl State {
                 .proxy
                 .feedback
                 .map(|v| proxy_feedback(s.language, v).into()),
-        };
+        });
         SettingsLayout::new_with_status(
             client,
             dpi,
@@ -223,7 +230,7 @@ impl State {
             s,
             caps,
             backup.as_ref(),
-            Some(&proxy),
+            proxy.as_ref(),
         )
     }
 
@@ -302,7 +309,7 @@ impl State {
                 };
                 let dpi = self.layout(h).dpi;
                 if let Some(endpoint) =
-                    super::proxy_dialog::prompt(h, lang, suggestion.as_ref(), dpi)
+                    super::proxy_dialog::prompt(h, lang, suggestion.as_ref(), dpi, self.colors)
                 {
                     self.dispatch(h, Action::SetProxy(ProxyChange::TestAndSave(endpoint)));
                 }
@@ -556,21 +563,33 @@ impl State {
     ) -> bool {
         let l = self.settings_layout(h);
         let s = self.ctl.snapshot();
-        settings_panel::draw(dc, &l, s, self.colors, self.settings.focus);
-        let composited = frame.is_some_and(|frame| {
-            let v = Self::settings_body_rect(&l);
-            crate::widget_motion::composite_settings(
-                dc,
-                v,
-                l.dpi,
-                frame,
-                self.colors.surface,
-                |source| {
-                    settings_panel::draw(source, &l, s, self.colors, self.settings.focus);
-                    true
-                },
-            )
-        });
+        let composited = frame
+            .zip(l.motion_content())
+            .is_some_and(|(frame, content)| {
+                let to_device = super::scroll_host::motion_device_rect;
+                let clip = Self::settings_body_rect(&l);
+                let contour = l
+                    .sheet_contour()
+                    .map(|(sheet, radius)| PanelContour::new(to_device(sheet), radius));
+                settings_panel::draw_chrome(dc, &l, self.colors, self.settings.focus)
+                    && composite_settings_body(
+                        dc,
+                        clip,
+                        to_device(content),
+                        contour,
+                        l.dpi,
+                        frame,
+                        self.colors.surface,
+                        |source| {
+                            settings_panel::draw_body(source, &l, self.colors, self.settings.focus)
+                        },
+                    )
+            });
+        if !composited {
+            // Allocation/unsupported device fallback always paints one fully
+            // opaque ordinary body; never publish an empty or half tween.
+            settings_panel::draw(dc, &l, s, self.colors, self.settings.focus);
+        }
         let message = if !self.error.is_empty() {
             &self.error
         } else if l.section == Section::Backup {
