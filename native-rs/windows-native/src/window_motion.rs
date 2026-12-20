@@ -3,7 +3,7 @@ use crate::{
     settings_model::Section,
     settings_panel::{SettingsHit, SettingsLayout},
     widget_motion::{
-        DeviceRect, PanelPlacement, ScrollEase, TabContent, TabEntrance, composite_settings,
+        DeviceRect, PanelPlacement, ScrollEase, TabEntrance, TabHighlight, composite_settings,
     },
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
@@ -20,7 +20,10 @@ pub(super) struct ContentMotion {
     settings: ScrollEase,
     drag: Option<ScrollDrag>,
     settings_tab: TabEntrance<Section>,
-    empty_tab: TabEntrance<Scope>,
+    empty_tab: TabEntrance<()>,
+    category: TabHighlight<usize>,
+    category_visible: bool,
+    timer_running: bool,
     last_scope: Option<Scope>,
     last_path: String,
 }
@@ -59,6 +62,13 @@ impl State {
         let s = self.ctl.snapshot();
         let scope = s.scope;
         let path = s.path();
+        let category = (s.ready && scope != Scope::Settings)
+            .then(|| {
+                paint::CATEGORIES
+                    .iter()
+                    .position(|&kind| kind == s.category)
+            })
+            .flatten();
         let changed =
             self.content_motion.last_scope != Some(scope) || self.content_motion.last_path != path;
         if changed {
@@ -71,26 +81,44 @@ impl State {
             self.settings.scroll = 0;
             self.content_motion.settings.reset(0, 0);
         }
+        let category_visible = category.is_some();
+        if changed || self.content_motion.category_visible != category_visible {
+            // A route/folder mount or first reveal shouldn't tint old chips.
+            self.content_motion.category.reset(category);
+        } else {
+            self.content_motion
+                .category
+                .set_selected(category, now, policy);
+        }
+        self.content_motion.category_visible = category_visible;
         let on_settings = scope == Scope::Settings;
-        let settings = self.settings_layout(h);
-        let show_section = on_settings && (!settings.compact || !self.settings.menu);
-        self.content_motion.settings_tab.set_page(
-            show_section.then_some(self.settings.active),
-            now,
-            policy,
-        );
+        let page = on_settings
+            .then(|| {
+                let settings = self.settings_layout(h);
+                (!settings.compact || !self.settings.menu).then_some(self.settings.active)
+            })
+            .flatten();
+        self.content_motion.settings_tab.set_page(page, now, policy);
         let frame = self.ctl.snapshot();
         let empty = frame.ready && frame.catalog_loaded && frame.rows.is_empty() && !on_settings;
-        // DriveLayout does not re-mount for ordinary tabs; EmptyState does.
-        self.content_motion.empty_tab.set_content(
-            (empty && !self.smoke).then_some(scope),
-            TabContent::DriveEmpty,
-            now,
-            policy,
-        );
-        if self.animation_active(now) {
-            SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None);
+        // Remains one mounted empty surface while changing between empty routes
+        // (or generic catalog revisions), rather than keying it to the scope.
+        self.content_motion
+            .empty_tab
+            .set_empty_mounted(empty && !self.smoke, changed, now, policy);
+        if self.motion.is_some() {
+            // A newly mounted Drive outlet already moves; no nested fade.
+            self.content_motion.empty_tab.settle();
         }
+        self.sync_motion_timer(h, now);
+    }
+
+    /// Only the native chip colors sample the accepted 150 ms transition;
+    /// other geometry, navigation and hits always use the live layout.
+    pub(super) fn category_blend(&self) -> Option<[u8; paint::CATEGORIES.len()]> {
+        self.content_motion
+            .category
+            .percentages(Instant::now(), self.motion_policy())
     }
 
     pub(super) fn settings_body_frame(&self) -> Option<crate::motion::Frame> {
@@ -114,18 +142,25 @@ impl State {
         l.hit(x, y)
     }
 
-    pub(super) unsafe fn animate_empty(&self, dc: HDC, layout: Layout) -> bool {
+    fn empty_body_frame(&self) -> Option<crate::motion::Frame> {
         let s = self.ctl.snapshot();
         if !s.rows.is_empty() || self.motion.is_some() || s.scope == Scope::Settings {
-            return false;
+            return None;
         }
-        let Some(frame) = self
-            .content_motion
+        self.content_motion
             .empty_tab
             .frame(Instant::now(), self.motion_policy())
-        else {
+    }
+
+    pub(super) fn has_empty_transition(&self) -> bool {
+        self.empty_body_frame().is_some()
+    }
+
+    pub(super) unsafe fn animate_empty(&self, dc: HDC, layout: Layout) -> bool {
+        let Some(frame) = self.empty_body_frame() else {
             return false;
         };
+        let s = self.ctl.snapshot();
         let list = layout.list;
         let v = DeviceRect::new(list.x, list.y, list.w, list.h);
         composite_settings(dc, v, layout.dpi, frame, self.colors.surface, |target| {
@@ -152,6 +187,20 @@ impl State {
             || self.content_motion.settings.is_active(now, p)
             || self.content_motion.settings_tab.is_active(now, p)
             || self.content_motion.empty_tab.is_active(now, p)
+            || self.content_motion.category.is_active(now, p)
+    }
+
+    /// An unchanged backend poll or repeated paint must not restart Win32's
+    /// timer interval. One owner keeps it armed only while pixels can change.
+    unsafe fn sync_motion_timer(&mut self, h: HWND, now: Instant) {
+        let active = self.animation_active(now);
+        if active && !self.content_motion.timer_running {
+            self.content_motion.timer_running =
+                SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None) != 0;
+        } else if !active && self.content_motion.timer_running {
+            KillTimer(h, MOTION_TIMER);
+            self.content_motion.timer_running = false;
+        }
     }
 
     pub(super) unsafe fn animation_pulse(&mut self, h: HWND) {
@@ -170,9 +219,7 @@ impl State {
             self.motion = None;
         }
         self.invalidate(h);
-        if !self.animation_active(now) {
-            KillTimer(h, MOTION_TIMER);
-        }
+        self.sync_motion_timer(h, now);
     }
 
     pub(super) unsafe fn wheel_input(&mut self, h: HWND, raw_delta: i32) {
@@ -198,9 +245,6 @@ impl State {
             );
         }
         self.animation_pulse(h);
-        if self.animation_active(now) {
-            SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None);
-        }
     }
 
     pub(super) fn settings_scroll_pending(&self) -> bool {
@@ -233,9 +277,6 @@ impl State {
                 .by(delta, l.max_scroll, now, policy);
         }
         self.animation_pulse(h);
-        if self.animation_active(now) {
-            SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None);
-        }
     }
 
     pub(super) unsafe fn scrollbar_down(&mut self, h: HWND, x: i32, y: i32) -> bool {

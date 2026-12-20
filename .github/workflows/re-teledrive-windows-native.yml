@@ -147,6 +147,10 @@ jobs:
                       raise ValueError("the Settings tab did not render distinct intermediate content")
                   if type(wheel) is not int or wheel < 1:
                       raise ValueError("native wheel movement did not render an intermediate offset")
+                  for check in ("rapid_settings_paints", "rapid_drive_paints"):
+                      count = report.get(check)
+                      if type(count) is not int or count < 4:
+                          raise ValueError(f"{check} did not verify all four rapid switches against the presented HWND")
               elif sys.argv[2] == "reopen-same-profile":
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")

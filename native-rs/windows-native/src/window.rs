@@ -2,6 +2,8 @@
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
 #[path = "window_desktop.rs"]
 mod desktop_host;
+#[path = "window_drive_popup.rs"]
+mod drive_popup;
 #[path = "window_proxy_dialog.rs"]
 mod proxy_dialog;
 #[path = "window_motion.rs"]
@@ -13,10 +15,12 @@ mod settings_smoke;
 
 use crate::{
     controller::Controller,
+    icons::Icon,
     paint::{self, Hit, Layout, Rect},
     state::{Action, Auth, DateRange, Language, Scope, SizeRange, Snapshot, Theme},
-    theme::{self, Palette, wide},
+    theme::{Palette, wide},
 };
+use drive_popup::{PopupKind, PopupRow};
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -273,7 +277,7 @@ impl State {
             DeleteObject(self.brush);
         }
         self.brush = CreateSolidBrush(self.colors.secondary);
-        theme::native_frame(hwnd, self.colors.dark);
+        desktop_host::apply_window_chrome(hwnd, self.colors);
         self.invalidate(hwnd);
         if !self.edit.is_null() {
             InvalidateRect(self.edit, null(), 1);
@@ -391,7 +395,7 @@ impl State {
         }
         false
     }
-    unsafe fn update_mount_motion(&mut self, h: HWND) {
+    unsafe fn update_mount_motion(&mut self, _h: HWND) {
         let snap = self.ctl.snapshot();
         let visible = snap.ready && snap.scope != Scope::Settings;
         if (!self.smoke || self.smoke_settings.has_started_animation())
@@ -402,12 +406,10 @@ impl State {
             let transition = crate::motion::Transition::enter(crate::motion::Effect::Content, now);
             if transition.is_active(now, self.motion_policy()) {
                 self.motion = Some(transition);
-                SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None);
             }
         }
         if !visible {
             self.motion = None;
-            KillTimer(h, MOTION_TIMER);
         }
         self.mounted_drive = visible;
     }
@@ -482,6 +484,8 @@ impl State {
             Hit::Settings => self.open_settings(h),
             Hit::Search => self.focus_search(),
             Hit::New => self.new_menu(h, pos),
+            Hit::DateFilter => self.single_filter_menu(h, pos, true),
+            Hit::SizeFilter => self.single_filter_menu(h, pos, false),
             Hit::Refresh => self.dispatch(h, Action::Refresh),
             Hit::ScrollThumb | Hit::ScrollTrack => {}
             Hit::CheckAll => {
@@ -585,7 +589,7 @@ impl State {
                     }
                 }
             }
-            Hit::RowMenu(i) => self.row_menu(h, i, pos),
+            Hit::RowMenu(i) => self.row_menu(h, i, pos, true),
             Hit::SelectionAct => self.selection_menu(h, pos),
             Hit::Auth => self.auth(h),
             Hit::AuthQr => {
@@ -677,17 +681,118 @@ impl State {
             self.dispatch(h, Action::SetFilters(f));
         }
     }
+    unsafe fn popup_anchor(&self, h: HWND, hit: Hit, fallback: POINT) -> RECT {
+        let Some(rect) = self.layout(h).hover_rect(hit) else {
+            return screen_point_rect(fallback);
+        };
+        let mut tl = POINT {
+            x: rect.x,
+            y: rect.y,
+        };
+        let mut br = POINT {
+            x: rect.right(),
+            y: rect.bottom(),
+        };
+        if ClientToScreen(h, &mut tl) == 0 || ClientToScreen(h, &mut br) == 0 {
+            return screen_point_rect(fallback);
+        }
+        RECT {
+            left: tl.x,
+            top: tl.y,
+            right: br.x,
+            bottom: br.y,
+        }
+    }
+    unsafe fn single_filter_menu(&mut self, h: HWND, pos: POINT, time: bool) {
+        const DATES: [DateRange; 4] = [
+            DateRange::All,
+            DateRange::Week,
+            DateRange::Month,
+            DateRange::Year,
+        ];
+        const SIZES: [SizeRange; 4] = [
+            SizeRange::All,
+            SizeRange::Small,
+            SizeRange::Medium,
+            SizeRange::Large,
+        ];
+        let s = self.ctl.snapshot();
+        let mut filters = s.filters;
+        let options: [PopupRow<'_>; 4] = std::array::from_fn(|i| PopupRow {
+            id: i,
+            label: if time {
+                paint::date_filter_label(s.language, DATES[i])
+            } else {
+                paint::size_filter_label(s.language, SIZES[i])
+            },
+            icon: None,
+            divider_before: false,
+            danger: false,
+            selected: if time {
+                std::mem::discriminant(&filters.date) == std::mem::discriminant(&DATES[i])
+            } else {
+                std::mem::discriminant(&filters.size) == std::mem::discriminant(&SIZES[i])
+            },
+            enabled: true,
+        });
+        let hit = if time {
+            Hit::DateFilter
+        } else {
+            Hit::SizeFilter
+        };
+        let anchor = self.popup_anchor(h, hit, pos);
+        if let Some(i) = drive_popup::pick(
+            h,
+            anchor,
+            self.depth,
+            self.colors,
+            PopupKind::Filter,
+            &options,
+        ) && i < options.len()
+            && !options[i].selected
+        {
+            if time {
+                filters.date = DATES[i];
+            } else {
+                filters.size = SIZES[i];
+            }
+            self.dispatch(h, Action::SetFilters(filters));
+        }
+    }
     unsafe fn new_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
         let lang = f.language;
-        let mut menu = vec![];
-        if f.permits("create_folder") {
-            menu.push((0, lang.text("New folder", "Новая папка")));
-        }
-        if f.permits("upload") {
-            menu.push((1, lang.text("File upload", "Загрузить файлы")));
-        }
-        match menu_pick(h, pos, &menu) {
+        let options = [
+            popup_row(
+                0,
+                lang.text("New folder", "Новая папка"),
+                Icon::FolderPlus,
+                false,
+                false,
+                f.permits("create_folder"),
+            ),
+            popup_row(
+                1,
+                lang.text("File upload", "Загрузить файлы"),
+                Icon::Upload,
+                true,
+                false,
+                f.permits("upload"),
+            ),
+            popup_row(
+                2,
+                lang.text(
+                    "Folder upload (not available)",
+                    "Загрузить папку (недоступно)",
+                ),
+                Icon::Folder,
+                false,
+                false,
+                false,
+            ),
+        ];
+        let anchor = self.popup_anchor(h, Hit::New, pos);
+        match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options) {
             Some(0) => {
                 if let Some(name) = input_dialog(
                     h,
@@ -709,60 +814,149 @@ impl State {
             _ => {}
         }
     }
-    unsafe fn row_menu(&mut self, h: HWND, i: usize, pos: POINT) {
+    unsafe fn row_menu(&mut self, h: HWND, i: usize, pos: POINT, align_button: bool) {
         let s = self.ctl.snapshot();
         let Some(r) = s.rows.get(i).cloned() else {
             return;
         };
         let l = s.language;
         let mut m = vec![];
+        let mut row = |id, label, icon, divider, danger, enabled| {
+            m.push(popup_row(id, label, icon, divider, danger, enabled));
+        };
         if r.is_dir {
-            m.push((0, l.text("Open", "Открыть")));
+            row(
+                0,
+                l.text("Open", "Открыть"),
+                Icon::FolderOpen,
+                false,
+                false,
+                true,
+            );
         }
         if !r.is_dir && s.permits("preview") {
-            m.push((1, l.text("Preview", "Предпросмотр")));
+            row(
+                1,
+                l.text("Preview", "Предпросмотр"),
+                Icon::Eye,
+                false,
+                false,
+                true,
+            );
         }
         if !r.is_dir && s.permits("download") {
-            m.push((2, l.text("Download", "Скачать")));
+            row(
+                2,
+                l.text("Download", "Скачать"),
+                Icon::Download,
+                false,
+                false,
+                true,
+            );
+        }
+        if !r.is_dir {
+            row(
+                11,
+                l.text("Available offline", "Доступно офлайн"),
+                Icon::CheckCircle2,
+                false,
+                false,
+                false,
+            );
         }
         if s.permits("rename") {
-            m.push((3, l.text("Rename", "Переименовать")));
+            row(
+                3,
+                l.text("Rename", "Переименовать"),
+                Icon::Pencil,
+                !r.is_dir,
+                false,
+                true,
+            );
         }
         if s.permits("move") {
-            m.push((4, l.text("Move to", "Переместить")));
+            row(
+                4,
+                l.text("Move to", "Переместить в"),
+                Icon::FolderInput,
+                false,
+                false,
+                true,
+            );
         }
         if s.permits("star") {
-            m.push((
+            row(
                 5,
                 if r.starred {
-                    l.text("Remove star", "Снять отметку")
+                    l.text("Remove from Starred", "Убрать из избранного")
                 } else {
-                    l.text("Add star", "Пометить")
+                    l.text("Add to Starred", "Добавить в избранное")
                 },
-            ));
+                Icon::Star,
+                false,
+                false,
+                true,
+            );
         }
+        row(
+            10,
+            l.text("Get Info", "Get Info"),
+            Icon::Info,
+            false,
+            false,
+            true,
+        );
         if s.permits("archive") {
-            m.push((
+            row(
                 6,
                 if r.archived {
                     l.text("Unarchive", "Разархивировать")
                 } else {
                     l.text("Archive", "Архивировать")
                 },
-            ));
+                Icon::Archive,
+                true,
+                false,
+                true,
+            );
         }
         if s.permits("trash") {
-            m.push((7, l.text("Move to Trash", "В корзину")));
+            row(
+                7,
+                l.text("Move to Trash", "Переместить в корзину"),
+                Icon::Trash2,
+                true,
+                true,
+                true,
+            );
         }
         if s.permits("restore") {
-            m.push((8, l.text("Restore", "Восстановить")));
+            row(
+                8,
+                l.text("Restore", "Восстановить"),
+                Icon::RotateCcw,
+                true,
+                false,
+                true,
+            );
         }
         if s.permits("delete") {
-            m.push((9, l.text("Delete permanently", "Удалить навсегда")));
+            row(
+                9,
+                l.text("Delete permanently", "Удалить навсегда"),
+                Icon::Trash2,
+                true,
+                true,
+                true,
+            );
         }
-        m.push((10, l.text("File information", "Сведения")));
         let id = r.id.clone();
-        match menu_pick(h, pos, &m) {
+        let anchor = if align_button {
+            self.popup_anchor(h, Hit::RowMenu(i), pos)
+        } else {
+            screen_point_rect(pos)
+        };
+        match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::File, &m) {
             Some(0) => self.dispatch(h, Action::Open(id)),
             Some(1) => self.dispatch(h, Action::Preview(id)),
             Some(2) => self.download(h, &id, &r.name),
@@ -1028,7 +1222,7 @@ impl State {
                     .enumerate()
                     .find(|(_, r)| a.selected.contains(&r.id))
                 {
-                    self.row_menu(h, i, cursor());
+                    self.row_menu(h, i, cursor(), false);
                 } else {
                     self.selection_menu(h, cursor());
                 }
@@ -1230,6 +1424,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.refresh_colors(h);
             return 0;
         }
+        WM_NCACTIVATE => {
+            desktop_host::apply_window_border(h, a.colors, w != 0);
+            // Normal caption drawing, sizing and hit testing remain Win32-owned.
+        }
         WM_CTLCOLOREDIT => {
             let dc = w as HDC;
             SetBkColor(dc, a.colors.secondary);
@@ -1241,7 +1439,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let dc = BeginPaint(h, &mut ps);
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
-                let composited = a.paint_settings_frame(h, dc, sample);
+                let mut composited = false;
+                if !crate::motion_surface::buffered_frame(dc, a.layout(h).client, |buffer| {
+                    composited = a.paint_settings_frame(h, buffer, sample);
+                    true
+                }) {
+                    // Resource exhaustion must not expose an intermediate
+                    // clear/alpha overlay on a visible window.
+                    a.paint_settings_frame(h, dc, None);
+                    composited = false;
+                }
                 if a.smoke
                     && let Err(error) = settings_smoke::record_tab(h, &mut a, sample, composited)
                 {
@@ -1249,10 +1456,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     PostMessageW(h, WM_CLOSE, 0, 0);
                 }
                 EndPaint(h, &ps);
+                if a.smoke
+                    && let Err(error) = settings_smoke::record_presented(h, &mut a)
+                {
+                    a.smoke_error = Some(error);
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                }
                 return 0;
             }
             if !dc.is_null() {
                 let layout = a.layout(h);
+                let layout = if let Some(blend) = a.category_blend() {
+                    layout.with_category_blend(blend)
+                } else {
+                    layout
+                };
                 let wanted = layout
                     .thumbnail_candidates(a.ctl.snapshot())
                     .map(|row| row.id.clone())
@@ -1288,14 +1506,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         },
                     )
                 });
-                let observed = if animated {
-                    paint::PaintResult {
-                        drawn: true,
-                        explicitly_cleared: false,
-                    }
-                } else {
+                let render_normal = |surface| {
                     paint::render(
-                        dc,
+                        surface,
                         layout,
                         dirty,
                         frame,
@@ -1307,9 +1520,38 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         a.smoke && frame.ready && frame.catalog_loaded,
                     )
                 };
-                if !animated {
-                    a.animate_empty(dc, layout);
-                }
+                let observed = if animated {
+                    paint::PaintResult {
+                        drawn: true,
+                        explicitly_cleared: false,
+                    }
+                } else if a.has_empty_transition() {
+                    let mut observation = paint::PaintResult::default();
+                    if crate::motion_surface::buffered_frame(dc, layout.client, |buffer| {
+                        // This buffer is full-sized, including areas outside
+                        // the PAINTSTRUCT. Initialize them before Publish.
+                        observation = paint::render(
+                            buffer,
+                            layout,
+                            layout.client,
+                            frame,
+                            a.hover,
+                            a.colors,
+                            &a.error,
+                            auth_label(frame),
+                            frame.permits("login_qr"),
+                            false,
+                        );
+                        a.animate_empty(buffer, layout);
+                        observation.drawn
+                    }) {
+                        observation
+                    } else {
+                        render_normal(dc)
+                    }
+                } else {
+                    render_normal(dc)
+                };
                 let ready = frame.ready && frame.catalog_loaded;
                 if a.smoke && animated {
                     if let Some(sample) = motion_sample {
@@ -1331,6 +1573,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
             EndPaint(h, &ps);
+            if a.smoke
+                && let Err(error) = settings_smoke::record_presented(h, &mut a)
+            {
+                a.smoke_error = Some(error);
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
             return 0;
         }
         WM_TIMER if w == MOTION_TIMER => {
@@ -1376,9 +1624,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     TrackMouseEvent(&mut track);
                 }
                 let layout = a.layout(h);
-                for r in [layout.hover_rect(a.hover), layout.hover_rect(next)]
-                    .into_iter()
-                    .flatten()
+                for r in [
+                    layout.hover_dirty_rect(a.hover),
+                    layout.hover_dirty_rect(next),
+                ]
+                .into_iter()
+                .flatten()
                 {
                     InvalidateRect(h, &r.win(), 0);
                 }
@@ -1387,7 +1638,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_MOUSELEAVE => {
-            if let Some(r) = a.layout(h).hover_rect(a.hover) {
+            if let Some(r) = a.layout(h).hover_dirty_rect(a.hover) {
                 InvalidateRect(h, &r.win(), 0);
             }
             a.hover = Hit::Nothing;
@@ -1437,7 +1688,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             ScreenToClient(h, &mut c);
             let d = a.content_hit(h, c.x, c.y);
             if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
-                a.row_menu(h, i, p);
+                a.row_menu(h, i, p, false);
             } else if !a.ctl.snapshot().selected.is_empty() {
                 a.selection_menu(h, p);
             }
@@ -1774,7 +2025,8 @@ fn report_resize_smoke(
         return Err("The resize smoke did not complete all four transitions.".into());
     }
     let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
-       "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,"per_monitor_v2":true,"window_dpi":dpi});
+       "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
+       "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,"per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1966,6 +2218,32 @@ unsafe fn popup<'a>(
 unsafe fn menu_pick(h: HWND, p: POINT, choices: &[(u32, &str)]) -> Option<u32> {
     let i = popup(h, p, choices.iter().map(|v| v.1))?;
     choices.get(i).map(|v| v.0)
+}
+fn screen_point_rect(p: POINT) -> RECT {
+    RECT {
+        left: p.x,
+        top: p.y,
+        right: p.x,
+        bottom: p.y,
+    }
+}
+fn popup_row(
+    id: usize,
+    label: &'static str,
+    icon: Icon,
+    divider_before: bool,
+    danger: bool,
+    enabled: bool,
+) -> PopupRow<'static> {
+    PopupRow {
+        id,
+        label,
+        icon: Some(icon),
+        divider_before,
+        danger,
+        selected: false,
+        enabled,
+    }
 }
 unsafe fn ask(h: HWND, title: &str, text: &str) -> bool {
     MessageBoxW(

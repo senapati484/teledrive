@@ -1,3 +1,7 @@
+#[path = "window_chrome.rs"]
+mod chrome;
+pub(super) use chrome::{apply_window_border, apply_window_chrome};
+
 use super::*;
 use crate::{
     desktop_platform::{

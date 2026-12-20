@@ -12,8 +12,10 @@ enum Stage {
     ScrollDown,
     ScrollUp,
     SaveTheme,
+    RapidSettings,
     LeavingCompactSection,
     Returning,
+    RapidDrive,
     Done,
 }
 
@@ -26,6 +28,12 @@ pub(super) struct SettingsSmoke {
     pub tab_paints: usize,
     pub scroll_intermediates: usize,
     pub reduced_verified: bool,
+    pub rapid_settings_paints: usize,
+    pub rapid_drive_paints: usize,
+    rapid_index: usize,
+    fixed_chrome: Vec<u32>,
+    seen_settings: Option<Section>,
+    seen_drive: Option<Scope>,
     reduced_paint: bool,
     tab_early: Option<f32>,
     tab_late: bool,
@@ -87,6 +95,68 @@ unsafe fn click_panel(h: HWND, s: &State, hit: SettingsHit) -> Result<(), String
         .ok_or_else(|| format!("Settings smoke target missing: {hit:?}."))?;
     click(h, wanted.rect)
 }
+const RAPID_SECTIONS: [Section; 4] = [
+    Section::Network,
+    Section::General,
+    Section::Backup,
+    Section::Appearance,
+];
+const RAPID_DRIVE: [Scope; 4] = [Scope::Recent, Scope::Starred, Scope::Archived, Scope::Drive];
+
+/// Sample the actual presented client HWND immediately after EndPaint.
+/// Only sample fixed non-input chrome, never the desktop or other windows.
+unsafe fn header_pixels(h: HWND, dpi: u32) -> Result<Vec<u32>, String> {
+    GdiFlush();
+    let dc = GetDC(h);
+    if dc.is_null() {
+        return Err("Could not sample the Win32 client's fixed header.".into());
+    }
+    let p = |v| paint::px(dpi, v);
+    let mut colors = Vec::with_capacity(256);
+    for y in (17..48).step_by(3) {
+        for x in (75..191).step_by(4) {
+            colors.push(GetPixel(dc, p(x), p(y)));
+        }
+    }
+    ReleaseDC(h, dc);
+    if colors.contains(&u32::MAX) || colors.iter().all(|px| *px == colors[0]) {
+        return Err("The presented fixed header was blank or could not be read.".into());
+    }
+    Ok(colors)
+}
+
+pub(super) unsafe fn record_presented(h: HWND, s: &mut State) -> Result<(), String> {
+    match s.smoke_settings.stage {
+        Stage::RapidSettings | Stage::RapidDrive => {}
+        _ => return Ok(()),
+    }
+    if header_pixels(h, s.layout(h).dpi)? != s.smoke_settings.fixed_chrome {
+        return Err("Fixed header pixels changed during rapid tab navigation.".into());
+    }
+    if s.smoke_settings.stage == Stage::RapidSettings {
+        s.smoke_settings.rapid_settings_paints += 1;
+        s.smoke_settings.seen_settings = Some(s.settings.active);
+    } else {
+        if s.motion_frame().is_some() || s.has_empty_transition() {
+            return Err("Ordinary Drive navigation restarted a route entrance.".into());
+        }
+        s.smoke_settings.rapid_drive_paints += 1;
+        s.smoke_settings.seen_drive = Some(s.ctl.snapshot().scope);
+    }
+    Ok(())
+}
+
+unsafe fn drive_switch(h: HWND, s: &State, scope: Scope) -> Result<(), String> {
+    let i = paint::NAV
+        .iter()
+        .position(|&candidate| candidate == scope)
+        .ok_or("Rapid Drive smoke target was absent from the rail.")?;
+    let rect = s
+        .layout(h)
+        .hover_rect(Hit::Nav(i))
+        .ok_or("Rapid Drive smoke target had no rectangle.")?;
+    click(h, rect)
+}
 
 // Called after both real resize and repaint evidence and outside the default
 // move/size loop. It posts actual mouse/key messages, never invokes setters.
@@ -114,7 +184,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             click(h, rect)?;
             s.smoke_settings.stage = Stage::Opening;
         }
-        Stage::Opening if frame.scope == Scope::Settings => {
+        Stage::Opening if frame.scope == Scope::Settings && s.settings_body_frame().is_none() => {
             click_panel(h, s, SettingsHit::Navigate(Section::Appearance))?;
             s.smoke_settings.stage = Stage::Appearance;
         }
@@ -163,6 +233,15 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
         }
         Stage::SaveTheme if frame.theme == Theme::Dark => {
             let l = s.layout(h);
+            let dc = GetDC(h);
+            if dc.is_null() {
+                return Ok(false);
+            }
+            let current = GetPixel(dc, paint::px(l.dpi, 5), paint::px(l.dpi, 5));
+            ReleaseDC(h, dc);
+            if current != s.colors.background {
+                return Ok(false); // wait until WM_PAINT has presented the new theme
+            }
             crate::visual_evidence::capture(
                 h,
                 &evidence_dir()?.join("settings-appearance.bmp"),
@@ -173,6 +252,24 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                     true
                 },
             )?;
+            let settings = s.settings_layout(h);
+            if settings.compact {
+                return Err("Rapid sidebar smoke expected the ordinary desktop layout.".into());
+            }
+            s.smoke_settings.fixed_chrome = header_pixels(h, l.dpi)?;
+            click_panel(h, s, SettingsHit::Navigate(RAPID_SECTIONS[0]))?;
+            s.smoke_settings.rapid_index = 0;
+            s.smoke_settings.stage = Stage::RapidSettings;
+        }
+        Stage::RapidSettings
+            if s.smoke_settings.seen_settings
+                == Some(RAPID_SECTIONS[s.smoke_settings.rapid_index]) =>
+        {
+            s.smoke_settings.rapid_index += 1;
+            if let Some(&next) = RAPID_SECTIONS.get(s.smoke_settings.rapid_index) {
+                click_panel(h, s, SettingsHit::Navigate(next))?;
+                return Ok(false);
+            }
             let settings = s.settings_layout(h);
             let stage = if settings.compact && !s.settings.menu {
                 Stage::LeavingCompactSection
@@ -208,9 +305,22 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                     s.smoke_settings.motion_paints, elapsed
                 ));
             }
-            s.smoke_settings.exercised = true;
-            s.smoke_settings.stage = Stage::Done;
-            return Ok(true);
+            s.smoke_settings.fixed_chrome = header_pixels(h, s.layout(h).dpi)?;
+            drive_switch(h, s, RAPID_DRIVE[0])?;
+            s.smoke_settings.rapid_index = 0;
+            s.smoke_settings.stage = Stage::RapidDrive;
+        }
+        Stage::RapidDrive
+            if s.smoke_settings.seen_drive == Some(RAPID_DRIVE[s.smoke_settings.rapid_index]) =>
+        {
+            s.smoke_settings.rapid_index += 1;
+            if let Some(&next) = RAPID_DRIVE.get(s.smoke_settings.rapid_index) {
+                drive_switch(h, s, next)?;
+            } else {
+                s.smoke_settings.exercised = true;
+                s.smoke_settings.stage = Stage::Done;
+                return Ok(true);
+            }
         }
         Stage::Done => return Ok(true),
         _ => {}

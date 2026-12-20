@@ -1,8 +1,8 @@
 //! GDI client chrome and bounded viewport painting. Geometry and hit tests share one layout.
 use crate::{
     icons::{Icon, draw},
-    state::{Language, Row, Scope, Snapshot, Theme},
-    theme::{Palette, color, wide},
+    state::{DateRange, Language, Row, Scope, SizeRange, Snapshot, Theme},
+    theme::{Palette, color, mix, wide},
 };
 use re_teledrive::native_session::Thumbnail;
 use re_teledrive_catalog::{FileCategory, ViewSort};
@@ -43,13 +43,20 @@ impl Rect {
             (self.h - 2 * y).max(0),
         )
     }
+    fn overlap(self, other: Self) -> Option<Self> {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let w = self.right().min(other.right()) - x;
+        let h = self.bottom().min(other.bottom()) - y;
+        (w > 0 && h > 0).then_some(Self::new(x, y, w, h))
+    }
     pub fn from_win(r: RECT) -> Self {
         Self::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
     }
-    fn right(self) -> i32 {
+    pub(crate) fn right(self) -> i32 {
         self.x + self.w
     }
-    fn bottom(self) -> i32 {
+    pub(crate) fn bottom(self) -> i32 {
         self.y + self.h
     }
 }
@@ -93,7 +100,9 @@ pub enum Hit {
     List,
     Grid,
     Sort,
-    Filters,
+    Filters, // Legacy grouped fallback for unusually tiny clients.
+    DateFilter,
+    SizeFilter,
     Category(usize),
     Bread(usize),
     Cell(usize),
@@ -177,6 +186,107 @@ impl Scrollbar {
 }
 
 #[derive(Clone, Copy)]
+struct DriveChips {
+    categories: [Rect; CATEGORIES.len()],
+    date: Rect,
+    size: Rect,
+    grouped: Rect,
+    sort: Rect,
+    extra: i32,
+}
+impl DriveChips {
+    fn new(x: i32, y: i32, width: i32, dpi: u32) -> Self {
+        let p = |z| px(dpi, z);
+        let gap = p(8);
+        let height = p(30);
+        let stride = height + gap;
+        // Reserve stable room for the longest selected labels, even when
+        // category or filter selection changes. Four gaps match desktop web.
+        let wanted = [56, 94, 110, 64, 61].map(p);
+        let category_width = wanted.iter().sum::<i32>() + 4 * gap;
+        let date_width = p(119);
+        let size_width = p(104);
+        let sort_width = if width >= p(543) { p(120) } else { p(40) };
+        let roomy = width >= category_width + date_width + size_width + sort_width + 3 * gap;
+        let two_category_rows = !roomy && width < p(338);
+        let compact_group = width < p(214);
+        let mut categories = [Rect::new(x, y, 0, height); CATEGORIES.len()];
+        let groups = if two_category_rows {
+            [(0, 3), (3, CATEGORIES.len())]
+        } else {
+            [(0, CATEGORIES.len()), (0, 0)]
+        };
+        for (row, (first, end)) in groups.into_iter().enumerate() {
+            if first == end {
+                continue;
+            }
+            let total = wanted[first..end].iter().sum::<i32>();
+            let gaps = (end - first - 1) as i32 * gap;
+            let available = (width - gaps).clamp(0, total);
+            let mut offset = 0;
+            for i in first..end {
+                let left = available * offset / total;
+                offset += wanted[i];
+                let right = available * offset / total;
+                categories[i] = Rect::new(
+                    x + left + (i - first) as i32 * gap,
+                    y + row as i32 * stride,
+                    right - left,
+                    height,
+                );
+            }
+        }
+        let extra = if roomy {
+            0
+        } else {
+            (1 + i32::from(two_category_rows)) * stride
+        };
+        let filter_y = y + extra;
+        let sort = Rect::new(
+            x + (width - sort_width).max(0),
+            filter_y,
+            sort_width.min(width),
+            height,
+        );
+        let filter_x = if roomy {
+            categories[CATEGORIES.len() - 1].right() + gap
+        } else {
+            x
+        };
+        let empty = Rect::new(filter_x, filter_y, 0, height);
+        let (date, size, grouped) = if compact_group {
+            (
+                empty,
+                empty,
+                Rect::new(
+                    filter_x,
+                    filter_y,
+                    (sort.x - gap - filter_x).clamp(0, p(40)),
+                    height,
+                ),
+            )
+        } else {
+            let usable = sort.x - gap - filter_x;
+            let date_width = date_width.min((usable - gap) * 53 / 100);
+            let size_width = size_width.min(usable - gap - date_width);
+            (
+                Rect::new(filter_x, filter_y, date_width, height),
+                Rect::new(filter_x + date_width + gap, filter_y, size_width, height),
+                empty,
+            )
+        };
+        Self {
+            categories,
+            date,
+            size,
+            grouped,
+            sort,
+            extra,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Layout {
     pub dpi: u32,
     pub client: Rect,
@@ -194,6 +304,9 @@ pub struct Layout {
     pub selected: bool,
     pub settings: bool,
     bands: [Option<GridBand>; 2],
+    chips: DriveChips,
+    category_blend: Option<[u8; CATEGORIES.len()]>,
+    new_visible: bool,
 }
 impl Layout {
     pub fn new(client: Rect, dpi: u32, s: &Snapshot, scroll: i32) -> Self {
@@ -206,6 +319,9 @@ impl Layout {
             (client.w - nav - p(16)).max(40),
             (client.h - header - p(16)).max(40),
         );
+        let list_x = sheet.x + p(26);
+        let list_width = (sheet.w - p(52)).max(20);
+        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi);
         let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
         let body_top = sheet.y
             + p(if s.grid || s.rows.is_empty() {
@@ -213,11 +329,12 @@ impl Layout {
             } else {
                 176
             })
-            + toolbar;
+            + toolbar
+            + chips.extra;
         let list = Rect::new(
-            sheet.x + p(26),
+            list_x,
             body_top,
-            (sheet.w - p(52)).max(20),
+            list_width,
             (sheet.bottom() - body_top - p(35)).max(0),
         );
         let row_h = p(48);
@@ -291,6 +408,9 @@ impl Layout {
             selected: !s.selected.is_empty(),
             settings: s.scope == Scope::Settings,
             bands,
+            chips,
+            category_blend: None,
+            new_visible: new_visible(s),
         }
     }
     pub fn scrollbar(self) -> Option<Scrollbar> {
@@ -321,14 +441,31 @@ impl Layout {
     pub fn p(self, z: i32) -> i32 {
         px(self.dpi, z)
     }
-    /// Stable client band; effects may composite below the fixed 64-DIP topbar.
+    /// Drive outlet only: never composite the stationary sidebar or topbar.
     pub fn motion_body(&self) -> Rect {
+        let left = self.sheet.x.min(self.client.right());
         Rect::new(
-            self.client.x,
+            left,
             self.client.y + self.header,
-            self.client.w,
+            (self.client.right() - left).max(0),
             (self.client.h - self.header).max(0),
         )
+    }
+    /// The HWND owns timing. Only chip colors take the interpolated strengths.
+    pub fn with_category_blend(mut self, strengths: [u8; CATEGORIES.len()]) -> Self {
+        self.category_blend = Some(strengths);
+        self
+    }
+    pub fn category_band(self) -> Rect {
+        let first = self.chips.categories[0];
+        let (right, bottom) = self
+            .chips
+            .categories
+            .iter()
+            .fold((first.right(), first.bottom()), |(r, b), c| {
+                (r.max(c.right()), b.max(c.bottom()))
+            });
+        Rect::new(first.x, first.y, right - first.x, bottom - first.y)
     }
     pub fn edit(self) -> Rect {
         Rect::new(
@@ -349,7 +486,7 @@ impl Layout {
         Rect::new(self.p(12), bottom - height, self.nav - self.p(24), height)
     }
     fn nav_rect(self, i: usize) -> Rect {
-        let start = self.header + self.p(69);
+        let start = self.header + self.p(77);
         let available = (self.storage().y - self.p(10) - start).max(0);
         let settings_gap = if available >= self.p(314) {
             self.p(8)
@@ -367,7 +504,7 @@ impl Layout {
         )
     }
     fn new_rect(self) -> Rect {
-        Rect::new(self.p(16), self.header + self.p(8), self.p(100), self.p(48))
+        Rect::new(self.p(16), self.header + self.p(8), self.p(142), self.p(56))
     }
     fn tool(self, i: i32) -> Rect {
         let size = self.p(40);
@@ -389,34 +526,13 @@ impl Layout {
         )
     }
     fn category(self, i: usize) -> Rect {
-        // Allocate this region from the rightmost secondary controls first.
-        // A reduced client width never paints a chip over another hit target.
-        let wants = [38, 89, 86, 59, 55];
-        let gaps = self.p(6);
-        let sum = wants.iter().sum::<i32>();
-        let available =
-            (self.filter_rect().x - self.list.x - self.p(10) - 4 * gaps).clamp(0, self.p(sum));
-        let offset = wants[..i].iter().sum::<i32>();
-        let left = available * offset / sum;
-        let right = available * (offset + wants[i]) / sum;
-        Rect::new(
-            self.list.x + left + i as i32 * gaps,
-            self.sheet.y + self.p(88),
-            right - left,
-            self.p(32),
-        )
+        self.chips.categories[i]
     }
     fn compact_sort(self) -> bool {
-        self.list.w < self.p(526)
+        self.chips.sort.w <= self.p(40)
     }
     fn sort(self) -> Rect {
-        let w = self.p(if self.compact_sort() { 40 } else { 120 });
-        Rect::new(
-            self.list.right() - w,
-            self.sheet.y + self.p(88),
-            w,
-            self.p(32),
-        )
+        self.chips.sort
     }
     fn crumbs(self, s: &Snapshot) -> impl Iterator<Item = (usize, Rect)> {
         let n = s.breadcrumbs.len().min(3);
@@ -442,7 +558,7 @@ impl Layout {
     fn selection(self, i: u8) -> Rect {
         Rect::new(
             self.list.x + self.p(if i == 0 { 0 } else { 40 }),
-            self.sheet.y + self.p(126),
+            self.sheet.y + self.p(126) + self.chips.extra,
             self.p(if i == 0 { 38 } else { 156 }),
             self.p(37),
         )
@@ -463,31 +579,32 @@ impl Layout {
             self.p(38),
         )
     }
-    fn filter_rect(self) -> Rect {
-        let w = self.p(40);
-        let sort = self.sort();
-        Rect::new(sort.x - w - self.p(6), sort.y, w, sort.h)
-    }
     pub fn hover_rect(self, h: Hit) -> Option<Rect> {
         Some(match h {
             Hit::Nothing | Hit::Brand | Hit::Search => return None,
             Hit::Nav(i) => self.nav_rect(i),
-            Hit::New => self.new_rect(),
+            Hit::New if self.new_visible => self.new_rect(),
+            Hit::New => return None,
             Hit::Settings => Rect::new(self.client.w - self.p(51), 0, self.p(51), self.header),
             Hit::Theme => Rect::new(self.client.w - self.p(97), 0, self.p(46), self.header),
             Hit::Refresh => self.tool(0),
             Hit::List => self.tool(1),
             Hit::Grid => self.tool(2),
             Hit::Sort => self.sort(),
-            Hit::Filters => self.filter_rect(),
-            Hit::Category(i) => self.category(i),
+            Hit::Filters if self.chips.grouped.w > 0 => self.chips.grouped,
+            Hit::DateFilter if self.chips.date.w > 0 => self.chips.date,
+            Hit::SizeFilter if self.chips.size.w > 0 => self.chips.size,
+            Hit::Filters | Hit::DateFilter | Hit::SizeFilter => return None,
+            Hit::Category(i) => *self.chips.categories.get(i)?,
             Hit::Bread(_) => Rect::new(
                 self.list.x,
                 self.sheet.y + self.p(38),
                 self.tool(0).x - self.list.x - self.p(12),
                 self.p(38),
             ),
-            Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) => self.cell(i),
+            Hit::Cell(i) | Hit::Check(i) if i < self.row_count => self.cell(i),
+            Hit::Cell(_) | Hit::Check(_) => return None,
+            Hit::RowMenu(i) => return self.row_menu_button(i),
             Hit::CheckAll => self.header_check(),
             Hit::EmptyUpload | Hit::EmptyCreate => self.list,
             Hit::ScrollThumb | Hit::ScrollTrack => return self.scrollbar().map(|bar| bar.track),
@@ -495,6 +612,33 @@ impl Layout {
             Hit::Clear => self.selection(0),
             _ => return Some(self.sheet),
         })
+    }
+    /// Row backgrounds change together on hover; popup anchors do not.
+    pub fn hover_dirty_rect(self, h: Hit) -> Option<Rect> {
+        match h {
+            Hit::RowMenu(i) if i < self.row_count => self.cell(i).overlap(self.list),
+            _ => self.hover_rect(h),
+        }
+    }
+    fn grid_menu_button(self, row: Rect) -> Rect {
+        let head_h = if row.h <= self.p(48) {
+            row.h
+        } else {
+            self.p(40)
+        };
+        Rect::new(row.right() - self.p(37), row.y, self.p(33), head_h)
+    }
+    fn row_menu_button(self, i: usize) -> Option<Rect> {
+        if i >= self.row_count {
+            return None;
+        }
+        let row = self.cell(i);
+        let menu = if self.grid {
+            self.grid_menu_button(row)
+        } else {
+            table_cells(self, row).menu
+        };
+        menu.overlap(self.list)
     }
     // Keep smoke probes on unadorned pixels, outside the child EDIT and
     // virtualized content. Coordinates are in the same layout raster as paint.
@@ -756,8 +900,14 @@ impl Layout {
         if self.sort().contains(x, y) {
             return Hit::Sort;
         }
-        if self.filter_rect().contains(x, y) {
-            return Hit::Filters;
+        for (cell, hit) in [
+            (self.chips.date, Hit::DateFilter),
+            (self.chips.size, Hit::SizeFilter),
+            (self.chips.grouped, Hit::Filters),
+        ] {
+            if cell.contains(x, y) {
+                return hit;
+            }
         }
         if self.selected {
             if self.selection(0).contains(x, y) {
@@ -799,12 +949,10 @@ impl Layout {
         }
         if let Some(i) = self.row_hit(x, y) {
             let r = self.cell(i);
-            let more = if self.grid {
-                Rect::new(r.right() - self.p(38), r.y, self.p(38), r.h.min(self.p(48)))
-            } else {
-                table_cells(self, r).menu
-            };
-            if more.contains(x, y) {
+            if self
+                .row_menu_button(i)
+                .is_some_and(|more| more.contains(x, y))
+            {
                 return Hit::RowMenu(i);
             }
             if !self.grid && x < r.x + self.p(48) {
@@ -816,8 +964,33 @@ impl Layout {
     }
 }
 
+fn new_visible(s: &Snapshot) -> bool {
+    s.ready && !matches!(s.scope, Scope::Settings | Scope::Backups)
+}
 pub fn can_new(s: &Snapshot) -> bool {
-    s.scope == Scope::Drive && (s.capabilities.create_folder || s.capabilities.upload)
+    s.ready
+        && !s.busy
+        && s.mode.can_write()
+        && s.scope == Scope::Drive
+        && (s.permits("create_folder") || s.permits("upload"))
+}
+
+// The pinned untranslated Russian drive filter keys fall back to English.
+pub fn date_filter_label(_language: Language, date: DateRange) -> &'static str {
+    match date {
+        DateRange::All => "Any time",
+        DateRange::Week => "Last 7 days",
+        DateRange::Month => "Last 30 days",
+        DateRange::Year => "Last year",
+    }
+}
+pub fn size_filter_label(_language: Language, size: SizeRange) -> &'static str {
+    match size {
+        SizeRange::All => "Any size",
+        SizeRange::Small => "< 1 MB",
+        SizeRange::Medium => "1 – 100 MB",
+        SizeRange::Large => "> 100 MB",
+    }
 }
 pub fn px(dpi: u32, z: i32) -> i32 {
     ((z as i64 * dpi.clamp(72, 768) as i64) + 48).div_euclid(96) as i32
@@ -992,6 +1165,7 @@ struct Fonts {
     title: HFONT,
     headline: HFONT,
     label: HFONT,
+    button: HFONT,
     row: HFONT,
 }
 impl Fonts {
@@ -1003,6 +1177,7 @@ impl Fonts {
             title: font_with_quality(dpi, 24, 600, quality),
             headline: font_with_quality(dpi, 18, 600, quality),
             label: font_with_quality(dpi, 12, 600, quality),
+            button: font_with_quality(dpi, 14, 600, quality),
             row: font_with_quality(dpi, 14, 500, quality),
         }
     }
@@ -1016,6 +1191,7 @@ impl Drop for Fonts {
                 self.title,
                 self.headline,
                 self.label,
+                self.button,
                 self.row,
             ] {
                 if !v.is_null() {
@@ -1714,7 +1890,7 @@ unsafe fn render_grid_item(
             draw(
                 dc,
                 Icon::MoreHorizontal,
-                Rect::new(r.right() - l.p(37), r.y, l.p(33), head_h).win(),
+                l.grid_menu_button(r).win(),
                 18,
                 l.dpi,
                 p.secondary_text,
@@ -1994,6 +2170,145 @@ unsafe fn storage_card(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) 
     }
 }
 
+/// Reference colors from pinned FileBrowser.tsx, scoped strictly to entire
+/// filter chips. The toolbar/list/grid icon policy remains neutral.
+fn chip_colors(p: Palette, hovered: bool, strength: u8) -> (u32, u32, u32) {
+    let (rest, edge, text, selected_bg, selected_text) = if p.high_contrast {
+        (
+            if hovered { p.muted } else { p.surface },
+            p.border,
+            p.text,
+            p.active,
+            p.active_text,
+        )
+    } else if p.dark {
+        (
+            color(if hovered { 0x1f2124 } else { 0x161719 }),
+            mix(color(0x161719), color(0xffffff), 4),
+            color(if hovered { 0xe3e3e3 } else { 0xc4c7c5 }),
+            color(0x004a77),
+            color(0xc2e7ff),
+        )
+    } else {
+        (
+            color(if hovered { 0xf0f4f9 } else { 0xffffff }),
+            mix(color(0xffffff), color(0xcbd5e1), 70),
+            color(if hovered { 0x1f1f1f } else { 0x444746 }),
+            color(0xc2e7ff),
+            color(0x001d35),
+        )
+    };
+    let w = u32::from(strength);
+    (
+        mix(rest, selected_bg, w),
+        mix(edge, selected_bg, w),
+        mix(text, selected_text, w),
+    )
+}
+
+unsafe fn text_advance(dc: HDC, f: HFONT, value: &str) -> i32 {
+    unsafe {
+        let old = SelectObject(
+            dc,
+            if f.is_null() {
+                GetStockObject(DEFAULT_GUI_FONT)
+            } else {
+                f
+            },
+        );
+        let data = wide(value);
+        let mut size = windows_sys::Win32::Foundation::SIZE::default();
+        let valid = GetTextExtentPoint32W(dc, data.as_ptr(), data.len() as i32 - 1, &mut size);
+        if !old.is_null() {
+            SelectObject(dc, old);
+        }
+        if valid != 0 { size.cx.max(0) } else { 0 }
+    }
+}
+
+unsafe fn chip(
+    dc: HDC,
+    l: Layout,
+    cell: Rect,
+    label: &str,
+    icon: Option<Icon>,
+    font: HFONT,
+    colors: (u32, u32, u32),
+) {
+    if cell.w <= 0 {
+        return;
+    }
+    unsafe {
+        let (bg, edge, ink) = colors;
+        round(dc, cell, l.p(24), edge);
+        round(dc, cell.inset(1, 1), l.p(22), bg);
+        if let Some(icon) = icon {
+            let g = l.p(14);
+            if cell.w < l.p(38) || label.is_empty() {
+                draw(dc, icon, cell.win(), 14, l.dpi, ink);
+                return;
+            }
+            let space = l.p(6);
+            let pad = l.p(5);
+            let caption =
+                (text_advance(dc, font, label) + 1).min((cell.w - 2 * pad - g - space).max(0));
+            let start = cell.x + (cell.w - g - space - caption) / 2;
+            draw(
+                dc,
+                icon,
+                Rect::new(start, cell.y, g, cell.h).win(),
+                14,
+                l.dpi,
+                ink,
+            );
+            text(
+                dc,
+                Rect::new(start + g + space, cell.y, caption, cell.h),
+                label,
+                font,
+                ink,
+                false,
+            );
+        } else {
+            text(dc, cell.inset(l.p(5), 0), label, font, ink, true);
+        }
+    }
+}
+
+unsafe fn create_plus(dc: HDC, l: Layout, cell: Rect, p: Palette, bg: u32, enabled: bool) {
+    let box_size = l.p(28);
+    let left = cell.x + l.p(20);
+    let top = cell.y + (cell.h - box_size) / 2;
+    // Reference NewActionButton.tsx's 24-unit multicolor plus. Work in
+    // half-units so the 10.5..13.5 junction and 1.5 radius keep proportions.
+    let point = |z| (z * box_size + 24) / 48;
+    let region = |x0, y0, x1, y1| {
+        Rect::new(
+            left + point(x0),
+            top + point(y0),
+            point(x1) - point(x0),
+            point(y1) - point(y0),
+        )
+    };
+    let ink = |rgb| {
+        if p.high_contrast {
+            if enabled { p.text } else { p.secondary_text }
+        } else if enabled {
+            color(rgb)
+        } else {
+            mix(bg, color(rgb), 49)
+        }
+    };
+    unsafe {
+        let radius = point(6).max(2);
+        round(dc, region(21, 8, 27, 24), radius, ink(0x4285f4));
+        round(dc, region(24, 21, 40, 27), radius, ink(0xea4335));
+        round(dc, region(21, 24, 27, 40), radius, ink(0x34a853));
+        round(dc, region(8, 21, 24, 27), radius, ink(0xfbbc05));
+        fill(dc, region(21, 21, 27, 27), ink(0x4285f4));
+    }
+}
+
 unsafe fn paint_body(
     dc: HDC,
     l: Layout,
@@ -2164,29 +2479,50 @@ unsafe fn paint_body(
             false,
             h == Hit::Settings,
         );
-        if can_new(s) {
+        if l.new_visible {
+            let enabled = can_new(s);
             let r = l.new_rect();
-            round(dc, r, l.p(16), p.border);
-            round(
-                dc,
-                r.inset(1, 1),
-                l.p(16),
-                if h == Hit::New { p.muted } else { p.surface },
-            );
-            draw(
-                dc,
-                Icon::Plus,
-                Rect::new(r.x + l.p(9), r.y, l.p(26), r.h).win(),
-                21,
-                l.dpi,
-                p.primary,
-            );
+            let (edge, bg, ink) = if p.high_contrast {
+                (
+                    p.border,
+                    if enabled && h == Hit::New {
+                        p.muted
+                    } else {
+                        p.surface
+                    },
+                    if enabled { p.text } else { p.secondary_text },
+                )
+            } else if p.dark {
+                let surface = color(0x141518);
+                (
+                    mix(surface, color(0xffffff), 6),
+                    if enabled && h == Hit::New {
+                        color(0x1f2124)
+                    } else {
+                        surface
+                    },
+                    if enabled { p.text } else { color(0x8e918f) },
+                )
+            } else {
+                (
+                    p.border,
+                    color(if enabled && h == Hit::New {
+                        0xf8fafd
+                    } else {
+                        0xffffff
+                    }),
+                    if enabled { p.text } else { color(0x747775) },
+                )
+            };
+            round(dc, r, l.p(44), edge);
+            round(dc, r.inset(1, 1), l.p(42), bg);
+            create_plus(dc, l, r, p, bg, enabled);
             text(
                 dc,
-                Rect::new(r.x + l.p(42), r.y, r.w - l.p(47), r.h),
+                Rect::new(r.x + l.p(62), r.y, r.w - l.p(72), r.h),
                 t(lang, "New", "Создать"),
-                f.row,
-                p.text,
+                f.button,
+                ink,
                 false,
             );
         }
@@ -2403,57 +2739,57 @@ unsafe fn paint_body(
             .into_iter()
             .enumerate()
             {
-                let r = l.category(i);
-                if r.w <= 0 {
-                    continue;
-                }
-                round(dc, r, l.p(9), p.border);
                 let sel = s.category == CATEGORIES[i];
-                round(
+                let strength = if p.high_contrast {
+                    if sel { 100 } else { 0 }
+                } else {
+                    l.category_blend.map_or(if sel { 100 } else { 0 }, |w| w[i])
+                };
+                chip(
                     dc,
-                    r.inset(1, 1),
-                    l.p(9),
-                    if sel {
-                        p.active
-                    } else if h == Hit::Category(i) {
-                        p.muted
-                    } else {
-                        p.surface
-                    },
-                );
-                text(
-                    dc,
-                    r.inset(l.p(4), 0),
+                    l,
+                    l.category(i),
                     t(lang, en, ru),
-                    f.small,
-                    if sel { p.active_text } else { p.text },
-                    true,
+                    sel.then_some(Icon::Check),
+                    if sel { f.label } else { f.small },
+                    chip_colors(p, h == Hit::Category(i), strength),
                 );
             }
-            let filter = l.filter_rect();
-            let filtered = !(matches!(s.filters.date, crate::state::DateRange::All)
-                && matches!(s.filters.size, crate::state::SizeRange::All));
-            round(dc, filter, l.p(9), p.border);
-            round(
-                dc,
-                filter.inset(1, 1),
-                l.p(9),
-                if filtered {
-                    p.active
-                } else if h == Hit::Filters {
-                    p.muted
-                } else {
-                    p.surface
-                },
-            );
-            draw(
-                dc,
-                Icon::SlidersHorizontal,
-                filter.win(),
-                17,
-                l.dpi,
-                if filtered { p.active_text } else { p.text },
-            );
+            let date_set = !matches!(s.filters.date, DateRange::All);
+            let size_set = !matches!(s.filters.size, SizeRange::All);
+            for (r, hit, icon, label, selected) in [
+                (
+                    l.chips.date,
+                    Hit::DateFilter,
+                    Icon::Calendar,
+                    date_filter_label(lang, s.filters.date),
+                    date_set,
+                ),
+                (
+                    l.chips.size,
+                    Hit::SizeFilter,
+                    Icon::HardDrive,
+                    size_filter_label(lang, s.filters.size),
+                    size_set,
+                ),
+                (
+                    l.chips.grouped,
+                    Hit::Filters,
+                    Icon::SlidersHorizontal,
+                    "",
+                    date_set || size_set,
+                ),
+            ] {
+                chip(
+                    dc,
+                    l,
+                    r,
+                    label,
+                    Some(icon),
+                    if selected { f.label } else { f.small },
+                    chip_colors(p, h == hit, if selected { 100 } else { 0 }),
+                );
+            }
             let sort = l.sort();
             round(dc, sort, l.p(9), p.border);
             round(
@@ -2475,7 +2811,12 @@ unsafe fn paint_body(
                 );
             }
             if l.selected {
-                let bar = Rect::new(l.list.x, l.sheet.y + l.p(124), l.list.w, l.p(40));
+                let bar = Rect::new(
+                    l.list.x,
+                    l.sheet.y + l.p(124) + l.chips.extra,
+                    l.list.w,
+                    l.p(40),
+                );
                 round(dc, bar, l.p(9), p.active);
                 button(
                     dc,
@@ -2754,36 +3095,177 @@ mod tests {
         }
     }
     #[test]
-    fn filters_sort_and_category_chips_are_disjoint_at_actual_narrow_window_size() {
+    fn filter_and_sort_hits_follow_the_real_chips_at_each_width_and_dpi() {
         let mut s = Snapshot::starting(crate::state::Mode::Offline);
         s.ready = true;
-        for dpi in [96, 120, 144] {
-            for width in [700, 740, 752, 940, 1200] {
-                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 486)), dpi, &s, 0);
-                let mut last_right = l.list.x - l.p(6);
-                for i in 0..CATEGORIES.len() {
-                    let cell = l.category(i);
-                    assert!(cell.w >= l.p(28));
-                    assert_eq!(cell.x - last_right, l.p(6));
-                    assert_eq!(
-                        l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2, &s),
-                        Hit::Category(i)
-                    );
-                    last_right = cell.right();
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144, 192] {
+            for width in [560, 700, 740, 752, 940, 1200, 1600] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 505)), dpi, &s, 0);
+                let mut hits = (0..CATEGORIES.len()).map(Hit::Category).collect::<Vec<_>>();
+                hits.extend([Hit::DateFilter, Hit::SizeFilter, Hit::Sort]);
+                let mut rects: Vec<Rect> = Vec::new();
+                for h in hits {
+                    let r = l
+                        .hover_rect(h)
+                        .expect("all filter triggers at supported widths");
+                    assert!(r.w >= l.p(29));
+                    assert!(r.x >= l.list.x && r.right() <= l.list.right());
+                    assert!(r.bottom() < l.list.y);
+                    assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), h);
+                    assert_eq!(l.hit(r.right(), r.y + r.h / 2, &s), Hit::Nothing);
+                    for other in &rects {
+                        assert!(
+                            r.x >= other.right()
+                                || r.right() <= other.x
+                                || r.y >= other.bottom()
+                                || r.bottom() <= other.y
+                        );
+                    }
+                    rects.push(r);
                 }
-                let filter = l.filter_rect();
-                let sort = l.sort();
-                assert!(filter.x - last_right >= l.p(10));
-                assert_eq!(sort.x - filter.right(), l.p(6));
-                for (cell, want) in [(filter, Hit::Filters), (sort, Hit::Sort)] {
-                    assert_eq!(l.hit(cell.x + cell.w / 2, cell.y + cell.h / 2, &s), want);
-                    assert_eq!(l.hover_rect(want), Some(cell));
-                    assert_eq!(l.hit(cell.right(), cell.y + cell.h / 2, &s), Hit::Nothing);
-                }
-                assert_eq!(l.compact_sort(), width < 940);
+                let date = l.hover_rect(Hit::DateFilter).unwrap();
+                let size = l.hover_rect(Hit::SizeFilter).unwrap();
+                let sort = l.hover_rect(Hit::Sort).unwrap();
+                let last = l.category(CATEGORIES.len() - 1);
+                assert_eq!(size.x - date.right(), l.p(8));
                 assert_eq!(sort.right(), l.list.right());
+                assert_eq!(l.hover_rect(Hit::Filters), None);
+                assert_eq!(date.y, sort.y);
+                if width >= 1200 {
+                    assert_eq!(date.y, last.y);
+                    assert_eq!(date.x - last.right(), l.p(8));
+                } else {
+                    assert!(date.y > last.bottom());
+                    assert_eq!(date.x, l.list.x);
+                }
+                assert!(l.selection(1).y >= size.bottom());
+                assert_eq!(
+                    l.with_category_blend([26, 74, 0, 0, 0]).category_band(),
+                    l.category_band()
+                );
             }
         }
+    }
+
+    #[test]
+    fn create_remains_visible_without_permitting_writes_in_read_only_scopes() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.busy = false;
+        s.catalog_loaded = true;
+        s.capabilities.create_folder = true;
+        for scope in [
+            Scope::Drive,
+            Scope::Recent,
+            Scope::Starred,
+            Scope::Archived,
+            Scope::Trash,
+            Scope::Search,
+        ] {
+            s.scope = scope;
+            let l = Layout::new(Rect::new(0, 0, 752, 505), 96, &s, 0);
+            let r = l
+                .hover_rect(Hit::New)
+                .expect("ready Drive shell keeps Create");
+            assert_eq!((r.w, r.h), (142, 56));
+            let want = if scope == Scope::Drive {
+                Hit::New
+            } else {
+                Hit::Nothing
+            };
+            assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), want);
+        }
+        s.scope = Scope::Drive;
+        s.breadcrumbs.push(crate::state::Crumb {
+            name: "Folder".into(),
+            path: "/Folder".into(),
+        });
+        assert!(can_new(&s));
+        s.catalog_loaded = false;
+        assert!(!can_new(&s));
+        s.catalog_loaded = true;
+        s.mode = crate::state::Mode::TelegramReadOnly;
+        assert!(!can_new(&s));
+    }
+
+    #[test]
+    fn drive_outlet_motion_excludes_fixed_sidebar_create_search_and_gear() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        for dpi in [96, 120, 144, 192] {
+            let l = Layout::new(Rect::new(0, 0, px(dpi, 800), px(dpi, 530)), dpi, &s, 0);
+            let m = l.motion_body();
+            assert_eq!(m.x, l.sheet.x);
+            assert_eq!(m.right(), l.client.right());
+            assert_eq!(m.y, l.header);
+            assert_eq!(m.bottom(), l.client.bottom());
+            for fixed in [
+                l.new_rect(),
+                l.nav_rect(0),
+                l.storage(),
+                l.search,
+                l.hover_rect(Hit::Settings).unwrap(),
+            ] {
+                assert!(fixed.right() <= m.x || fixed.bottom() <= m.y);
+            }
+        }
+    }
+
+    #[test]
+    fn row_popup_anchors_at_the_actual_visible_menu_button() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for is_dir in [true, false] {
+            s.rows = vec![Row {
+                id: "row".into(),
+                name: "name".into(),
+                path: "/".into(),
+                is_dir,
+                size: 0,
+                modified: 0,
+                mime: String::new(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            }];
+            for dpi in [96, 120, 144, 192] {
+                for grid in [false, true] {
+                    s.grid = grid;
+                    let l = Layout::new(Rect::new(0, 0, px(dpi, 800), px(dpi, 700)), dpi, &s, 0);
+                    let row = l.cell(0);
+                    let r = l.hover_rect(Hit::RowMenu(0)).unwrap();
+                    assert!(r.x > row.x + l.p(50));
+                    assert!(r.w < row.w && r.right() <= row.right());
+                    assert_eq!(l.hover_dirty_rect(Hit::RowMenu(0)), Some(row));
+                    assert_eq!(l.hover_rect(Hit::RowMenu(1)), None);
+                    assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), Hit::RowMenu(0));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn full_chip_palette_matches_reference_and_high_contrast_uses_system_colors() {
+        let dark = Palette::standard(true);
+        assert_eq!(
+            chip_colors(dark, false, 100),
+            (color(0x004a77), color(0x004a77), color(0xc2e7ff))
+        );
+        let light = Palette::standard(false);
+        assert_eq!(
+            chip_colors(light, false, 100),
+            (color(0xc2e7ff), color(0xc2e7ff), color(0x001d35))
+        );
+        assert_ne!(chip_colors(dark, false, 40), chip_colors(dark, false, 100));
+        assert_ne!(chip_colors(dark, false, 40), chip_colors(dark, false, 0));
+        let mut hc = dark;
+        hc.high_contrast = true;
+        assert_eq!(
+            chip_colors(hc, false, 100),
+            (hc.active, hc.active, hc.active_text)
+        );
     }
     #[test]
     fn passive_icon_and_selection_colors_are_neutral_but_accent_is_not() {
