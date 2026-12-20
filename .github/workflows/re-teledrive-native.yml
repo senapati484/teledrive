@@ -108,9 +108,24 @@ jobs:
           CLANG: ${{ matrix.clang }}
         run: |
           set -eu
-          sdkmanager --install 'ndk;27.1.12297006'
-          tools="$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          tools=""
+          for ndk in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}"               "$sdk/ndk/27.3.13750724" "$sdk/ndk/27.1.12297006"; do
+            [ -n "$ndk" ] || continue
+            bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            if [ -x "$bin/$CLANG" ]; then tools="$bin"; break; fi
+          done
+          if [ -z "$tools" ]; then
+            manager=""
+            for part in "$sdk"/cmdline-tools/*/bin/sdkmanager; do
+              if [ -x "$part" ]; then manager="$part"; break; fi
+            done
+            test -n "$manager" || { echo "::error::Android SDK command-line tools not found"; exit 1; }
+            "$manager" --sdk_root="$sdk" --install 'ndk;27.3.13750724'
+            tools="$sdk/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          fi
           test -x "$tools/$CLANG"
+          test -x "$tools/llvm-ar"
           cc_key=$(printf '%s' "$TARGET" | tr '-' '_')
           cargo_key=$(printf '%s' "$cc_key" | tr '[:lower:]' '[:upper:]')
           {
