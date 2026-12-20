@@ -57,8 +57,9 @@ impl WelcomeSmoke {
                 Phase::Done => "already complete",
             };
             return Err(format!(
-                "Native Welcome proof timed out ({phase}; ready={}, landing EndPaint={landing_endpaint}, Drive brand EndPaint={drive_brand_endpaint}).",
-                frame.ready && frame.catalog_loaded
+                "Native Welcome proof timed out ({phase}; ready={}, landing EndPaint={landing_endpaint}, Drive brand EndPaint={drive_brand_endpaint}, last landing client/damage/drawn/controls={:?}).",
+                frame.ready && frame.catalog_loaded,
+                s.welcome_probe_last_paint
             ));
         }
         if IsWindowVisible(h) == 0

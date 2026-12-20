@@ -330,6 +330,7 @@ struct State {
     brand_startup_presented: bool,
     welcome_probe_pending: bool,
     welcome_probe_landing_presented: bool,
+    welcome_probe_last_paint: Option<(Rect, Rect, bool, bool)>,
     welcome_probe_drive_presented: bool,
     smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
     smoke_tabs_only: bool,
@@ -402,6 +403,7 @@ impl State {
             brand_startup_presented: false,
             welcome_probe_pending: false,
             welcome_probe_landing_presented: false,
+            welcome_probe_last_paint: None,
             welcome_probe_drive_presented: false,
             smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
             smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
@@ -1906,12 +1908,27 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let drawn = crate::motion_surface::buffered_frame(dc, rect, |target| {
                     a.paint_welcome(h, target)
                 }) || a.paint_welcome(h, dc);
+                let dirty = Rect::from_win(ps.rcPaint);
+                let controls = a.welcome_probe_pending
+                    && a.welcome_layout(h).is_some_and(|layout| {
+                        [
+                            window_welcome::Hit::OpenOffline,
+                            window_welcome::Hit::OpenTelegram,
+                        ]
+                        .into_iter()
+                        .all(|hit| {
+                            layout.targets().iter().any(|target| {
+                                target.hit == hit && covers_damage(dirty, target.rect)
+                            })
+                        })
+                    });
                 EndPaint(h, &ps);
-                if a.welcome_probe_pending
-                    && drawn
-                    && covers_damage(Rect::from_win(ps.rcPaint), rect)
-                {
-                    a.welcome_probe_landing_presented = true;
+                if a.welcome_probe_pending {
+                    a.welcome_probe_last_paint = Some((rect, dirty, drawn, controls));
+                    // Every control the witness reads must be painted. A
+                    // desktop may clip client gutters or the title bar,
+                    // which are not a proxy for visible onboarding content.
+                    a.welcome_probe_landing_presented |= drawn && controls;
                 }
                 return 0;
             }
@@ -3259,7 +3276,7 @@ pub fn run(
                 GetDpiForWindow(win)
             );
         }
-        if smoke_test && !smoke_normal_size(win, false) {
+        if (smoke_test || welcome_probe.is_some()) && !smoke_normal_size(win, false) {
             DestroyWindow(win);
             return Err("The desktop work area could not host the native resize smoke.".into());
         }
