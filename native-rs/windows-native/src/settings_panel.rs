@@ -2582,6 +2582,8 @@ impl<'a> SettingsPainter<'a> {
 pub(crate) struct SettingsRasterCache {
     entry: Option<RasterEntry>,
     last_scroll: Option<i32>,
+    scroll: Option<ScrollRaster>,
+    scroll_rejected: Option<RasterKey>,
 }
 
 #[cfg(windows)]
@@ -2742,10 +2744,253 @@ impl RasterEntry {
     }
 }
 
+// An opaque document raster is safe only over the flat middle of the exact
+// sheet. Body ranges preserve integer translation; neither Y-normalizing the
+// cache key nor scrolling changes native text/AA/outline geometry.
+#[cfg(windows)]
+fn scroll_document(l: &SettingsLayout) -> Option<(Rect, Rect)> {
+    if l.max_scroll <= 0 || l.body_items.is_empty() || l.body_items.len() > 1_024 {
+        return None;
+    }
+    let shown = l.motion_content()?; // excludes the compact section picker
+    let mut stored = shown;
+    stored.y = shown.y.checked_add(l.scroll)?;
+    let viewport = l.viewport;
+    if stored.w <= 0
+        || stored.h <= 0
+        || i64::from(stored.w) * i64::from(stored.h) > MAX_PANEL_PIXELS as i64
+        || shown.x < viewport.x
+        || right(shown) > right(viewport)
+    {
+        return None;
+    }
+    if let Some((sheet, radius)) = l.sheet_contour() {
+        // Only the X interval between the rounded sides has a uniform sheet
+        // color at every viewport Y. Viewport itself excludes the outer stroke.
+        if shown.x < sheet.x + radius + 1 || right(shown) > right(sheet) - radius - 1 {
+            return None;
+        }
+    }
+    Some((stored, intersection(shown, viewport)?))
+}
+
+#[cfg(windows)]
+fn same_scrolled_item(stored: &Item, live: &Item, scroll: i32) -> bool {
+    let mut bounds = live.bounds();
+    let Some(y) = bounds.y.checked_add(scroll) else {
+        return false;
+    };
+    bounds.y = y;
+    if stored.bounds() != bounds {
+        return false;
+    }
+    match (stored, live) {
+        (Item::Surface(_, r, c, edge), Item::Surface(_, r2, c2, edge2)) => {
+            (r, c, edge) == (r2, c2, edge2)
+        }
+        (
+            Item::Text(_, a, ty, tone, wrap, center),
+            Item::Text(_, b, ty2, tone2, wrap2, center2),
+        ) => (a, ty, tone, wrap, center) == (b, ty2, tone2, wrap2, center2),
+        (Item::Glyph(_, a, n, tone), Item::Glyph(_, b, n2, tone2)) => {
+            (a, n, tone) == (b, n2, tone2)
+        }
+        (Item::Swatch(_, theme), Item::Swatch(_, theme2)) => theme == theme2,
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+struct ScrollRaster {
+    key: RasterKey,
+    fonts: Rc<Fonts>,
+    document_items: Vec<Item>,
+    document: Surface,
+    chrome: Option<(Surface, Vec<Item>)>,
+}
+#[cfg(windows)]
+impl ScrollRaster {
+    fn matches(&self, key: RasterKey, painter: &SettingsPainter<'_>) -> bool {
+        let l = painter.layout;
+        self.key == key
+            && Rc::ptr_eq(&self.fonts, &painter.fonts)
+            && self.document_items.len() == l.body_items.len()
+            && self
+                .document_items
+                .iter()
+                .zip(&l.body_items)
+                .all(|(stored, live)| same_scrolled_item(stored, live, l.scroll))
+            && self
+                .chrome
+                .as_ref()
+                .is_none_or(|(_, items)| items == &l.static_items)
+    }
+
+    unsafe fn capture(
+        target: HDC,
+        painter: &SettingsPainter<'_>,
+        key: RasterKey,
+        document: Rect,
+    ) -> Option<Self> {
+        let l = painter.layout;
+        // Bound retained text as well as GDI memory. The authoritative
+        // renderer still draws very long or otherwise exceptional panes.
+        let mut label_bytes = 0usize;
+        let mut items = Vec::with_capacity(l.body_items.len());
+        for item in &l.body_items {
+            if let Item::Text(_, text, ..) = item {
+                label_bytes = label_bytes.checked_add(text.len())?;
+                if label_bytes > 256 * 1024 {
+                    return None;
+                }
+            }
+            let mut normal = item.clone();
+            normal.moved_y(l.scroll);
+            let r = normal.bounds();
+            if r.w > 0 && r.h > 0 && intersection(r, document) != Some(r) {
+                return None;
+            }
+            items.push(normal);
+        }
+
+        let p = painter.palette;
+        let surface = unsafe { Surface::new(target, document)? };
+        if !unsafe { fill(surface.dc, document, p.surface) } {
+            return None;
+        }
+        unsafe {
+            SetBkMode(surface.dc, TRANSPARENT as i32);
+            draw_items(surface.dc, &items, l.dpi, p, &painter.fonts);
+        }
+        // The document and optional chrome share a single ~16 MiB budget.
+        let combined = i64::from(document.w) * i64::from(document.h)
+            + i64::from(l.client.w) * i64::from(l.client.h);
+        let chrome = if chrome_cache_fits(l.client) && combined <= MAX_PANEL_PIXELS as i64 {
+            unsafe { Surface::new(target, l.client) }
+                .filter(|surface| unsafe {
+                    fill(surface.dc, l.client, p.background)
+                        && painter.draw(surface.dc, PanelPaint::ScrollBackdrop)
+                })
+                .map(|surface| (surface, l.static_items.clone()))
+        } else {
+            None
+        };
+        Some(Self {
+            key,
+            fonts: Rc::clone(&painter.fonts),
+            document_items: items,
+            document: surface,
+            chrome,
+        })
+    }
+}
+
 #[cfg(windows)]
 impl SettingsRasterCache {
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub(crate) fn clear_entrance(&mut self) {
+        self.entry = None;
+        self.last_scroll = None;
+    }
+
+    pub(crate) fn clear_scroll(&mut self) {
+        self.scroll = None;
+        self.scroll_rejected = None;
+    }
+
+    /// Draw an active vertical scroll frame into the caller's private
+    /// backing DC. The caller supplies the existing ordinary fallback and
+    /// retires the bank when scrolling stops. No HWND or global cache.
+    pub(crate) unsafe fn paint_scroll(
+        &mut self,
+        target: HDC,
+        painter: &SettingsPainter<'_>,
+        monitor: usize,
+    ) -> bool {
+        self.clear_entrance();
+        let l = painter.layout;
+        let Some((document, dst)) = scroll_document(l) else {
+            self.clear_scroll();
+            return false;
+        };
+        if target.is_null()
+            || painter.fonts.0.iter().any(|font| font.is_null())
+            || unsafe {
+                GetObjectType(target) != OBJ_MEMDC as u32
+                    || GetGraphicsMode(target) != GM_COMPATIBLE
+                    || GetMapMode(target) != MM_TEXT
+                    || GetDeviceCaps(target, BITSPIXEL as i32) != 32
+                    || GetDeviceCaps(target, PLANES as i32) != 1
+            }
+        {
+            self.clear_scroll();
+            return false;
+        }
+        let device = |r: Rect| DeviceRect::new(r.x, r.y, r.w, r.h);
+        let region = SettingsMotionRegion {
+            clip: device(l.viewport),
+            content: device(document),
+            contour: l
+                .sheet_contour()
+                .map(|(r, radius)| PanelContour::new(device(r), radius)),
+        };
+        let mut key = unsafe { RasterKey::new(target, painter, monitor, region) };
+        key.scroll = 0;
+        key.rail = None;
+        key.fixed_focus = None;
+        key.body_focus = None;
+        if self
+            .scroll
+            .as_ref()
+            .is_some_and(|r| !r.matches(key, painter))
+        {
+            self.clear_scroll();
+        }
+        if self.scroll_rejected == Some(key) {
+            return false;
+        }
+        self.scroll_rejected = None;
+        if self.scroll.is_none() {
+            self.scroll = unsafe { ScrollRaster::capture(target, painter, key, document) };
+        }
+        let Some(raster) = self.scroll.as_ref() else {
+            self.scroll_rejected = Some(key);
+            return false;
+        };
+        let Some(source_y) = dst.y.checked_add(l.scroll) else {
+            self.clear_scroll();
+            return false;
+        };
+        let backdrop = match raster.chrome.as_ref() {
+            Some((chrome, _)) => unsafe { chrome.copy_to(target, l.client) },
+            None => unsafe { painter.draw(target, PanelPaint::ScrollBackdrop) },
+        };
+        let composed = backdrop
+            && unsafe {
+                // Source coordinates refer to the normalized document; target
+                // coordinates use the live scroll offset and retain the dirty
+                // DC's actual clip (including complex clipping regions).
+                BitBlt(
+                    target,
+                    dst.x,
+                    dst.y,
+                    dst.w,
+                    dst.h,
+                    raster.document.dc,
+                    dst.x,
+                    source_y,
+                    SRCCOPY,
+                ) != 0
+                    && painter.draw(target, PanelPaint::ScrollOverlays)
+            };
+        if !composed {
+            self.clear_scroll();
+            self.scroll_rejected = Some(key);
+        }
+        composed
     }
 
     /// Returns false for any disqualified frame so the caller can render
@@ -2759,6 +3004,7 @@ impl SettingsRasterCache {
         region: SettingsMotionRegion,
         frame: Frame,
     ) -> bool {
+        self.clear_scroll();
         let l = painter.layout;
         if self
             .last_scroll
@@ -2855,6 +3101,8 @@ enum PanelPaint {
     Complete,
     Chrome,
     CapturedBody,
+    ScrollBackdrop,
+    ScrollOverlays,
 }
 
 #[cfg(windows)]
@@ -2887,7 +3135,12 @@ unsafe fn draw_layers(
                 RestoreDC(dc, saved);
                 return false;
             }
-            draw_items(dc, &l.static_items, l.dpi, palette, fonts);
+            if paint != PanelPaint::ScrollOverlays {
+                draw_items(dc, &l.static_items, l.dpi, palette, fonts);
+            }
+            if paint == PanelPaint::ScrollBackdrop {
+                return RestoreDC(dc, saved) != 0;
+            }
             let clip = SaveDC(dc);
             if clip != 0 {
                 let v = l.viewport;
@@ -2911,7 +3164,7 @@ unsafe fn draw_layers(
                 }
                 RestoreDC(dc, clip);
             }
-            let targets = if paint == PanelPaint::Complete {
+            let targets = if matches!(paint, PanelPaint::Complete | PanelPaint::ScrollOverlays) {
                 &l.targets
             } else {
                 &l.targets[..l.static_target_count]
@@ -3309,6 +3562,146 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn backup_scroll_raster_matches_the_ordinary_pane_at_exact_offsets() {
+        use crate::motion_surface::tests::Pixels;
+        let mut s = snapshot();
+        s.language = Language::Russian;
+        let mut status = example_backup();
+        status.sources = (0..5)
+            .map(|ix| BackupSourceStatus {
+                id: 100 + ix,
+                path: PathBuf::from(format!("C:/Synthetic Inputs/{ix}/Отчёты")),
+            })
+            .collect();
+        let make = |dpi, status: &BackupPanelStatus, y, note| {
+            SettingsLayout::new_with_feedback(
+                Rect::new(0, 0, px(dpi, 970), px(dpi, 510)),
+                dpi,
+                Section::Backup,
+                y,
+                &s,
+                PanelCaps {
+                    show_backups: true,
+                    ..Default::default()
+                },
+                Some(status),
+                None,
+                PanelFeedback {
+                    host: note,
+                    backup_error: None,
+                },
+            )
+        };
+        for (dpi, dark) in [(96, false), (144, true)] {
+            let finish = make(dpi, &status, i32::MAX, "Synthetic backup status A");
+            let client = finish.client;
+            let max = finish.max_scroll;
+            assert!(
+                max >= px(dpi, 200),
+                "fixture must use a genuinely long Backup pane"
+            );
+            let cached = Pixels::new(client.w, client.h);
+            let ordinary = Pixels::new(client.w, client.h);
+            let mut cache = SettingsRasterCache::default();
+            let mut warm_document = None;
+            let mut changed_status = status.clone();
+            changed_status.sources[1].path = PathBuf::from("C:/Synthetic Inputs/1/Замена");
+            for trial in 0..6 {
+                let y = [0, px(dpi, 37), max / 2, max, px(dpi, 51), max / 3][trial];
+                let (data, note) = if trial < 4 {
+                    (&status, "Synthetic backup status A")
+                } else {
+                    (&changed_status, "Synthetic backup status B")
+                };
+                let l = make(dpi, data, y, note);
+                assert_eq!(l.scroll, y);
+                let focus = l
+                    .targets()
+                    .iter()
+                    .find(|t| trial % 2 == 1 && matches!(t.hit, SettingsHit::BackupRemoveRoot(_)))
+                    .map(|t| t.hit)
+                    .or(Some(SettingsHit::Back));
+                let p = SettingsPainter::new(&l, Palette::standard(dark), focus);
+                unsafe {
+                    let mut slots = [0; 2];
+                    for (idx, target) in [cached.dc, ordinary.dc].into_iter().enumerate() {
+                        assert!(fill(target, client, 0x0071249b));
+                        slots[idx] = SaveDC(target);
+                        assert_ne!(slots[idx], 0);
+                        let clip = if trial % 2 == 0 {
+                            client
+                        } else {
+                            Rect::new(
+                                l.viewport.x - px(dpi, 1),
+                                l.viewport.y,
+                                l.viewport.w,
+                                l.viewport.h,
+                            )
+                        };
+                        assert!(
+                            IntersectClipRect(target, clip.x, clip.y, right(clip), bottom(clip))
+                                > 1
+                        );
+                        if trial == 2 {
+                            let hole = l.viewport.inset(px(dpi, 31), px(dpi, 61));
+                            assert!(
+                                ExcludeClipRect(
+                                    target,
+                                    hole.x,
+                                    hole.y,
+                                    hole.x + px(dpi, 20),
+                                    hole.y + px(dpi, 17),
+                                ) > 1,
+                            );
+                        }
+                    }
+                    assert!(
+                        cache.paint_scroll(cached.dc, &p, 1),
+                        "DPI {dpi}, trial {trial} fell back instead of using the native scroll layer"
+                    );
+                    assert!(p.draw_complete(ordinary.dc));
+                    assert_ne!(RestoreDC(cached.dc, slots[0]), 0);
+                    assert_ne!(RestoreDC(ordinary.dc, slots[1]), 0);
+                }
+                let have = exact_test_bitmap(cached.dc, client);
+                let want = exact_test_bitmap(ordinary.dc, client);
+                if let Some(index) = have.iter().zip(&want).position(|(a, b)| a != b) {
+                    panic!(
+                        "Backup scroll pixel changed at {dpi} DPI, trial {trial}, offset={y}, ({},{}): {:06X} vs {:06X}",
+                        index % client.w as usize,
+                        index / client.w as usize,
+                        have[index],
+                        want[index],
+                    );
+                }
+                let scroll = cache.scroll.as_ref().unwrap();
+                if trial == 0 {
+                    warm_document = Some(scroll.document.dc);
+                } else if trial < 4 {
+                    assert_eq!(
+                        Some(scroll.document.dc),
+                        warm_document,
+                        "translation, rail or focus caused a scroll document rebuild",
+                    );
+                }
+                if trial >= 4 {
+                    assert!(
+                        scroll.document_items.iter().any(|item| {
+                            matches!(item, Item::Text(_, text, ..) if text.contains("Замена"))
+                        }),
+                        "cached scroll pane did not rebuild for the latest source label"
+                    );
+                }
+                assert!(cache.entry.is_none());
+            }
+            cache.clear_scroll();
+            assert!(cache.scroll.is_none() && cache.scroll_rejected.is_none());
+            cache.clear();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn stable_layers_reject_changed_labels_palette_focus_monitor_font_and_geometry() {
         use crate::motion_surface::tests::Pixels;
         let s = snapshot();
@@ -3377,6 +3770,7 @@ mod tests {
         let mut cache = SettingsRasterCache {
             entry: Some(entry),
             last_scroll: Some(0),
+            ..Default::default()
         };
         let scrolled = make("Backup status A", 75, r);
         assert_eq!(
