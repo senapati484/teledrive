@@ -205,6 +205,8 @@ jobs:
                       raise ValueError(f"{check} did not cover all four window transitions")
           except (OSError, ValueError) as e:
               print(f"Windows GUI resize evidence failed: {e}", file=sys.stderr)
+              detail = str(e).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=Native Windows GUI evidence::{detail}")
               raise SystemExit(1) from None
           print("Native Windows offline library ready; resize passed: " + ", ".join(stages) + "; " +
                 ", ".join(f"{name}={report[name]}" for name in checks))
@@ -222,6 +224,17 @@ jobs:
                 "; reduced tab: " + str(report["reduced_tab_verified"]) +
                 "; live HWND Per-Monitor V2 DPI: " + str(report["window_dpi"]))
           '@
+
+          function Stop-NativeGuiSmoke([string]$launchName, [string]$fallback, [string]$details) {
+            $reported = $details -split '\r?\n' |
+              Where-Object { $_.StartsWith('RE-TeleDrive smoke failed: ') } |
+              Select-Object -Last 1
+            $reason = if ($reported) { $reported.Substring('RE-TeleDrive smoke failed: '.Length).Trim() } else { $fallback }
+            if (-not $reason) { $reason = $fallback }
+            $annotation = $reason.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error title=Native Windows GUI smoke ($launchName)::$annotation"
+            throw "Native Windows GUI smoke ($launchName): $reason"
+          }
 
           function Invoke-OfflineSmoke([string]$launchName) {
             $report = Join-Path $profileDir ($launchName + '.resize-smoke.json')
@@ -277,12 +290,14 @@ jobs:
               if (-not $proc.HasExited) {
                 $proc.Kill($true)
                 $proc.WaitForExit()
-                if ($stderr.Wait(2000) -and $stderr.Result) { Write-Host $stderr.Result }
-                throw 'Windows GUI resize smoke did not finish within 45 seconds.'
+                $details = if ($stderr.Wait(2000)) { $stderr.Result } else { '' }
+                if ($details) { Write-Host $details }
+                Stop-NativeGuiSmoke $launchName 'The fixture did not finish within 45 seconds.' $details
               }
               if ($proc.ExitCode -ne 0) {
-                if ($stderr.Wait(1000) -and $stderr.Result) { Write-Host $stderr.Result }
-                throw "Windows GUI resize smoke exited with code $($proc.ExitCode)."
+                $details = if ($stderr.Wait(1000)) { $stderr.Result } else { '' }
+                if ($details) { Write-Host $details }
+                Stop-NativeGuiSmoke $launchName "The fixture exited with code $($proc.ExitCode) without a detailed assertion." $details
               }
               if (-not $windowAudited) { throw 'The runner did not observe an active, auditable GUI window.' }
               Write-Host 'App window, loaded modules and descendants sampled; checking the resize evidence.'
