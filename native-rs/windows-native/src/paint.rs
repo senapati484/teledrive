@@ -5021,12 +5021,21 @@ mod tests {
                 s.filters.size = SizeRange::All;
                 s.language = lang;
                 let a = Layout::new(client, dpi, &s, 0);
-                s.category = Some(FileCategory::Images);
-                let b = Layout::new(client, dpi, &s, 0);
-                assert!(a.category(0).w >= b.category(0).w + px(dpi, 14));
-                assert!(b.category(2).w >= a.category(2).w + px(dpi, 14));
-                assert!(a.category(1).x > b.category(1).x);
-                assert_eq!(b.category(1).x, b.category(0).right() + px(dpi, 8));
+                for selected in [FileCategory::Images, FileCategory::Zip] {
+                    s.category = Some(selected);
+                    let b = Layout::new(client, dpi, &s, 0);
+                    let index = CATEGORIES
+                        .iter()
+                        .position(|c| *c == Some(selected))
+                        .unwrap();
+                    assert!(a.category(0).w >= b.category(0).w + px(dpi, 14));
+                    assert!(
+                        b.category(index).w >= a.category(index).w + px(dpi, 14),
+                        "selected {selected:?} at {dpi} DPI for {lang:?} did not add its checkmark width",
+                    );
+                    assert!(a.category(1).x > b.category(1).x);
+                    assert_eq!(b.category(1).x, b.category(0).right() + px(dpi, 8));
+                }
                 s.category = None;
                 let back = Layout::new(client, dpi, &s, 0);
                 assert_eq!(a.chips.categories, back.chips.categories);
