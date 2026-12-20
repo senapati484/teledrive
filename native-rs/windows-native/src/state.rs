@@ -103,24 +103,91 @@ impl Theme {
 pub enum Language {
     #[default]
     English,
+    BrazilianPortuguese,
+    Spanish,
+    TraditionalChinese,
+    SimplifiedChinese,
+    Hindi,
+    French,
+    Indonesian,
+    Japanese,
+    German,
     Russian,
 }
 impl Language {
+    pub const ALL: [Self; 11] = [
+        Self::English,
+        Self::BrazilianPortuguese,
+        Self::Spanish,
+        Self::TraditionalChinese,
+        Self::SimplifiedChinese,
+        Self::Hindi,
+        Self::French,
+        Self::Indonesian,
+        Self::Japanese,
+        Self::German,
+        Self::Russian,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::English => "en",
+            Self::BrazilianPortuguese => "pt-BR",
+            Self::Spanish => "es",
+            Self::TraditionalChinese => "zh-TW",
+            Self::SimplifiedChinese => "zh-CN",
+            Self::Hindi => "hi",
+            Self::French => "fr",
+            Self::Indonesian => "id",
+            Self::Japanese => "ja",
+            Self::German => "de",
             Self::Russian => "ru",
         }
     }
-    pub fn text(self, en: &'static str, ru: &'static str) -> &'static str {
-        if self == Self::Russian { ru } else { en }
-    }
-    fn from_wire(s: &str) -> Self {
-        if s == "ru" {
-            Self::Russian
-        } else {
-            Self::English
+
+    pub fn endonym(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::BrazilianPortuguese => "Português (Brasil)",
+            Self::Spanish => "Español",
+            Self::TraditionalChinese => "繁體中文",
+            Self::SimplifiedChinese => "简体中文",
+            Self::Hindi => "हिन्दी",
+            Self::French => "Français",
+            Self::Indonesian => "Bahasa Indonesia",
+            Self::Japanese => "日本語",
+            Self::German => "Deutsch",
+            Self::Russian => "Русский",
         }
+    }
+
+    pub fn text<'a>(self, en: &'a str, ru: &'a str) -> &'a str {
+        let i = match self {
+            Self::English => return en,
+            Self::Russian => return ru,
+            Self::BrazilianPortuguese => 0,
+            Self::Spanish => 1,
+            Self::TraditionalChinese => 2,
+            Self::SimplifiedChinese => 3,
+            Self::Hindi => 4,
+            Self::French => 5,
+            Self::Indonesian => 6,
+            Self::Japanese => 7,
+            Self::German => 8,
+        };
+        crate::localization::lookup(en, i).unwrap_or(en)
+    }
+
+    pub fn settings_key(self, key: &str) -> Option<&'static str> {
+        let locale = Self::ALL.into_iter().position(|lang| self == lang)?;
+        crate::localization::setting(key, locale)
+    }
+
+    pub fn from_wire(s: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|lang| lang.as_str() == s)
+            .unwrap_or_default()
     }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
