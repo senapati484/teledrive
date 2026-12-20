@@ -517,8 +517,16 @@ impl std::fmt::Debug for AccountPresentation {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Recovery {
+    pub(crate) token: String,
+    pub labels: std::sync::Arc<[String]>,
+    pub selected: std::collections::BTreeSet<usize>,
+    pub start: usize,
+}
 #[derive(Clone, Debug)]
 pub struct Snapshot {
+    pub recovery: Option<Recovery>,
     pub scope: Scope,
     pub rows: Vec<Row>,
     pub breadcrumbs: Vec<Crumb>,
@@ -581,6 +589,7 @@ impl Snapshot {
             usage_bytes: 0,
             sync_interval: SyncInterval::default(),
             storage_summary: None,
+            recovery: None,
             native_write_notice: None,
             backup: BackupSnapshot::default(),
             proxy: ProxySnapshot::default(),
@@ -688,6 +697,10 @@ impl Snapshot {
 
 // Intentionally not Debug: login actions contain sensitive input.
 pub enum Action {
+    ScanRecovery,
+    SelectRecovery(usize),
+    PageRecovery(usize),
+    RestoreMissing,
     Backup(BackupRequest),
     SetProxy(ProxyChange),
     RequestThumbnails {
@@ -800,6 +813,8 @@ impl Action {
                 | Self::SetLanguage(_)
                 | Self::SetSyncInterval(_)
                 | Self::SwitchChannel(_)
+                | Self::ScanRecovery
+                | Self::RestoreMissing
                 | Self::SetDesktopPreference(_, _)
                 | Self::ConfigureTelegram { .. }
                 | Self::RetryTelegram

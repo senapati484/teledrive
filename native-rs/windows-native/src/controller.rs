@@ -1623,6 +1623,20 @@ fn ready_text(m: &Model) -> String {
 }
 fn view_action(action: Action, m: &mut Model) -> Result<bool, String> {
     match action {
+        Action::SelectRecovery(index) | Action::PageRecovery(index) => {
+            let view = m
+                .frame
+                .recovery
+                .as_mut()
+                .filter(|r| index < r.labels.len())
+                .ok_or("Scan again")?;
+            if matches!(action, Action::PageRecovery(_)) {
+                view.start = index;
+            } else if !view.selected.remove(&index) {
+                view.selected.insert(index);
+            }
+            Ok(false)
+        }
         Action::Navigate(s) => {
             m.navigate(s);
             m.frame.status = ready_text(m);
@@ -2295,7 +2309,38 @@ async fn io_action(
             .await?;
             Ok(lang.text("Language saved", "Язык сохранён").into())
         }
+        Action::ScanRecovery => {
+            m.frame.recovery = None;
+            let result = session
+                .command(json!({"action":"windows_scan_recovery"}))
+                .await
+                .map_err(|_| {
+                    l.text(
+                        "Sync and check write access before scanning.",
+                        "Синхронизируйте каталог и проверьте право записи.",
+                    )
+                })?;
+            m.frame.recovery = Some(crate::state::Recovery {
+                token: result["token"]
+                    .as_str()
+                    .ok_or("Missing scan ID")?
+                    .to_owned(),
+                labels: serde_json::from_value::<Vec<String>>(result["labels"].clone())
+                    .map_err(|_| "Invalid scan")?
+                    .into(),
+                ..Default::default()
+            });
+            Ok(String::new())
+        }
+        Action::RestoreMissing => {
+            let view = m.frame.recovery.take().ok_or("Scan again")?;
+            session.command(json!({"action":"windows_restore_missing","token":view.token,"selected":view.selected})).await
+                .map_err(|_| l.text("Could not confirm restore. Sync and scan again.", "Восстановление не подтверждено. Повторите синхронизацию и поиск."))?;
+            storage_summary(session, m).await;
+            Ok(l.text("Files restored", "Файлы восстановлены").into())
+        }
         Action::SwitchChannel(target) => {
+            m.frame.recovery = None;
             permits(m, "refresh")?;
             session.command(json!({"action":"windows_switch_channel","target":target})).await
                 .map_err(|_| l.text("Choose your own private channel with a complete TeleDrive index. The current drive was not changed.", "Нужен ваш личный закрытый канал с полным индексом TeleDrive. Текущий диск не изменён.").to_owned())?;
@@ -2381,6 +2426,7 @@ async fn io_action(
             auth(session, m, json!({"action":"login_qr"})).await
         }
         Action::Logout => {
+            m.frame.recovery = None;
             permits(m, "logout")?;
             auth(session, m, json!({"action":"logout"})).await
         }

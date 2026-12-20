@@ -49,6 +49,10 @@ pub enum SettingsHit {
     OpenTelegram,
     SwitchAccount,
     SwitchChannel,
+    ScanRecovery,
+    SelectRecovery(usize),
+    PageRecovery(usize),
+    RestoreMissing,
     CopyChannelId(i64),
     LogoutConfirm,
     OpenLink(&'static str),
@@ -1016,6 +1020,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 }
                 if section == Section::Storage {
                     self.usage();
+                    self.recovery_results();
                 }
                 let list = rows(section);
                 let mut from = 0;
@@ -1076,6 +1081,68 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 }
             }
         }
+    }
+    fn recovery_results(&mut self) {
+        let Some(view) = self.s.recovery.as_ref() else {
+            return;
+        };
+        let p = self.p;
+        let l = self.s.language;
+        let count = view.labels.len();
+        if count == 0 {
+            self.notice(l.text("No missing files found.", "Пропавших файлов не найдено."));
+            return;
+        }
+        let end = (view.start + 10).min(count);
+        let h = p(152) + i32::try_from(end - view.start).unwrap_or_default() * p(40);
+        let title = format!(
+            "{} {}–{} / {} · {}: {}",
+            l.text("Files", "Файлы"),
+            view.start + 1,
+            end,
+            count,
+            l.text("Selected", "Выбрано"),
+            view.selected.len()
+        );
+        self.begin_card(&title, "", h);
+        let mut y = p(48);
+        for (i, label) in view.labels.iter().enumerate().take(end).skip(view.start) {
+            let rect = self.r(p(20), y, self.w - p(40), p(36));
+            let mark = if view.selected.contains(&i) {
+                "☑"
+            } else {
+                "☐"
+            };
+            let text = format!("{mark}  {label}");
+            self.items.text(rect, text.clone(), Type::Small, Tone::Text);
+            self.items.target(
+                (!self.s.busy).then_some(SettingsHit::SelectRecovery(i)),
+                rect,
+                text,
+            );
+            y += p(40);
+        }
+        let half = (self.w - p(60)) / 2;
+        self.action_button(
+            self.r(p(24), y, half, p(34)),
+            l.text("Previous", "Назад"),
+            (!self.s.busy && view.start > 0)
+                .then_some(SettingsHit::PageRecovery(view.start.saturating_sub(10))),
+            false,
+        );
+        self.action_button(
+            self.r(p(36) + half, y, half, p(34)),
+            l.text("Next", "Далее"),
+            (!self.s.busy && end < count).then_some(SettingsHit::PageRecovery(end)),
+            false,
+        );
+        self.action_button(
+            self.r(p(24), y + p(44), self.w - p(48), p(36)),
+            l.text("Restore selected", "Восстановить выбранные"),
+            (!self.s.busy && !view.selected.is_empty()).then_some(SettingsHit::RestoreMissing),
+            true,
+        );
+        self.y += h + p(20);
     }
     fn proxy_view(&mut self, proxy: Option<&ProxyPanelStatus>) {
         let p = self.p;
@@ -2228,6 +2295,13 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             return None;
         }
         match key {
+            "storage_recovery"
+                if self.s.mode.is_telegram()
+                    && self.s.catalog_loaded
+                    && self.s.capabilities.restore =>
+            {
+                Some(SettingsHit::ScanRecovery)
+            }
             "change_channel" if self.s.mode.is_telegram() && self.s.permits("refresh") => {
                 Some(SettingsHit::SwitchChannel)
             }
@@ -2446,6 +2520,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     }
                     let hit = self.action(row.key);
                     let label = match hit {
+                        Some(SettingsHit::ScanRecovery) => lang.text("Scan", "Найти"),
                         Some(SettingsHit::SwitchAccount | SettingsHit::SwitchChannel) => {
                             lang.text("Switch", "Выбрать")
                         }

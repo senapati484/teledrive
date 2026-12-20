@@ -621,6 +621,27 @@ impl State {
         let frame = self.ctl.snapshot();
         let lang = frame.language;
         match hit {
+            SettingsHit::ScanRecovery if !frame.busy && frame.capabilities.restore => {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::ScanRecovery);
+            }
+            SettingsHit::SelectRecovery(i) => self.dispatch(h, Action::SelectRecovery(i)),
+            SettingsHit::PageRecovery(i) => self.dispatch(h, Action::PageRecovery(i)),
+            SettingsHit::RestoreMissing if !frame.busy && frame.capabilities.restore => {
+                let text=lang.text("Add selected files to the drive? Older snapshots may include intentionally deleted files. Existing files are kept.","Добавить выбранные файлы на диск? В старых копиях могут быть намеренно удалённые файлы. Текущие файлы сохранятся.");
+                // SAFETY: the synchronous dialog borrows the live owner and terminated strings.
+                if unsafe {
+                    MessageBoxW(
+                        h,
+                        wide(text).as_ptr(),
+                        wide(lang.text("Restore files", "Восстановление файлов")).as_ptr(),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    self.dispatch(h, Action::RestoreMissing);
+                }
+            }
             SettingsHit::SwitchChannel
                 if frame.mode.is_telegram() && frame.permits("refresh") && !frame.busy =>
             {

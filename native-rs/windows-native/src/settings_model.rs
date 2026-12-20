@@ -924,13 +924,13 @@ const STORAGE: &[SettingRow] = &[
         "storage_recovery",
         "usage",
         Action,
-        Unavailable,
+        Telegram,
         None,
         "storage.recovery.button",
         "Recover files from prior indexes",
         "Восстановить из прежних каталогов",
-        "The original selectable historical and deleted-file recovery is not connected.",
-        "Выбор файлов для восстановления из предыдущих каталогов не подключён."
+        "Scan prior indexes and unlisted uploads. Requires write access to restore.",
+        "Поиск в прежних индексах и загрузках вне каталога. Для восстановления нужна запись."
     ),
     row!(
         "syncIntervalMs",
