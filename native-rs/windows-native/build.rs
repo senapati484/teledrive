@@ -1,5 +1,8 @@
+mod win_icon_res;
+
 fn main() {
     println!("cargo:rerun-if-changed=re-teledrive.manifest");
+    println!("cargo:rerun-if-changed=assets/app-icon/re-teledrive.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
@@ -9,6 +12,15 @@ fn main() {
         println!(
             "cargo:rustc-link-arg-bin=re-teledrive-native=/MANIFESTINPUT:{}",
             file.display()
+        );
+        let ico = include_bytes!("assets/app-icon/re-teledrive.ico");
+        let resources = win_icon_res::from_ico(ico).expect("invalid bundled application ICO");
+        let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap())
+            .join("re-teledrive-icon.res");
+        std::fs::write(&output, resources).expect("write Windows application icon resource");
+        println!(
+            "cargo:rustc-link-arg-bin=re-teledrive-native={}",
+            output.display()
         );
     }
 }

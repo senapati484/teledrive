@@ -16,6 +16,26 @@ pub(super) struct DesktopState {
     startup_decided: bool,
     pub taskbar_created: Option<u32>,
     last_notice: u64,
+    icons: Option<crate::app_icon::WindowIcons>,
+    icon_dpi: u32,
+}
+
+impl DesktopState {
+    pub(super) unsafe fn set_app_icon(&mut self, h: HWND, dpi: u32) {
+        if self.icon_dpi == dpi {
+            return;
+        }
+        self.icon_dpi = dpi;
+        if let Some(icons) = crate::app_icon::WindowIcons::load(dpi) {
+            icons.apply(h);
+            self.icons = Some(icons);
+        }
+    }
+    pub(super) unsafe fn verifies_app_icon(&self, h: HWND, dpi: u32) -> bool {
+        self.icons
+            .as_ref()
+            .is_some_and(|icons| icons.verify_window(h, dpi))
+    }
 }
 
 impl State {
@@ -57,6 +77,8 @@ pub(super) unsafe fn initial_visibility(h: HWND, data: &WindowData) {
         let Ok(mut state) = data.state.try_borrow_mut() else {
             return;
         };
+        let dpi = state.depth;
+        state.desktop.set_app_icon(h, dpi);
         if state.smoke || state.desktop.startup_decided || state.closing {
             return;
         }

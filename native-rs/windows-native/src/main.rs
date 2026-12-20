@@ -3,6 +3,8 @@
 #[cfg(windows)]
 use re_teledrive_native::{controller, state};
 #[cfg(windows)]
+mod app_icon;
+#[cfg(windows)]
 mod desktop_platform;
 #[cfg(windows)]
 mod dialog_backdrop;

@@ -442,6 +442,10 @@ mod windows {
         /// # Safety
         /// HWND must be live and owned by this UI thread until the tray object is dropped.
         pub unsafe fn install(window: HWND) -> Result<Self, Error> {
+            let dpi = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(window) }.max(96);
+            if let Some(source) = crate::app_icon::Icon::load(dpi, true) {
+                return unsafe { Self::install_with_icon(window, source.handle()) };
+            }
             // SAFETY: null module + stock icon pointer is a documented shared resource.
             let icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
             Self::install_owned(window, icon, false)
