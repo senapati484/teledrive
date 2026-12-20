@@ -1,0 +1,889 @@
+//! The Win32 surface only enqueues commands and polls prepared snapshots. The
+//! session, runtime, file data, sorting and all storage/Telegram I/O stay on
+//! one background actor. Captured path and data never cross through an HWND.
+use crate::state::{Action, Auth, Mode, Model, Preview, QrCode, Scope, Snapshot};
+use re_teledrive::native_session::Session;
+use re_teledrive_catalog::{self as cat, TeleFile};
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread::{self, JoinHandle},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::{mpsc, watch};
+
+const QUEUE_LIMIT: usize = 32;
+const MAX_LOCAL_BATCH: usize = 1000;
+const MAX_LIVE_BATCH: usize = 100;
+const MAX_UPLOAD_BATCH: usize = 64;
+
+#[derive(Default)]
+struct Mailbox {
+    frame: Option<Snapshot>,
+    progress: Option<String>,
+    completed_io: bool,
+    completed_views: usize,
+}
+type Shared = Arc<Mutex<Mailbox>>;
+fn publish(shared: &Shared, frame: Snapshot, completed_io: bool, completed_views: usize) {
+    // Allocation and destruction of old frame rows happen outside the lock.
+    let old = {
+        let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
+        m.progress = None;
+        m.completed_io |= completed_io;
+        m.completed_views = m.completed_views.saturating_add(completed_views);
+        m.frame.replace(frame)
+    };
+    drop(old);
+}
+fn progress(shared: &Shared, text: String) {
+    shared.lock().unwrap_or_else(|e| e.into_inner()).progress = Some(text);
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub struct Controller {
+    snapshot: Snapshot,
+    sender: Option<mpsc::Sender<Action>>,
+    stop: watch::Sender<bool>,
+    mailbox: Shared,
+    worker: Option<JoinHandle<()>>,
+    pending_io: bool,
+    pending_views: usize,
+    closing: bool,
+}
+impl Controller {
+    pub fn start(profile: PathBuf, live: bool, writable: bool) -> Result<Self, String> {
+        let mode = Mode::from_flags(live, writable)?;
+        let (sender, rx) = mpsc::channel(QUEUE_LIMIT);
+        let (stop, halt) = watch::channel(false);
+        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let out = Arc::clone(&mailbox);
+        let worker = thread::Builder::new()
+            .name("RE-TeleDrive Session".into())
+            .spawn(move || {
+                match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt.block_on(run_actor(profile, mode, rx, halt, &out)),
+                    Err(_) => {
+                        let mut s = Snapshot::starting(mode);
+                        s.auth = Auth::Unavailable;
+                        s.busy = false;
+                        s.status = "Could not start the storage worker".into();
+                        publish(&out, s, true, 0);
+                    }
+                }
+            })
+            .map_err(|_| "Could not start the storage worker".to_owned())?;
+        Ok(Self {
+            snapshot: Snapshot::starting(mode),
+            sender: Some(sender),
+            stop,
+            mailbox,
+            worker: Some(worker),
+            pending_io: true,
+            pending_views: 0,
+            closing: false,
+        })
+    }
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+    pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
+        if self.closing {
+            return Err("RE-TeleDrive is closing".into());
+        }
+        let action = if let Action::Open(id) = action {
+            match self.snapshot.row(&id) {
+                Some(f) if f.is_dir => Action::Open(id),
+                Some(_) if self.snapshot.permits("preview") => Action::Preview(id),
+                Some(_) => return Err("Preview unavailable; use Download".into()),
+                None => return Err("This item is no longer visible".into()),
+            }
+        } else {
+            action
+        };
+        let io = action.is_io();
+        if io && self.pending_io {
+            return Err("Another storage operation is still running".into());
+        }
+        self.sender
+            .as_ref()
+            .ok_or("Storage worker is not available")?
+            .try_send(action)
+            .map_err(|e| match e {
+                mpsc::error::TrySendError::Full(_) => "Storage worker queue is full".to_owned(),
+                mpsc::error::TrySendError::Closed(_) => {
+                    "Storage worker is not available".to_owned()
+                }
+            })?;
+        if io {
+            self.pending_io = true;
+            self.snapshot.busy = true;
+            self.snapshot.status = self
+                .snapshot
+                .language
+                .text("Working…", "Выполняется…")
+                .into();
+        } else {
+            self.pending_views = self.pending_views.saturating_add(1);
+        }
+        Ok(())
+    }
+    /// True while another paint pulse will be needed, even when no disk task is busy.
+    pub fn has_pending(&self) -> bool {
+        if self.closing {
+            !self.shutdown_ready()
+        } else {
+            self.pending_io || self.pending_views > 0
+        }
+    }
+    /// Synchronous and nonblocking: call after window events or from WM_TIMER.
+    pub fn poll(&mut self) -> bool {
+        let update = self
+            .mailbox
+            .try_lock()
+            .ok()
+            .map(|mut m| std::mem::take(&mut *m));
+        let mut change = false;
+        if let Some(Mailbox {
+            frame,
+            progress,
+            completed_io,
+            completed_views,
+        }) = update
+        {
+            if completed_io {
+                self.pending_io = false;
+            }
+            self.pending_views = self.pending_views.saturating_sub(completed_views);
+            if let Some(frame) = frame {
+                self.snapshot = frame;
+                change = true;
+            }
+            if let Some(text) = progress {
+                self.snapshot.status = text;
+                change = true;
+            }
+            if self.closing {
+                let closed = self
+                    .snapshot
+                    .language
+                    .text("Closing storage…", "Закрывается хранилище…");
+                if self.snapshot.status != closed {
+                    self.snapshot.status = closed.into();
+                    change = true;
+                }
+            }
+            let busy = self.pending_io || self.closing;
+            if self.snapshot.busy != busy {
+                self.snapshot.busy = busy;
+                change = true;
+            }
+        }
+        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
+            self.sender = None;
+            self.pending_views = 0;
+            if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
+                self.snapshot.auth = Auth::Unavailable;
+                self.snapshot.ready = false;
+                self.snapshot.catalog_loaded = false;
+                self.snapshot.capabilities = Default::default();
+                self.snapshot.rows.clear();
+                self.snapshot.selected.clear();
+                self.snapshot.folders.clear();
+                self.snapshot.preview = None;
+                self.snapshot.qr = None;
+                self.snapshot.status = self
+                    .snapshot
+                    .language
+                    .text("The storage worker stopped", "Модуль хранилища остановился")
+                    .into();
+                self.snapshot.busy = false;
+                self.pending_io = false;
+                change = true;
+            }
+        }
+        change
+    }
+    /// Stop admitting commands. An already executing write finishes normally
+    /// (or reports uncertainty); don't block the window waiting for it.
+    pub fn request_shutdown(&mut self) {
+        if !self.closing {
+            self.closing = true;
+            self.sender = None;
+            self.stop.send_replace(true);
+            self.snapshot.status = self
+                .snapshot
+                .language
+                .text("Closing storage…", "Закрывается хранилище…")
+                .into();
+            self.snapshot.busy = true;
+        }
+    }
+    pub fn shutdown_ready(&self) -> bool {
+        self.worker.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+impl Drop for Controller {
+    fn drop(&mut self) {
+        self.request_shutdown();
+    }
+}
+
+async fn sync_catalog(session: &mut Session, m: &mut Model) -> Result<(), String> {
+    m.frame.catalog_loaded = false;
+    session
+        .command(json!({"action":"sync"}))
+        .await
+        .map_err(|_| "Could not read the complete catalog; no changes were made".to_owned())?;
+    m.frame.catalog_loaded = true;
+    Ok(())
+}
+async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
+    let v = session
+        .command(json!({"action":"state"}))
+        .await
+        .map_err(|_| "Could not read the private profile".to_owned())?;
+    m.refresh_state(&v);
+    Ok(())
+}
+async fn run_actor(
+    profile: PathBuf,
+    mode: Mode,
+    mut rx: mpsc::Receiver<Action>,
+    mut stop: watch::Receiver<bool>,
+    out: &Shared,
+) {
+    let mut m = Model::new(mode);
+    let opening = Session::open(profile, mode.is_telegram(), mode == Mode::TelegramWritable);
+    let mut session = match tokio::select! {biased; _=stop.changed()=>return,r=opening=>r} {
+        Ok(s) => s,
+        Err(_) => {
+            m.frame.status = "Could not open the selected private profile".into();
+            m.frame.auth = Auth::Unavailable;
+            m.frame.busy = false;
+            publish(out, m.frame, true, 0);
+            return;
+        }
+    };
+    let boot = async {
+        state(&mut session, &mut m).await?;
+        if m.frame.ready {
+            if mode.is_telegram() {
+                sync_catalog(&mut session, &mut m).await?
+            } else {
+                m.frame.catalog_loaded = true;
+            }
+        }
+        Ok::<_, String>(())
+    };
+    let result = tokio::select! {biased;_=stop.changed()=>return,r=boot=>r};
+    m.frame.busy = false;
+    m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));
+    let _ = m.project(session.files(), now());
+    m.project_folders(session.files());
+    publish(out, m.frame.clone(), true, 0);
+    let mut deferred = None;
+    while !*stop.borrow() {
+        let next = if let Some(a) = deferred.take() {
+            Some(a)
+        } else {
+            tokio::select! {biased;_=stop.changed()=>break,a=rx.recv()=>a}
+        };
+        let Some(mut action) = next else {
+            break;
+        };
+        if *stop.borrow() {
+            break;
+        }
+        // Drop intermediate search strings while preserving the order of
+        // navigation/mutation barriers in the same queue.
+        let mut count = 1;
+        if matches!(action, Action::Search(_)) {
+            while let Ok(a) = rx.try_recv() {
+                if matches!(a, Action::Search(_)) {
+                    action = a;
+                    count += 1;
+                } else {
+                    deferred = Some(a);
+                    break;
+                }
+            }
+        }
+        let io = action.is_io();
+        if io {
+            progress(
+                out,
+                m.frame.language.text("Working…", "Выполняется…").into(),
+            );
+        }
+        let rebuild = match action {
+            action if action.is_io() => {
+                let result = io_action(action, &mut session, &mut m, out).await;
+                if let Err(e) = state(&mut session, &mut m).await {
+                    m.frame.status = e;
+                } else {
+                    m.frame.status = result.unwrap_or_else(|e| e);
+                }
+                m.project_folders(session.files());
+                true
+            }
+            action => match view_action(action, &mut m) {
+                Ok(rebuild) => rebuild,
+                Err(e) => {
+                    m.frame.status = e;
+                    false
+                }
+            },
+        };
+        if rebuild {
+            if let Err(e) = m.project(session.files(), now()) {
+                m.frame.rows.clear();
+                m.clear_selection();
+                m.frame.status = e;
+            }
+        }
+        m.frame.busy = false;
+        publish(out, m.frame.clone(), io, if io { 0 } else { count });
+    }
+    // Session drop closes only this app's profile/connection; no remote
+    // logout, deletion, implicit backup, or additional write on close.
+}
+fn ready_text(m: &Model) -> String {
+    let l = m.frame.language;
+    match m.frame.auth {
+        Auth::Phone => l.text("Sign in to Telegram", "Войдите в Telegram"),
+        Auth::Code => l.text("A login code was requested", "Запрошен код для входа"),
+        Auth::Password => l.text(
+            "Telegram requires your cloud password",
+            "Telegram запрашивает облачный пароль",
+        ),
+        Auth::Ready if !m.frame.catalog_loaded => l.text(
+            "Catalog unavailable. Refresh to retry.",
+            "Каталог недоступен. Обновите, чтобы повторить.",
+        ),
+        Auth::Ready if m.frame.mode == Mode::Offline => {
+            l.text("Local profile · offline", "Локальный профиль · офлайн")
+        }
+        Auth::Ready if m.frame.mode == Mode::TelegramReadOnly => {
+            l.text("Telegram · read only", "Telegram · только чтение")
+        }
+        Auth::Ready => l.text("Telegram · write enabled", "Telegram · запись разрешена"),
+        _ => l.text("Private profile unavailable", "Профиль недоступен"),
+    }
+    .into()
+}
+fn view_action(action: Action, m: &mut Model) -> Result<bool, String> {
+    match action {
+        Action::Navigate(s) => {
+            m.navigate(s);
+            m.frame.status = ready_text(m);
+            Ok(true)
+        }
+        Action::Open(id) => {
+            let f = m
+                .frame
+                .row(&id)
+                .filter(|f| f.is_dir)
+                .ok_or("This folder is no longer visible")?;
+            let path = f.path.clone();
+            if matches!(
+                m.frame.scope,
+                Scope::Recent | Scope::Starred | Scope::Search
+            ) {
+                m.navigate(Scope::Drive);
+            }
+            m.visit(&path);
+            Ok(true)
+        }
+        Action::Breadcrumb(i) => {
+            m.crumb(i)?;
+            Ok(true)
+        }
+        Action::Select { id, toggle, extend } => {
+            m.select(&id, toggle, extend)?;
+            Ok(false)
+        }
+        Action::SelectAll => {
+            m.select_all();
+            Ok(false)
+        }
+        Action::ClearSelection => {
+            m.clear_selection();
+            Ok(false)
+        }
+        Action::Search(q) => {
+            m.search(q);
+            Ok(true)
+        }
+        Action::SetGrid(grid) => {
+            m.frame.grid = grid;
+            Ok(false)
+        }
+        Action::SetSort(sort) => {
+            m.frame.sort = sort;
+            Ok(true)
+        }
+        Action::SetCategory(kind) => {
+            m.frame.category = kind;
+            Ok(true)
+        }
+        Action::SetFilters(f) => {
+            m.frame.filters = f;
+            Ok(true)
+        }
+        Action::DismissPreview => {
+            m.frame.preview = None;
+            Ok(false)
+        }
+        _ => Err("Unsupported local view action".into()),
+    }
+}
+fn permits(m: &Model, key: &str) -> Result<(), String> {
+    if m.frame.permits(key) {
+        Ok(())
+    } else {
+        Err(m
+            .frame
+            .language
+            .text(
+                "Not available in this view or mode",
+                "Недоступно в этом разделе или режиме",
+            )
+            .into())
+    }
+}
+fn visible(m: &Model, id: &str) -> Result<(), String> {
+    if m.frame.row(id).is_some() {
+        Ok(())
+    } else {
+        Err("This item is no longer visible".into())
+    }
+}
+fn selected(m: &Model, ids: &[String]) -> Result<(), String> {
+    let limit = if m.frame.mode.is_telegram() {
+        MAX_LIVE_BATCH
+    } else {
+        MAX_LOCAL_BATCH
+    };
+    if ids.is_empty() || ids.len() > limit {
+        return Err("Invalid selection size".into());
+    }
+    let set = ids.iter().collect::<std::collections::HashSet<_>>();
+    if set.len() != ids.len() {
+        return Err("Duplicate item in selection".into());
+    }
+    for id in ids {
+        visible(m, id)?;
+    }
+    Ok(())
+}
+fn folder_id(files: &[TeleFile], path: &str) -> Result<Option<String>, String> {
+    let p = cat::normalize_path(path);
+    if p == "/" {
+        return Ok(None);
+    }
+    if cat::under_backup(&p) {
+        return Err("Backups are read only".into());
+    }
+    let mut rows = files
+        .iter()
+        .filter(|f| f.active() && f.is_dir() && !f.is_backup() && f.full_path() == p);
+    let id = rows
+        .next()
+        .ok_or("Target folder unavailable")?
+        .id()
+        .to_owned();
+    if rows.next().is_some() {
+        return Err("Ambiguous target folder".into());
+    }
+    Ok(Some(id))
+}
+fn auth_value(s: &str) -> Result<&str, String> {
+    let max = 512;
+    if s.is_empty() || s.len() > max || s.chars().any(char::is_control) {
+        return Err("Invalid sign-in input".into());
+    }
+    Ok(s)
+}
+fn qr_from(v: &Value) -> Option<QrCode> {
+    let rows = v["qrMatrix"].as_array()?;
+    let n = rows.len();
+    if !(21..=177).contains(&n) {
+        return None;
+    }
+    let matrix = rows
+        .iter()
+        .map(|r| {
+            let a = r.as_array()?;
+            if a.len() != n {
+                return None;
+            }
+            a.iter().map(Value::as_bool).collect::<Option<Vec<_>>>()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let expires_at = v["expiresAt"].as_u64().filter(|x| *x > 0)?;
+    Some(QrCode { matrix, expires_at })
+}
+async fn command(session: &mut Session, q: Value) -> Result<Value, String> {
+    session
+        .command(q)
+        .await
+        .map_err(|_| "Operation could not be confirmed; refresh before retrying".into())
+}
+async fn edit(session: &mut Session, m: &mut Model, q: Value) -> Result<(), String> {
+    let result = command(session, q).await;
+    if result.is_err() && m.frame.mode.is_telegram() {
+        m.frame.catalog_loaded = false;
+    }
+    result.map(drop)
+}
+async fn auth(session: &mut Session, m: &mut Model, q: Value) -> Result<String, String> {
+    let result = session
+        .command(q)
+        .await
+        .map_err(|_| "Sign-in step could not be completed".to_owned())?;
+    m.refresh_state(&result);
+    if let Some(qr) = qr_from(&result) {
+        m.frame.qr = Some(qr);
+    }
+    if m.frame.ready && m.frame.mode.is_telegram() {
+        sync_catalog(session, m).await?;
+    }
+    Ok(ready_text(m))
+}
+async fn io_action(
+    action: Action,
+    session: &mut Session,
+    m: &mut Model,
+    out: &Shared,
+) -> Result<String, String> {
+    let l = m.frame.language;
+    match action {
+        Action::Refresh => {
+            permits(m, "refresh")?;
+            sync_catalog(session, m).await?;
+            Ok(l.text("Catalog refreshed", "Каталог обновлён").into())
+        }
+        Action::CreateFolder(name) => {
+            permits(m, "create_folder")?;
+            let folder = folder_id(session.files(), m.frame.path())?;
+            edit(
+                session,
+                m,
+                json!({"action":"create_folder","folderId":folder,"name":name}),
+            )
+            .await?;
+            Ok(l.text("Folder created", "Папка создана").into())
+        }
+        Action::Rename { id, name } => {
+            permits(m, "rename")?;
+            visible(m, &id)?;
+            edit(session, m, json!({"action":"rename","id":id,"name":name})).await?;
+            Ok(l.text("Item renamed", "Имя изменено").into())
+        }
+        Action::Move { ids, target } => {
+            permits(m, "move")?;
+            selected(m, &ids)?;
+            let folder = folder_id(session.files(), &target)?;
+            edit(
+                session,
+                m,
+                json!({"action":"move","ids":ids,"folderId":folder}),
+            )
+            .await?;
+            Ok(l.text("Selection moved", "Выбранные объекты перемещены")
+                .into())
+        }
+        Action::Star { id, starred } => {
+            permits(m, "star")?;
+            visible(m, &id)?;
+            edit(
+                session,
+                m,
+                json!({"action":"star","id":id,"starred":starred}),
+            )
+            .await?;
+            Ok(l.text("Star updated", "Избранное обновлено").into())
+        }
+        Action::Archive { ids, archived } => {
+            permits(m, "archive")?;
+            selected(m, &ids)?;
+            edit(
+                session,
+                m,
+                json!({"action":"archive","ids":ids,"archived":archived}),
+            )
+            .await?;
+            Ok(l.text("Archive updated", "Архив обновлён").into())
+        }
+        Action::Trash(ids) => {
+            permits(m, "trash")?;
+            selected(m, &ids)?;
+            edit(session, m, json!({"action":"trash","ids":ids})).await?;
+            Ok(l.text("Moved to Trash", "Перемещено в корзину").into())
+        }
+        Action::Restore(ids) => {
+            permits(m, "restore")?;
+            selected(m, &ids)?;
+            edit(session, m, json!({"action":"restore","ids":ids})).await?;
+            Ok(l.text("Restored", "Восстановлено").into())
+        }
+        Action::Delete(ids) => {
+            permits(m, "delete")?;
+            selected(m, &ids)?;
+            edit(session, m, json!({"action":"delete","ids":ids})).await?;
+            Ok(l.text(
+                "Deleted from the local profile",
+                "Удалено из локального профиля",
+            )
+            .into())
+        }
+        Action::Upload(paths) => {
+            permits(m, "upload")?;
+            if paths.is_empty() || paths.len() > MAX_UPLOAD_BATCH {
+                return Err("Choose 1–64 files per upload".into());
+            }
+            let folder = folder_id(session.files(), m.frame.path())?;
+            let total = paths.len();
+            for (i, path) in paths.iter().enumerate() {
+                progress(
+                    out,
+                    format!("{} {}/{total}", l.text("Uploading", "Загрузка"), i + 1),
+                );
+                if session.upload_path(path, folder.as_deref()).await.is_err() {
+                    if m.frame.mode.is_telegram() {
+                        m.frame.catalog_loaded = false;
+                    }
+                    return Err(format!(
+                        "{} {i}/{total}. {}",
+                        l.text("Uploaded", "Загружено"),
+                        l.text(
+                            "The next upload could not be confirmed.",
+                            "Следующую загрузку не удалось подтвердить."
+                        )
+                    ));
+                }
+            }
+            Ok(format!(
+                "{} {total}",
+                l.text("Files uploaded:", "Файлов загружено:")
+            ))
+        }
+        Action::Download { id, path } => {
+            permits(m, "download")?;
+            let f = m
+                .frame
+                .row(&id)
+                .filter(|f| !f.is_dir)
+                .ok_or("Select a downloadable file")?;
+            session
+                .download_path(&f.id, &path)
+                .await
+                .map_err(|_| "Download did not complete; no file was overwritten")?;
+            Ok(l.text("Download finished", "Скачивание завершено").into())
+        }
+        Action::Preview(id) => {
+            permits(m, "preview")?;
+            let name = m
+                .frame
+                .row(&id)
+                .filter(|f| !f.is_dir)
+                .ok_or("Select a file to preview")?
+                .name
+                .clone();
+            let content = session
+                .preview(&id)
+                .await
+                .map_err(|_| "A safe preview is not available for this file")?;
+            if !matches!(
+                content["kind"].as_str(),
+                Some("text" | "documentText" | "metadata")
+            ) {
+                return Err("This file cannot be previewed natively; use Download".into());
+            }
+            m.frame.preview = Some(Preview { name, content });
+            Ok(l.text("Preview ready", "Предпросмотр готов").into())
+        }
+        Action::SetTheme(theme) => {
+            permits(m, "settings")?;
+            command(
+                session,
+                json!({"action":"set_setting","key":"theme","value":theme.as_str()}),
+            )
+            .await?;
+            Ok(l.text("Appearance saved", "Оформление сохранено").into())
+        }
+        Action::SetLanguage(lang) => {
+            permits(m, "settings")?;
+            command(
+                session,
+                json!({"action":"set_setting","key":"language","value":lang.as_str()}),
+            )
+            .await?;
+            Ok(lang.text("Language saved", "Язык сохранён").into())
+        }
+        Action::LoginPhone(phone) if m.frame.auth == Auth::Phone => {
+            auth(
+                session,
+                m,
+                json!({"action":"login_phone","phone":auth_value(&phone)?}),
+            )
+            .await
+        }
+        Action::LoginCode(code) if m.frame.auth == Auth::Code => {
+            auth(
+                session,
+                m,
+                json!({"action":"login_code","code":auth_value(&code)?}),
+            )
+            .await
+        }
+        Action::LoginPassword(password) if m.frame.auth == Auth::Password => {
+            auth(
+                session,
+                m,
+                json!({"action":"login_password","password":auth_value(&password)?}),
+            )
+            .await
+        }
+        Action::LoginQr => {
+            permits(m, "login_qr")?;
+            auth(session, m, json!({"action":"login_qr"})).await
+        }
+        Action::Logout => {
+            permits(m, "logout")?;
+            auth(session, m, json!({"action":"logout"})).await
+        }
+        _ => Err("This action is not available".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn qr_never_exposes_an_auth_url_or_non_boolean_data() {
+        assert!(
+            qr_from(&json!({"qrMatrix":[[true]],"expiresAt":42,"url":"do not display"})).is_none()
+        );
+        let rows = vec![vec![true; 21]; 21];
+        let result =
+            qr_from(&json!({"qrMatrix":rows,"expiresAt":42,"url":"do not display"})).unwrap();
+        assert_eq!(result.matrix.len(), 21);
+        assert_eq!(result.expires_at, 42);
+    }
+    #[test]
+    fn mail_is_latest_and_retains_completion_flag() {
+        let m = Arc::new(Mutex::new(Mailbox::default()));
+        let mut a = Snapshot::starting(Mode::Offline);
+        a.status = "old".into();
+        publish(&m, a, true, 0);
+        let mut b = Snapshot::starting(Mode::Offline);
+        b.status = "new".into();
+        publish(&m, b, false, 2);
+        progress(&m, "progress".into());
+        let merged = std::mem::take(&mut *m.lock().unwrap());
+        assert_eq!(merged.frame.unwrap().status, "new");
+        assert!(merged.completed_io);
+        assert_eq!(merged.completed_views, 2);
+        assert_eq!(merged.progress.as_deref(), Some("progress"));
+    }
+    fn wait_for(c: &mut Controller, test: impl Fn(&Snapshot) -> bool) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            c.poll();
+            if test(c.snapshot()) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "condition never arrived: {}",
+                c.snapshot().status
+            );
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    #[test]
+    fn real_offline_actor_uploads_lists_previews_downloads_and_closes_safely() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("independent-profile");
+        let source = root.path().join("hello.txt");
+        let sink = root.path().join("downloaded.txt");
+        let body = b"Real local Session through the Windows worker";
+        std::fs::write(&source, body).unwrap();
+        let mut c = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut c, |s| s.ready && s.catalog_loaded && !s.busy);
+        assert_eq!(c.snapshot().mode, Mode::Offline);
+        assert!(c.snapshot().permits("download"));
+        c.dispatch(Action::CreateFolder("Docs".into())).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|f| f.name == "Docs")
+        });
+        let folder = c
+            .snapshot()
+            .rows
+            .iter()
+            .find(|f| f.name == "Docs")
+            .unwrap()
+            .id
+            .clone();
+        c.dispatch(Action::Open(folder)).unwrap();
+        assert!(c.has_pending());
+        wait_for(&mut c, |s| s.path() == "/Docs");
+        assert!(!c.has_pending());
+        c.dispatch(Action::Upload(vec![source])).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|f| f.name == "hello.txt")
+        });
+        let id = c
+            .snapshot()
+            .rows
+            .iter()
+            .find(|f| f.name == "hello.txt")
+            .unwrap()
+            .id
+            .clone();
+        c.dispatch(Action::Open(id.clone())).unwrap();
+        wait_for(&mut c, |s| s.preview.is_some() && !s.busy);
+        assert_eq!(
+            c.snapshot().preview.as_ref().unwrap().content["text"],
+            std::str::from_utf8(body).unwrap()
+        );
+        c.dispatch(Action::Download {
+            id: id.clone(),
+            path: sink.clone(),
+        })
+        .unwrap();
+        wait_for(&mut c, |s| !s.busy);
+        assert_eq!(std::fs::read(&sink).unwrap(), body);
+        c.dispatch(Action::Star { id, starred: true }).unwrap();
+        wait_for(&mut c, |s| !s.busy && s.rows.iter().any(|f| f.starred));
+        c.request_shutdown();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !c.shutdown_ready() {
+            c.poll();
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        assert!(c.dispatch(Action::Refresh).is_err());
+        // Reopen proves the original profile lock was released, not leaked.
+        let mut next = Controller::start(profile, false, false).unwrap();
+        wait_for(&mut next, |s| s.ready && s.catalog_loaded && !s.busy);
+        next.request_shutdown();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !next.shutdown_ready() {
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+}

@@ -1772,6 +1772,7 @@ name = "re-teledrive-native"
 version = "0.1.0"
 dependencies = [
  "re-teledrive",
+ "re-teledrive-catalog",
  "serde",
  "serde_json",
  "tempfile",

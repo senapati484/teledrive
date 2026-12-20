@@ -1,0 +1,745 @@
+//! UI-facing state. No paths to account files, session credentials, telegram
+//! calls, window handles, or catalog mutations belong in this projection.
+use re_teledrive_catalog::{self as cat, TeleFile, ViewOptions, ViewScope};
+pub use re_teledrive_catalog::{DateRange, FileCategory, SearchFilters, SizeRange, ViewSort};
+use serde_json::Value;
+use std::{
+    collections::{BTreeSet, HashSet},
+    path::PathBuf,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scope {
+    #[default]
+    Drive,
+    Recent,
+    Starred,
+    Archived,
+    Trash,
+    Backups,
+    Search,
+    Settings,
+}
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Drive => "drive",
+            Self::Recent => "recent",
+            Self::Starred => "starred",
+            Self::Archived => "archived",
+            Self::Trash => "trash",
+            Self::Backups => "backups",
+            Self::Search => "search",
+            Self::Settings => "settings",
+        }
+    }
+    pub(crate) fn root(self) -> &'static str {
+        if self == Self::Backups {
+            cat::BACKUP_ROOT
+        } else {
+            "/"
+        }
+    }
+    fn view(self) -> Option<ViewScope> {
+        Some(match self {
+            Self::Drive => ViewScope::Drive,
+            Self::Recent => ViewScope::Recent,
+            Self::Starred => ViewScope::Starred,
+            Self::Archived => ViewScope::Archive,
+            Self::Trash => ViewScope::Trash,
+            Self::Backups => ViewScope::Backups,
+            Self::Search => ViewScope::Search,
+            Self::Settings => return None,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Offline,
+    TelegramReadOnly,
+    TelegramWritable,
+}
+impl Mode {
+    pub fn from_flags(live: bool, writable: bool) -> Result<Self, String> {
+        match (live, writable) {
+            (false, false) => Ok(Self::Offline),
+            (true, false) => Ok(Self::TelegramReadOnly),
+            (true, true) => Ok(Self::TelegramWritable),
+            _ => Err("Remote write requires Telegram mode".into()),
+        }
+    }
+    pub fn is_telegram(self) -> bool {
+        self != Self::Offline
+    }
+    pub fn can_write(self) -> bool {
+        self != Self::TelegramReadOnly
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+    fn from_wire(s: &str) -> Self {
+        match s {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    English,
+    Russian,
+}
+impl Language {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Russian => "ru",
+        }
+    }
+    pub fn text(self, en: &'static str, ru: &'static str) -> &'static str {
+        if self == Self::Russian { ru } else { en }
+    }
+    fn from_wire(s: &str) -> Self {
+        if s == "ru" {
+            Self::Russian
+        } else {
+            Self::English
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Auth {
+    #[default]
+    Starting,
+    Phone,
+    Code,
+    Password,
+    Ready,
+    Unavailable,
+}
+impl Auth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Phone => "phone",
+            Self::Code => "code",
+            Self::Password => "password",
+            Self::Ready => "ready",
+            Self::Unavailable => "unavailable",
+        }
+    }
+    fn from_wire(s: &str) -> Self {
+        match s {
+            "phone" => Self::Phone,
+            "code" => Self::Code,
+            "password" => Self::Password,
+            "ready" => Self::Ready,
+            _ => Self::Unavailable,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capabilities {
+    pub create_folder: bool,
+    pub rename: bool,
+    pub move_items: bool,
+    pub star: bool,
+    pub archive: bool,
+    pub trash: bool,
+    pub restore: bool,
+    pub upload: bool,
+    pub download: bool,
+    pub preview: bool,
+    pub refresh: bool,
+    pub settings: bool,
+    pub delete: bool,
+    pub logout: bool,
+    pub login_qr: bool,
+}
+impl Capabilities {
+    pub fn allows(self, key: &str) -> bool {
+        match key {
+            "create_folder" => self.create_folder,
+            "rename" => self.rename,
+            "move" => self.move_items,
+            "star" => self.star,
+            "archive" => self.archive,
+            "trash" => self.trash,
+            "restore" => self.restore,
+            "upload" | "load_file" => self.upload,
+            "download" | "download_url" | "download_path" => self.download,
+            "preview" => self.preview,
+            "refresh" | "sync" => self.refresh,
+            "settings" | "set_setting" => self.settings,
+            "delete" => self.delete,
+            "logout" => self.logout,
+            "login_qr" => self.login_qr,
+            _ => false,
+        }
+    }
+    pub(crate) fn from_wire(data: &Value, mode: Mode, auth: Auth) -> Self {
+        let mut set = HashSet::new();
+        if let Some(tags) = data.as_array() {
+            set.extend(tags.iter().filter_map(Value::as_str));
+        }
+        let any = |tags: &[&str]| tags.iter().any(|t| set.contains(t));
+        let ready = auth == Auth::Ready;
+        let write = ready && mode.can_write();
+        Self {
+            create_folder: write && any(&["create_folder"]),
+            rename: write && any(&["rename"]),
+            move_items: write && any(&["move"]),
+            star: write && any(&["star"]),
+            archive: write && any(&["archive"]),
+            trash: write && any(&["trash"]),
+            restore: write && any(&["restore"]),
+            upload: write && any(&["upload", "load_file"]),
+            download: ready && any(&["download", "download_url", "download_path"]),
+            preview: ready && any(&["preview"]),
+            refresh: ready && (mode == Mode::Offline || any(&["sync", "refresh"])),
+            settings: ready && any(&["set_setting", "settings"]),
+            delete: ready && mode == Mode::Offline && any(&["delete"]),
+            logout: ready && mode.is_telegram() && any(&["logout"]),
+            login_qr: auth == Auth::Phone && mode.is_telegram() && any(&["login_qr"]),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: u64,
+    pub mime: String,
+    pub starred: bool,
+    pub archived: bool,
+    pub trashed: bool,
+}
+impl Row {
+    pub(crate) fn from_file(f: &TeleFile) -> Self {
+        let last = f.number("lastOpenedAt");
+        Self {
+            id: f.id().to_owned(),
+            name: f.name().to_owned(),
+            path: if f.is_dir() {
+                f.full_path()
+            } else {
+                cat::normalize_path(f.folder_path())
+            },
+            is_dir: f.is_dir(),
+            size: f.number("size"),
+            modified: if last > 0 {
+                last
+            } else {
+                f.number("uploadedAt")
+            },
+            mime: f.mime().to_owned(),
+            starred: f.flag("starred"),
+            archived: f.flag("archived"),
+            trashed: f.flag("trashed"),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crumb {
+    pub name: String,
+    pub path: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QrCode {
+    pub matrix: Vec<Vec<bool>>,
+    pub expires_at: u64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview {
+    pub name: String,
+    pub content: Value,
+}
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub scope: Scope,
+    pub rows: Vec<Row>,
+    pub breadcrumbs: Vec<Crumb>,
+    pub folders: Vec<Row>,
+    pub selected: Vec<String>,
+    pub grid: bool,
+    pub query: String,
+    pub status: String,
+    pub busy: bool,
+    pub ready: bool,
+    pub catalog_loaded: bool,
+    pub mode: Mode,
+    pub capabilities: Capabilities,
+    pub theme: Theme,
+    pub language: Language,
+    pub usage_bytes: u64,
+    pub auth: Auth,
+    pub category: Option<FileCategory>,
+    pub filters: SearchFilters,
+    pub sort: ViewSort,
+    pub preview: Option<Preview>,
+    pub qr: Option<QrCode>,
+}
+impl Snapshot {
+    pub fn starting(mode: Mode) -> Self {
+        Self {
+            scope: Scope::Drive,
+            rows: vec![],
+            breadcrumbs: vec![Crumb {
+                name: "My Drive".into(),
+                path: "/".into(),
+            }],
+            folders: vec![],
+            selected: vec![],
+            grid: false,
+            query: String::new(),
+            status: "Opening the private profile…".into(),
+            busy: true,
+            ready: false,
+            catalog_loaded: false,
+            mode,
+            capabilities: Capabilities::default(),
+            theme: Theme::System,
+            language: Language::English,
+            usage_bytes: 0,
+            auth: Auth::Starting,
+            category: None,
+            filters: SearchFilters::default(),
+            sort: ViewSort::NameAsc,
+            preview: None,
+            qr: None,
+        }
+    }
+    pub fn permits(&self, key: &str) -> bool {
+        if !self.capabilities.allows(key) {
+            return false;
+        }
+        if !self.catalog_loaded
+            && matches!(
+                key,
+                "create_folder"
+                    | "rename"
+                    | "move"
+                    | "star"
+                    | "archive"
+                    | "trash"
+                    | "restore"
+                    | "upload"
+                    | "load_file"
+                    | "download"
+                    | "download_url"
+                    | "download_path"
+                    | "preview"
+                    | "delete"
+            )
+        {
+            return false;
+        }
+        match key {
+            "delete" | "restore" => self.scope == Scope::Trash,
+            "rename" | "move" | "star" | "archive" | "trash" => {
+                !matches!(self.scope, Scope::Trash | Scope::Backups | Scope::Settings)
+            }
+            "create_folder" | "upload" | "load_file" => self.scope == Scope::Drive,
+            "download" | "download_url" | "download_path" | "preview" => {
+                !matches!(self.scope, Scope::Trash | Scope::Settings)
+            }
+            _ => true,
+        }
+    }
+    pub fn row(&self, id: &str) -> Option<&Row> {
+        self.rows.iter().find(|f| f.id == id)
+    }
+    pub fn path(&self) -> &str {
+        self.breadcrumbs
+            .last()
+            .map_or(self.scope.root(), |f| f.path.as_str())
+    }
+}
+
+// Intentionally not Debug: login actions contain sensitive input.
+pub enum Action {
+    Navigate(Scope),
+    Open(String),
+    Breadcrumb(usize),
+    Select {
+        id: String,
+        toggle: bool,
+        extend: bool,
+    },
+    SelectAll,
+    ClearSelection,
+    Search(String),
+    SetGrid(bool),
+    SetSort(ViewSort),
+    SetCategory(Option<FileCategory>),
+    SetFilters(SearchFilters),
+    Refresh,
+    CreateFolder(String),
+    Rename {
+        id: String,
+        name: String,
+    },
+    Move {
+        ids: Vec<String>,
+        target: String,
+    },
+    Star {
+        id: String,
+        starred: bool,
+    },
+    Archive {
+        ids: Vec<String>,
+        archived: bool,
+    },
+    Trash(Vec<String>),
+    Restore(Vec<String>),
+    Delete(Vec<String>),
+    Upload(Vec<PathBuf>),
+    Download {
+        id: String,
+        path: PathBuf,
+    },
+    Preview(String),
+    DismissPreview,
+    SetTheme(Theme),
+    SetLanguage(Language),
+    LoginPhone(String),
+    LoginCode(String),
+    LoginPassword(String),
+    LoginQr,
+    Logout,
+}
+impl Action {
+    pub(crate) fn is_io(&self) -> bool {
+        matches!(
+            self,
+            Self::Refresh
+                | Self::CreateFolder(_)
+                | Self::Rename { .. }
+                | Self::Move { .. }
+                | Self::Star { .. }
+                | Self::Archive { .. }
+                | Self::Trash(_)
+                | Self::Restore(_)
+                | Self::Delete(_)
+                | Self::Upload(_)
+                | Self::Download { .. }
+                | Self::Preview(_)
+                | Self::SetTheme(_)
+                | Self::SetLanguage(_)
+                | Self::LoginPhone(_)
+                | Self::LoginCode(_)
+                | Self::LoginPassword(_)
+                | Self::LoginQr
+                | Self::Logout
+        )
+    }
+}
+pub(crate) struct Model {
+    pub(crate) frame: Snapshot,
+    anchor: Option<String>,
+    selected: BTreeSet<String>,
+}
+impl Model {
+    pub(crate) fn new(mode: Mode) -> Self {
+        Self {
+            frame: Snapshot::starting(mode),
+            anchor: None,
+            selected: BTreeSet::new(),
+        }
+    }
+    pub(crate) fn refresh_state(&mut self, v: &Value) {
+        let now = Auth::from_wire(v["auth"].as_str().unwrap_or_default());
+        if self.frame.auth == Auth::Ready && now != Auth::Ready {
+            self.navigate(Scope::Drive);
+        }
+        self.frame.auth = now;
+        self.frame.ready = now == Auth::Ready;
+        if !self.frame.ready {
+            self.frame.catalog_loaded = false;
+        }
+        self.frame.capabilities = Capabilities::from_wire(&v["capabilities"], self.frame.mode, now);
+        self.frame.theme = Theme::from_wire(v["theme"].as_str().unwrap_or_default());
+        self.frame.language = Language::from_wire(v["language"].as_str().unwrap_or_default());
+        self.frame.usage_bytes = if self.frame.ready {
+            v["usageBytes"].as_u64().unwrap_or(0)
+        } else {
+            0
+        };
+        if now != Auth::Phone {
+            self.frame.qr = None;
+        }
+    }
+    pub(crate) fn navigate(&mut self, scope: Scope) {
+        self.frame.scope = scope;
+        self.frame.query.clear();
+        self.frame.preview = None;
+        self.frame.category = None;
+        self.frame.filters = SearchFilters::default();
+        self.frame.sort = if scope == Scope::Recent {
+            ViewSort::DateDesc
+        } else {
+            ViewSort::NameAsc
+        };
+        self.frame.breadcrumbs = root_crumbs(scope, self.frame.language);
+        self.frame.rows.clear();
+        self.clear_selection();
+    }
+    pub(crate) fn search(&mut self, text: String) {
+        let text: String = text.chars().filter(|c| !c.is_control()).take(256).collect();
+        if text.trim().is_empty() {
+            if self.frame.scope == Scope::Search {
+                self.navigate(Scope::Drive);
+            }
+            return;
+        }
+        if self.frame.scope != Scope::Search {
+            self.navigate(Scope::Search);
+        }
+        self.frame.query = text;
+        self.clear_selection();
+    }
+    pub(crate) fn visit(&mut self, path: &str) {
+        self.frame.breadcrumbs = crumbs(self.frame.scope, path, self.frame.language);
+        self.frame.preview = None;
+        self.clear_selection();
+    }
+    pub(crate) fn crumb(&mut self, i: usize) -> Result<(), String> {
+        if i >= self.frame.breadcrumbs.len() {
+            return Err("This folder is no longer visible".into());
+        }
+        self.frame.breadcrumbs.truncate(i + 1);
+        self.clear_selection();
+        Ok(())
+    }
+    pub(crate) fn select(&mut self, id: &str, toggle: bool, extend: bool) -> Result<(), String> {
+        let i = self
+            .frame
+            .rows
+            .iter()
+            .position(|f| f.id == id)
+            .ok_or("This item is no longer visible")?;
+        if extend {
+            if !toggle {
+                self.selected.clear();
+            }
+            let origin = self
+                .anchor
+                .as_deref()
+                .and_then(|a| self.frame.rows.iter().position(|f| f.id == a))
+                .unwrap_or(i);
+            for f in &self.frame.rows[i.min(origin)..=i.max(origin)] {
+                if self.selected.len() >= self.selection_limit() {
+                    break;
+                }
+                self.selected.insert(f.id.clone());
+            }
+        } else {
+            if !toggle {
+                self.selected.clear();
+            }
+            if toggle && self.selected.remove(id) {
+            } else if self.selected.len() < self.selection_limit() {
+                self.selected.insert(id.into());
+            }
+            self.anchor = Some(id.into());
+        }
+        self.sync_selected();
+        Ok(())
+    }
+    pub(crate) fn select_all(&mut self) {
+        self.selected = self
+            .frame
+            .rows
+            .iter()
+            .take(self.selection_limit())
+            .map(|r| r.id.clone())
+            .collect();
+        self.sync_selected();
+    }
+    fn selection_limit(&self) -> usize {
+        if self.frame.mode.is_telegram() {
+            100
+        } else {
+            1000
+        }
+    }
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+        self.frame.selected.clear();
+    }
+    fn sync_selected(&mut self) {
+        self.frame.selected = self
+            .frame
+            .rows
+            .iter()
+            .filter(|r| self.selected.contains(&r.id))
+            .map(|r| r.id.clone())
+            .collect();
+    }
+    pub(crate) fn project(&mut self, files: &[TeleFile], now: u64) -> Result<(), String> {
+        let path = self.frame.path().to_owned();
+        self.frame.breadcrumbs = crumbs(self.frame.scope, &path, self.frame.language);
+        self.frame.rows = if !self.frame.catalog_loaded {
+            vec![]
+        } else if let Some(scope) = self.frame.scope.view() {
+            cat::list_view(
+                files,
+                ViewOptions {
+                    scope,
+                    path: &path,
+                    query: &self.frame.query,
+                    filters: self.frame.filters,
+                    category: self.frame.category,
+                    sort: self.frame.sort,
+                },
+                now,
+            )
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(Row::from_file)
+            .collect()
+        } else {
+            vec![]
+        };
+        let visible: HashSet<_> = self.frame.rows.iter().map(|r| r.id.as_str()).collect();
+        self.selected.retain(|i| visible.contains(i.as_str()));
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|id| !visible.contains(id.as_str()))
+        {
+            self.anchor = None;
+        }
+        self.sync_selected();
+        Ok(())
+    }
+    pub(crate) fn project_folders(&mut self, files: &[TeleFile]) {
+        self.frame.folders = if self.frame.catalog_loaded && self.frame.capabilities.move_items {
+            let mut seen = HashSet::new();
+            let mut out = files
+                .iter()
+                .filter(|f| f.is_dir() && f.active() && !f.is_backup())
+                .map(Row::from_file)
+                .collect::<Vec<_>>();
+            out.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.id.cmp(&b.id)));
+            out.retain(|r| r.path != "/" && seen.insert(r.path.clone()));
+            out
+        } else {
+            vec![]
+        };
+    }
+}
+fn root_crumbs(scope: Scope, l: Language) -> Vec<Crumb> {
+    let name = match scope {
+        Scope::Drive => l.text("My Drive", "Мой диск"),
+        Scope::Recent => l.text("Recent", "Недавние"),
+        Scope::Starred => l.text("Starred", "Избранное"),
+        Scope::Archived => l.text("Archive", "Архив"),
+        Scope::Trash => l.text("Trash", "Корзина"),
+        Scope::Backups => l.text("Backups", "Резервные копии"),
+        Scope::Search => l.text("Search", "Поиск"),
+        Scope::Settings => l.text("Settings", "Настройки"),
+    };
+    vec![Crumb {
+        name: name.into(),
+        path: scope.root().into(),
+    }]
+}
+fn crumbs(scope: Scope, path: &str, l: Language) -> Vec<Crumb> {
+    let mut crumbs = root_crumbs(scope, l);
+    let path = cat::normalize_path(path);
+    let root = scope.root();
+    if path == root || !cat::within(&path, root) {
+        return crumbs;
+    }
+    let mut walking = if root == "/" {
+        String::new()
+    } else {
+        root.to_owned()
+    };
+    for n in path[root.len()..].split('/').filter(|s| !s.is_empty()) {
+        walking.push('/');
+        walking.push_str(n);
+        crumbs.push(Crumb {
+            name: n.into(),
+            path: walking.clone(),
+        });
+    }
+    crumbs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn files() -> Vec<TeleFile> {
+        let mut rows = vec![
+            cat::folder_record("/", "Документы", "local", 5),
+            cat::folder_record("/Документы", "Work", "local", 6),
+        ];
+        for n in ["a", "b", "c"] {
+            let mut item = cat::folder_record("/Документы/Work", n, "local", 7);
+            item.set("mime", "text/plain");
+            item.set("size", 30);
+            rows.push(item);
+        }
+        rows
+    }
+    #[test]
+    fn breadcrumbs_selection_and_filter_stay_with_the_visible_view() {
+        let mut m = Model::new(Mode::Offline);
+        m.frame.ready = true;
+        m.frame.catalog_loaded = true;
+        m.visit("/Документы/Work");
+        m.project(&files(), 100).unwrap();
+        assert_eq!(m.frame.breadcrumbs[2].path, "/Документы/Work");
+        assert_eq!(m.frame.rows.len(), 3);
+        let ids = m
+            .frame
+            .rows
+            .iter()
+            .map(|f| f.id.clone())
+            .collect::<Vec<_>>();
+        m.select(&ids[0], false, false).unwrap();
+        m.select(&ids[2], false, true).unwrap();
+        assert_eq!(m.frame.selected.len(), 3);
+        m.crumb(1).unwrap();
+        m.project(&files(), 100).unwrap();
+        assert!(m.frame.selected.is_empty());
+        assert_eq!(m.frame.rows[0].name, "Work");
+    }
+    #[test]
+    fn unknown_caps_and_readonly_actions_are_never_advertised() {
+        let v = serde_json::json!({"auth":"ready","capabilities":["write","star","download_path","delete","x"],"theme":"dark","language":"ru","usageBytes":42});
+        let mut m = Model::new(Mode::TelegramReadOnly);
+        m.refresh_state(&v);
+        m.frame.catalog_loaded = true;
+        assert!(!m.frame.permits("star") && !m.frame.permits("x") && !m.frame.permits("delete"));
+        assert!(m.frame.permits("download"));
+        assert_eq!(m.frame.theme, Theme::Dark);
+        assert_eq!(m.frame.usage_bytes, 42);
+        m.navigate(Scope::Trash);
+        assert!(!m.frame.permits("download"));
+        assert_eq!(m.frame.breadcrumbs[0].name, "Корзина");
+    }
+}
