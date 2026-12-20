@@ -26,6 +26,8 @@ mod search_smoke;
 mod settings_host;
 #[path = "window_settings_smoke.rs"]
 mod settings_smoke;
+#[path = "window_tab_latency_smoke.rs"]
+mod tab_latency_smoke;
 
 use crate::{
     controller::Controller,
@@ -79,6 +81,7 @@ struct WindowData {
     state: RefCell<State>,
     search: Rc<SearchEditColors>,
     clock: Rc<frame_clock::FrameClock>,
+    actor_wake: Option<frame_clock::ActorWake>,
     settings_back_buffer: RefCell<crate::motion_surface::MotionBackBuffer>,
     settings_retirement_pending: Cell<bool>,
     geometry_pending: Cell<bool>,
@@ -90,10 +93,23 @@ struct WindowData {
     search_pill_dirty: Cell<bool>,
 }
 impl WindowData {
-    fn new(state: State) -> Self {
+    fn new(mut state: State) -> Self {
+        // Explicitly keep the previous 75ms polling behavior only as the
+        // baseline in the isolated dual-mode HWND trial.
+        let polling_baseline = state.smoke
+            && std::env::var_os("RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC")
+                .is_some_and(|v| v == "polling");
+        let actor_wake = (!polling_baseline)
+            .then(frame_clock::ActorWake::new)
+            .flatten();
+        state.mailbox_event_active = actor_wake.is_some();
+        state
+            .ctl
+            .set_mailbox_wake(actor_wake.as_ref().map(frame_clock::ActorWake::callback));
         Self {
             search: Rc::clone(&state.search_edit),
             clock: Rc::clone(&state.frame_clock),
+            actor_wake,
             settings_back_buffer: RefCell::default(),
             settings_retirement_pending: Cell::new(false),
             state: RefCell::new(state),
@@ -234,7 +250,6 @@ unsafe fn apply_geometry(h: HWND, data: &WindowData) {
     s.search_suggestions.cancel_press();
     s.suggestion_hover = None;
     let l = s.layout(h);
-    s.scroll = l.scroll;
     if l.client.w > 0 && l.client.h > 0 && IsIconic(h) == 0 {
         s.edit_layout(h, font_changed);
         s.update_content_motion(h);
@@ -281,6 +296,9 @@ struct State {
     smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke,
     smoke_scroll_vblank_start: Option<u64>,
     smoke_visual_done: bool,
+    smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
+    smoke_tabs_only: bool,
+    mailbox_event_active: bool,
     smoke_drive_only: bool,
     smoke_create_enabled: bool,
     ignore_release: bool,
@@ -337,6 +355,9 @@ impl State {
             smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke::default(),
             smoke_scroll_vblank_start: None,
             smoke_visual_done: false,
+            smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
+            smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
+            mailbox_event_active: false,
             smoke_drive_only: smoke
                 && std::env::var_os("RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC")
                     .is_some_and(|v| v == "1"),
@@ -447,20 +468,6 @@ impl State {
         if self.closing {
             return;
         }
-        let forget = matches!(
-            a,
-            Action::Navigate(_)
-                | Action::Search(_)
-                | Action::Breadcrumb(_)
-                | Action::Open(_)
-                | Action::SetCategory(_)
-                | Action::SetFilters(_)
-                | Action::SetGrid(_)
-                | Action::SetSort(_)
-        );
-        if forget {
-            self.reset_drive_scroll();
-        }
         let clear_query = matches!(a, Action::Navigate(_) | Action::Breadcrumb(_));
         let open_folder = matches!(a, Action::Open(ref id) if self.ctl.snapshot().row(id).is_some_and(|row| row.is_dir));
         self.error = self.ctl.dispatch(a).err().unwrap_or_default();
@@ -493,7 +500,9 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        let smoke_limit = if self.smoke_drive_only {
+        let smoke_limit = if self.smoke_tabs_only {
+            42
+        } else if self.smoke_drive_only {
             24
         } else if search_host::synthetic_suggestions_enabled() {
             33
@@ -502,11 +511,12 @@ impl State {
         };
         if self.smoke && self.start.elapsed() > Duration::from_secs(smoke_limit) && !self.closing {
             let diagnosis = format!(
-                "Timed out after {} completed resize steps; scope {:?}, settings phase {}, Drive scroll phase {}, pending actor={}, pending Search={}",
+                "Timed out after {} completed resize steps; scope {:?}, settings phase {}, Drive scroll phase {}, click phase {}, pending actor={}, pending Search={}",
                 self.smoke_results.len(),
                 self.ctl.snapshot().scope,
                 self.smoke_settings.phase(),
                 self.smoke_drive_scroll.phase(),
+                self.smoke_tab_latency.phase(),
                 self.ctl.has_pending(),
                 self.suggestion_wait.is_some()
             );
@@ -528,7 +538,7 @@ impl State {
     unsafe fn update_mount_motion(&mut self, _h: HWND) {
         let snap = self.ctl.snapshot();
         let visible = snap.ready && snap.scope != Scope::Settings;
-        if (!self.smoke || self.smoke_settings.has_started_animation())
+        if (!self.smoke || self.smoke_settings.has_started_animation() || self.smoke_tabs_only)
             && visible
             && !self.mounted_drive
         {
@@ -546,7 +556,7 @@ impl State {
 
     fn motion_policy(&self) -> crate::motion::Policy {
         // Only this disposable, preseeded trial opts into Full Motion.
-        if self.smoke_drive_only {
+        if self.smoke_drive_only || self.smoke_tabs_only {
             return crate::motion::Policy::Full;
         }
         if self.smoke
@@ -1703,9 +1713,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut suggestions_drawn = None;
             let mut drive_drawn = false;
             let mut empty_drawn = None;
+            let mut tab_drive = None;
+            let mut shown_drive_scroll = None;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
-                let mut composited = false;
+                let mut settings_paint = (false, false, None);
                 // Stationary sheet AA uses a complete private backdrop even
                 // for a small damage rect. BeginPaint still clips the final
                 // publish to damage; only the moving content is cropped in
@@ -1721,16 +1733,49 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     output,
                     sample.is_some() || a.settings_scroll_pending(),
                     |buffer| {
-                        composited = a.paint_settings_frame(h, buffer, sample);
-                        true
+                        settings_paint = a.paint_settings_frame(h, buffer, sample);
+                        settings_paint.0
                     },
                 ) {
                     // Resource exhaustion must not expose an intermediate
                     // clear/alpha overlay on a visible window.
-                    a.paint_settings_frame(h, dc, None);
-                    composited = false;
+                    settings_paint = a.paint_settings_frame(h, dc, None);
                 }
+                let (drawn, composited, shown_scroll) = settings_paint;
                 EndPaint(h, &ps);
+                let ended = paint_started.map(|_| Instant::now());
+                if drawn
+                    && (!composited || sample.is_some_and(visible_motion))
+                    && let Some(scroll) = shown_scroll
+                {
+                    a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
+                }
+                if let Some(started) = paint_started
+                    && a.smoke_tabs_only
+                {
+                    let ended = ended.unwrap_or(started);
+                    // Geometry is read after marking EndPaint complete; it
+                    // doesn't inflate either latency or paint duration.
+                    let layout = a.settings_layout(h);
+                    let v = State::settings_body_rect(&layout);
+                    let dirty = Rect::from_win(ps.rcPaint);
+                    let proof = tab_latency_smoke::Paint {
+                        route: tab_latency_smoke::Route::Settings(a.settings.active),
+                        generation: a.settings_entrance_generation(),
+                        full_destination: covers_damage(dirty, Rect::new(v.x, v.y, v.w, v.h)),
+                        drawn,
+                        visible: drawn && (!composited || sample.is_some_and(visible_motion)),
+                        active: sample.is_some(),
+                        composited,
+                        started,
+                        ended,
+                    };
+                    if let Err(error) = tab_latency_smoke::record_paint(&mut a, proof) {
+                        a.smoke_error = Some(error);
+                        PostMessageW(h, WM_CLOSE, 0, 0);
+                    }
+                    return 0;
+                }
                 if let Some(started) = paint_started
                     && let Err(error) = settings_smoke::record_tab(
                         h,
@@ -1738,7 +1783,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         sample,
                         composited,
                         started,
-                        Instant::now(),
+                        ended.unwrap_or(started),
                     )
                 {
                     a.smoke_error = Some(error);
@@ -1827,7 +1872,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         render(
                             target,
                             damage,
-                            a.smoke && !measuring_drive && frame.ready && frame.catalog_loaded,
+                            a.smoke
+                                && !a.smoke_tab_latency.measuring()
+                                && !measuring_drive
+                                && frame.ready
+                                && frame.catalog_loaded,
                         ),
                         false,
                     )
@@ -1864,7 +1913,27 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     && dirty.y <= layout.list.y
                     && dirty.right() >= layout.list.right()
                     && dirty.bottom() >= layout.list.bottom();
-                if a.smoke && animated && !measuring_drive {
+                let visible_sample = empty_drawn.or(if animated { motion_sample } else { None });
+                if observed.drawn && ready && visible_sample.is_none_or(visible_motion) {
+                    shown_drive_scroll = a.drive_scroll_presentation(layout);
+                }
+                if let Some(started) = paint_started
+                    && a.smoke_tabs_only
+                {
+                    let sample = visible_sample;
+                    tab_drive = Some(tab_latency_smoke::Paint {
+                        route: tab_latency_smoke::Route::Drive(painted_scope),
+                        generation: a.drive_empty_entrance_generation(),
+                        full_destination: covers_damage(dirty, layout.motion_body()),
+                        drawn: observed.drawn && ready,
+                        visible: observed.drawn && sample.is_none_or(visible_motion),
+                        active: sample.is_some(),
+                        composited: sample.is_some(),
+                        started,
+                        ended: started, // stamped immediately after EndPaint
+                    });
+                }
+                if a.smoke && animated && !measuring_drive && !a.smoke_tabs_only {
                     if let Some(sample) = motion_sample {
                         if let Err(error) = settings_smoke::record(h, &mut a, layout, sample) {
                             a.smoke_error = Some(error);
@@ -1885,12 +1954,29 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
             EndPaint(h, &ps);
+            let ended = paint_started.map(|_| Instant::now());
+            if let Some(scroll) = shown_drive_scroll {
+                a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
+            }
+            if a.smoke_tabs_only {
+                if let Some(mut proof) = tab_drive {
+                    proof.ended = ended.unwrap_or(proof.started);
+                    if let Err(error) = tab_latency_smoke::record_paint(&mut a, proof) {
+                        a.smoke_error = Some(error);
+                        PostMessageW(h, WM_CLOSE, 0, 0);
+                    }
+                }
+                return 0;
+            }
             if let Some(started) = paint_started
                 && measuring_drive
             {
-                if let Err(error) =
-                    drive_scroll_smoke::record_paint(&mut a, drive_drawn, started, Instant::now())
-                {
+                if let Err(error) = drive_scroll_smoke::record_paint(
+                    &mut a,
+                    drive_drawn,
+                    started,
+                    ended.unwrap_or(started),
+                ) {
                     a.smoke_error = Some(error);
                     PostMessageW(h, WM_CLOSE, 0, 0);
                 }
@@ -1958,6 +2044,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_LBUTTONDOWN => {
             let (x, y) = coords(l);
+            if a.smoke_tabs_only
+                && let Err(error) = tab_latency_smoke::observe_down(&mut a, x, y, Instant::now())
+            {
+                a.smoke_error = Some(error);
+                PostMessageW(h, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if a.suggestion_capture {
                 a.suggestion_capture = false;
                 a.search_suggestions.cancel_press();
@@ -2116,7 +2209,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             let (x, y) = coords(l);
+            let accepted_at = a.smoke_tabs_only.then(Instant::now);
             if let Some(hit) = a.settings_pointer(h, x, y) {
+                if let Some(at) = accepted_at
+                    && let Err(error) =
+                        tab_latency_smoke::observe_settings_release(&mut a, hit, x, y, at)
+                {
+                    a.smoke_error = Some(error);
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                    return 0;
+                }
                 a.settings_action(h, hit);
             }
             return 0;
@@ -2165,6 +2267,15 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             ClientToScreen(h, &mut point);
             // Dispatch selection on button-up. A double-click opens only actual entries.
             if msg == WM_LBUTTONUP || matches!(hit, Hit::Cell(_)) {
+                if a.smoke_tabs_only
+                    && msg == WM_LBUTTONUP
+                    && let Err(error) =
+                        tab_latency_smoke::observe_drive_release(&mut a, hit, x, y, now)
+                {
+                    a.smoke_error = Some(error);
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                    return 0;
+                }
                 a.act_at(h, hit, msg == WM_LBUTTONDBLCLK, point);
             }
             return 0;
@@ -2249,6 +2360,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     drop(a);
     drop(_after);
     DefWindowProcW(h, msg, w, l)
+}
+
+fn visible_motion(sample: crate::motion::Frame) -> bool {
+    sample.opacity.is_finite() && sample.opacity.clamp(0.0, 1.0) * 255.0 >= 0.5
+}
+fn covers_damage(dirty: Rect, pane: Rect) -> bool {
+    pane.w > 0
+        && pane.h > 0
+        && dirty.x <= pane.x
+        && dirty.y <= pane.y
+        && dirty.right() >= pane.right()
+        && dirty.bottom() >= pane.bottom()
 }
 
 #[derive(Clone, Copy)]
@@ -2372,6 +2495,18 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
             && frame.catalog_loaded
             && s.error.is_empty();
         if !offline_ready || s.ctl.has_pending() {
+            return;
+        }
+        if s.smoke_tabs_only {
+            match tab_latency_smoke::advance(h, &mut s) {
+                Ok(false) => return,
+                Ok(true) => {
+                    s.confirmed_smoke = true;
+                    s.smoke_offline_ready = offline_ready;
+                }
+                Err(error) => s.smoke_error = Some(error),
+            }
+            PostMessageW(h, WM_CLOSE, 0, 0);
             return;
         }
         if s.smoke_drive_only {
@@ -2583,13 +2718,21 @@ fn report_resize_smoke(
         return Err("Resize smoke report path must be absolute.".into());
     }
     let expected = SMOKE_STEPS.as_slice();
-    if !offline_ready
-        || (state.smoke_drive_only && !steps.is_empty())
-        || (!state.smoke_drive_only && steps != expected)
-    {
+    let isolated = state.smoke_drive_only || state.smoke_tabs_only;
+    if !offline_ready || (isolated && !steps.is_empty()) || (!isolated && steps != expected) {
         return Err("Native offline smoke did not complete its expected stage sequence.".into());
     }
-    let mut report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
+    let mut report = if state.smoke_tabs_only {
+        serde_json::json!({
+            "schema": 1, "status": "passed", "tab_latency_only": true,
+            "offline_ready": offline_ready, "per_monitor_v2": true, "window_dpi": dpi,
+            "mailbox_event_active": state.mailbox_event_active,
+            "monitor_reported_hz": state.frame_clock.evidence_refresh_hz(),
+            "motion_clock": state.frame_clock.evidence_mode(),
+            "tab_latency": state.smoke_tab_latency.report(),
+        })
+    } else {
+        serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
        "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
        "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
        "rapid_settings_interruptions":settings.rapid_settings_interruptions,"rapid_drive_interruptions":settings.rapid_drive_interruptions,
@@ -2607,7 +2750,8 @@ fn report_resize_smoke(
        "drive_scroll_vblank_wakes":state.smoke_scroll_vblank_start.map(|start| state.frame_clock.vblank_frames().saturating_sub(start)),
        "drive_scroll":state.smoke_drive_scroll.report(state.frame_clock.evidence_refresh_hz()),
        "backups_create":state.smoke_create.report(),
-       "per_monitor_v2":true,"window_dpi":dpi});
+       "per_monitor_v2":true,"window_dpi":dpi})
+    };
     report["drive_only"] = state.smoke_drive_only.into();
     report["native_clock_diagnostic"] = serde_json::json!(state.frame_clock.native_diagnostic());
     let mut file = std::fs::OpenOptions::new()
@@ -2718,7 +2862,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
         }
         let mut message = MSG::default();
         loop {
-            match data.clock.next(win, &mut message) {
+            match data.clock.next(win, &mut message, data.actor_wake.as_ref()) {
                 frame_clock::Wake::Failed => {
                     DestroyWindow(win);
                     return Err("The Windows message loop failed.".into());
@@ -2735,6 +2879,17 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                         }
                     }
                     data.clock.after_present(win);
+                    continue;
+                }
+                frame_clock::Wake::Actor => {
+                    if IsWindow(win) != 0 {
+                        // Same nonblocking mailbox drain and route-adoption
+                        // code as the fallback application timer.
+                        SendMessageW(win, WM_TIMER, PULSE, 0);
+                        if smoke_test && IsWindow(win) != 0 {
+                            advance_resize_smoke(win, &data);
+                        }
+                    }
                     continue;
                 }
                 frame_clock::Wake::Message => {}

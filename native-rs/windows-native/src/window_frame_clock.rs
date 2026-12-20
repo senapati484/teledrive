@@ -32,6 +32,7 @@ type DeviceName = [u16; 32];
 pub(super) enum Wake {
     Message,
     Frame,
+    Actor,
     Quit,
     Failed,
 }
@@ -144,6 +145,24 @@ impl OwnedHandle {
 impl Drop for OwnedHandle {
     fn drop(&mut self) {
         unsafe { CloseHandle(self.raw()) };
+    }
+}
+
+/// Auto-reset, coalescing notice for the worker's published UI mailbox.
+pub(super) struct ActorWake(Arc<OwnedHandle>);
+impl ActorWake {
+    pub(super) fn new() -> Option<Self> {
+        OwnedHandle::event(false).map(|handle| Self(Arc::new(handle)))
+    }
+    fn raw(&self) -> HANDLE {
+        self.0.raw()
+    }
+    pub(super) fn callback(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let event = Arc::clone(&self.0);
+        Arc::new(move || {
+            // Worker posts to its owned kernel event, never a recyclable HWND.
+            unsafe { SetEvent(event.raw()) };
+        })
     }
 }
 
@@ -823,7 +842,12 @@ impl FrameClock {
 
     /// Wait for actual output/approximate timing or native messages without
     /// polling. A nested native modal does not consume outer present notices.
-    pub(super) unsafe fn next(&self, owner: HWND, msg: &mut MSG) -> Wake {
+    pub(super) unsafe fn next(
+        &self,
+        owner: HWND,
+        msg: &mut MSG,
+        actor: Option<&ActorWake>,
+    ) -> Wake {
         loop {
             if self.prefer_message.replace(false)
                 && unsafe { PeekMessageW(msg, null_mut(), 0, 0, PM_REMOVE) } != 0
@@ -836,14 +860,14 @@ impl FrameClock {
             }
             let worker = self.worker.get().filter(|_| self.watchdog.get().is_some());
             let timer = self.timer_handle().filter(|_| self.due.get().is_some());
-            if worker.is_none() && timer.is_none() {
+            if worker.is_none() && timer.is_none() && actor.is_none() {
                 return match unsafe { GetMessageW(msg, null_mut(), 0, 0) } {
                     -1 => Wake::Failed,
                     0 => Wake::Quit,
                     _ => Wake::Message,
                 };
             }
-            let mut objects = [null_mut(); 2];
+            let mut objects = [null_mut(); 3];
             let mut count = 0;
             if let Some(worker) = worker {
                 objects[count] = worker.ready.raw();
@@ -853,6 +877,12 @@ impl FrameClock {
                 objects[count] = timer;
                 count += 1;
             }
+            let actor_index = actor.map(|wake| {
+                let index = count;
+                objects[count] = wake.raw();
+                count += 1;
+                WAIT_OBJECT_0 + index as u32
+            });
             let timeout = self.watchdog.get().map_or(INFINITE, |deadline| {
                 ceil_millis(deadline.saturating_duration_since(Instant::now()))
             });
@@ -896,6 +926,10 @@ impl FrameClock {
                         }
                         None => {} // obsolete event already drained by a monitor transition
                     }
+                }
+                n if actor_index == Some(n) => {
+                    self.prefer_message.set(true);
+                    return Wake::Actor;
                 }
                 n if n == WAIT_OBJECT_0 + count as u32 => {
                     if unsafe { PeekMessageW(msg, null_mut(), 0, 0, PM_REMOVE) } != 0 {

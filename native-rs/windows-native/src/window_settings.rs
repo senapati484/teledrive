@@ -340,7 +340,6 @@ impl State {
             SettingsHit::Back => self.dispatch(h, Action::Navigate(Scope::Drive)),
             SettingsHit::ShowSections => {
                 self.settings.menu = true;
-                self.reset_settings_scroll();
                 self.settings.focus = None;
             }
             SettingsHit::EditProxy
@@ -386,7 +385,6 @@ impl State {
                 self.settings.active = section;
                 self.settings.menu = false;
                 if changed {
-                    self.reset_settings_scroll();
                     self.settings.focus = None;
                     SetTimer(h, PULSE, 75, None);
                 }
@@ -609,8 +607,9 @@ impl State {
         h: HWND,
         dc: HDC,
         frame: Option<crate::motion::Frame>,
-    ) -> bool {
+    ) -> (bool, bool, Option<super::scroll_host::ScrollPresentation>) {
         let l = self.settings_layout(h);
+        let shown_scroll = self.settings_scroll_presentation(&l);
         let painter = SettingsPainter::new(&l, self.colors, self.settings.focus);
         let active = frame.zip(l.motion_content());
         let can_reuse_layers = active.is_some() && !self.settings_scroll_pending();
@@ -652,9 +651,9 @@ impl State {
         if !composited {
             // Allocation/unsupported device fallback always paints one fully
             // opaque ordinary body; never publish an empty or half tween.
-            painter.draw_complete(dc);
+            return (painter.draw_complete(dc), false, shown_scroll);
         }
-        composited
+        (true, true, shown_scroll)
     }
 }
 

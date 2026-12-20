@@ -115,13 +115,15 @@ jobs:
           }
           $resizeEvidenceVerifier = @'
           import json
+          import math
           from pathlib import Path
           import stat
           import sys
 
           stages = ["grow", "shrink", "maximize", "restore"]
           checks = ["paint_checks", "edit_checks", "hit_checks", "pixel_checks"]
-          report_limit = 16 * 1024  # bounded JSON: Settings plus one long-list cadence trial
+          tabs_mode = {"tabs-polling": "polling", "tabs-event": "event"}.get(sys.argv[2])
+          report_limit = (24 if tabs_mode else 16) * 1024  # independently bounded synthetic evidence
           try:
               path = Path(sys.argv[1])
               info = path.lstat()
@@ -137,6 +139,47 @@ jobs:
               report = json.loads(raw.decode("utf-8"))
               if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
                   raise ValueError("expected resize smoke report schema 1")
+              if tabs_mode:
+                  if (report.get("tab_latency_only") is not True or report.get("status") != "passed"
+                      or report.get("offline_ready") is not True or report.get("per_monitor_v2") is not True
+                      or report.get("mailbox_event_active") is not (tabs_mode == "event")):
+                      raise ValueError("wrong packaged tab-latency fixture or actor notification mode")
+                  tabs = report.get("tab_latency", {})
+                  sizes = tabs.get("window_sizes", [])
+                  trials = tabs.get("trials", [])
+                  if tabs.get("verified") is not True or [x.get("window") for x in sizes] != ["normal", "maximized"] or len(trials) != 18:
+                      raise ValueError("the tab fixture did not measure the same nine clicks at both true HWND sizes")
+                  groups = ("normal_drive", "normal_settings", "maximized_drive", "maximized_settings")
+                  def duration(value):
+                      return type(value) in (float, int) and math.isfinite(value) and value >= 0
+                  for g in groups:
+                      stats = tabs.get(g, {})
+                      if stats.get("samples", 0) < 4 or any(not duration(stats.get(k)) for k in ("median_ms", "p95_ms", "max_ms")):
+                          raise ValueError("too few valid tab paints for " + g)
+                  boundaries = ("posted_down_to_message_ms", "posted_up_to_accepted_ms",
+                                "received_down_to_accepted_ms", "accepted_to_first_end_paint_ms",
+                                "accepted_to_first_paint_start_ms", "first_wm_paint_wall_ms")
+                  for window in ("normal", "maximized"):
+                      selected = [v for v in trials if v["window"] == window]
+                      expected = ["recent", "backups", "drive", "account", "appearance", "language", "security", "storage", "drive"]
+                      if [x.get("to") for x in selected] != expected:
+                          raise ValueError("tab destinations missing or out of order at " + window)
+                      if not selected[7].get("saw_visible_active_composite") or not selected[6].get("superseded_while_active"):
+                          raise ValueError("latest interrupted Settings transition not established at " + window)
+                      for t in selected:
+                          if t["outcome"] == "superseded_without_visible_paint":
+                              if t["to"] != "security" or t["accepted_to_first_end_paint_ms"] is not None:
+                                  raise ValueError("a missing visible frame was counted as tab latency")
+                          elif t["outcome"] not in {"painted", "painted_before_superseded"} or any(not duration(t.get(k)) for k in boundaries):
+                              raise ValueError("a required tab click or first target paint lacked timestamp evidence")
+                  print("Native accepted tab click to first destination frame (" + tabs_mode + "): " + json.dumps({
+                        "comparisons": {g: tabs[g] for g in groups},
+                        "window_sizes": sizes, "trials": trials,
+                        "monitor_reported_hz": report.get("monitor_reported_hz"),
+                        "motion_clock": report.get("motion_clock"),
+                  }, sort_keys=True))
+                  raise SystemExit(0)
+
               initial = sys.argv[2] == "initial-launch"
               drive_only = sys.argv[2] == "long-drive-scroll"
               if type(report.get("drive_only")) is not bool or report["drive_only"] != drive_only:
@@ -238,6 +281,15 @@ jobs:
                              or d.get("changes_without_a_new_wheel_message", 0) < 2
                              or d.get("settled_by_production_clock") is not True for d in dirs)):
                       raise ValueError("sustained native scrolling did not pass both directions and settle")
+                  dense = scroll.get("dense") or {}
+                  if (dense.get("wheel_messages") != 12 or dense.get("distinct_scroll_paints", 0) < 4
+                      or dense.get("viewport_boundaries_crossed", 0) < 3
+                      or dense.get("whole_batch_posted_before_first_changed_paint") is not True
+                      or dense.get("settled_by_production_clock") is not True
+                      or any(type(dense.get(k)) not in (float, int) or not math.isfinite(dense[k]) or dense[k] < 0
+                             for k in ("posted_span_ms", "first_post_to_first_changed_end_paint_ms",
+                                       "last_input_to_clock_inactive_observation_ms"))):
+                      raise ValueError("dense native wheel batch lacked a real first changed paint or natural settling")
                   scroll_wakes = report.get("drive_scroll_vblank_wakes")
                   if type(scroll_wakes) is not int or not 0 <= scroll_wakes <= native:
                       raise ValueError("the scroll trial did not identify its native vblank evidence")
@@ -309,18 +361,24 @@ jobs:
             $start.Environment.Remove('RE_TELEDRIVE_SEARCH_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_CREATE_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
               $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
               $start.Environment['RE_TELEDRIVE_CREATE_SYNTHETIC'] = '1'
             } elseif ($launchName -eq 'long-drive-scroll') {
               $start.Environment['RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC'] = '1'
+            } elseif ($launchName -in @('tabs-polling', 'tabs-event')) {
+              $start.Environment['RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC'] = $launchName.Substring(5)
             } else {
               $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
             $start.ArgumentList.Add('--smoke-test')
             $start.ArgumentList.Add('--profile')
-            $start.ArgumentList.Add($(if ($launchName -eq 'long-drive-scroll') { $scrollProfile } else { $profile }))
+            $launchProfile = if ($launchName -eq 'long-drive-scroll') { $scrollProfile }
+              elseif ($launchName -in @('tabs-polling', 'tabs-event')) { Join-Path $profileDir ($launchName + '-profile') }
+              else { $profile }
+            $start.ArgumentList.Add($launchProfile)
             # This run must use neither a connected Telegram account nor application
             # credentials. The in-process smoke test must verify all four resize
             # transitions and publish positive evidence; zero exit alone is not enough.
@@ -399,6 +457,8 @@ jobs:
           ConvertTo-Json -InputObject $synthetic -Depth 3 -Compress |
             Set-Content -LiteralPath (Join-Path $scrollProfile 'catalog.json') -Encoding utf8NoBOM -ErrorAction Stop
           Invoke-OfflineSmoke 'long-drive-scroll'
+          Invoke-OfflineSmoke 'tabs-polling'
+          Invoke-OfflineSmoke 'tabs-event'
 
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
