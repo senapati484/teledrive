@@ -447,6 +447,7 @@ impl State {
             }
             self.edit_layout(h, false);
             self.update_mount_motion(h);
+            self.reveal_new_backup_feedback();
             self.update_content_motion(h);
             self.transfer_notice(h);
             let l = self.layout(h);
