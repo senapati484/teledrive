@@ -32,6 +32,11 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsHit {
+    LockMethod(Option<crate::app_lock::Method>),
+    LockMinutes(i32),
+    SetShield(bool),
+    LockMinimized(bool),
+    LockNow,
     Back,
     ShowSections,
     Navigate(Section),
@@ -71,6 +76,10 @@ pub struct StorageStats {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct PanelCaps {
+    pub lock_method: Option<crate::app_lock::Method>,
+    pub lock_minutes: i32,
+    pub lock_minimized: bool,
+    pub shield: bool,
     pub preferences: bool,
     pub connect: bool,
     pub open_telegram: bool,
@@ -94,6 +103,10 @@ pub struct PanelCaps {
 impl Default for PanelCaps {
     fn default() -> Self {
         Self {
+            lock_method: None,
+            lock_minutes: 5,
+            lock_minimized: false,
+            shield: true,
             preferences: false,
             connect: false,
             open_telegram: false,
@@ -1010,6 +1023,35 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                             if row.availability == Availability::OtherPlatform {
                                 return false;
                             }
+                            if section == Section::Security {
+                                return match row.key {
+                                    "change_passcode" => matches!(
+                                        self.c.lock_method,
+                                        Some(
+                                            crate::app_lock::Method::Password
+                                                | crate::app_lock::Method::Pin
+                                        )
+                                    ),
+                                    "locking" | "auto_lock" | "lock_on_minimize" | "lock_now" => {
+                                        self.c.lock_method.is_some()
+                                    }
+                                    _ => true,
+                                };
+                            }
+                            if row.group == "channel"
+                                || row.group == "sync"
+                                || row.key.starts_with("storage_")
+                            {
+                                return self.s.mode.is_telegram()
+                                    && self.s.auth == Auth::Ready
+                                    && row.key != "storage_usage";
+                            }
+                            if row.key == "telegram_signin" {
+                                return self.c.connect;
+                            }
+                            if row.key == "telegram_logout" {
+                                return self.c.sign_out;
+                            }
                             !(matches!(section, Section::Storage) && row.key == "storage_usage"
                                 || matches!(section, Section::About) && row.key == "app_version")
                         })
@@ -1019,9 +1061,11 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     }
                     from = end;
                 }
-                match section {
-                    Section::Security=>self.notice(lang.text("This screen does not enable an app lock or shield the window unless the operating-system integration is available.","Этот экран не включает блокировку и не скрывает содержимое окна без работающей интеграции с Windows.")),
-                    _=>{}
+                if section == Section::Security {
+                    self.notice(lang.text(
+                        "The lock protects this profile window. It does not encrypt files on disk.",
+                        "Блокировка защищает окно этого профиля, но не шифрует файлы на диске.",
+                    ));
                 }
             }
         }
@@ -2035,7 +2079,22 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     }
     fn platform_toggle(&self, key: &str) -> Option<(bool, Option<SettingsHit>)> {
         let ready = self.s.ready && !self.s.busy;
+        if key == "app_lock" {
+            let on = self.c.lock_method.is_some();
+            return Some((
+                on,
+                ready.then_some(SettingsHit::LockMethod(
+                    (!on).then_some(crate::app_lock::Method::Device),
+                )),
+            ));
+        }
         let (current, make, dependent): (bool, fn(bool) -> SettingsHit, bool) = match key {
+            "privacy_shield" => (self.c.shield, SettingsHit::SetShield, true),
+            "lock_on_minimize" => (
+                self.c.lock_minimized,
+                SettingsHit::LockMinimized,
+                self.c.lock_method.is_some(),
+            ),
             "launch_at_login" => (self.c.auto_start?, SettingsHit::SetAutostart, true),
             "start_minimized_tray" => (
                 self.c.start_minimized?,
@@ -2119,6 +2178,11 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             return None;
         }
         match key {
+            "lock_now" if self.c.lock_method.is_some() => Some(SettingsHit::LockNow),
+            "change_passcode" => self
+                .c
+                .lock_method
+                .map(|method| SettingsHit::LockMethod(Some(method))),
             "notification_test" if self.c.notification_test && self.s.ready => {
                 Some(SettingsHit::TestNotification)
             }
@@ -2248,7 +2312,9 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                             p(34),
                         );
                         let value = ch.value.parse::<u32>().ok();
-                        let selected = run && ch.supported && value == self.c.sync_interval_ms;
+                        let selected = ch.supported
+                            && value == self.c.sync_interval_ms
+                            && row.key == "syncIntervalMs";
                         let hit = if run && ch.supported {
                             value.and_then(|v| {
                                 matches!(v, 0 | 15000 | 30000 | 60000 | 300000)
@@ -2256,6 +2322,35 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                             })
                         } else {
                             None
+                        };
+                        let (selected, hit) = match row.key {
+                            "unlock_method" => {
+                                use crate::app_lock::Method;
+                                let method = match ch.value {
+                                    "pin" => Method::Pin,
+                                    "alphanumeric" => Method::Password,
+                                    "device_biometric" => Method::Device,
+                                    _ => continue,
+                                };
+                                (
+                                    self.c.lock_method == Some(method),
+                                    (self.s.ready
+                                        && !self.s.busy
+                                        && self.c.lock_method != Some(method))
+                                    .then_some(SettingsHit::LockMethod(Some(method))),
+                                )
+                            }
+                            "auto_lock" => {
+                                let Ok(minutes) = ch.value.parse::<i32>() else {
+                                    continue;
+                                };
+                                (
+                                    self.c.lock_minutes == minutes,
+                                    (self.s.ready && !self.s.busy)
+                                        .then_some(SettingsHit::LockMinutes(minutes)),
+                                )
+                            }
+                            _ => (selected, hit),
                         };
                         self.items.shape(
                             dest,
@@ -2285,14 +2380,6 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         );
                         self.items.target(hit, dest, ch.title.get(lang));
                     }
-                    if !run {
-                        self.items.text(
-                            self.r(p(24), y + h - p(24), self.w - p(48), p(20)),
-                            lang.text("Not available in this build", "Недоступно в этой сборке"),
-                            Type::Small,
-                            Tone::Secondary,
-                        );
-                    }
                 }
                 SettingKind::Action | SettingKind::Toggle => {
                     let dest = self.r(self.w - p(24) - right_w, y + p(16), right_w, p(30));
@@ -2303,6 +2390,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     }
                     let hit = self.action(row.key);
                     let label = match hit {
+                        Some(SettingsHit::LockNow) => lang.text("Lock", "Заблокировать"),
+                        Some(SettingsHit::LockMethod(_)) => lang.text("Change", "Изменить"),
                         Some(SettingsHit::TelegramSignIn) => lang.text("Connect", "Подключить"),
                         Some(SettingsHit::SyncNow) if row.key == "storage_recalculate" => {
                             lang.text("Recalculate", "Пересчитать")

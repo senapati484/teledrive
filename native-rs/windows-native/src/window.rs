@@ -23,6 +23,8 @@ mod frame_clock;
 mod frame_diagnostics;
 #[path = "window_inactive_backdrop.rs"]
 mod inactive_backdrop;
+#[path = "window_lock.rs"]
+mod lock_host;
 #[path = "window_multiselect_smoke.rs"]
 mod multiselect_smoke;
 #[path = "window_new_folder_dialog.rs"]
@@ -402,6 +404,11 @@ struct State {
     worker_stop_reported: bool,
     inactive_backdrop: Option<inactive_backdrop::InactiveBackdrop>,
     privacy_since: Option<Instant>,
+    profile: PathBuf,
+    policy: crate::app_lock::Policy,
+    locked: bool,
+    unlock_failed: bool,
+    last_input: Instant,
     covered_focus: HWND,
     ready_at: Option<Instant>,
 }
@@ -498,6 +505,11 @@ impl State {
             worker_stop_reported: false,
             inactive_backdrop: None,
             privacy_since: None,
+            profile: PathBuf::new(),
+            policy: crate::app_lock::Policy::default(),
+            locked: false,
+            unlock_failed: false,
+            last_input: Instant::now(),
             covered_focus: null_mut(),
             ready_at: None,
         }
@@ -583,7 +595,7 @@ impl State {
         self.invalidate(hwnd);
     }
     unsafe fn edit_layout(&mut self, hwnd: HWND, apply_font: bool) {
-        if self.privacy_since.is_some() {
+        if self.locked || self.privacy_since.is_some() {
             self.hide_shielded_edits(hwnd);
             return;
         }
@@ -677,6 +689,13 @@ impl State {
     }
     unsafe fn pulse(&mut self, h: HWND) -> bool {
         let changed = self.ctl.poll();
+        if self.locked {
+            if changed {
+                self.hide_shielded_edits(h);
+                self.invalidate(h);
+            }
+            return self.closing && self.ctl.shutdown_ready();
+        }
         if !self.worker_stop_reported && self.ctl.worker_failed() {
             self.worker_stop_reported = true;
             crate::window_lifecycle::record(crate::window_lifecycle::Event::StorageWorkerStopped);
@@ -1274,10 +1293,7 @@ impl State {
             Some(2) if self.ctl.snapshot().can_upload_folder() => {
                 if let Some(path) = settings_host::choose_local_upload_folder(
                     h,
-                    lang.text(
-                        "Choose a folder to upload",
-                        "Выберите папку для загрузки",
-                    ),
+                    lang.text("Choose a folder to upload", "Выберите папку для загрузки"),
                 ) {
                     self.dispatch(h, Action::UploadFolder(path));
                 }
@@ -1869,13 +1885,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         PRIVACY_SHIELD_SYNC => {
             let _after = FlushAfterState(data, h);
             if let Ok(mut state) = data.state.try_borrow_mut() {
-                state.adopt_privacy_shield(h, data.external_deactivation.get());
+                let shield = state.policy.shield && data.external_deactivation.get();
+                if !state.locked {
+                    state.adopt_privacy_shield(h, shield);
+                }
             }
             return 0;
         }
         WM_SIZE | WM_EXITSIZEMOVE => {
             data.clock.output_changed(h, false);
             if msg == WM_SIZE && w as u32 == SIZE_MINIMIZED {
+                if let Ok(mut s) = data.state.try_borrow_mut()
+                    && s.policy.is_due(Duration::ZERO, true)
+                {
+                    s.lock_profile(h);
+                }
                 data.queue_settings_retirement(h);
             }
             data.queue_geometry(h);
@@ -1937,7 +1961,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         SHOW_DRIVE_MODAL => {
             let next = data.state.try_borrow_mut().ok().and_then(|mut state| {
                 let task = state.drive_modal.take()?;
-                if state.closing {
+                if state.closing || state.locked {
                     return None;
                 }
                 let frame = state.ctl.snapshot();
@@ -2064,6 +2088,32 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         return DefWindowProcW(h, msg, w, l);
     };
+    if msg == WM_TIMER && w == PULSE && a.policy.is_due(a.last_input.elapsed(), IsIconic(h) != 0) {
+        a.lock_profile(h);
+    }
+    if a.locked {
+        match msg {
+            WM_PAINT => {
+                a.paint_lock(h);
+                return 0;
+            }
+            WM_LBUTTONUP | WM_KEYDOWN if msg == WM_LBUTTONUP || w == usize::from(VK_RETURN) => {
+                a.unlock_profile(h);
+                return 0;
+            }
+            WM_MOUSEFIRST..=WM_MOUSELAST
+            | WM_KEYDOWN
+            | WM_KEYUP
+            | WM_CHAR
+            | WM_COMMAND
+            | WM_CONTEXTMENU
+            | PREVIEW
+            | FRAME_TICK
+            | WM_VSCROLL => return 0,
+            WM_TIMER if w != PULSE => return 0,
+            _ => {}
+        }
+    }
     if matches!(msg, WM_CAPTURECHANGED | WM_CANCELMODE | WM_MOUSELEAVE) {
         a.welcome_cancel_press();
     }
@@ -3650,6 +3700,10 @@ pub fn run(
             return Err("Could not register RE-TeleDrive's native dialog.".into());
         }
         let mut app = State::new(controller, smoke_test);
+        app.profile = onboarding.profile;
+        app.policy = crate::app_lock::Policy::load(&app.profile)
+            .map_err(|_| "Cannot read app lock settings. The profile remains locked.".to_owned())?;
+        app.locked = app.policy.method().is_some();
         app.welcome_landing = onboarding.show_landing;
         app.mode_navigation = onboarding.mode_navigation;
         app.brand_startup_pending = brand_probe.is_some();
@@ -3887,10 +3941,23 @@ pub fn run(
                 }
                 frame_clock::Wake::Message => {}
             }
+            if matches!(message.message, WM_KEYDOWN | WM_MOUSEFIRST..=WM_MOUSELAST)
+                && let Ok(mut state) = data.state.try_borrow_mut()
+            {
+                if !state.locked && state.policy.is_due(state.last_input.elapsed(), false) {
+                    state.lock_profile(win);
+                }
+                if state.locked && message.hwnd != win {
+                    continue;
+                }
+                state.last_input = Instant::now();
+            }
             if message.message == WM_KEYDOWN {
                 let _after = FlushAfterState(&data, win);
                 // Native EDIT handles text, IME, Ctrl+A and clipboard itself.
-                if let Ok(mut s) = data.state.try_borrow_mut() {
+                if let Ok(mut s) = data.state.try_borrow_mut()
+                    && !s.locked
+                {
                     if s.welcome_visible() {
                         if (message.hwnd == win || s.welcome.is_edit(message.hwnd))
                             && s.welcome_key(win, message.wParam as u16, down(VK_SHIFT))

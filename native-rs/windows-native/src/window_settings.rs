@@ -366,6 +366,10 @@ impl State {
                 != NotificationAvailability::Unavailable;
         let storage = s.storage_summary;
         let caps = PanelCaps {
+            lock_method: self.policy.method(),
+            lock_minutes: self.policy.minutes,
+            lock_minimized: self.policy.minimize,
+            shield: self.policy.shield,
             preferences: s.permits("settings"),
             connect: s.mode.is_telegram() && s.auth == Auth::Phone,
             open_telegram: self.mode_navigation && !s.mode.is_telegram() && s.ready && !s.busy,
@@ -533,6 +537,15 @@ impl State {
         let frame = self.ctl.snapshot();
         let lang = frame.language;
         match hit {
+            SettingsHit::LockMethod(_)
+            | SettingsHit::LockNow
+            | SettingsHit::LockMinutes(_)
+            | SettingsHit::LockMinimized(_)
+            | SettingsHit::SetShield(_)
+                if frame.ready && !frame.busy && self.settings.active == Section::Security =>
+            {
+                self.security_action(h, hit)
+            }
             SettingsHit::OpenTelegram
                 if self.settings.active == Section::Account
                     && self.mode_navigation

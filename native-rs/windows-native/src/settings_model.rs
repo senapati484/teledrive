@@ -335,18 +335,13 @@ pub const BACKUP_INTERVALS: &[Choice] = &[
     ),
 ];
 const LOCK_METHODS: &[Choice] = &[
-    opt!(
-        "device_biometric",
-        "Device credentials / biometrics",
-        "Данные устройства / биометрия",
-        false
-    ),
-    opt!("pin", "Custom PIN", "Свой PIN-код", false),
+    opt!("device_biometric", "Windows Hello", "Windows Hello", true),
+    opt!("pin", "Custom PIN", "Свой PIN-код", true),
     opt!(
         "alphanumeric",
         "Custom passcode",
         "Свой буквенно-цифровой пароль",
-        false
+        true
     ),
 ];
 const LOCK_INTERVALS: &[Choice] = &[
@@ -354,13 +349,13 @@ const LOCK_INTERVALS: &[Choice] = &[
         "0",
         "Immediately on minimize",
         "Сразу при сворачивании",
-        false
+        true
     ),
-    opt!("1", "1 minute idle", "1 минута бездействия", false),
-    opt!("5", "5 minutes idle", "5 минут бездействия", false),
-    opt!("15", "15 minutes idle", "15 минут бездействия", false),
-    opt!("60", "1 hour idle", "1 час бездействия", false),
-    opt!("-1", "Manual only", "Только вручную", false),
+    opt!("1", "1 minute idle", "1 минута бездействия", true),
+    opt!("5", "5 minutes idle", "5 минут бездействия", true),
+    opt!("15", "15 minutes idle", "15 минут бездействия", true),
+    opt!("60", "1 hour idle", "1 час бездействия", true),
+    opt!("-1", "Manual only", "Только вручную", true),
 ];
 const ACCOUNT: &[SettingRow] = &[
     row!(
@@ -599,85 +594,85 @@ const SECURITY: &[SettingRow] = &[
         "app_lock",
         "authentication",
         Toggle,
-        Unavailable,
+        Ready,
         Some("false"),
         "security.enableLock",
         "App lock",
         "Блокировка приложения",
-        "This Windows build does not enforce an app unlock prompt.",
-        "Эта версия Windows не запрашивает отдельную разблокировку приложения."
+        "Require verification when opening this profile.",
+        "Запрашивать подтверждение при открытии профиля."
     ),
     row!(
         "unlock_method",
         "authentication",
         SettingKind::Choice(LOCK_METHODS),
-        Unavailable,
+        Ready,
         Some("device_biometric"),
         "security.methodHeader",
         "Unlock method",
         "Способ разблокировки",
-        "Windows Hello and custom credential management are not connected.",
-        "Windows Hello и управление отдельным паролем не подключены."
+        "Choose Windows Hello, a PIN, or a passcode.",
+        "Выберите Windows Hello, PIN или пароль."
     ),
     row!(
         "change_passcode",
         "authentication",
         Action,
-        Unavailable,
+        Ready,
         None,
         "security.methods.changePasscode",
         "Change passcode",
         "Сменить пароль приложения",
-        "This client does not create or migrate an app passcode.",
-        "Эта версия не создаёт и не переносит пароль приложения."
+        "Verify the current code before replacing it.",
+        "Подтвердите текущий код перед заменой."
     ),
     row!(
         "auto_lock",
         "locking",
         SettingKind::Choice(LOCK_INTERVALS),
-        Unavailable,
+        Ready,
         Some("5"),
         "security.cadence.title",
         "Auto-lock timeout",
         "Время автоблокировки",
-        "This requires a native app-lock controller that is not implemented here.",
-        "Для этого нужен нативный модуль блокировки, которого здесь нет."
+        "Lock this window after inactivity.",
+        "Блокировать окно при бездействии."
     ),
     row!(
         "lock_on_minimize",
         "locking",
         Toggle,
-        Unavailable,
+        Ready,
         Some("false"),
         "security.options.lockOnMinimize",
         "Lock when minimized",
         "Блокировать при сворачивании",
-        "Minimizing is not a security lock in this build.",
-        "Сворачивание не блокирует доступ в этой версии."
+        "Lock the profile when the window is minimized.",
+        "Блокировать профиль при сворачивании окна."
     ),
     row!(
         "privacy_shield",
         "locking",
         Toggle,
-        Unavailable,
+        Ready,
         Some("true"),
         "security.options.privacyShield",
         "Privacy shield",
         "Защита содержимого окна",
-        "This build does not claim to block system capture.",
-        "Эта версия не гарантирует защиту от захвата окна."
+        "Blur the window when you switch to another app.",
+        "Размывать содержимое при переходе в другое приложение."
     ),
     row!(
         "lock_now",
         "locking",
         Action,
-        Unavailable,
+        Ready,
         None,
         "",
         "Lock now",
         "Заблокировать сейчас",
-        "No native app-lock operation is available.",
-        "Операция нативной блокировки недоступна."
+        "Require verification to return to this window.",
+        "Запросить подтверждение для возврата к окну."
     ),
 ];
 const GENERAL: &[SettingRow] = &[
@@ -1197,8 +1192,11 @@ mod tests {
                         assert!(ids.contains(expected), "{expected}");
                     }
                 }
-                if r.key == "app_lock" || r.key == "backup_delete_originals" {
-                    assert_eq!(r.availability, Availability::Unavailable);
+                if *section == Section::Security {
+                    assert_eq!(r.availability, Availability::Ready);
+                    if let SettingKind::Choice(options) = r.kind {
+                        assert!(options.iter().all(|option| option.supported));
+                    }
                 }
             }
         }
