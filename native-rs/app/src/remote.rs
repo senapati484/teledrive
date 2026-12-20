@@ -13,10 +13,17 @@ pub fn open(profile: &Path) -> Result<Telegram, E> {
     open_resolved(profile, proxy.as_deref())
 }
 pub(crate) fn open_resolved(profile: &Path, proxy: Option<&str>) -> Result<Telegram, E> {
-    storage::session_dir(profile)?;
     let id = std::env::var("TELEGRAM_API_ID")
         .map_err(|_| "set TELEGRAM_API_ID to your own Telegram application ID")?
         .parse()?;
+    open_resolved_with_id(profile, proxy, id)
+}
+pub(crate) fn open_resolved_with_id(
+    profile: &Path,
+    proxy: Option<&str>,
+    id: i32,
+) -> Result<Telegram, E> {
+    storage::session_dir(profile)?;
     // Only Grammers establishes the connection. Configure one route up front;
     // no direct fallback and no custom tunnel/authentication.
     Ok(Telegram::open_with_proxy(

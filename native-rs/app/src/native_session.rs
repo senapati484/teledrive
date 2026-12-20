@@ -71,6 +71,88 @@ impl std::fmt::Debug for OwnedConnectionRoute {
     }
 }
 
+/// Non-sensitive native Telegram startup outcome. No original SDK or OS error
+/// text, credentials, proxy addresses, paths, or identifiers reach the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeConnectIssue {
+    MissingConfiguration,
+    InvalidConfiguration,
+    ConfigurationUnavailable,
+    RouteUnavailable,
+    SessionUnavailable,
+    ConnectionUnavailable,
+    ApplicationRejected,
+}
+impl NativeConnectIssue {
+    pub fn needs_configuration(self) -> bool {
+        matches!(
+            self,
+            Self::MissingConfiguration
+                | Self::InvalidConfiguration
+                | Self::ConfigurationUnavailable
+        )
+    }
+}
+
+/// Application API settings, not the Telegram user's login password or code.
+/// Intentionally not Debug or Serialize.
+pub struct TelegramApplication {
+    pub(crate) id: i32,
+    hash: Option<String>,
+}
+impl TelegramApplication {
+    pub fn parse(input: &str) -> Result<Self, NativeConnectIssue> {
+        let (id, hash) = input
+            .trim()
+            .split_once(':')
+            .ok_or(NativeConnectIssue::InvalidConfiguration)?;
+        Self::from_parts(id.trim(), Some(hash.trim()))
+    }
+    pub fn from_environment() -> Result<Self, NativeConnectIssue> {
+        use std::env::{VarError, var};
+        match (var("TELEGRAM_API_ID"), var("TELEGRAM_API_HASH")) {
+            (Ok(id), Ok(hash)) => Self::from_parts(id.trim(), Some(hash.trim())),
+            (Ok(id), Err(VarError::NotPresent)) => Self::from_parts(id.trim(), None),
+            (Err(VarError::NotPresent), Err(VarError::NotPresent)) => {
+                Err(NativeConnectIssue::MissingConfiguration)
+            }
+            (Err(VarError::NotPresent), Ok(_)) => Err(NativeConnectIssue::MissingConfiguration),
+            _ => Err(NativeConnectIssue::InvalidConfiguration),
+        }
+    }
+    fn from_parts(id: &str, hash: Option<&str>) -> Result<Self, NativeConnectIssue> {
+        if id.is_empty() || id.len() > 10 || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(NativeConnectIssue::InvalidConfiguration);
+        }
+        let id: i32 = id
+            .parse()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or(NativeConnectIssue::InvalidConfiguration)?;
+        let hash = match hash {
+            Some(hash) if hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                Some(hash.to_owned())
+            }
+            Some(_) => return Err(NativeConnectIssue::InvalidConfiguration),
+            None => None,
+        };
+        Ok(Self { id, hash })
+    }
+    pub fn hash(&self) -> Option<&str> {
+        self.hash.as_deref()
+    }
+    /// Canonical encoding for the OS-managed credential only.
+    pub fn for_credential_store(&self) -> Option<String> {
+        Some(format!("{}:{}", self.id, self.hash()?))
+    }
+}
+
+/// Configuration is selected while the native process holds the profile lock.
+pub struct NativeTelegramSettings {
+    pub route: OwnedConnectionRoute,
+    pub application: TelegramApplication,
+}
+
 /// Non-sensitive diagnostics for opening a profile. Only a conflicting
 /// operating-system lock may be retried automatically by a frontend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +247,37 @@ impl Session {
             #[cfg(feature = "native-thumbnails")]
             offline: false,
         })
+    }
+
+    /// Connect using typed settings (including an OS-backed app credential).
+    /// A live profile stays locked and intact on any recoverable failure.
+    pub async fn open_native_login<F>(
+        profile: PathBuf,
+        live: bool,
+        writable: bool,
+        select: F,
+    ) -> Result<Self, SessionError>
+    where
+        F: FnOnce(&Path) -> Result<NativeTelegramSettings, NativeConnectIssue>,
+    {
+        if !live {
+            return Self::open(profile, false, writable).await;
+        }
+        Ok(Self {
+            app: App::open_native_login(profile, writable, select).await?,
+            #[cfg(feature = "native-thumbnails")]
+            offline: false,
+        })
+    }
+
+    pub async fn retry_native_login<F>(&mut self, select: F)
+    where
+        F: FnOnce(&Path) -> Result<NativeTelegramSettings, NativeConnectIssue>,
+    {
+        self.app.retry_native_login(select).await;
+    }
+    pub fn native_login_outcome(&self) -> (Option<NativeConnectIssue>, u64) {
+        self.app.native_login_outcome()
     }
 
     /// Snapshot of the current catalog. Until an explicit live sync, it may be empty.
@@ -521,6 +634,59 @@ mod thumbnail_session_tests {
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[test]
+    fn telegram_application_pair_is_exact_and_never_needed_for_legacy_id_parse() {
+        let synthetic = "A1a1A1a1A1a1A1a1A1a1A1a1A1a1A1a1";
+        let conf = TelegramApplication::parse(&format!("17:{synthetic}")).unwrap();
+        assert_eq!(conf.id, 17);
+        assert!(conf.hash() == Some(synthetic));
+        assert!(
+            TelegramApplication::from_parts("17", None)
+                .unwrap()
+                .hash()
+                .is_none()
+        );
+        for bad in ["1:", "0:ABCDEFGHIJKLMNOPQRSTUVWXZY012345", "1:abc", "2:3:4"] {
+            assert!(matches!(
+                TelegramApplication::parse(bad),
+                Err(NativeConnectIssue::InvalidConfiguration)
+            ));
+        }
+        assert!(TelegramApplication::parse(&format!("+17:{synthetic}")).is_err());
+        assert!(TelegramApplication::parse(&format!("2147483648:{synthetic}")).is_err());
+    }
+
+    #[tokio::test]
+    async fn native_login_retry_preserves_lock_and_typed_no_transport_failures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("isolated-live-test");
+        let mut session = Session::open_native_login(target.clone(), true, false, |_| {
+            Err(NativeConnectIssue::MissingConfiguration)
+        })
+        .await
+        .unwrap();
+        let initial = session.command(json!({"action":"state"})).await.unwrap();
+        assert_eq!(initial["auth"], "unavailable");
+        assert_eq!(
+            session.native_login_outcome(),
+            (Some(NativeConnectIssue::MissingConfiguration), 0)
+        );
+        session
+            .retry_native_login(|p| {
+                assert_eq!(p, target.as_path());
+                assert!(storage::lock(p).is_err());
+                Err(NativeConnectIssue::InvalidConfiguration)
+            })
+            .await;
+        assert_eq!(
+            session.native_login_outcome(),
+            (Some(NativeConnectIssue::InvalidConfiguration), 0)
+        );
+        assert!(!target.join("account").exists());
+        assert!(!target.join("catalog.json").exists());
+        assert!(session.command(json!({"action":"login_qr"})).await.is_err());
+    }
 
     #[tokio::test]
     async fn route_offline_is_ignored_and_never_opens_an_account() {

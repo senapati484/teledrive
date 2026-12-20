@@ -2,7 +2,8 @@ use crate::{
     E,
     native_session::{
         ConnectionRoute, LocalFolderImportError, LocalFolderImportReport, LocalFolderTree,
-        OwnedConnectionRoute, native_folder,
+        NativeConnectIssue, NativeTelegramSettings, OwnedConnectionRoute, TelegramApplication,
+        native_folder,
     },
     remote, storage,
 };
@@ -52,6 +53,10 @@ pub(crate) struct App {
     profile: PathBuf,
     tickets: std::collections::HashMap<String, (String, u64)>,
     telegram: Option<Arc<Telegram>>,
+    native_application: Option<TelegramApplication>,
+    native_login_issue: Option<NativeConnectIssue>,
+    native_attempt: u64,
+    native_login_configured: bool,
     channel: Option<StorageChannel>,
     auth: &'static str,
     files: Vec<cat::TeleFile>,
@@ -139,6 +144,19 @@ async fn bounded_auth<T>(
     }
 }
 
+fn app_credentials_rejected(error: &re_teledrive_telegram::Error) -> bool {
+    let re_teledrive_telegram::Error::Protocol(rpc) = error else {
+        return false;
+    };
+    [
+        "API_ID_INVALID",
+        "API_HASH_INVALID",
+        "API_ID_PUBLISHED_FLOOD",
+    ]
+    .into_iter()
+    .any(|name| rpc.is(name))
+}
+
 impl App {
     pub(crate) async fn open(profile: PathBuf, live: bool, writable: bool) -> Result<Self, E> {
         Self::open_with_route(profile, live, writable, ConnectionRoute::Environment).await
@@ -211,6 +229,111 @@ impl App {
         }
         Ok(app)
     }
+    pub(crate) async fn open_native_login<F>(
+        profile: PathBuf,
+        writable: bool,
+        select: F,
+    ) -> Result<Self, E>
+    where
+        F: FnOnce(&Path) -> Result<NativeTelegramSettings, NativeConnectIssue>,
+    {
+        dedicated_live_profile(&profile)?;
+        let lock = storage::lock(&profile)?;
+        let prefs = storage::preferences(&profile)?;
+        let mut app = Self::blank(profile, lock, prefs, true, writable);
+        app.native_login_configured = true;
+        app.retry_native_login(select).await;
+        Ok(app)
+    }
+
+    pub(crate) async fn retry_native_login<F>(&mut self, select: F)
+    where
+        F: FnOnce(&Path) -> Result<NativeTelegramSettings, NativeConnectIssue>,
+    {
+        // Neither changing configuration nor Retry may replace a connected
+        // pool or invalidate a persisted authorized session.
+        if !self.native_login_configured || !self.route_recovery_only() {
+            return;
+        }
+        self.native_login_issue = match self.try_native_login(select).await {
+            Ok(()) => None,
+            Err(issue) => Some(issue),
+        };
+    }
+
+    async fn try_native_login<F>(&mut self, select: F) -> Result<(), NativeConnectIssue>
+    where
+        F: FnOnce(&Path) -> Result<NativeTelegramSettings, NativeConnectIssue>,
+    {
+        use NativeConnectIssue::*;
+        let selected = select(&self.profile)?;
+        let proxy =
+            remote::selected_proxy(selected.route.as_route()).map_err(|_| RouteUnavailable)?;
+        // An ID-only legacy deployment can still open its authorized SDK
+        // session. A fresh session must configure the full pair before login.
+        let telegram =
+            remote::open_resolved_with_id(&self.profile, proxy.as_deref(), selected.application.id)
+                .map_err(|_| SessionUnavailable)?;
+        self.native_attempt = self.native_attempt.saturating_add(1);
+        let state = match tokio::time::timeout(NATIVE_CONNECT_LIMIT, telegram.is_authorized()).await
+        {
+            Ok(Ok(auth)) => Some(if auth { "ready" } else { "phone" }),
+            Ok(Err(error)) if app_credentials_rejected(&error) => {
+                telegram.disconnect();
+                return Err(ApplicationRejected);
+            }
+            _ => None,
+        };
+        if let Some(auth) = state {
+            if auth != "phone" || selected.application.hash().is_some() {
+                self.telegram = Some(Arc::new(telegram));
+                self.native_application = Some(selected.application);
+                self.auth = auth;
+                return Ok(());
+            }
+        }
+        telegram.disconnect();
+        match state {
+            Some("phone") => Err(MissingConfiguration),
+            _ => Err(ConnectionUnavailable),
+        }
+    }
+
+    pub(crate) fn native_login_outcome(&self) -> (Option<NativeConnectIssue>, u64) {
+        (self.native_login_issue, self.native_attempt)
+    }
+
+    fn record_bad_native_app_credentials(&mut self, error: &(dyn std::error::Error + 'static)) {
+        if !self.native_login_configured
+            || self.auth != "phone"
+            || !error
+                .downcast_ref::<re_teledrive_telegram::Error>()
+                .is_some_and(app_credentials_rejected)
+        {
+            return;
+        }
+        if let Some(telegram) = self.telegram.take() {
+            telegram.disconnect();
+        }
+        self.auth = "unavailable";
+        self.native_application = None;
+        self.native_login_issue = Some(NativeConnectIssue::ApplicationRejected);
+    }
+
+    fn login_hash(&self) -> Result<std::borrow::Cow<'_, str>, E> {
+        if self.native_login_configured {
+            return self
+                .native_application
+                .as_ref()
+                .and_then(TelegramApplication::hash)
+                .map(std::borrow::Cow::Borrowed)
+                .ok_or_else(|| "missing Telegram application hash".into());
+        }
+        std::env::var("TELEGRAM_API_HASH")
+            .map(std::borrow::Cow::Owned)
+            .map_err(|_| "missing Telegram application hash".into())
+    }
+
     pub(crate) fn route_recovery_only(&self) -> bool {
         self.live_requested && self.telegram.is_none()
     }
@@ -230,6 +353,10 @@ impl App {
             profile,
             tickets: Default::default(),
             telegram: None,
+            native_application: None,
+            native_login_issue: None,
+            native_attempt: 0,
+            native_login_configured: false,
             channel: None,
             auth: if live { "unavailable" } else { "ready" },
             files: Vec::new(),
@@ -276,9 +403,14 @@ impl App {
         if let Some(t) = &self.telegram {
             match (a, self.auth) {
                 ("login_qr", "phone") => {
-                    let hash = std::env::var("TELEGRAM_API_HASH")
-                        .map_err(|_| "missing Telegram application hash")?;
-                    let (phase, fields) = crate::qr::login(t, &hash).await?;
+                    let hash = self.login_hash()?;
+                    let (phase, fields) = match crate::qr::login(t, &hash).await {
+                        Ok(response) => response,
+                        Err(error) => {
+                            self.record_bad_native_app_credentials(error.as_ref());
+                            return Err(error);
+                        }
+                    };
                     self.auth = match phase.as_str() {
                         "phone" => "phone",
                         "ready" => "ready",
@@ -296,9 +428,11 @@ impl App {
                     return Ok(s);
                 }
                 ("login_phone", "phone") => {
-                    let hash = std::env::var("TELEGRAM_API_HASH")
-                        .map_err(|_| "missing Telegram application hash")?;
-                    t.request_login_code(strval(q, "phone")?, &hash).await?;
+                    let hash = self.login_hash()?;
+                    if let Err(error) = t.request_login_code(strval(q, "phone")?, &hash).await {
+                        self.record_bad_native_app_credentials(&error);
+                        return Err(error.into());
+                    }
                     self.auth = "code";
                     return Ok(self.state());
                 }
@@ -323,6 +457,13 @@ impl App {
                     self.tickets.clear();
                     self.media.clear();
                     self.auth = "phone";
+                    if self.native_login_configured && self.login_hash().is_err() {
+                        if let Some(telegram) = self.telegram.take() {
+                            telegram.disconnect();
+                        }
+                        self.auth = "unavailable";
+                        self.native_login_issue = Some(NativeConnectIssue::MissingConfiguration);
+                    }
                     return Ok(self.state());
                 }
                 _ => {}
