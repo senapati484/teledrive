@@ -3,7 +3,7 @@
 //! controller messages reach window diagnostics, the clipboard or the Search EDIT.
 use super::window_welcome::{self as panel, Feedback, Hit as WelcomeHit, InputKind, Model, Page};
 use super::*;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::UI::{
     Controls::{EM_EMPTYUNDOBUFFER, EM_SETPASSWORDCHAR},
     Input::KeyboardAndMouse::VK_SPACE,
@@ -13,6 +13,8 @@ use windows_sys::Win32::UI::{
 /// Expiry timer only. It invalidates an already-local QR matrix; it never
 /// initiates a Telegram request or restarts a session.
 pub(super) const WELCOME_TIMER: usize = 0x5254_5751;
+/// Independent role on the existing per-HWND native publication clock.
+pub(super) const WELCOME_MOTION: u8 = 4;
 const EDIT_SUBCLASS: usize = 0x5254_5745;
 const MAX_BRUSHES: usize = 12;
 
@@ -178,6 +180,10 @@ enum MenuKey {
     Close,
 }
 
+fn welcome_effects_enabled(full_motion: bool, high_contrast: bool, visible: bool) -> bool {
+    full_motion && !high_contrast && visible
+}
+
 fn selection(current: usize, command: MenuKey, count: usize) -> Option<usize> {
     if count == 0 {
         return None;
@@ -205,6 +211,8 @@ pub(super) struct WelcomeUi {
     pending: Option<Attempt>,
     feedback: Option<Feedback>,
     last_page: Option<Page>,
+    motion: panel::AuthMotion,
+    motion_damage: Option<(Rect, Option<Rect>)>,
 }
 impl Default for WelcomeUi {
     fn default() -> Self {
@@ -222,6 +230,8 @@ impl Default for WelcomeUi {
             pending: None,
             feedback: None,
             last_page: None,
+            motion: panel::AuthMotion::default(),
+            motion_damage: None,
         }
     }
 }
@@ -608,7 +618,12 @@ impl State {
         } else {
             None
         };
-        let drawn = unsafe { panel::render(dc, &layout, &model, self.colors, highlighted) };
+        let allowed = self.welcome.motion.active() && unsafe { self.welcome_effects_allowed(h) };
+        let visual = self
+            .welcome
+            .motion
+            .sample(Some(model.page), Instant::now(), allowed);
+        let drawn = unsafe { panel::render(dc, &layout, &model, self.colors, highlighted, visual) };
         if drawn
             && let Some(index) = self.welcome.language_menu
             && let Some(menu) = unsafe { self.welcome_menu(h, &layout) }
@@ -620,6 +635,44 @@ impl State {
         drawn
     }
 
+    unsafe fn welcome_effects_allowed(&self, h: HWND) -> bool {
+        !self.closing
+            && welcome_effects_enabled(
+                self.motion_policy() == crate::motion::Policy::Full,
+                self.colors.high_contrast,
+                self.welcome_visible() && unsafe { IsWindowVisible(h) != 0 && IsIconic(h) == 0 },
+            )
+    }
+
+    fn sync_welcome_motion_role(&mut self, h: HWND) {
+        let active = self.welcome.motion.active();
+        let armed = self.frame_clock.roles() & WELCOME_MOTION != 0;
+        if active != armed && !self.frame_clock.set(h, WELCOME_MOTION, active) && active {
+            // Native and fallback both unavailable: static rather than a
+            // half-visible form waiting for a clock which never arrives.
+            self.frame_clock.set(h, WELCOME_MOTION, false);
+            self.welcome.motion = panel::AuthMotion::default();
+        }
+    }
+
+    pub(super) unsafe fn welcome_motion_pulse(&mut self, h: HWND, now: Instant) {
+        let allowed = unsafe { self.welcome_effects_allowed(h) };
+        let (form, dots) = self.welcome.motion.tick(now, allowed);
+        if let Some((form_rect, dot_rect)) = self.welcome.motion_damage {
+            if form && form_rect.w > 0 && form_rect.h > 0 {
+                unsafe {
+                    InvalidateRect(h, &form_rect.win(), 0);
+                }
+            }
+            if dots && let Some(r) = dot_rect {
+                unsafe {
+                    InvalidateRect(h, &r.win(), 0);
+                }
+            }
+        }
+        self.sync_welcome_motion_role(h);
+    }
+
     /// Close hooks call this while the owner and its children still belong to
     /// the current UI thread. Never destroy the Search EDIT here.
     pub(super) unsafe fn welcome_teardown(&mut self, h: HWND) {
@@ -628,6 +681,9 @@ impl State {
             self.welcome.destroy_edit();
         }
         self.welcome.qr_timer_for = None;
+        self.welcome.motion = panel::AuthMotion::default();
+        self.welcome.motion_damage = None;
+        self.sync_welcome_motion_role(h);
         self.welcome.release_font();
     }
 
@@ -670,7 +726,8 @@ impl State {
             }
         }
         let page = self.welcome_page();
-        let changed = page != self.welcome.last_page;
+        let prior = self.welcome.last_page;
+        let changed = page != prior;
         if changed {
             self.welcome.focus = None;
             self.welcome.pressed = None;
@@ -736,6 +793,12 @@ impl State {
                 self.welcome.destroy_edit();
             };
         }
+        let allowed = unsafe { self.welcome_effects_allowed(h) };
+        self.welcome.motion_damage = Some(layout.motion_damage());
+        self.welcome
+            .motion
+            .observe(prior, Some(page), Instant::now(), allowed);
+        self.sync_welcome_motion_role(h);
         let expiry = qr_expires.filter(|end| page == Page::Qr && now > 0 && *end > now);
         if self.welcome.qr_timer_for != expiry {
             unsafe {
@@ -1092,6 +1155,13 @@ mod tests {
         assert_eq!(matching_press(Some(PressTarget::Field), Some(submit)), None);
         assert_eq!(matching_press(Some(qr), Some(submit)), None);
         assert_eq!(matching_press(Some(submit), Some(submit)), Some(submit));
+    }
+    #[test]
+    fn high_contrast_hidden_and_reduced_motion_do_not_schedule_effects() {
+        assert!(welcome_effects_enabled(true, false, true));
+        assert!(!welcome_effects_enabled(false, false, true));
+        assert!(!welcome_effects_enabled(true, true, true));
+        assert!(!welcome_effects_enabled(true, false, false));
     }
     #[test]
     fn language_dropdown_keyboard_wraps_without_other_actions() {

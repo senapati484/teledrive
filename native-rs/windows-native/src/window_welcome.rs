@@ -6,11 +6,16 @@ use crate::{
     state::{Action, Auth, Language, QrCode},
     theme::{Palette, color, wide},
 };
-use std::{cell::RefCell, ptr::null_mut, sync::OnceLock};
+use std::{
+    cell::RefCell,
+    ptr::null_mut,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::Graphics::Gdi::*;
 
-/// Original AuthPage uses a 200ms panel fade and a 300ms step-dot transition.
-/// These are reference durations for the owning HWND, not timers owned here.
+/// Original Form enters over 200ms; StepDots transition over 300ms.
+/// The owning HWND supplies one monotonic sample for each real native paint.
 pub(super) const PANEL_FADE_MS: u32 = 200;
 pub(super) const STEP_DOTS_MS: u32 = 300;
 
@@ -47,6 +52,186 @@ impl Page {
             _ => None,
         }
     }
+}
+
+// The pinned Phone/QR branches share one mounted fade-in wrapper. Switching
+// the selector does not remount it; the actual next auth forms do mount.
+fn form_group(page: Option<Page>) -> Option<u8> {
+    match page? {
+        Page::Phone | Page::Qr => Some(1),
+        Page::Code => Some(2),
+        Page::Password => Some(3),
+        Page::Setup => Some(4),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Dot {
+    width_dip: f32,
+    current: f32,
+    complete: f32,
+}
+impl Dot {
+    fn for_step(index: usize, step: usize) -> Self {
+        Self {
+            width_dip: if index == step { 18.0 } else { 6.0 },
+            current: if index == step { 1.0 } else { 0.0 },
+            complete: if index < step { 1.0 } else { 0.0 },
+        }
+    }
+    fn lerp(self, next: Self, t: f32) -> Self {
+        let blend = |a, b| a + (b - a) * t;
+        Self {
+            width_dip: blend(self.width_dip, next.width_dip),
+            current: blend(self.current, next.current),
+            complete: blend(self.complete, next.complete),
+        }
+    }
+    fn color(self, palette: Palette) -> u32 {
+        let complete = crate::theme::mix(palette.background, palette.primary, 60);
+        let pending = if palette.high_contrast {
+            palette.border
+        } else if palette.dark {
+            crate::theme::mix(palette.background, color(0xffffff), 15)
+        } else {
+            color(0xe2e8f0)
+        };
+        let channel = |shift: u32| {
+            let r = |c: u32| ((c >> shift) & 255) as f32;
+            (r(pending) * (1.0 - self.current - self.complete).max(0.0)
+                + r(complete) * self.complete
+                + r(palette.primary) * self.current)
+                .round()
+                .clamp(0.0, 255.0) as u32
+        };
+        channel(0) | (channel(8) << 8) | (channel(16) << 16)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DotTween {
+    since: Instant,
+    from: [Dot; 3],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Visual {
+    alpha: u32,
+    dots: Option<[Dot; 3]>,
+}
+impl Visual {
+    fn settled(page: Option<Page>) -> Self {
+        Self {
+            alpha: 100,
+            dots: page
+                .and_then(Page::step)
+                .map(|step| std::array::from_fn(|i| Dot::for_step(i, step))),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct AuthMotion {
+    form_since: Option<Instant>,
+    dots: Option<DotTween>,
+}
+impl AuthMotion {
+    pub(super) fn observe(
+        &mut self,
+        old: Option<Page>,
+        new: Option<Page>,
+        now: Instant,
+        enabled: bool,
+    ) {
+        if !enabled {
+            *self = Self::default();
+            return;
+        }
+        if old == new {
+            return;
+        }
+        let old_form = form_group(old);
+        let new_form = form_group(new);
+        if old_form != new_form {
+            self.form_since = new_form.map(|_| now);
+        }
+        let before = old.and_then(Page::step);
+        let after = new.and_then(Page::step);
+        if before != after {
+            let from = self.sample(old, now, true).dots;
+            self.dots = from
+                .zip(after)
+                .map(|(from, _)| DotTween { since: now, from });
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.form_since.is_some() || self.dots.is_some()
+    }
+
+    /// Return parts requiring a paint including their first exact settled
+    /// frame; no repeating animation wakes after the endpoint.
+    pub(super) fn tick(&mut self, now: Instant, enabled: bool) -> (bool, bool) {
+        let damaged = (self.form_since.is_some(), self.dots.is_some());
+        if !enabled
+            || self
+                .form_since
+                .is_some_and(|t| progress(t, now, PANEL_FADE_MS) >= 1.0)
+        {
+            self.form_since = None;
+        }
+        if !enabled
+            || self
+                .dots
+                .is_some_and(|t| progress(t.since, now, STEP_DOTS_MS) >= 1.0)
+        {
+            self.dots = None;
+        }
+        damaged
+    }
+
+    pub(super) fn sample(&self, page: Option<Page>, now: Instant, enabled: bool) -> Visual {
+        let mut out = Visual::settled(page);
+        if !enabled {
+            return out;
+        }
+        if let Some(since) = self.form_since {
+            out.alpha = (eased(progress(since, now, PANEL_FADE_MS), 0.25, 0.1, 0.25, 1.0) * 100.0)
+                .round() as u32;
+        }
+        if let (Some(to), Some(tween)) = (out.dots, self.dots) {
+            // Tailwind v4 ease-out: cubic-bezier(0,0,.2,1).
+            let t = eased(progress(tween.since, now, STEP_DOTS_MS), 0.0, 0.0, 0.2, 1.0);
+            out.dots = Some(std::array::from_fn(|i| tween.from[i].lerp(to[i], t)));
+        }
+        out
+    }
+}
+
+fn progress(since: Instant, now: Instant, duration_ms: u32) -> f32 {
+    (now.saturating_duration_since(since).as_secs_f32()
+        / Duration::from_millis(u64::from(duration_ms)).as_secs_f32())
+    .clamp(0.0, 1.0)
+}
+fn eased(p: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    if !(0.0..1.0).contains(&p) || p == 0.0 {
+        return p;
+    }
+    let cubic = |t: f32, a: f32, b: f32| {
+        let mt = 1.0 - t;
+        3.0 * mt * mt * t * a + 3.0 * mt * t * t * b + t * t * t
+    };
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..13 {
+        let t = (lo + hi) * 0.5;
+        if cubic(t, x1, x2) < p {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    cubic((lo + hi) * 0.5, y1, y2)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -393,6 +578,10 @@ impl Layout {
     pub(super) fn targets(&self) -> &[Target] {
         &self.targets
     }
+    pub(super) fn motion_damage(&self) -> (Rect, Option<Rect>) {
+        // Outer sheet, logo, language toolbar and footer never need animated damage.
+        (self.card.inset(px(self.dpi, 6), px(self.dpi, 6)), self.step)
+    }
 }
 
 fn covers(parent: Rect, child: Rect) -> bool {
@@ -650,6 +839,7 @@ pub(super) unsafe fn render(
     model: &Model<'_>,
     pal: Palette,
     focused: Option<Hit>,
+    visual: Visual,
 ) -> bool {
     if dc.is_null() {
         return false;
@@ -682,6 +872,7 @@ pub(super) unsafe fn render(
     } else {
         color(0xffffff)
     };
+    let fade = |ink| crate::theme::mix(original_card, ink, visual.alpha);
     let drawn = unsafe { fill(dc, l.client, pal.background) };
     unsafe {
         box_fill(
@@ -765,10 +956,10 @@ pub(super) unsafe fn render(
             false,
         );
         if let Some((bar, phone, qr)) = l.tabs {
-            box_fill(dc, bar, p(20), rail, None, pal.high_contrast);
+            box_fill(dc, bar, p(20), fade(rail), None, pal.high_contrast);
             let phone_active = model.page == Page::Phone || !model.can_qr;
             let active = if phone_active { phone } else { qr };
-            box_fill(dc, active, p(16), selected, None, pal.high_contrast);
+            box_fill(dc, active, p(16), fade(selected), None, pal.high_contrast);
             for (slot, is_active, icon, name) in [
                 (
                     phone,
@@ -792,7 +983,7 @@ pub(super) unsafe fn render(
                 } else {
                     secondary
                 };
-                icons::draw(dc, icon, glyph.win(), 14, l.dpi, ink);
+                icons::draw(dc, icon, glyph.win(), 14, l.dpi, fade(ink));
                 label(
                     dc,
                     Rect::new(
@@ -803,15 +994,15 @@ pub(super) unsafe fn render(
                     ),
                     name,
                     f.0[2],
-                    ink,
+                    fade(ink),
                     false,
                     false,
                 );
             }
         }
         let (title, sub) = page_copy(model.page, lang);
-        label(dc, l.title, title, f.0[1], fg, true, false);
-        label(dc, l.subtitle, sub, f.0[3], secondary, true, true);
+        label(dc, l.title, title, f.0[1], fade(fg), true, false);
+        label(dc, l.subtitle, sub, f.0[3], fade(secondary), true, true);
         if let (Some(r), Some(message)) = (l.feedback, model.feedback) {
             box_fill(
                 dc,
@@ -908,7 +1099,7 @@ pub(super) unsafe fn render(
                     "Сначала Telegram отправляет код в своё приложение.",
                 )
             };
-            label(dc, r, hint, f.0[3], secondary, true, true);
+            label(dc, r, hint, f.0[3], fade(secondary), true, true);
         }
         if let Some((action, r)) = l.primary {
             let disabled = model.busy || (action == Hit::RefreshQr && !model.can_qr);
@@ -925,11 +1116,11 @@ pub(super) unsafe fn render(
                 r.inset(p(7), 0),
                 button_text(action, model, qr.is_some()),
                 f.0[2],
-                if disabled {
+                fade(if disabled {
                     secondary
                 } else {
                     pal.primary_text
-                },
+                }),
                 true,
                 false,
             );
@@ -945,15 +1136,18 @@ pub(super) unsafe fn render(
                 false,
             );
         }
-        if let (Some(r), Some(active)) = (l.step, model.page.step()) {
-            let mut x = r.x + p(3);
-            for i in 0..3 {
-                let w = p(if i == active { 21 } else { 7 });
+        if let (Some(r), Some(dots)) = (l.step, visual.dots) {
+            let widths =
+                dots.map(|d| ((d.width_dip * l.dpi as f32) / 96.0).round().max(1.0) as i32);
+            let total = widths.iter().sum::<i32>() + 2 * p(6);
+            let h = p(4).max(1);
+            let mut x = r.x + (r.w - total) / 2;
+            for (dot, w) in dots.into_iter().zip(widths) {
                 box_fill(
                     dc,
-                    Rect::new(x, r.y, w, r.h),
-                    p(5),
-                    if i == active { pal.primary } else { pal.border },
+                    Rect::new(x, r.y + (r.h - h) / 2, w, h),
+                    p(2).max(1),
+                    dot.color(pal),
                     None,
                     pal.high_contrast,
                 );
@@ -1239,6 +1433,56 @@ mod tests {
             vm.can_qr = false;
             assert!(!hit(&Layout::new(client, dpi, &vm), Hit::Qr));
         }
+    }
+
+    #[test]
+    fn motion_runs_only_for_new_form_subtrees_with_exact_independent_endpoints() {
+        let now = Instant::now();
+        let t = |ms| now + Duration::from_millis(ms);
+        let mut a = AuthMotion::default();
+        a.observe(Some(Page::Connecting), Some(Page::Phone), t(0), true);
+        assert_eq!(a.sample(Some(Page::Phone), t(0), true).alpha, 0);
+        let before = a.sample(Some(Page::Phone), t(70), true).alpha;
+        a.observe(Some(Page::Phone), Some(Page::Qr), t(70), true);
+        assert_eq!(a.sample(Some(Page::Qr), t(70), true).alpha, before);
+        assert!(a.dots.is_none());
+        let samples =
+            [0, 30, 50, 100, 140, 180, 200].map(|ms| a.sample(Some(Page::Qr), t(ms), true).alpha);
+        assert!(samples.windows(2).all(|p| p[0] <= p[1]));
+        assert!(samples[2] > 0 && samples[2] < 100);
+        assert_eq!(samples[6], 100);
+        assert_eq!(a.tick(t(200), true), (true, false));
+        assert!(!a.active());
+        a.observe(Some(Page::Qr), Some(Page::Code), t(300), true);
+        assert_eq!(a.sample(Some(Page::Code), t(300), true).alpha, 0);
+        let halfway = a.sample(Some(Page::Code), t(450), true).dots.unwrap();
+        assert!(halfway[1].width_dip > 6.0 && halfway[1].width_dip < 18.0);
+        assert_eq!(a.sample(Some(Page::Code), t(500), true).alpha, 100);
+        assert_eq!(a.tick(t(500), true), (true, true));
+        assert!(a.active());
+        assert_eq!(a.tick(t(600), true), (false, true));
+        assert!(!a.active());
+    }
+
+    #[test]
+    fn interrupted_step_uses_current_dot_geometry_and_reduced_motion_is_immediate() {
+        let now = Instant::now();
+        let t = |ms| now + Duration::from_millis(ms);
+        let mut a = AuthMotion::default();
+        a.observe(Some(Page::Phone), Some(Page::Code), t(0), true);
+        let old = a.sample(Some(Page::Code), t(90), true).dots.unwrap();
+        a.observe(Some(Page::Code), Some(Page::Password), t(90), true);
+        let first = a.sample(Some(Page::Password), t(90), true);
+        assert_eq!(first.alpha, 0);
+        for (old, new) in old.into_iter().zip(first.dots.unwrap()) {
+            assert!((old.width_dip - new.width_dip).abs() < 0.001);
+            assert!((old.current - new.current).abs() < 0.001);
+        }
+        let reduced = a.sample(Some(Page::Password), t(90), false);
+        assert_eq!(reduced.alpha, 100);
+        assert_eq!(reduced.dots.unwrap()[2].width_dip, 18.0);
+        assert_eq!(a.tick(t(91), false), (true, true));
+        assert!(!a.active());
     }
 
     #[test]

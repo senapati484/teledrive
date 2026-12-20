@@ -2303,6 +2303,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if active & frame_clock::SEARCH != 0 {
                 a.advance_suggestions(h, Instant::now());
             }
+            if active & welcome_host::WELCOME_MOTION != 0 {
+                a.welcome_motion_pulse(h, Instant::now());
+            }
             if a.frame_diagnostics.is_some() {
                 a.observe_wheel_clock(h, Instant::now());
             }
