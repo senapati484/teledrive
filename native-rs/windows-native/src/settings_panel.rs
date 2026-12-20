@@ -11,9 +11,11 @@ use crate::{
 };
 #[cfg(windows)]
 use crate::{
-    paint::font,
+    paint::{font_quality, font_with_quality},
     theme::{Palette, wide},
 };
+#[cfg(windows)]
+use std::{cell::RefCell, rc::Rc};
 use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
@@ -2411,16 +2413,24 @@ fn group_heading(s: Section, key: &str, l: Language) -> &'static str {
 }
 
 #[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct FontKey {
+    dpi: u32,
+    quality: u32,
+}
+
+#[cfg(windows)]
 struct Fonts([HFONT; 5]);
 #[cfg(windows)]
 impl Fonts {
-    fn new(dpi: u32) -> Self {
+    fn new(key: FontKey) -> Self {
+        let create = |size, weight| font_with_quality(key.dpi, size, weight, key.quality);
         Self([
-            font(dpi, 18, 600),
-            font(dpi, 20, 600),
-            font(dpi, 14, 600),
-            font(dpi, 14, 400),
-            font(dpi, 12, 400),
+            create(18, 600),
+            create(20, 600),
+            create(14, 600),
+            create(14, 400),
+            create(12, 400),
         ])
     }
     fn get(&self, t: Type) -> HFONT {
@@ -2437,44 +2447,120 @@ impl Drop for Fonts {
         }
     }
 }
-/// Paint the complete static layout (including compact navigation) on a
-/// valid native WM_PAINT device context.
+
 #[cfg(windows)]
-pub unsafe fn draw(
+const FONT_BANK_LIMIT: usize = 2;
+#[cfg(windows)]
+thread_local! {
+    static FONT_BANKS: RefCell<Vec<(FontKey, Rc<Fonts>)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(windows)]
+fn panel_fonts(key: FontKey) -> Rc<Fonts> {
+    if let Some(cached) = FONT_BANKS
+        .try_with(|banks| {
+            let mut banks = banks.try_borrow_mut().ok()?;
+            let index = banks.iter().position(|(k, _)| *k == key)?;
+            let entry = banks.remove(index);
+            let fonts = Rc::clone(&entry.1);
+            banks.push(entry);
+            Some(fonts)
+        })
+        .ok()
+        .flatten()
+    {
+        return cached;
+    }
+
+    // Do not hold the cache borrow across GDI, or keep a partial bank after
+    // transient resource exhaustion. In-use banks have an independent lease.
+    let fonts = Rc::new(Fonts::new(key));
+    if fonts.0.iter().all(|f| !f.is_null()) {
+        let retired = FONT_BANKS
+            .try_with(|banks| {
+                let mut banks = banks.try_borrow_mut().ok()?;
+                let old = if banks.len() == FONT_BANK_LIMIT {
+                    Some(banks.remove(0))
+                } else {
+                    None
+                };
+                banks.push((key, Rc::clone(&fonts)));
+                old
+            })
+            .ok()
+            .flatten();
+        drop(retired);
+    }
+    fonts
+}
+
+/// One UI-thread font lease for a complete Settings frame, including both
+/// passes of an entrance animation and a possible static fallback.
+#[cfg(windows)]
+pub(crate) struct SettingsPainter<'a> {
+    layout: &'a SettingsLayout,
+    fonts: Rc<Fonts>,
+    palette: Palette,
+    focused: Option<SettingsHit>,
+}
+#[cfg(windows)]
+impl<'a> SettingsPainter<'a> {
+    pub(crate) fn new(
+        l: &'a SettingsLayout,
+        palette: Palette,
+        focused: Option<SettingsHit>,
+    ) -> Self {
+        Self {
+            layout: l,
+            fonts: panel_fonts(FontKey {
+                dpi: l.dpi,
+                quality: font_quality(),
+            }),
+            palette,
+            focused,
+        }
+    }
+
+    pub(crate) unsafe fn draw_complete(&self, dc: HDC) -> bool {
+        unsafe { self.draw(dc, PanelPaint::Complete) }
+    }
+
+    /// Draw the stationary header, sidebar, sheet contour, focus and rail.
+    pub(crate) unsafe fn draw_chrome(&self, dc: HDC) -> bool {
+        unsafe { self.draw(dc, PanelPaint::Chrome) }
+    }
+
+    /// Draw only the keyed child into the compositor's bounded source, whose
+    /// inverse clip can reach just outside the normal viewport.
+    pub(crate) unsafe fn draw_body(&self, dc: HDC) -> bool {
+        unsafe { self.draw(dc, PanelPaint::CapturedBody) }
+    }
+
+    unsafe fn draw(&self, dc: HDC, pass: PanelPaint) -> bool {
+        unsafe {
+            draw_layers(
+                dc,
+                self.layout,
+                self.palette,
+                self.focused,
+                pass,
+                &self.fonts,
+            )
+        }
+    }
+}
+
+/// Keep the static test entry point identical to a normal Settings frame.
+#[cfg(all(windows, test))]
+unsafe fn draw(
     dc: HDC,
     l: &SettingsLayout,
     _s: &Snapshot,
     palette: Palette,
     focused: Option<SettingsHit>,
 ) {
-    unsafe {
-        draw_layers(dc, l, palette, focused, PanelPaint::Complete);
-    }
-}
-
-/// Paint the stationary header, sidebar, sheet contour, focus and scroll rail.
-/// The dynamic body is deliberately absent from this backing pass.
-#[cfg(windows)]
-pub unsafe fn draw_chrome(
-    dc: HDC,
-    l: &SettingsLayout,
-    palette: Palette,
-    focused: Option<SettingsHit>,
-) -> bool {
-    unsafe { draw_layers(dc, l, palette, focused, PanelPaint::Chrome) }
-}
-
-/// Paint only keyed panel items. The compositor has sized and clipped the
-/// source; pre-clipping to the viewport here would lose pixels translated
-/// back into view from just above its top edge.
-#[cfg(windows)]
-pub unsafe fn draw_body(
-    dc: HDC,
-    l: &SettingsLayout,
-    palette: Palette,
-    focused: Option<SettingsHit>,
-) -> bool {
-    unsafe { draw_layers(dc, l, palette, focused, PanelPaint::CapturedBody) }
+    unsafe { SettingsPainter::new(l, palette, focused).draw_complete(dc) };
 }
 
 #[cfg(windows)]
@@ -2492,6 +2578,7 @@ unsafe fn draw_layers(
     palette: Palette,
     focused: Option<SettingsHit>,
     paint: PanelPaint,
+    fonts: &Fonts,
 ) -> bool {
     if dc.is_null() {
         return false;
@@ -2501,10 +2588,9 @@ unsafe fn draw_layers(
         return false;
     }
     unsafe {
-        let fonts = Fonts::new(l.dpi);
         SetBkMode(dc, TRANSPARENT as i32);
         if paint == PanelPaint::CapturedBody {
-            draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
+            draw_items(dc, &l.body_items, l.dpi, palette, fonts);
             draw_panel_focus(dc, &l.targets[l.static_target_count..], l.dpi, focused);
         } else {
             let client = l.client;
@@ -2515,13 +2601,13 @@ unsafe fn draw_layers(
                 RestoreDC(dc, saved);
                 return false;
             }
-            draw_items(dc, &l.static_items, l.dpi, palette, &fonts);
+            draw_items(dc, &l.static_items, l.dpi, palette, fonts);
             let clip = SaveDC(dc);
             if clip != 0 {
                 let v = l.viewport;
                 if v.w > 0 && v.h > 0 && IntersectClipRect(dc, v.x, v.y, right(v), bottom(v)) > 1 {
                     if paint == PanelPaint::Complete {
-                        draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
+                        draw_items(dc, &l.body_items, l.dpi, palette, fonts);
                     }
                     if let Some(scrollbar) = l.scrollbar() {
                         let p = |n| px(l.dpi, n);
@@ -2586,7 +2672,12 @@ unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
                     if r.w <= 0 || r.h <= 0 {
                         continue;
                     }
-                    let old = SelectObject(dc, f.get(*ty));
+                    let font = f.get(*ty);
+                    let old = if font.is_null() {
+                        std::ptr::null_mut()
+                    } else {
+                        SelectObject(dc, font)
+                    };
                     SetTextColor(dc, tone.get(p));
                     let mut rect = r.win();
                     let mut b = wide(label);
@@ -2598,7 +2689,7 @@ unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
                         }
                         | if *center { DT_CENTER } else { 0 };
                     DrawTextW(dc, b.as_mut_ptr(), (b.len() - 1) as i32, &mut rect, fmt);
-                    if !old.is_null() {
+                    if !old.is_null() && old as isize != -1 {
                         SelectObject(dc, old);
                     }
                 }
@@ -2748,6 +2839,130 @@ mod tests {
         s.capabilities.settings = true;
         s
     }
+    #[cfg(windows)]
+    #[test]
+    fn settings_font_banks_are_bounded_by_dpi_and_smoothing_without_dropping_a_lease() {
+        let regular = FontKey {
+            dpi: 96,
+            quality: ANTIALIASED_QUALITY as u32,
+        };
+        let hi_dpi = FontKey {
+            dpi: 144,
+            ..regular
+        };
+        let smoothing_off = FontKey {
+            quality: NONANTIALIASED_QUALITY as u32,
+            ..regular
+        };
+
+        FONT_BANKS.with(|banks| banks.borrow_mut().clear());
+        let leased = panel_fonts(regular);
+        assert!(leased.0.iter().all(|font| !font.is_null()));
+        assert!(Rc::ptr_eq(&leased, &panel_fonts(regular)));
+        let weak = Rc::downgrade(&leased);
+        let larger = panel_fonts(hi_dpi);
+        let unsmoothed = panel_fonts(smoothing_off);
+        assert!(!Rc::ptr_eq(&leased, &larger));
+        assert!(!Rc::ptr_eq(&leased, &unsmoothed));
+        assert!(!Rc::ptr_eq(&larger, &unsmoothed));
+        FONT_BANKS.with(|banks| {
+            let keys: Vec<_> = banks.borrow().iter().map(|bank| bank.0).collect();
+            assert_eq!(keys, [hi_dpi, smoothing_off]);
+        });
+        // The frame lease still has a real selected-capable font, even after
+        // its key no longer occupies the two-entry thread-local cache.
+        assert_eq!(
+            unsafe { GetObjectType(leased.get(Type::Body)) },
+            OBJ_FONT as u32
+        );
+        drop(leased);
+        assert!(weak.upgrade().is_none());
+        assert!(
+            std::thread::spawn(|| FONT_BANKS.with(|banks| banks.borrow().is_empty()))
+                .join()
+                .unwrap()
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cached_settings_passes_match_fresh_fonts_and_restore_the_selected_font() {
+        use crate::motion_surface::tests::Pixels;
+
+        let s = snapshot();
+        let r = Rect::new(0, 0, 820, 526);
+        let layout = SettingsLayout::new(r, 120, Section::Language, 0, &s, PanelCaps::default());
+        let clip = layout.motion_content().unwrap();
+        let mut hc = Palette::standard(true);
+        hc.high_contrast = true;
+        let focus = Some(SettingsHit::Back);
+        for (palette, quality) in [
+            (Palette::standard(false), ANTIALIASED_QUALITY as u32),
+            (Palette::standard(true), ANTIALIASED_QUALITY as u32),
+            (hc, NONANTIALIASED_QUALITY as u32),
+        ] {
+            let key = FontKey {
+                dpi: layout.dpi,
+                quality,
+            };
+            for pass in [
+                PanelPaint::Complete,
+                PanelPaint::Chrome,
+                PanelPaint::CapturedBody,
+            ] {
+                let cached_canvas = Pixels::new(r.w, r.h);
+                let fresh_canvas = Pixels::new(r.w, r.h);
+                let painter = SettingsPainter {
+                    layout: &layout,
+                    fonts: panel_fonts(key),
+                    palette,
+                    focused: focus,
+                };
+                unsafe {
+                    let a = GetCurrentObject(cached_canvas.dc, OBJ_FONT as u32);
+                    let b = GetCurrentObject(fresh_canvas.dc, OBJ_FONT as u32);
+                    assert!(!a.is_null() && !b.is_null());
+                    assert!(painter.draw(cached_canvas.dc, pass));
+                    assert!(draw_layers(
+                        fresh_canvas.dc,
+                        &layout,
+                        palette,
+                        focus,
+                        pass,
+                        &Fonts::new(key)
+                    ));
+                    assert_eq!(GetCurrentObject(cached_canvas.dc, OBJ_FONT as u32), a);
+                    assert_eq!(GetCurrentObject(fresh_canvas.dc, OBJ_FONT as u32), b);
+                    GdiFlush();
+                }
+                // RGB comparisons in the stationary header and the actual
+                // section-title band. No use of an on-screen window.
+                let bands = [
+                    Rect::new(95, 8, 180, 40),
+                    Rect::new(clip.x, clip.y, 250, 65),
+                ];
+                for area in bands {
+                    let mut painted = false;
+                    let first = cached_canvas.pixel(area.x, area.y);
+                    for y in (area.y..bottom(area)).step_by(4) {
+                        for x in (area.x..right(area)).step_by(4) {
+                            let value = cached_canvas.pixel(x, y);
+                            assert_ne!(value, u32::MAX);
+                            assert_eq!(value, fresh_canvas.pixel(x, y));
+                            painted |= value != first;
+                        }
+                    }
+                    if (pass == PanelPaint::Chrome && area.y == bands[0].y)
+                        || (pass == PanelPaint::CapturedBody && area.y == clip.y)
+                        || pass == PanelPaint::Complete
+                    {
+                        assert!(painted, "expected visible native glyphs");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn backup_error_is_visible_in_flow_without_changing_the_rounded_sheet() {
         let s = snapshot();

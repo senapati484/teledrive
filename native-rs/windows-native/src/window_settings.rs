@@ -27,7 +27,9 @@ use crate::{
         AutostartState, LaunchMode, NotificationAvailability, NotificationKind, NotificationOutcome,
     },
     settings_model::{self, Section},
-    settings_panel::{self, PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, StorageStats},
+    settings_panel::{
+        PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, SettingsPainter, StorageStats,
+    },
     state::{DesktopPreference, SyncInterval},
     widget_motion::{PanelContour, composite_settings_body},
 };
@@ -138,8 +140,15 @@ impl State {
     }
 
     pub(super) unsafe fn settings_layout(&self, h: HWND) -> SettingsLayout {
-        let l = self.layout(h);
-        self.settings_layout_for(l.client, l.dpi, self.settings.active)
+        // Settings needs only HWND geometry. A Drive Layout also lays out
+        // rows, thumbnails, filters and the live Search editor.
+        let mut client = RECT::default();
+        GetClientRect(h, &mut client);
+        self.settings_layout_for(
+            Rect::from_win(client),
+            effective_dpi(h, self.depth),
+            self.settings.active,
+        )
     }
 
     pub(super) fn settings_layout_for(
@@ -586,7 +595,7 @@ impl State {
         frame: Option<crate::motion::Frame>,
     ) -> bool {
         let l = self.settings_layout(h);
-        let s = self.ctl.snapshot();
+        let painter = SettingsPainter::new(&l, self.colors, self.settings.focus);
         let composited = frame
             .zip(l.motion_content())
             .is_some_and(|(frame, content)| {
@@ -595,7 +604,7 @@ impl State {
                 let contour = l
                     .sheet_contour()
                     .map(|(sheet, radius)| PanelContour::new(to_device(sheet), radius));
-                settings_panel::draw_chrome(dc, &l, self.colors, self.settings.focus)
+                painter.draw_chrome(dc)
                     && composite_settings_body(
                         dc,
                         clip,
@@ -604,15 +613,13 @@ impl State {
                         l.dpi,
                         frame,
                         self.colors.surface,
-                        |source| {
-                            settings_panel::draw_body(source, &l, self.colors, self.settings.focus)
-                        },
+                        |source| painter.draw_body(source),
                     )
             });
         if !composited {
             // Allocation/unsupported device fallback always paints one fully
             // opaque ordinary body; never publish an empty or half tween.
-            settings_panel::draw(dc, &l, s, self.colors, self.settings.focus);
+            painter.draw_complete(dc);
         }
         composited
     }
