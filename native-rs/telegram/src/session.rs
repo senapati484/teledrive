@@ -59,10 +59,19 @@ pub enum QrState {
     PasswordNeeded,
     Ready,
 }
-enum Pending {
+enum Pending<C = LoginToken, P = PasswordToken> {
     None,
-    Code(LoginToken),
-    Password(PasswordToken),
+    Code(C),
+    Password(P),
+}
+impl<C, P> Pending<C, P> {
+    fn discard_code(&mut self) -> bool {
+        if !matches!(self, Self::Code(_)) {
+            return false;
+        }
+        *self = Self::None;
+        true
+    }
 }
 
 /// A newly-created, application-owned account directory. Caller supplies a private OS
@@ -248,6 +257,20 @@ impl Telegram {
         *p = Pending::Code(self.client.request_login_code(phone, api_hash).await?);
         Ok(())
     }
+    /// Forget the local in-progress phone-code challenge only. No remote
+    /// cancellation, replacement code request, or sign-out is sent.
+    pub async fn discard_pending_login_code(&self) -> Result<()> {
+        // Match the lock order of code requests, sign-in, 2FA and QR. A
+        // concurrently polled SDK authentication operation must settle first.
+        let mut creation = self.create_guard.lock().await;
+        let mut pending = self.pending.lock().await;
+        if !pending.discard_code() {
+            return Err(Error::Invalid("no pending phone code to discard"));
+        }
+        creation.invalidate();
+        Ok(())
+    }
+
     pub async fn sign_in(&self, code: &str) -> Result<LoginState> {
         // Prevent an old confirmation from surviving an authentication transition.
         let mut creation = self.create_guard.lock().await;
@@ -362,5 +385,41 @@ impl Telegram {
     }
     pub fn disconnect(&self) {
         self.client.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pending;
+    use std::cell::Cell;
+
+    struct DropMarker<'a>(&'a Cell<usize>);
+    impl Drop for DropMarker<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[test]
+    fn discarding_phone_code_drops_its_token_and_leaves_other_challenges_alone() {
+        let old = Cell::new(0);
+        let new = Cell::new(0);
+        let two_factor = Cell::new(0);
+        let mut pending: Pending<DropMarker<'_>, DropMarker<'_>> = Pending::Code(DropMarker(&old));
+        assert!(pending.discard_code());
+        assert_eq!(old.get(), 1);
+        assert!(matches!(pending, Pending::None));
+        assert!(!pending.discard_code());
+
+        pending = Pending::Code(DropMarker(&new));
+        assert!(pending.discard_code());
+        assert_eq!((old.get(), new.get()), (1, 1));
+
+        pending = Pending::Password(DropMarker(&two_factor));
+        assert!(!pending.discard_code());
+        assert!(matches!(pending, Pending::Password(_)));
+        assert_eq!(two_factor.get(), 0);
+        drop(pending);
+        assert_eq!(two_factor.get(), 1);
     }
 }

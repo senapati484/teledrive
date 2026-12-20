@@ -144,6 +144,18 @@ async fn bounded_auth<T>(
     }
 }
 
+async fn return_to_phone(
+    auth: &mut &'static str,
+    discard_challenge: impl std::future::Future<Output = Result<(), E>>,
+) -> Result<(), E> {
+    if *auth != "code" {
+        return Err("change the phone number only while verifying a sign-in code".into());
+    }
+    discard_challenge.await?;
+    *auth = "phone";
+    Ok(())
+}
+
 fn app_credentials_rejected(error: &re_teledrive_telegram::Error) -> bool {
     let re_teledrive_telegram::Error::Protocol(rpc) = error else {
         return false;
@@ -301,6 +313,20 @@ impl App {
 
     pub(crate) fn native_login_outcome(&self) -> (Option<NativeConnectIssue>, u64) {
         (self.native_login_issue, self.native_attempt)
+    }
+
+    pub(crate) async fn change_native_login_phone(&mut self) -> Result<(), E> {
+        // This is deliberately not a JSON/HTTP command. The native actor
+        // owns the only mutable session and serializes authentication actions.
+        let telegram = self.telegram.as_deref();
+        return_to_phone(&mut self.auth, async {
+            telegram
+                .ok_or("no active Telegram sign-in")?
+                .discard_pending_login_code()
+                .await?;
+            Ok(())
+        })
+        .await
     }
 
     fn record_bad_native_app_credentials(&mut self, error: &(dyn std::error::Error + 'static)) {
@@ -1234,6 +1260,36 @@ pub fn print_preview(path: &Path) -> Result<(), E> {
 #[cfg(test)]
 mod route_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn native_phone_navigation_changes_phase_only_after_a_code_challenge_is_discarded() {
+        for mut auth in ["ready", "phone", "password", "unavailable"] {
+            let before = auth;
+            assert!(
+                return_to_phone(&mut auth, async { panic!("not in code phase") })
+                    .await
+                    .is_err()
+            );
+            assert_eq!(auth, before);
+        }
+        let mut auth = "code";
+        assert!(
+            return_to_phone(&mut auth, async { Err("pending code missing".into()) })
+                .await
+                .is_err()
+        );
+        assert_eq!(auth, "code");
+        return_to_phone(&mut auth, std::future::ready(Ok(())))
+            .await
+            .unwrap();
+        assert_eq!(auth, "phone");
+        assert!(
+            return_to_phone(&mut auth, async { panic!("already abandoned") })
+                .await
+                .is_err()
+        );
+    }
+
     #[tokio::test]
     async fn configured_auth_probe_keeps_normal_auth_states_and_times_out_without_io() {
         let instant = Duration::from_millis(25);

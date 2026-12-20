@@ -280,6 +280,13 @@ impl Session {
         self.app.native_login_outcome()
     }
 
+    /// Leave native phone-code verification and allow the caller to enter a
+    /// different number. This only discards the current local SDK challenge;
+    /// requesting another code still requires a separate, explicit command.
+    pub async fn change_native_login_phone(&mut self) -> Result<(), SessionError> {
+        self.app.change_native_login_phone().await
+    }
+
     /// Snapshot of the current catalog. Until an explicit live sync, it may be empty.
     pub fn files(&self) -> &[TeleFile] {
         self.app.native_files()
@@ -686,6 +693,40 @@ mod route_tests {
         assert!(!target.join("account").exists());
         assert!(!target.join("catalog.json").exists());
         assert!(session.command(json!({"action":"login_qr"})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn edit_login_phone_cannot_start_a_session_or_change_an_offline_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("offline");
+        let mut offline = Session::open(local.clone(), false, false).await.unwrap();
+        let state = json!({"action":"state"});
+        let original = offline.command(state.clone()).await.unwrap();
+        assert!(offline.change_native_login_phone().await.is_err());
+        assert!(
+            offline
+                .command(json!({"action":"change_native_login_phone"}))
+                .await
+                .is_err()
+        );
+        assert_eq!(offline.command(state.clone()).await.unwrap(), original);
+        assert!(!local.join("account").exists());
+
+        let profile = tmp.path().join("recovery");
+        let mut recovery = Session::open_native_login(profile.clone(), true, false, |_| {
+            Err(NativeConnectIssue::MissingConfiguration)
+        })
+        .await
+        .unwrap();
+        let original = recovery.command(state.clone()).await.unwrap();
+        assert!(recovery.change_native_login_phone().await.is_err());
+        assert_eq!(recovery.command(state).await.unwrap(), original);
+        assert_eq!(
+            recovery.native_login_outcome(),
+            (Some(NativeConnectIssue::MissingConfiguration), 0)
+        );
+        assert!(storage::lock(&profile).is_err());
+        assert!(!profile.join("account").exists());
     }
 
     #[tokio::test]
