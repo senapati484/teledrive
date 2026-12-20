@@ -3156,8 +3156,15 @@ mod tests {
                 ),
                 size_of::<DIBSECTION>() as i32
             );
-            assert_eq!(section.dsBmih.biHeight, -r.h);
+            // GDI normalizes the queried header on some Windows builds,
+            // although Pixels::new requested a top-down DIB (negative height).
+            // The test verifies actual row order with asymmetric GDI markers.
+            assert_eq!(section.dsBmih.biHeight.unsigned_abs(), r.h as u32);
+            assert_eq!(section.dsBmih.biWidth, r.w);
+            assert_eq!(section.dsBm.bmHeight.unsigned_abs(), r.h as u32);
+            assert_eq!(section.dsBm.bmWidth, r.w);
             assert_eq!(section.dsBm.bmBitsPixel, 32);
+            assert!(section.dsBm.bmWidthBytes > 0 && section.dsBm.bmWidthBytes % 4 == 0);
             let pitch = (section.dsBm.bmWidthBytes / 4) as usize;
             assert!(pitch >= r.w as usize && !section.dsBm.bmBits.is_null());
             let raw =
@@ -3210,6 +3217,27 @@ mod tests {
             let mut cache = SettingsRasterCache::default();
             let canvas = Pixels::new(r.w, r.h);
             let expected_canvas = Pixels::new(r.w, r.h);
+            for dc in [canvas.dc, expected_canvas.dc] {
+                // Prove the real memory order independent of GetObjectW's
+                // normalized header sign. Each frame re-seeds every pixel,
+                // so these setup marks do not mask any compared RGB.
+                let (top, bottom) = (0x00171717, 0x00d3d3d3);
+                unsafe {
+                    assert_ne!(SetPixelV(dc, 0, 0, top), 0);
+                    assert_ne!(SetPixelV(dc, 0, r.h - 1, bottom), 0);
+                }
+                let raw = exact_test_bitmap(dc, r);
+                assert_eq!(
+                    raw[0], top,
+                    "DPI {dpi}: first DIB row is not native client y=0"
+                );
+                assert_eq!(
+                    raw[(r.h as usize - 1) * r.w as usize],
+                    bottom,
+                    "DPI {dpi}: last DIB row is not native client y={}",
+                    r.h - 1
+                );
+            }
             for (index, frame) in frames.into_iter().enumerate() {
                 // Deliberately leave both rounded corners and a clipped
                 // right/bottom region untouched on alternate samples.
@@ -3254,9 +3282,14 @@ mod tests {
                 }
                 let have = exact_test_bitmap(canvas.dc, r);
                 let want = exact_test_bitmap(expected_canvas.dc, r);
+                assert_eq!(have.len(), (r.w as usize) * (r.h as usize));
+                assert_eq!(have.len(), want.len());
                 if let Some(i) = have.iter().zip(&want).position(|(a, b)| a != b) {
+                    let differs = have.iter().zip(&want).filter(|(a, b)| a != b).count();
                     panic!(
-                        "DPI {dpi}, frame {index}, pixel ({}, {}): {:06x} != {:06x}",
+                        "DPI {dpi}, dark={dark}, scroll={}, frame {index} {frame:?}, dirty={dirty:?}: {differs}/{} RGB pixels differ; first ({}, {}): cached #{:06x}, ordinary #{:06x}",
+                        layout.scroll,
+                        have.len(),
                         i % r.w as usize,
                         i / r.w as usize,
                         have[i],
@@ -3279,7 +3312,8 @@ mod tests {
     fn stable_layers_reject_changed_labels_palette_focus_monitor_font_and_geometry() {
         use crate::motion_surface::tests::Pixels;
         let s = snapshot();
-        let r = Rect::new(0, 0, 910, 570);
+        let r = Rect::new(0, 0, 910, 392);
+        let backup = example_backup();
         let make = |text, scroll, rect| {
             SettingsLayout::new_with_feedback(
                 rect,
@@ -3288,7 +3322,7 @@ mod tests {
                 scroll,
                 &s,
                 PanelCaps::default(),
-                None,
+                Some(&backup),
                 None,
                 PanelFeedback {
                     host: text,
@@ -3298,6 +3332,10 @@ mod tests {
         };
         let first = make("Backup status A", 0, r);
         let changed = make("Backup status B", 0, r);
+        assert!(
+            first.max_scroll >= 75,
+            "the Backup fixture must overflow at its original size"
+        );
         assert_eq!(
             first.motion_content(),
             changed.motion_content(),
@@ -3341,7 +3379,12 @@ mod tests {
             last_scroll: Some(0),
         };
         let scrolled = make("Backup status A", 75, r);
-        assert!(scrolled.scroll > 0);
+        assert_eq!(
+            scrolled.client, first.client,
+            "isolate scroll invalidation from resize"
+        );
+        assert_eq!(scrolled.max_scroll, first.max_scroll);
+        assert_eq!(scrolled.scroll, 75);
         let live = SettingsPainter::new(&scrolled, style, None);
         assert!(!unsafe {
             cache.paint_active(
