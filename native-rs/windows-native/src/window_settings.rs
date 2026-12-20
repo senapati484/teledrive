@@ -10,6 +10,7 @@ use crate::{
 use re_teledrive_native::backup_engine::{BackupStatus, Schedule};
 use re_teledrive_native::proxy_config::ProxyRoute;
 use std::{
+    cell::RefCell,
     os::windows::ffi::OsStrExt,
     path::{Component, Path, Prefix},
 };
@@ -28,7 +29,8 @@ use crate::{
     },
     settings_model::{self, Section},
     settings_panel::{
-        PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, SettingsPainter, StorageStats,
+        PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, SettingsMotionRegion,
+        SettingsPainter, SettingsRasterCache, StorageStats,
     },
     state::{DesktopPreference, SyncInterval},
     widget_motion::{PanelContour, composite_settings_body},
@@ -49,6 +51,7 @@ pub(super) struct SettingsUi {
     pub focus: Option<SettingsHit>,
     pub auto_start: Option<bool>,
     last_backup_notice: Option<&'static str>,
+    raster_cache: RefCell<SettingsRasterCache>,
 }
 impl Default for SettingsUi {
     fn default() -> Self {
@@ -59,6 +62,7 @@ impl Default for SettingsUi {
             focus: None,
             auto_start: None,
             last_backup_notice: None,
+            raster_cache: RefCell::default(),
         }
     }
 }
@@ -124,12 +128,24 @@ impl State {
         };
     }
 
+    /// Release only the disposable Settings drawing layers. Window hide
+    /// and display-change events may be followed by no further paint.
+    pub(super) fn retire_settings_rasters(&mut self) {
+        self.settings.raster_cache.get_mut().clear();
+    }
+
     /// Do not keep newly failed work invisible above a scrolled panel. A
     /// persistent, already-shown Backup error never resets the user's scroll.
     pub(super) fn reveal_new_backup_feedback(&mut self) {
-        let snap = self.ctl.snapshot();
-        let error = snap.backup.error;
-        let newly_visible = snap.scope == Scope::Settings
+        let (scope, error) = {
+            let snap = self.ctl.snapshot();
+            (snap.scope, snap.backup.error)
+        };
+        if scope != Scope::Settings {
+            // The accepted route may leave Settings in the middle of an entrance.
+            self.retire_settings_rasters();
+        }
+        let newly_visible = scope == Scope::Settings
             && self.settings.active == Section::Backup
             && error.is_some()
             && self.settings.last_backup_notice != error;
@@ -596,26 +612,43 @@ impl State {
     ) -> bool {
         let l = self.settings_layout(h);
         let painter = SettingsPainter::new(&l, self.colors, self.settings.focus);
-        let composited = frame
-            .zip(l.motion_content())
-            .is_some_and(|(frame, content)| {
-                let to_device = super::scroll_host::motion_device_rect;
-                let clip = Self::settings_body_rect(&l);
-                let contour = l
+        let active = frame.zip(l.motion_content());
+        let can_reuse_layers = active.is_some() && !self.settings_scroll_pending();
+        if !can_reuse_layers && let Ok(mut cache) = self.settings.raster_cache.try_borrow_mut() {
+            cache.clear();
+        }
+        let composited = active.is_some_and(|(frame, content)| {
+            let to_device = super::scroll_host::motion_device_rect;
+            let region = SettingsMotionRegion {
+                clip: Self::settings_body_rect(&l),
+                content: to_device(content),
+                contour: l
                     .sheet_contour()
-                    .map(|(sheet, radius)| PanelContour::new(to_device(sheet), radius));
-                painter.draw_chrome(dc)
+                    .map(|(sheet, radius)| PanelContour::new(to_device(sheet), radius)),
+            };
+            let cached = can_reuse_layers
+                && self
+                    .settings
+                    .raster_cache
+                    .try_borrow_mut()
+                    .ok()
+                    .is_some_and(|mut cache| {
+                        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as usize;
+                        cache.paint_active(dc, &painter, monitor, region, frame)
+                    });
+            cached
+                || (painter.draw_chrome(dc)
                     && composite_settings_body(
                         dc,
-                        clip,
-                        to_device(content),
-                        contour,
+                        region.clip,
+                        region.content,
+                        region.contour,
                         l.dpi,
                         frame,
                         self.colors.surface,
                         |source| painter.draw_body(source),
-                    )
-            });
+                    ))
+        });
         if !composited {
             // Allocation/unsupported device fallback always paints one fully
             // opaque ordinary body; never publish an empty or half tween.

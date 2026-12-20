@@ -11,8 +11,14 @@ use crate::{
 };
 #[cfg(windows)]
 use crate::{
+    motion::Frame,
+    motion_surface::{Surface, fill},
     paint::{font_quality, font_with_quality},
     theme::{Palette, wide},
+    widget_motion::{
+        DeviceRect, MAX_PANEL_PIXELS, PanelContour, SettingsBodyRaster, composite_settings_body,
+        settings_raster_bounds,
+    },
 };
 #[cfg(windows)]
 use std::{cell::RefCell, rc::Rc};
@@ -240,7 +246,7 @@ impl Tone {
         }
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Type {
     Header,
     Title,
@@ -248,6 +254,7 @@ enum Type {
     Body,
     Small,
 }
+#[derive(Clone, PartialEq, Eq)]
 enum Item {
     Surface(Rect, i32, Tone, Option<Tone>),
     Text(Rect, String, Type, Tone, bool, bool),
@@ -2501,6 +2508,7 @@ fn panel_fonts(key: FontKey) -> Rc<Fonts> {
 pub(crate) struct SettingsPainter<'a> {
     layout: &'a SettingsLayout,
     fonts: Rc<Fonts>,
+    font_key: FontKey,
     palette: Palette,
     focused: Option<SettingsHit>,
 }
@@ -2511,12 +2519,27 @@ impl<'a> SettingsPainter<'a> {
         palette: Palette,
         focused: Option<SettingsHit>,
     ) -> Self {
-        Self {
-            layout: l,
-            fonts: panel_fonts(FontKey {
+        Self::with_key(
+            l,
+            palette,
+            focused,
+            FontKey {
                 dpi: l.dpi,
                 quality: font_quality(),
-            }),
+            },
+        )
+    }
+
+    fn with_key(
+        l: &'a SettingsLayout,
+        palette: Palette,
+        focused: Option<SettingsHit>,
+        key: FontKey,
+    ) -> Self {
+        Self {
+            layout: l,
+            fonts: panel_fonts(key),
+            font_key: key,
             palette,
             focused,
         }
@@ -2546,6 +2569,269 @@ impl<'a> SettingsPainter<'a> {
                 self.focused,
                 pass,
                 &self.fonts,
+            )
+        }
+    }
+}
+
+/// One Settings window's disposable display layers. The body is restricted
+/// to its largest inverse-visible region; the optional fixed backing uses a
+/// separate identical cap. Nothing here owns a window, a profile, or a snapshot.
+#[cfg(windows)]
+#[derive(Default)]
+pub(crate) struct SettingsRasterCache {
+    entry: Option<RasterEntry>,
+    last_scroll: Option<i32>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SettingsMotionRegion {
+    pub clip: DeviceRect,
+    pub content: DeviceRect,
+    pub contour: Option<PanelContour>,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RasterKey {
+    client: Rect,
+    viewport: Rect,
+    region: SettingsMotionRegion,
+    colors: [u32; 12],
+    palette_flags: (bool, bool),
+    media: (usize, i32, i32, i32),
+    font: FontKey,
+    page: Section,
+    scroll: i32,
+    rail: Option<SettingsScrollbar>,
+    fixed_focus: Option<Rect>,
+    body_focus: Option<Rect>,
+}
+
+#[cfg(windows)]
+impl RasterKey {
+    unsafe fn new(
+        dc: HDC,
+        painter: &SettingsPainter<'_>,
+        monitor: usize,
+        region: SettingsMotionRegion,
+    ) -> Self {
+        let l = painter.layout;
+        let p = painter.palette;
+        let focus = |targets: &[SettingsTarget]| {
+            let hit = painter.focused?;
+            targets
+                .iter()
+                .find(|target| target.hit == hit)
+                .map(|target| target.rect)
+        };
+        Self {
+            client: l.client,
+            viewport: l.viewport,
+            region,
+            colors: [
+                p.background,
+                p.surface,
+                p.text,
+                p.secondary_text,
+                p.secondary,
+                p.muted,
+                p.active,
+                p.active_text,
+                p.primary,
+                p.primary_text,
+                p.border,
+                p.danger,
+            ],
+            palette_flags: (p.dark, p.high_contrast),
+            media: unsafe {
+                (
+                    monitor,
+                    GetDeviceCaps(dc, TECHNOLOGY as i32),
+                    GetDeviceCaps(dc, BITSPIXEL as i32),
+                    GetDeviceCaps(dc, PLANES as i32),
+                )
+            },
+            font: painter.font_key,
+            page: l.section,
+            scroll: l.scroll,
+            rail: l.scrollbar(),
+            fixed_focus: focus(&l.targets[..l.static_target_count]),
+            body_focus: focus(&l.targets[l.static_target_count..]),
+        }
+    }
+}
+
+#[cfg(windows)]
+struct RasterEntry {
+    key: RasterKey,
+    chrome: Option<Surface>,
+    chrome_items: Option<Vec<Item>>,
+    body_bounds: Option<DeviceRect>,
+    body_items: Option<Vec<Item>>,
+    body: Option<SettingsBodyRaster>,
+    tried_body: bool,
+}
+
+#[cfg(windows)]
+fn raster_rect(d: DeviceRect) -> Rect {
+    Rect::new(d.x, d.y, d.w, d.h)
+}
+
+#[cfg(windows)]
+fn raster_items(items: &[Item], r: Rect) -> impl Iterator<Item = &Item> {
+    items
+        .iter()
+        .filter(move |i| intersection(i.bounds(), r).is_some())
+}
+
+#[cfg(windows)]
+fn chrome_cache_fits(r: Rect) -> bool {
+    r.w > 0 && r.h > 0 && i64::from(r.w) * i64::from(r.h) <= MAX_PANEL_PIXELS as i64
+}
+
+#[cfg(windows)]
+impl RasterEntry {
+    fn matches(&self, key: RasterKey, l: &SettingsLayout) -> bool {
+        self.key == key
+            && self
+                .chrome_items
+                .as_ref()
+                .is_none_or(|stored| stored.iter().eq(raster_items(&l.static_items, l.client)))
+            && self.body_items.as_ref().is_none_or(|stored| {
+                self.body_bounds.is_some_and(|bounds| {
+                    stored
+                        .iter()
+                        .eq(raster_items(&l.body_items, raster_rect(bounds)))
+                })
+            })
+    }
+
+    unsafe fn capture(target: HDC, painter: &SettingsPainter<'_>, key: RasterKey) -> Option<Self> {
+        let l = painter.layout;
+        let body_bounds = settings_raster_bounds(key.region.clip, key.region.content, l.dpi);
+        let chrome = if chrome_cache_fits(l.client) {
+            unsafe { Surface::new(target, l.client) }.filter(|surface| unsafe {
+                fill(surface.dc, l.client, painter.palette.background)
+                    && painter.draw_chrome(surface.dc)
+            })
+        } else {
+            None
+        };
+        if chrome.is_none() && body_bounds.is_none() {
+            return None;
+        }
+        let chrome_items = chrome
+            .as_ref()
+            .map(|_| raster_items(&l.static_items, l.client).cloned().collect());
+        let body_items = body_bounds.map(|bounds| {
+            raster_items(&l.body_items, raster_rect(bounds))
+                .cloned()
+                .collect()
+        });
+        Some(Self {
+            key,
+            chrome,
+            chrome_items,
+            body_bounds,
+            body_items,
+            body: None,
+            tried_body: false,
+        })
+    }
+}
+
+#[cfg(windows)]
+impl SettingsRasterCache {
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Returns false for any disqualified frame so the caller can render
+    /// the real ordinary animation instead. Neither stale nor incomplete
+    /// source pixels are published as evidence of a transform.
+    pub(crate) unsafe fn paint_active(
+        &mut self,
+        target: HDC,
+        painter: &SettingsPainter<'_>,
+        monitor: usize,
+        region: SettingsMotionRegion,
+        frame: Frame,
+    ) -> bool {
+        let l = painter.layout;
+        if self
+            .last_scroll
+            .replace(l.scroll)
+            .is_some_and(|old| old != l.scroll)
+            || painter.fonts.0.iter().any(|font| font.is_null())
+        {
+            // A dragged thumb isn't necessarily an active easing; decline
+            // to repeatedly capture a changing pane in that case, too.
+            self.entry = None;
+            return false;
+        }
+        let key = unsafe { RasterKey::new(target, painter, monitor, region) };
+        if self
+            .entry
+            .as_ref()
+            .is_some_and(|entry| !entry.matches(key, l))
+        {
+            self.entry = None;
+        }
+        if self.entry.is_none() {
+            self.entry = unsafe { RasterEntry::capture(target, painter, key) };
+        }
+        let Some(entry) = self.entry.as_mut() else {
+            return false;
+        };
+        let chrome = entry
+            .chrome
+            .as_ref()
+            .is_some_and(|source| unsafe { source.copy_to(target, l.client) });
+        if !chrome && !unsafe { painter.draw_chrome(target) } {
+            return false;
+        }
+        // An initial zero-alpha frame must not pay to rasterize the body.
+        if frame.opacity.is_finite()
+            && frame.opacity.clamp(0.0, 1.0) * 255.0 >= 0.5
+            && !entry.tried_body
+        {
+            entry.tried_body = true;
+            entry.body = entry.body_bounds.and_then(|bounds| unsafe {
+                SettingsBodyRaster::capture(target, bounds, painter.palette.surface, |source| {
+                    painter.draw_body(source)
+                })
+            });
+            if entry.body.is_none() {
+                entry.body_items = None;
+            }
+        }
+        if let Some(source) = entry.body.as_ref() {
+            // On a failed cached blit let the caller redraw fresh chrome
+            // before retrying, so no GDI failure can blend over a partial pass.
+            return unsafe {
+                source.paint(
+                    target,
+                    region.clip,
+                    region.content,
+                    region.contour,
+                    l.dpi,
+                    frame,
+                )
+            };
+        }
+        // Keep the stationary layer when the bounded body cannot be cached.
+        unsafe {
+            composite_settings_body(
+                target,
+                region.clip,
+                region.content,
+                region.contour,
+                l.dpi,
+                frame,
+                painter.palette.surface,
+                |source| painter.draw_body(source),
             )
         }
     }
@@ -2840,6 +3126,236 @@ mod tests {
         s
     }
     #[cfg(windows)]
+    fn test_motion_region(l: &SettingsLayout) -> SettingsMotionRegion {
+        let device = |r: Rect| DeviceRect::new(r.x, r.y, r.w, r.h);
+        let mut clip = l.viewport;
+        if let Some(bar) = l.scrollbar() {
+            clip.w = (bar.track.x - clip.x - 1).clamp(0, clip.w);
+        }
+        SettingsMotionRegion {
+            clip: device(clip),
+            content: device(l.motion_content().unwrap()),
+            contour: l
+                .sheet_contour()
+                .map(|(sheet, radius)| PanelContour::new(device(sheet), radius)),
+        }
+    }
+
+    #[cfg(windows)]
+    fn exact_test_bitmap(dc: HDC, r: Rect) -> Vec<u32> {
+        use std::{ffi::c_void, mem::size_of, slice};
+        unsafe {
+            GdiFlush();
+            let bitmap = GetCurrentObject(dc, OBJ_BITMAP as u32);
+            let mut section = DIBSECTION::default();
+            assert_eq!(
+                GetObjectW(
+                    bitmap,
+                    size_of::<DIBSECTION>() as i32,
+                    (&mut section as *mut DIBSECTION).cast::<c_void>()
+                ),
+                size_of::<DIBSECTION>() as i32
+            );
+            assert_eq!(section.dsBmih.biHeight, -r.h);
+            assert_eq!(section.dsBm.bmBitsPixel, 32);
+            let pitch = (section.dsBm.bmWidthBytes / 4) as usize;
+            assert!(pitch >= r.w as usize && !section.dsBm.bmBits.is_null());
+            let raw =
+                slice::from_raw_parts(section.dsBm.bmBits.cast::<u32>(), pitch * r.h as usize);
+            raw.chunks_exact(pitch)
+                .flat_map(|row| row[..r.w as usize].iter().map(|argb| argb & 0x00ff_ffff))
+                .collect()
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stable_settings_layers_match_uncached_pixels_at_real_dpi_and_dirty_clips() {
+        use crate::motion_surface::tests::Pixels;
+        let s = snapshot();
+        let mut frames = [
+            Frame {
+                opacity: 0.0,
+                offset_y: 12.0,
+                scale: 0.99,
+                ..Frame::SHOWN
+            },
+            Frame {
+                opacity: 0.31,
+                offset_y: 8.28,
+                scale: 0.9931,
+                ..Frame::SHOWN
+            },
+            Frame {
+                opacity: 0.72,
+                offset_y: 3.36,
+                scale: 0.9972,
+                ..Frame::SHOWN
+            },
+            Frame {
+                opacity: 0.9986,
+                offset_y: 0.012,
+                scale: 0.99998,
+                ..Frame::SHOWN
+            },
+            Frame::SHOWN,
+        ];
+        for (dpi, dark, scroll) in [(96, false, 0), (144, true, 216)] {
+            let r = Rect::new(0, 0, px(dpi, 960), px(dpi, 490));
+            let layout =
+                SettingsLayout::new(r, dpi, Section::Language, scroll, &s, PanelCaps::default());
+            let region = test_motion_region(&layout);
+            let palette = Palette::standard(dark);
+            let painter = SettingsPainter::new(&layout, palette, Some(SettingsHit::Back));
+            let mut cache = SettingsRasterCache::default();
+            let canvas = Pixels::new(r.w, r.h);
+            let expected_canvas = Pixels::new(r.w, r.h);
+            for (index, frame) in frames.into_iter().enumerate() {
+                // Deliberately leave both rounded corners and a clipped
+                // right/bottom region untouched on alternate samples.
+                let dirty = if index % 2 == 0 {
+                    r
+                } else {
+                    Rect::new(
+                        layout.viewport.x,
+                        layout.viewport.y,
+                        layout.viewport.w * 2 / 3,
+                        layout.viewport.h * 3 / 4,
+                    )
+                };
+                unsafe {
+                    for dc in [canvas.dc, expected_canvas.dc] {
+                        assert!(fill(dc, r, 0x00bc12af));
+                    }
+                    let a = SaveDC(canvas.dc);
+                    let b = SaveDC(expected_canvas.dc);
+                    assert_ne!(a, 0);
+                    assert_ne!(b, 0);
+                    for dc in [canvas.dc, expected_canvas.dc] {
+                        assert!(
+                            IntersectClipRect(dc, dirty.x, dirty.y, right(dirty), bottom(dirty))
+                                > 1
+                        );
+                    }
+                    assert!(cache.paint_active(canvas.dc, &painter, 1, region, frame));
+                    assert!(painter.draw_chrome(expected_canvas.dc));
+                    assert!(composite_settings_body(
+                        expected_canvas.dc,
+                        region.clip,
+                        region.content,
+                        region.contour,
+                        dpi,
+                        frame,
+                        palette.surface,
+                        |source| painter.draw_body(source),
+                    ));
+                    assert_ne!(RestoreDC(canvas.dc, a), 0);
+                    assert_ne!(RestoreDC(expected_canvas.dc, b), 0);
+                }
+                let have = exact_test_bitmap(canvas.dc, r);
+                let want = exact_test_bitmap(expected_canvas.dc, r);
+                if let Some(i) = have.iter().zip(&want).position(|(a, b)| a != b) {
+                    panic!(
+                        "DPI {dpi}, frame {index}, pixel ({}, {}): {:06x} != {:06x}",
+                        i % r.w as usize,
+                        i / r.w as usize,
+                        have[i],
+                        want[i]
+                    );
+                }
+            }
+            let warmed = cache.entry.as_ref().unwrap();
+            assert!(warmed.chrome.is_some() && warmed.body.is_some());
+            let bounds = warmed.body_bounds.unwrap();
+            assert!(i64::from(bounds.w) * i64::from(bounds.h) <= MAX_PANEL_PIXELS as i64);
+            cache.clear();
+            assert!(cache.entry.is_none() && cache.last_scroll.is_none());
+            frames.swap(1, 2);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stable_layers_reject_changed_labels_palette_focus_monitor_font_and_geometry() {
+        use crate::motion_surface::tests::Pixels;
+        let s = snapshot();
+        let r = Rect::new(0, 0, 910, 570);
+        let make = |text, scroll, rect| {
+            SettingsLayout::new_with_feedback(
+                rect,
+                96,
+                Section::Backup,
+                scroll,
+                &s,
+                PanelCaps::default(),
+                None,
+                None,
+                PanelFeedback {
+                    host: text,
+                    backup_error: None,
+                },
+            )
+        };
+        let first = make("Backup status A", 0, r);
+        let changed = make("Backup status B", 0, r);
+        assert_eq!(
+            first.motion_content(),
+            changed.motion_content(),
+            "text update must exercise the exact pixel key"
+        );
+        let canvas = Pixels::new(r.w, r.h);
+        let style = Palette::standard(false);
+        let painter = SettingsPainter::new(&first, style, None);
+        let candidate = |layout: &SettingsLayout, palette, focus, monitor| {
+            let painter = SettingsPainter::new(layout, palette, focus);
+            unsafe { RasterKey::new(canvas.dc, &painter, monitor, test_motion_region(layout)) }
+        };
+        let key = candidate(&first, style, None, 67);
+        let entry = unsafe { RasterEntry::capture(canvas.dc, &painter, key) }.unwrap();
+        assert!(entry.matches(key, &first));
+        assert!(!entry.matches(candidate(&changed, style, None, 67), &changed));
+        assert!(!entry.matches(candidate(&first, Palette::standard(true), None, 67), &first));
+        assert!(!entry.matches(
+            candidate(&first, style, Some(SettingsHit::Back), 67),
+            &first
+        ));
+        assert!(!entry.matches(candidate(&first, style, None, 68), &first));
+        let different_quality = if key.font.quality == ANTIALIASED_QUALITY as u32 {
+            NONANTIALIASED_QUALITY as u32
+        } else {
+            ANTIALIASED_QUALITY as u32
+        };
+        let quality = RasterKey {
+            font: FontKey {
+                quality: different_quality,
+                ..key.font
+            },
+            ..key
+        };
+        assert!(!entry.matches(quality, &first));
+        let shrunk = make("Backup status A", 0, Rect::new(0, 0, 855, 470));
+        assert!(!entry.matches(candidate(&shrunk, style, None, 67), &shrunk));
+        assert!(!chrome_cache_fits(Rect::new(0, 0, 3840, 2160)));
+        let mut cache = SettingsRasterCache {
+            entry: Some(entry),
+            last_scroll: Some(0),
+        };
+        let scrolled = make("Backup status A", 75, r);
+        assert!(scrolled.scroll > 0);
+        let live = SettingsPainter::new(&scrolled, style, None);
+        assert!(!unsafe {
+            cache.paint_active(
+                canvas.dc,
+                &live,
+                67,
+                test_motion_region(&scrolled),
+                Frame::SHOWN,
+            )
+        });
+        assert!(cache.entry.is_none());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn settings_font_banks_are_bounded_by_dpi_and_smoothing_without_dropping_a_lease() {
         let regular = FontKey {
@@ -2912,12 +3428,7 @@ mod tests {
             ] {
                 let cached_canvas = Pixels::new(r.w, r.h);
                 let fresh_canvas = Pixels::new(r.w, r.h);
-                let painter = SettingsPainter {
-                    layout: &layout,
-                    fonts: panel_fonts(key),
-                    palette,
-                    focused: focus,
-                };
+                let painter = SettingsPainter::with_key(&layout, palette, focus, key);
                 unsafe {
                     let a = GetCurrentObject(cached_canvas.dc, OBJ_FONT as u32);
                     let b = GetCurrentObject(fresh_canvas.dc, OBJ_FONT as u32);

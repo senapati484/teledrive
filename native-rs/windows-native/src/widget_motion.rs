@@ -745,6 +745,48 @@ impl PanelPlacement {
     }
 }
 
+/// Bounded source coverage for the pinned FadeUp's 0.99..1 scale and
+/// 12-DIP translation. Only the visible flow plus its possible reveal
+/// margin is retained; the remainder of a long settings document isn't
+/// rasterized. Each actual pose still validates its exact crop.
+#[cfg(any(windows, test))]
+pub(crate) fn settings_raster_bounds(
+    clip: DeviceRect,
+    content: DeviceRect,
+    dpi: u32,
+) -> Option<DeviceRect> {
+    let (vr, vb) = clip.edges()?;
+    let (cr, cb) = content.edges()?;
+    let opening = PanelPlacement::for_content(
+        clip,
+        content,
+        dpi,
+        Frame {
+            offset_y: 12.0,
+            scale: 0.99,
+            ..Frame::HIDDEN
+        },
+    )?;
+    let sx = i64::from(content.w - opening.destination.w + 1) / 2;
+    let sy = i64::from(content.h - opening.destination.h + 1) / 2;
+    let shift_y = i64::from(opening.destination.y)
+        - i64::from(content.y)
+        - i64::from(content.h - opening.destination.h) / 2;
+    // Allow the exact inverse crop's filtering padding and integer rounding.
+    const PAD: i64 = 4;
+    let left = (i64::from(clip.x) - sx - PAD).max(i64::from(content.x));
+    let top = (i64::from(clip.y) - sy - shift_y.max(0) - PAD).max(i64::from(content.y));
+    let right = (i64::from(vr) + sx + PAD).min(i64::from(cr));
+    let bottom = (i64::from(vb) + sy + PAD).min(i64::from(cb));
+    let bounds = DeviceRect::new(
+        i32::try_from(left).ok()?,
+        i32::try_from(top).ok()?,
+        i32::try_from(right - left).ok()?,
+        i32::try_from(bottom - top).ok()?,
+    );
+    bounds.within_budget().then_some(bounds)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rotation {
     c: f32,
@@ -863,6 +905,16 @@ mod gdi {
         unsafe { intersect_pixel_bands(target, tops.chain(middle).chain(tails)) }
     }
 
+    #[derive(Clone, Copy)]
+    enum SettingsPose {
+        Identity(Rect),
+        Scaled {
+            crop: DeviceRect,
+            dest: DeviceRect,
+            alpha: u8,
+        },
+    }
+
     /// Animate only the already-laid-out Settings flow. The destination is
     /// the caller's private frame, painted with fixed chrome (not body).
     /// Its rounded sheet, AA border, header, rail and other dirty clipping
@@ -884,6 +936,86 @@ mod gdi {
         frame: Frame,
         background: COLORREF,
         draw_body: impl FnOnce(HDC) -> bool,
+    ) -> bool {
+        unsafe {
+            compose_settings_pose(target, clip, content, contour, dpi, frame, |stage, pose| {
+                match pose {
+                    SettingsPose::Identity(_) => draw_body(stage),
+                    SettingsPose::Scaled { crop, dest, alpha } => {
+                        let crop = crop.rect();
+                        let Some(source) = Surface::new(stage, crop) else {
+                            return false;
+                        };
+                        fill(source.dc, crop, background)
+                            && draw_body(source.dc)
+                            && blend(stage, dest.rect(), &source, crop, alpha)
+                    }
+                }
+            })
+        }
+    }
+
+    /// A single pane's inverse-visible source, already rasterized with its
+    /// caller's exact fonts/focus and opaque sheet background. It owns no HWND
+    /// or target DC and is destroyed when the owning Settings cache retires.
+    pub(crate) struct SettingsBodyRaster {
+        bounds: DeviceRect,
+        surface: Surface,
+    }
+    impl SettingsBodyRaster {
+        pub(crate) unsafe fn capture(
+            target: HDC,
+            bounds: DeviceRect,
+            background: COLORREF,
+            draw_body: impl FnOnce(HDC) -> bool,
+        ) -> Option<Self> {
+            bounds.within_budget().then_some(())?;
+            let rect = bounds.rect();
+            unsafe {
+                let surface = Surface::new(target, rect)?;
+                (fill(surface.dc, rect, background) && draw_body(surface.dc))
+                    .then_some(Self { bounds, surface })
+            }
+        }
+
+        pub(crate) unsafe fn paint(
+            &self,
+            target: HDC,
+            clip: DeviceRect,
+            content: DeviceRect,
+            contour: Option<PanelContour>,
+            dpi: u32,
+            frame: Frame,
+        ) -> bool {
+            unsafe {
+                compose_settings_pose(target, clip, content, contour, dpi, frame, |stage, pose| {
+                    match pose {
+                        SettingsPose::Identity(r) => {
+                            let region = DeviceRect::new(r.x, r.y, r.w, r.h);
+                            self.bounds.intersect(region) == Some(region)
+                                && self.surface.copy_to(stage, r)
+                        }
+                        SettingsPose::Scaled { crop, dest, alpha } => {
+                            self.bounds.intersect(crop) == Some(crop)
+                                && blend(stage, dest.rect(), &self.surface, crop.rect(), alpha)
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    /// Both raster paths use the same clipped inverse source, rounded
+    /// contour and integer destination. Blending a larger rectangle here
+    /// would change GDI's sampling of fractional edges.
+    unsafe fn compose_settings_pose(
+        target: HDC,
+        clip: DeviceRect,
+        content: DeviceRect,
+        contour: Option<PanelContour>,
+        dpi: u32,
+        frame: Frame,
+        draw: impl FnOnce(HDC, SettingsPose) -> bool,
     ) -> bool {
         let Some(m) = PanelPlacement::for_content(clip, content, dpi, frame) else {
             return false;
@@ -914,14 +1046,7 @@ mod gdi {
                     None => return false,
                 }
             }
-            if identity {
-                // The easing can round to full alpha and no pixel movement
-                // before its 450 ms deadline. This is a valid active frame,
-                // not a failed capture. Avoid a bitmap that cannot change it.
-                return draw_body(target);
-            }
-            // Also honor the existing paint's dirty clip, without allocating
-            // for the rest of the flow or redisplaying the fixed chrome.
+            // Account for the actual dirty DC when projecting the source.
             let mut dirty = RECT::default();
             let kind = GetClipBox(target, &mut dirty);
             if kind == RGN_ERROR {
@@ -936,19 +1061,21 @@ mod gdi {
             else {
                 return true;
             };
-            let Some((crop, at)) = m.raster_crop(visible) else {
-                return false;
-            };
-            let crop = crop.rect();
-            let Some(source) = Surface::new(target, crop) else {
-                return false;
-            };
-            if !fill(source.dc, crop, background) || !draw_body(source.dc) {
-                return false;
+            if identity {
+                // Quantized full alpha/no movement is still an active frame.
+                return draw(target, SettingsPose::Identity(visible.rect()));
             }
-            // Source pixels are opaque; constant alpha is applied once by
-            // GDI. No per-pixel premultiplication of 0-alpha DDB bytes.
-            blend(target, at.rect(), &source, crop, m.alpha)
+            let Some((crop, dest)) = m.raster_crop(visible) else {
+                return false;
+            };
+            draw(
+                target,
+                SettingsPose::Scaled {
+                    crop,
+                    dest,
+                    alpha: m.alpha,
+                },
+            )
         }
     }
 
@@ -992,6 +1119,8 @@ mod gdi {
     }
 }
 #[cfg(windows)]
+pub(crate) use gdi::SettingsBodyRaster;
+#[cfg(windows)]
 pub use gdi::{composite_settings, composite_settings_body, draw_refresh_rotated};
 
 #[cfg(test)]
@@ -1003,6 +1132,41 @@ mod tests {
     }
     fn close(a: f32, b: f32) {
         assert!((a - b).abs() < 0.001, "{a} != {b}");
+    }
+
+    #[test]
+    fn settings_layer_retains_each_inverse_crop_but_not_offscreen_document() {
+        for dpi in [96, 120, 144, 192, 288] {
+            let clip = DeviceRect::new(170, 61, 630, 437);
+            for content in [
+                DeviceRect::new(189, 84, 569, 302),
+                DeviceRect::new(189, -503, 569, 1904),
+                DeviceRect::new(172, -17_018, 629, 30_100),
+            ] {
+                let retained = settings_raster_bounds(clip, content, dpi).unwrap();
+                assert_eq!(retained.intersect(content), Some(retained));
+                assert!(retained.h < clip.h + 400);
+                let t = Instant::now();
+                let transition = Transition::enter(Effect::FadeUp, t);
+                for ms in 0..=450 {
+                    let frame =
+                        transition.sample(t + std::time::Duration::from_millis(ms), Policy::Full);
+                    let pose = PanelPlacement::for_content(clip, content, dpi, frame).unwrap();
+                    let Some(visible) = pose.destination.intersect(clip) else {
+                        continue;
+                    };
+                    for dirty in [visible, DeviceRect::new(202, 81, 400, 298)] {
+                        let Some(out) = visible.intersect(dirty) else {
+                            continue;
+                        };
+                        let (r, _) = pose.raster_crop(out).unwrap();
+                        assert_eq!(retained.intersect(r), Some(r), "DPI {dpi}, sample {ms}");
+                    }
+                }
+            }
+        }
+        let unbounded = DeviceRect::new(0, 0, 4096, 4096);
+        assert!(settings_raster_bounds(unbounded, unbounded, 96).is_none());
     }
 
     #[test]
