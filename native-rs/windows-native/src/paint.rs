@@ -3085,6 +3085,100 @@ unsafe fn account_avatar(dc: HDC, l: Layout, f: &Fonts, p: Palette, hot: bool) {
     }
 }
 
+// Both full and scroll-only frames use the same viewport drawing; the
+// containing dirty rect must not include stationary headers or the footer.
+fn only_drive_viewport(l: Layout, dirty: Rect, s: &Snapshot) -> bool {
+    l.scrollbar().is_some_and(|bar| {
+        let viewport = Rect::new(l.list.x, l.list.y, bar.track.right() - l.list.x, l.list.h);
+        s.ready
+            && s.catalog_loaded
+            && !s.rows.is_empty()
+            && l.client.overlap(dirty) == Some(dirty)
+            && viewport.overlap(dirty) == Some(dirty)
+    })
+}
+
+unsafe fn paint_drive_viewport(
+    dc: HDC,
+    l: Layout,
+    dirty: Rect,
+    s: &Snapshot,
+    h: Hit,
+    f: &Fonts,
+    p: Palette,
+) {
+    unsafe {
+        let lang = s.language;
+        if !l.grid && !s.rows.is_empty() {
+            let header = l.table_header();
+            let panel = Rect::new(header.x, header.y, header.w, l.list.bottom() - header.y);
+            round(dc, panel, l.p(15), p.sheet_border());
+            round(dc, panel.inset(1, 1), l.p(14), p.surface);
+            render_table_header(dc, l, s, f, p);
+        }
+        let saved = SaveDC(dc);
+        if saved > 0 {
+            IntersectClipRect(dc, l.list.x, l.list.y, l.list.right(), l.list.bottom());
+        }
+        if s.rows.is_empty() {
+            render_empty(dc, l, s, h, f, p);
+        } else {
+            for g in l.bands.into_iter().flatten() {
+                let r = Rect::new(l.list.x, l.list.y + g.heading - l.scroll, l.list.w, l.p(22));
+                text(
+                    dc,
+                    r,
+                    if g.folders {
+                        t(lang, "Folders", "Папки")
+                    } else {
+                        t(lang, "Files", "Файлы")
+                    },
+                    f.label,
+                    p.secondary_text,
+                    false,
+                );
+            }
+            for i in l.visible(dirty) {
+                let row = &s.rows[i];
+                let active = s.selected.contains(&row.id);
+                let hot = matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
+                let r = l.cell(i);
+                if l.grid {
+                    let thumb = (!row.is_dir && matches!(s.mode, crate::state::Mode::Offline))
+                        .then(|| s.thumbnail(&row.id))
+                        .flatten();
+                    render_grid_item(dc, l, r, row, thumb, active, hot, f, p);
+                } else {
+                    render_table_row(dc, l, r, row, active, hot, lang, f, p);
+                }
+            }
+        }
+        if saved > 0 {
+            RestoreDC(dc, saved);
+        }
+        if let Some(bar) = l.scrollbar() {
+            let hovering = matches!(h, Hit::ScrollThumb | Hit::ScrollTrack);
+            if hovering {
+                let rail = bar.track.inset((bar.track.w - l.p(8)) / 2, 0);
+                round(dc, rail, rail.w, p.table_header());
+            }
+            let width = l.p(if hovering { 8 } else { 5 });
+            let fill = Rect::new(
+                bar.thumb.x + (bar.thumb.w - width) / 2,
+                bar.thumb.y,
+                width,
+                bar.thumb.h,
+            );
+            round(
+                dc,
+                fill,
+                width,
+                if hovering { p.muted_label() } else { p.border },
+            );
+        }
+    }
+}
+
 unsafe fn paint_body(
     dc: HDC,
     l: Layout,
@@ -3099,6 +3193,14 @@ unsafe fn paint_body(
     unsafe {
         let f = Fonts::cached(l.dpi, font_quality());
         let lang = s.language;
+        if only_drive_viewport(l, dirty, s) {
+            // This region is inside the panel, away from its rounded
+            // perimeter. Continue to paint the exact body/card border and
+            // the scrollbar, not any background chrome or labels.
+            fill(dc, dirty, p.surface);
+            paint_drive_viewport(dc, l, dirty, s, h, &f, p);
+            return;
+        }
         fill(dc, dirty, p.background);
         if !s.ready {
             if s.can_open_login_network_settings() {
@@ -3666,73 +3768,7 @@ unsafe fn paint_body(
                 let n = format!("{} {}  ▾", s.selected.len(), t(lang, "selected", "выбрано"));
                 text(dc, l.selection(1), &n, f.regular, p.active_text, false);
             }
-            if !l.grid && !s.rows.is_empty() {
-                let header = l.table_header();
-                let panel = Rect::new(header.x, header.y, header.w, l.list.bottom() - header.y);
-                round(dc, panel, l.p(15), p.sheet_border());
-                round(dc, panel.inset(1, 1), l.p(14), p.surface);
-                render_table_header(dc, l, s, &f, p);
-            }
-            let saved = SaveDC(dc);
-            if saved > 0 {
-                IntersectClipRect(dc, l.list.x, l.list.y, l.list.right(), l.list.bottom());
-            }
-            if s.rows.is_empty() {
-                render_empty(dc, l, s, h, &f, p);
-            } else {
-                for g in l.bands.into_iter().flatten() {
-                    let r = Rect::new(l.list.x, l.list.y + g.heading - l.scroll, l.list.w, l.p(22));
-                    text(
-                        dc,
-                        r,
-                        if g.folders {
-                            t(lang, "Folders", "Папки")
-                        } else {
-                            t(lang, "Files", "Файлы")
-                        },
-                        f.label,
-                        p.secondary_text,
-                        false,
-                    );
-                }
-                for i in l.visible(dirty) {
-                    let row = &s.rows[i];
-                    let active = s.selected.contains(&row.id);
-                    let hot = matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
-                    let r = l.cell(i);
-                    if l.grid {
-                        let thumb = (!row.is_dir && matches!(s.mode, crate::state::Mode::Offline))
-                            .then(|| s.thumbnail(&row.id))
-                            .flatten();
-                        render_grid_item(dc, l, r, row, thumb, active, hot, &f, p);
-                    } else {
-                        render_table_row(dc, l, r, row, active, hot, lang, &f, p);
-                    }
-                }
-            }
-            if saved > 0 {
-                RestoreDC(dc, saved);
-            }
-            if let Some(bar) = l.scrollbar() {
-                let hovering = matches!(h, Hit::ScrollThumb | Hit::ScrollTrack);
-                if hovering {
-                    let rail = bar.track.inset((bar.track.w - l.p(8)) / 2, 0);
-                    round(dc, rail, rail.w, p.table_header());
-                }
-                let width = l.p(if hovering { 8 } else { 5 });
-                let fill = Rect::new(
-                    bar.thumb.x + (bar.thumb.w - width) / 2,
-                    bar.thumb.y,
-                    width,
-                    bar.thumb.h,
-                );
-                round(
-                    dc,
-                    fill,
-                    width,
-                    if hovering { p.muted_label() } else { p.border },
-                );
-            }
+            paint_drive_viewport(dc, l, dirty, s, h, &f, p);
         }
         let foot = Rect::new(l.list.x, l.sheet.bottom() - l.p(31), l.list.w, l.p(24));
         let status = if !detail.is_empty() {
@@ -3873,6 +3909,97 @@ mod tests {
                 false,
             );
             assert_eq!(GetCurrentObject(target.dc, OBJ_FONT as u32), before);
+        }
+    }
+
+    #[test]
+    fn scroll_only_damage_matches_the_full_native_viewport() {
+        use crate::motion_surface::tests::{OLD, Pixels};
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.busy = false;
+        s.rows = (0..180)
+            .map(|i| Row {
+                id: format!("row-{i}"),
+                name: format!("Файл {i}.txt"),
+                path: "/".into(),
+                is_dir: i < 7,
+                size: 18,
+                modified: 0,
+                mime: "text/plain".into(),
+                starred: false,
+                archived: false,
+                trashed: false,
+            })
+            .collect();
+        s.selected = vec!["row-9".into()];
+        for dpi in [96, 144] {
+            let client = Rect::new(0, 0, px(dpi, 820), px(dpi, 565));
+            for (grid, p) in [
+                (false, Palette::standard(false)),
+                (true, Palette::standard(true)),
+            ] {
+                s.grid = grid;
+                let layout = Layout::new(client, dpi, &s, px(dpi, 133));
+                let right = layout.scrollbar().unwrap().track.right();
+                let view = Rect::new(
+                    layout.list.x,
+                    layout.list.y,
+                    right - layout.list.x,
+                    layout.list.h,
+                );
+                assert!(only_drive_viewport(layout, view, &s));
+                assert!(!only_drive_viewport(layout, view.inset(0, -1), &s));
+                let full = Pixels::new(client.w, client.h);
+                let dirty = Pixels::new(client.w, client.h);
+                unsafe {
+                    assert!(
+                        render(
+                            full.dc,
+                            layout,
+                            client,
+                            &s,
+                            Hit::ScrollThumb,
+                            p,
+                            "",
+                            "",
+                            false,
+                            false
+                        )
+                        .drawn
+                    );
+                    assert!(
+                        render(
+                            dirty.dc,
+                            layout,
+                            view,
+                            &s,
+                            Hit::ScrollThumb,
+                            p,
+                            "",
+                            "",
+                            false,
+                            false
+                        )
+                        .drawn
+                    );
+                }
+                for x in (view.x..right).step_by(31).chain([right - 1]) {
+                    for y in (view.y..view.bottom())
+                        .step_by(19)
+                        .chain([view.bottom() - 1])
+                    {
+                        assert_eq!(
+                            dirty.pixel(x, y),
+                            full.pixel(x, y),
+                            "dirty viewport at {dpi}/{grid}: {x},{y}"
+                        );
+                    }
+                }
+                assert_eq!(dirty.pixel(view.x, view.y - 1), OLD);
+                assert_eq!(dirty.pixel(view.x, view.bottom()), OLD);
+            }
         }
     }
 
