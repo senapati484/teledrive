@@ -657,6 +657,11 @@ impl Snapshot {
     pub fn thumbnail(&self, id: &str) -> Option<&Thumbnail> {
         self.thumbnails.get(id)
     }
+    /// Let the owned modal hold only the specific bounded raster after
+    /// releasing the live UI state and catalog borrow.
+    pub fn retained_thumbnail(&self, id: &str) -> Option<std::sync::Arc<Thumbnail>> {
+        self.thumbnails.retained(id)
+    }
     pub fn path(&self) -> &str {
         self.breadcrumbs
             .last()

@@ -11,6 +11,8 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 const MAX_SIDE: i32 = 8192;
 const MAX_CLIENT_PIXELS: usize = 8_500_000; // Includes a 3840×2160 client.
 const FULL_RES_PIXELS: usize = 2_350_000; // Normal desktop, including 1920×1080.
+const INACTIVE_WORK_PIXELS: usize = 300_000;
+const INACTIVE_SIGMA_DIP: f64 = 28.0;
 const LANE_BITS: u32 = 21;
 const LANE_MASK: u64 = (1 << LANE_BITS) - 1;
 const LANES: u64 = 1 | (1 << LANE_BITS) | (1 << (2 * LANE_BITS));
@@ -98,6 +100,23 @@ impl Drop for Dib {
     }
 }
 
+#[cfg(windows)]
+unsafe fn render_client(
+    w: i32,
+    h: i32,
+    background: u32,
+    render: impl FnOnce(HDC) -> bool,
+) -> Option<Dib> {
+    let mut scene = Dib::new(w, h)?;
+    // Seed missed/empty regions. Never read a Window DC, an adjacent HWND,
+    // an old framebuffer, or an otherwise uninitialized bitmap.
+    unsafe { scene.pixels_mut() }.fill(colorref_as_dib(background));
+    if !render(scene.dc) || unsafe { GdiFlush() } == 0 {
+        return None;
+    }
+    Some(scene)
+}
+
 /// The underlying scene and the finished blur/dim, retained only for the modal.
 #[cfg(windows)]
 pub(crate) struct Backdrop {
@@ -119,19 +138,12 @@ impl Backdrop {
         palette: Palette,
         render: impl FnOnce(HDC) -> bool,
     ) -> Option<Self> {
-        let mut scene = Dib::new(w, h)?;
-        let base = colorref_as_dib(palette.background);
-        // The GDI scene is opaque. Seed *every* pixel including missed/empty
-        // regions, without reading any previously allocated bitmap memory.
-        unsafe { scene.pixels_mut() }.fill(base);
-        if !render(scene.dc) || unsafe { GdiFlush() } == 0 {
-            return None;
-        }
+        let scene = unsafe { render_client(w, h, palette.background, render) }?;
         let mut prepared = Dib::new(w, h)?;
         let output = unsafe { prepared.pixels_mut() };
         if palette.high_contrast {
             // Preserve Windows' chosen colors, not overlay black or blur.
-            output.fill(base);
+            output.fill(colorref_as_dib(palette.background));
         } else {
             let source = unsafe { scene.pixels() };
             prepare(
@@ -200,6 +212,140 @@ impl Backdrop {
             ) != 0
         }
     }
+}
+
+/// The window privacy shield retains only the coarse, blurred surface, not
+/// a second full-size (or sharp) client image. Unlike modal overlays it does
+/// not dim the source. Only the host can choose when this image is shown.
+#[cfg(windows)]
+pub(crate) struct InactiveFrame {
+    pixels: Dib,
+    w: i32,
+    h: i32,
+}
+
+#[cfg(windows)]
+impl InactiveFrame {
+    /// Safety: the render callback receives only an owned memory DC. It must
+    /// finish on the calling UI thread without retaining or destroying it.
+    pub(crate) unsafe fn capture(
+        w: i32,
+        h: i32,
+        dpi: u32,
+        palette: Palette,
+        render: impl FnOnce(HDC) -> bool,
+    ) -> Option<Self> {
+        if palette.high_contrast {
+            return None;
+        }
+        let scene = unsafe { render_client(w, h, palette.background, render) }?;
+        let sigma = inactive_sigma(dpi);
+        let (width, height) = (w as usize, h as usize);
+        let step = inactive_scale(width, height, sigma);
+        let (cw, ch) = (width.div_ceil(step), height.div_ceil(step));
+        let blurred = blurred_pixels(unsafe { scene.pixels() }, width, height, step, sigma)?;
+        drop(scene);
+        let mut pixels = Dib::new(cw as i32, ch as i32)?;
+        for (output, value) in unsafe { pixels.pixels_mut() }.iter_mut().zip(blurred) {
+            *output = dim(value, 255);
+        }
+        Some(Self { pixels, w, h })
+    }
+
+    /// Blend the already-filtered image over an *opaque* owned client fill.
+    /// There is no sharp frame and no per-pixel alpha from another surface.
+    ///
+    /// Safety: the same contract as paint(); the caller has already filled
+    /// every destination pixel covered by the current paint's clip.
+    pub(crate) unsafe fn blend_over_solid(&self, dc: HDC, rect: RECT, opacity: u8) -> bool {
+        if opacity == 255 {
+            return unsafe { self.paint(dc, rect) };
+        }
+        if dc.is_null()
+            || rect.right.checked_sub(rect.left) != Some(self.w)
+            || rect.bottom.checked_sub(rect.top) != Some(self.h)
+        {
+            return false;
+        }
+        if opacity == 0 {
+            return true;
+        }
+        unsafe {
+            RectVisible(dc, &rect) == 0
+                || GdiAlphaBlend(
+                    dc,
+                    rect.left,
+                    rect.top,
+                    self.w,
+                    self.h,
+                    self.pixels.dc,
+                    0,
+                    0,
+                    self.pixels.w,
+                    self.pixels.h,
+                    BLENDFUNCTION {
+                        BlendOp: AC_SRC_OVER as u8,
+                        BlendFlags: 0,
+                        SourceConstantAlpha: opacity,
+                        AlphaFormat: 0,
+                    },
+                ) != 0
+        }
+    }
+
+    /// Safety: same-thread client painting DC. The caller's existing clip is
+    /// preserved; no raster operation addresses outside the supplied rect.
+    pub(crate) unsafe fn paint(&self, dc: HDC, rect: RECT) -> bool {
+        if dc.is_null()
+            || rect.right.checked_sub(rect.left) != Some(self.w)
+            || rect.bottom.checked_sub(rect.top) != Some(self.h)
+        {
+            return false;
+        }
+        unsafe {
+            if RectVisible(dc, &rect) == 0 {
+                return true;
+            }
+            let saved = SaveDC(dc);
+            if saved == 0 {
+                return false;
+            }
+            let ok = SetStretchBltMode(dc, HALFTONE as i32) != 0
+                && SetBrushOrgEx(dc, rect.left, rect.top, null_mut()) != 0
+                && StretchBlt(
+                    dc,
+                    rect.left,
+                    rect.top,
+                    self.w,
+                    self.h,
+                    self.pixels.dc,
+                    0,
+                    0,
+                    self.pixels.w,
+                    self.pixels.h,
+                    SRCCOPY,
+                ) != 0;
+            RestoreDC(dc, saved);
+            ok
+        }
+    }
+}
+
+fn inactive_sigma(dpi: u32) -> f64 {
+    let dpi = if dpi == 0 { 96 } else { dpi.clamp(48, 768) };
+    INACTIVE_SIGMA_DIP * f64::from(dpi) / 96.0
+}
+
+fn inactive_scale(w: usize, h: usize, sigma: f64) -> usize {
+    // For an occasional loss of focus, stay within a short bounded paint,
+    // even at 4K. At standard DPI, at least seven coarse samples per sigma
+    // remain for the full 1080p client using the 4× step below.
+    let mut step = 2;
+    while w.div_ceil(step) * h.div_ceil(step) > INACTIVE_WORK_PIXELS || sigma / (step as f64) > 16.0
+    {
+        step *= 2;
+    }
+    step
 }
 
 fn client_area(w: i32, h: i32) -> Option<usize> {
@@ -429,18 +575,27 @@ fn dim(source: u64, retain: u64) -> u32 {
     u32::from_le_bytes([b, g, r, 255])
 }
 
+fn blurred_pixels(src: &[u32], w: usize, h: usize, step: usize, sigma: f64) -> Option<Vec<u64>> {
+    if w == 0 || h == 0 || step == 0 || src.len() != w.checked_mul(h)? {
+        return None;
+    }
+    let (cw, ch) = (w.div_ceil(step), h.div_ceil(step));
+    let mut input = zeroed(cw.checked_mul(ch)?)?;
+    let mut intermediate = zeroed(input.len())?;
+    downsample(src, &mut input, w, h, step);
+    let weights = kernel(sigma / step as f64);
+    gaussian_horizontal(&input, &mut intermediate, cw, &weights);
+    gaussian_vertical(&intermediate, &mut input, cw, ch, &weights);
+    Some(input)
+}
+
 fn prepare(src: &[u32], dst: &mut [u32], w: usize, h: usize, sigma: f64, dark: bool) -> Option<()> {
     if w == 0 || h == 0 || src.len() != w.checked_mul(h)? || dst.len() != src.len() {
         return None;
     }
     let step = work_scale(w, h, sigma);
     let (cw, ch) = (w.div_ceil(step), h.div_ceil(step));
-    let mut input = zeroed(cw * ch)?;
-    let mut intermediate = zeroed(cw * ch)?;
-    downsample(src, &mut input, w, h, step);
-    let weights = kernel(sigma / step as f64);
-    gaussian_horizontal(&input, &mut intermediate, cw, &weights);
-    gaussian_vertical(&intermediate, &mut input, cw, ch, &weights);
+    let input = blurred_pixels(src, w, h, step, sigma)?;
     let retain = if dark { 102 } else { 153 }; // Black at 60%/40%, respectively.
     if step == 1 {
         parallel_rows(dst, w, |y, row| {
@@ -543,6 +698,33 @@ mod tests {
         assert!(prepare(&[], &mut [], 0, 3, 8.0, false).is_none());
     }
 
+    #[test]
+    fn inactive_filter_matches_28_dip_without_modal_dimming_and_bounds_retained_pixels() {
+        assert_eq!(inactive_sigma(0), 28.0);
+        assert_eq!(inactive_sigma(96), 28.0);
+        assert_eq!(inactive_sigma(144), 42.0);
+        for (w, h, dpi, expected_step) in [(1920usize, 1080usize, 96, 4), (3840, 2160, 192, 8)] {
+            let step = inactive_scale(w, h, inactive_sigma(dpi));
+            assert_eq!(step, expected_step);
+            assert!(w.div_ceil(step) * h.div_ceil(step) <= INACTIVE_WORK_PIXELS);
+        }
+        let (w, h) = (256, 32);
+        let sigma = inactive_sigma(96);
+        let step = inactive_scale(w, h, sigma);
+        let width = w.div_ceil(step);
+        let src = white_edge(w, h);
+        let blurred = blurred_pixels(&src, w, h, step, sigma).unwrap();
+        let mid = h.div_ceil(step) / 2 * width;
+        let at = |x: usize| dim(blurred[mid + x / step], 255) & 255;
+        assert_eq!(at(0), 0);
+        assert!(
+            (25..60).contains(&at(w / 2 - 28)),
+            "blur radius measured near 28 DIP"
+        );
+        assert!((195..240).contains(&at(w / 2 + 28)));
+        assert_eq!(at(w - 1), 255, "no darkening even at the white edge");
+    }
+
     #[cfg(windows)]
     fn fill(dc: HDC, rect: RECT, color: u32) -> bool {
         unsafe {
@@ -610,6 +792,49 @@ mod tests {
             assert_ne!(RestoreDC(dest.dc, saved), 0);
             assert_eq!(get(29, 12) & 255, partial);
             assert_eq!(get(40, 12), color(0xffffff));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn inactive_native_preview_blurs_only_the_clipped_own_client_and_leaves_flat_colors() {
+        use crate::theme::color;
+        const W: i32 = 240;
+        const H: i32 = 40;
+        let outer = Dib::new(W + 2, H + 2).unwrap();
+        let marker = color(0xad2570);
+        let area = rect(1, 1, W, H);
+        let light = color(0xffffff);
+        let p = Palette::standard(false);
+        unsafe {
+            let blur = InactiveFrame::capture(W, H, 96, p, |dc| {
+                fill(dc, rect(0, 0, W / 2, H), color(0))
+                    && fill(dc, rect(W / 2, 0, W / 2, H), light)
+            })
+            .unwrap();
+            assert!(blur.pixels.area < W as usize * H as usize);
+            assert!(fill(outer.dc, rect(0, 0, W + 2, H + 2), marker));
+            assert!(!blur.paint(outer.dc, rect(1, 1, W - 1, H)));
+            let saved = SaveDC(outer.dc);
+            assert_ne!(saved, 0);
+            assert!(IntersectClipRect(outer.dc, 3, 4, W - 1, H - 3) > NULLREGION);
+            assert!(blur.paint(outer.dc, area));
+            assert_ne!(RestoreDC(outer.dc, saved), 0);
+            assert_eq!(GetPixel(outer.dc, 2, 12), marker);
+            assert_eq!(GetPixel(outer.dc, W - 2, 12), light);
+            let at = GetPixel(outer.dc, W / 2 - 8, 12) & 255;
+            assert!((60..125).contains(&at));
+            assert_eq!(GetPixel(outer.dc, W / 2, H + 1), marker);
+            let high_contrast = Palette {
+                high_contrast: true,
+                ..p
+            };
+            assert!(
+                InactiveFrame::capture(W, H, 96, high_contrast, |_| {
+                    panic!("high contrast must not create a blur frame")
+                })
+                .is_none()
+            );
         }
     }
 

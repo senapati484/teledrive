@@ -12,12 +12,18 @@ mod drive_popup;
 mod drive_scroll_smoke;
 #[path = "window_edit_keys.rs"]
 pub(crate) mod edit_keys;
+#[path = "window_file_actions.rs"]
+mod file_actions;
 #[path = "window_frame_clock.rs"]
 mod frame_clock;
 #[path = "window_frame_diagnostics.rs"]
 mod frame_diagnostics;
+#[path = "window_inactive_backdrop.rs"]
+mod inactive_backdrop;
 #[path = "window_new_folder_dialog.rs"]
 mod new_folder_form;
+#[path = "window_preview_dialog.rs"]
+mod preview_dialog;
 #[path = "window_proxy_dialog.rs"]
 mod proxy_dialog;
 #[path = "window_motion.rs"]
@@ -28,6 +34,8 @@ mod search_host;
 mod search_popup;
 #[path = "window_search_smoke.rs"]
 mod search_smoke;
+#[path = "window_selection_logic.rs"]
+mod selection_logic;
 #[path = "window_settings.rs"]
 mod settings_host;
 #[path = "window_settings_scroll_perf_smoke.rs"]
@@ -42,6 +50,12 @@ mod welcome_host;
 mod welcome_language_menu;
 #[path = "window_welcome_smoke.rs"]
 mod welcome_smoke;
+#[path = "window_file_info_dialog.rs"]
+mod window_file_info_dialog;
+#[path = "window_logout_dialog.rs"]
+mod window_logout_dialog;
+#[path = "window_modal_dialog_shell.rs"]
+mod window_modal_dialog_shell;
 #[path = "window_welcome.rs"]
 mod window_welcome;
 
@@ -88,6 +102,16 @@ const PULSE: usize = 1;
 const MOTION_TIMER: usize = 2;
 const GEOMETRY: u32 = WM_APP + 1;
 const PREVIEW: u32 = WM_APP + 2;
+const SHOW_DRIVE_MODAL: u32 = WM_APP + 0x70;
+const PRIVACY_SHIELD_SYNC: u32 = WM_APP + 0x71;
+const PRIVACY_SHIELD_TIMER: usize = 0x5254_5348;
+
+enum DriveModal {
+    NewFolder(crate::controller::FolderCreateTarget),
+    Info(String),
+    Logout,
+    WriteConsent(crate::state::NativeWriteOffer),
+}
 const SEARCH_SYNC: u32 = WM_APP + 0x6b;
 const FRAME_TICK: u32 = WM_APP + 0x6c;
 
@@ -109,6 +133,8 @@ struct WindowData {
     search_pending: Cell<bool>,
     search_posted: Cell<bool>,
     search_pill_dirty: Cell<bool>,
+    saw_activation: Cell<bool>,
+    external_deactivation: Cell<bool>,
 }
 impl WindowData {
     fn new(mut state: State) -> Self {
@@ -140,6 +166,8 @@ impl WindowData {
             search_pending: Cell::new(false),
             search_posted: Cell::new(false),
             search_pill_dirty: Cell::new(false),
+            saw_activation: Cell::new(false),
+            external_deactivation: Cell::new(false),
         }
     }
     fn queue_geometry(&self, h: HWND) {
@@ -357,6 +385,12 @@ struct State {
     closing: bool,
     error: String,
     shown_preview: bool,
+    drive_modal: Option<DriveModal>,
+    shown_write_offer: Option<u64>,
+    worker_stop_reported: bool,
+    inactive_backdrop: Option<inactive_backdrop::InactiveBackdrop>,
+    privacy_since: Option<Instant>,
+    covered_focus: HWND,
     ready_at: Option<Instant>,
 }
 impl State {
@@ -442,6 +476,12 @@ impl State {
             closing: false,
             error: String::new(),
             shown_preview: false,
+            drive_modal: None,
+            shown_write_offer: None,
+            worker_stop_reported: false,
+            inactive_backdrop: None,
+            privacy_since: None,
+            covered_focus: null_mut(),
             ready_at: None,
         }
     }
@@ -510,6 +550,7 @@ impl State {
                 .is_ok()
         });
         if started {
+            crate::window_lifecycle::record(crate::window_lifecycle::Event::ModeRelaunched);
             PostMessageW(h, WM_CLOSE, 0, 0);
         }
         started
@@ -525,6 +566,10 @@ impl State {
         self.invalidate(hwnd);
     }
     unsafe fn edit_layout(&mut self, hwnd: HWND, apply_font: bool) {
+        if self.privacy_since.is_some() {
+            self.hide_shielded_edits(hwnd);
+            return;
+        }
         self.welcome_sync(hwnd, apply_font);
         if self.edit.is_null() {
             return;
@@ -612,6 +657,10 @@ impl State {
     }
     unsafe fn pulse(&mut self, h: HWND) -> bool {
         let changed = self.ctl.poll();
+        if !self.worker_stop_reported && self.ctl.worker_failed() {
+            self.worker_stop_reported = true;
+            crate::window_lifecycle::record(crate::window_lifecycle::Event::StorageWorkerStopped);
+        }
         if changed {
             if self.ctl.snapshot().theme != self.theme {
                 self.refresh_colors(h);
@@ -622,6 +671,14 @@ impl State {
             self.update_content_motion(h);
             self.transfer_notice(h);
             self.invalidate(h);
+            let offer = self.ctl.snapshot().native_write_offer.as_ref();
+            let serial = offer.map(|offer| offer.serial);
+            if !self.closing && self.shown_write_offer != serial {
+                self.shown_write_offer = serial;
+                if let Some(offer) = offer.cloned() {
+                    self.queue_drive_modal(h, DriveModal::WriteConsent(offer));
+                }
+            }
             if self.ctl.snapshot().preview.is_some() && !self.shown_preview && !self.closing {
                 self.shown_preview = true;
                 PostMessageW(h, PREVIEW, 0, 0);
@@ -790,6 +847,9 @@ impl State {
         }
     }
     unsafe fn act_at(&mut self, h: HWND, hit: Hit, clicks: bool, pos: POINT) {
+        self.act_pointer(h, hit, clicks, pos, 0);
+    }
+    unsafe fn act_pointer(&mut self, h: HWND, hit: Hit, clicks: bool, pos: POINT, buttons: WPARAM) {
         if !matches!(hit, Hit::Search | Hit::SearchClear) {
             SetFocus(h);
         }
@@ -870,48 +930,34 @@ impl State {
             Hit::Sort => self.sort_menu(h, pos),
             Hit::Filters => self.filters_menu(h, pos),
             Hit::Logout => {
-                if frame.permits("logout") {
-                    let lang = frame.language;
-                    if ask(
-                        h,
-                        lang.text("Log Out", "Выйти"),
-                        lang.text(
-                            "Your files will remain in your storage channel.",
-                            "Файлы останутся в канале хранения.",
-                        ),
-                    ) {
-                        self.dispatch(h, Action::Logout);
-                    }
+                if frame.permits("logout") && !frame.busy {
+                    self.queue_drive_modal(h, DriveModal::Logout);
                 }
             }
             Hit::Category(i) => self.dispatch(h, Action::SetCategory(paint::CATEGORIES[i])),
             Hit::Bread(i) => self.dispatch(h, Action::Breadcrumb(i)),
-            Hit::Clear => self.dispatch(h, Action::ClearSelection),
             Hit::Cell(i) | Hit::Check(i) => {
+                use selection_logic::PointerIntent;
                 if let Some(row) = frame.rows.get(i) {
                     let id = row.id.clone();
-                    if clicks && matches!(hit, Hit::Cell(_)) {
-                        if row.is_dir {
-                            self.dispatch(h, Action::Open(id));
-                        } else if frame.permits("preview") {
-                            self.dispatch(h, Action::Preview(id));
-                        } else {
-                            file_details(h, frame.language, row);
+                    match selection_logic::pointer_intent(
+                        matches!(hit, Hit::Check(_)),
+                        clicks,
+                        buttons,
+                    ) {
+                        PointerIntent::Open if row.is_dir => self.dispatch(h, Action::Open(id)),
+                        PointerIntent::Open if frame.permits("preview") => {
+                            self.dispatch(h, Action::Preview(id))
                         }
-                    } else {
-                        self.dispatch(
-                            h,
-                            Action::Select {
-                                id,
-                                toggle: matches!(hit, Hit::Check(_)) || down(VK_CONTROL),
-                                extend: down(VK_SHIFT),
-                            },
-                        );
+                        PointerIntent::Open => self.queue_drive_modal(h, DriveModal::Info(id)),
+                        PointerIntent::Select { toggle, extend } => {
+                            self.dispatch(h, Action::Select { id, toggle, extend });
+                        }
+                        PointerIntent::Ignore => {}
                     }
                 }
             }
             Hit::RowMenu(i) => self.row_menu(h, i, pos, true),
-            Hit::SelectionAct => self.selection_menu(h, pos),
             Hit::Auth => self.auth(h),
             Hit::AuthQr => {
                 if frame.permits("login_qr") && !frame.busy {
@@ -1129,6 +1175,24 @@ impl State {
     }
     unsafe fn new_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
+        if f.can_request_native_write() {
+            let options = [popup_row(
+                0,
+                f.language
+                    .text("Allow storage changes…", "Разрешить изменение хранилища…"),
+                Icon::Lock,
+                false,
+                false,
+                true,
+            )];
+            let anchor = self.popup_anchor(h, Hit::New, pos);
+            if drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options)
+                == Some(0)
+            {
+                self.dispatch(h, Action::PrepareRemoteWrites);
+            }
+            return;
+        }
         if !paint::can_new(f) {
             return;
         }
@@ -1183,282 +1247,218 @@ impl State {
         }
     }
     unsafe fn new_folder(&mut self, h: HWND) {
-        let frame = self.ctl.snapshot();
-        if frame.busy || !frame.permits("create_folder") {
+        match self.ctl.capture_folder_create_target() {
+            Ok(target) => self.queue_drive_modal(h, DriveModal::NewFolder(target)),
+            Err(error) => {
+                self.error = error;
+                self.invalidate(h);
+            }
+        }
+    }
+
+    unsafe fn queue_drive_modal(&mut self, h: HWND, modal: DriveModal) {
+        if self.closing || self.drive_modal.is_some() {
             return;
         }
-        let language = frame.language;
+        self.drive_modal = Some(modal);
+        if PostMessageW(h, SHOW_DRIVE_MODAL, 0, 0) == 0 {
+            self.drive_modal = None;
+        }
+    }
+
+    unsafe fn hide_shielded_edits(&self, owner: HWND) {
+        let mut child = GetWindow(owner, GW_CHILD);
+        let mut checked = 0;
+        while !child.is_null() && checked < 32 {
+            let next = GetWindow(child, GW_HWNDNEXT);
+            if (child == self.edit || self.welcome.is_edit(child)) && IsWindowVisible(child) != 0 {
+                ShowWindow(child, SW_HIDE);
+            }
+            child = next;
+            checked += 1;
+        }
+    }
+
+    unsafe fn adopt_privacy_shield(&mut self, h: HWND, shield: bool) {
+        if self.privacy_since.is_some() == shield {
+            return;
+        }
+        self.inactive_backdrop = None;
+        self.privacy_since = shield.then(Instant::now);
+        KillTimer(h, PRIVACY_SHIELD_TIMER);
+        if shield {
+            self.covered_focus = GetFocus();
+            self.dismiss_suggestions(h);
+            self.hide_shielded_edits(h);
+            self.hover = Hit::Nothing;
+            if !self.welcome_visible()
+                && self.motion_policy() == crate::motion::Policy::Full
+                && !self.colors.high_contrast
+            {
+                SetTimer(h, PRIVACY_SHIELD_TIMER, 15, None);
+            }
+        } else {
+            let prior = std::mem::replace(&mut self.covered_focus, null_mut());
+            self.edit_layout(h, true);
+            if !prior.is_null()
+                && (prior == self.edit || self.welcome.is_edit(prior))
+                && IsWindowVisible(prior) != 0
+                && IsWindowEnabled(prior) != 0
+                && GetForegroundWindow() == h
+            {
+                SetFocus(prior);
+            }
+        }
+        self.invalidate(h);
+    }
+
+    unsafe fn app_backdrop(&self, h: HWND) -> Option<crate::dialog_backdrop::Backdrop> {
         let l = self.layout(h);
-        let backdrop = crate::dialog_backdrop::Backdrop::capture(
+        crate::dialog_backdrop::Backdrop::capture(
             l.client.w,
             l.client.h,
             l.dpi,
             self.colors,
-            |dc| {
-                paint::render(
-                    dc,
-                    l,
-                    l.client,
-                    frame,
-                    Hit::Nothing,
-                    self.colors,
-                    &self.error,
-                    auth_label(frame),
-                    frame.permits("login_qr"),
-                    false,
-                )
-                .drawn
-            },
-        );
-        if let Some(name) = new_folder_form::prompt(
-            h,
-            l.dpi,
-            self.colors,
-            language,
-            self.motion_policy(),
-            backdrop,
-        ) {
-            self.dispatch(h, Action::CreateFolder(name));
-        } else {
-            self.invalidate(h);
-        }
+            |dc| self.paint_backdrop_scene(h, dc, l),
+        )
     }
+
+    unsafe fn paint_backdrop_scene(&self, h: HWND, dc: HDC, l: Layout) -> bool {
+        if self.welcome_visible() {
+            return self.paint_welcome(h, dc);
+        }
+        let frame = self.ctl.snapshot();
+        if frame.scope == Scope::Settings {
+            // Full, stable owner content, not a captured desktop or delayed
+            // transition framebuffer. Dismissed child panels never leak here.
+            self.paint_settings_frame(h, dc, None);
+            return true;
+        }
+        paint::render(
+            dc,
+            l,
+            l.client,
+            frame,
+            Hit::Nothing,
+            self.colors,
+            &self.error,
+            auth_label(frame),
+            frame.permits("login_qr"),
+            false,
+        )
+        .drawn
+    }
+
     unsafe fn row_menu(&mut self, h: HWND, i: usize, pos: POINT, align_button: bool) {
-        let s = self.ctl.snapshot();
-        let Some(r) = s.rows.get(i).cloned() else {
+        let frame = self.ctl.snapshot();
+        let Some(item) = frame.rows.get(i) else {
             return;
         };
-        let l = s.language;
-        let mut m = vec![];
-        let mut row = |id, label, icon, divider, danger, enabled| {
-            m.push(popup_row(id, label, icon, divider, danger, enabled));
-        };
-        if r.is_dir {
-            row(
-                0,
-                l.text("Open", "Открыть"),
-                Icon::FolderOpen,
-                false,
-                false,
-                true,
-            );
+        let menu = file_actions::single(frame, item);
+        let id = item.id.clone();
+        if menu.rows().is_empty() {
+            return;
         }
-        if !r.is_dir && s.permits("preview") {
-            row(
-                1,
-                l.text("Preview", "Предпросмотр"),
-                Icon::Eye,
-                false,
-                false,
-                true,
-            );
-        }
-        if !r.is_dir && s.permits("download") {
-            row(
-                2,
-                l.text("Download", "Скачать"),
-                Icon::Download,
-                false,
-                false,
-                true,
-            );
-        }
-        if !r.is_dir {
-            row(
-                11,
-                l.text("Available offline", "Доступно офлайн"),
-                Icon::CheckCircle2,
-                false,
-                false,
-                false,
-            );
-        }
-        if s.permits("rename") {
-            row(
-                3,
-                l.text("Rename", "Переименовать"),
-                Icon::Pencil,
-                !r.is_dir,
-                false,
-                true,
-            );
-        }
-        if s.permits("move") {
-            row(
-                4,
-                l.text("Move to", "Переместить в"),
-                Icon::FolderInput,
-                false,
-                false,
-                true,
-            );
-        }
-        if s.permits("star") {
-            row(
-                5,
-                if r.starred {
-                    l.text("Remove from Starred", "Убрать из избранного")
-                } else {
-                    l.text("Add to Starred", "Добавить в избранное")
-                },
-                Icon::Star,
-                false,
-                false,
-                true,
-            );
-        }
-        row(
-            10,
-            l.text("Get Info", "Get Info"),
-            Icon::Info,
-            false,
-            false,
-            true,
-        );
-        if s.permits("archive") {
-            row(
-                6,
-                if r.archived {
-                    l.text("Unarchive", "Разархивировать")
-                } else {
-                    l.text("Archive", "Архивировать")
-                },
-                Icon::Archive,
-                true,
-                false,
-                true,
-            );
-        }
-        if s.permits("trash") {
-            row(
-                7,
-                l.text("Move to Trash", "Переместить в корзину"),
-                Icon::Trash2,
-                true,
-                true,
-                true,
-            );
-        }
-        if s.permits("restore") {
-            row(
-                8,
-                l.text("Restore", "Восстановить"),
-                Icon::RotateCcw,
-                true,
-                false,
-                true,
-            );
-        }
-        if s.permits("delete") {
-            row(
-                9,
-                l.text("Delete permanently", "Удалить навсегда"),
-                Icon::Trash2,
-                true,
-                true,
-                true,
-            );
-        }
-        let id = r.id.clone();
         let anchor = if align_button {
             self.popup_anchor(h, Hit::RowMenu(i), pos)
         } else {
             screen_point_rect(pos)
         };
-        match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::File, &m) {
-            Some(0) => self.dispatch(h, Action::Open(id)),
-            Some(1) => self.dispatch(h, Action::Preview(id)),
-            Some(2) => self.download(h, &id, &r.name),
-            Some(3) => self.rename(h, &id, &r.name),
-            Some(4) => self.move_to(h, vec![id]),
-            Some(5) => self.dispatch(
-                h,
-                Action::Star {
-                    id,
-                    starred: !r.starred,
-                },
-            ),
-            Some(6) => self.dispatch(
-                h,
-                Action::Archive {
-                    ids: vec![id],
-                    archived: !r.archived,
-                },
-            ),
-            Some(7) => self.delete(h, vec![id], false),
-            Some(8) => self.dispatch(h, Action::Restore(vec![id])),
-            Some(9) => self.delete(h, vec![id], true),
-            Some(10) => file_details(h, l, &r),
-            _ => {}
+        let Some(command) = drive_popup::pick(
+            h,
+            anchor,
+            self.depth,
+            self.colors,
+            PopupKind::File,
+            menu.rows(),
+        )
+        .and_then(|id| menu.command(id)) else {
+            return;
+        };
+        let frame = self.ctl.snapshot();
+        if frame
+            .row(&id)
+            .is_some_and(|row| file_actions::single(frame, row).contains(command))
+        {
+            self.file_action(h, vec![id], command);
         }
     }
+
     unsafe fn selection_menu(&mut self, h: HWND, pos: POINT) {
-        let s = self.ctl.snapshot();
-        let ids = s.selected.clone();
-        if ids.is_empty() {
+        let frame = self.ctl.snapshot();
+        let ids = frame.selected.clone();
+        let menu = file_actions::selection(frame);
+        if menu.rows().is_empty() {
             return;
         }
-        let l = s.language;
-        let arch = s.scope != Scope::Archived;
-        let mut m = vec![];
-        if ids.len() == 1 {
-            if let Some(row) = s.row(&ids[0]) {
-                if s.permits("download") && !row.is_dir {
-                    m.push((0, l.text("Download", "Скачать")));
-                }
-                if s.permits("rename") {
-                    m.push((1, l.text("Rename", "Переименовать")));
-                }
-            }
+        let anchor = screen_point_rect(pos);
+        let Some(command) = drive_popup::pick(
+            h,
+            anchor,
+            self.depth,
+            self.colors,
+            PopupKind::File,
+            menu.rows(),
+        )
+        .and_then(|id| menu.command(id)) else {
+            return;
+        };
+        let frame = self.ctl.snapshot();
+        if frame.selected == ids && file_actions::selection(frame).contains(command) {
+            self.file_action(h, ids, command);
         }
-        if s.permits("move") {
-            m.push((2, l.text("Move selected", "Переместить выбранное")));
-        }
-        if s.permits("archive") {
-            m.push((
-                3,
-                if arch {
-                    l.text("Archive", "Архивировать")
-                } else {
-                    l.text("Unarchive", "Разархивировать")
-                },
-            ));
-        }
-        if s.permits("trash") {
-            m.push((4, l.text("Move selected to trash", "В корзину")));
-        }
-        if s.permits("restore") {
-            m.push((5, l.text("Restore selected", "Восстановить выбранное")));
-        }
-        if s.permits("delete") {
-            m.push((6, l.text("Delete permanently", "Удалить навсегда")));
-        }
-        m.push((7, l.text("Clear selection", "Снять выделение")));
-        let first = s.row(&ids[0]).cloned();
-        match menu_pick(h, pos, &m) {
-            Some(0) => {
-                if let Some(r) = first {
-                    self.download(h, &r.id, &r.name)
+    }
+
+    unsafe fn file_action(&mut self, h: HWND, ids: Vec<String>, command: file_actions::Command) {
+        use file_actions::Command::*;
+        let item = if let [id] = ids.as_slice() {
+            self.ctl.snapshot().row(id).cloned()
+        } else {
+            None
+        };
+        match command {
+            Open => {
+                if let Some(row) = item {
+                    self.dispatch(h, Action::Open(row.id));
                 }
             }
-            Some(1) => {
-                if let Some(r) = first {
-                    self.rename(h, &r.id, &r.name)
+            Preview => {
+                if let Some(row) = item {
+                    self.dispatch(h, Action::Preview(row.id));
                 }
             }
-            Some(2) => self.move_to(h, ids),
-            Some(3) => self.dispatch(
-                h,
-                Action::Archive {
-                    ids,
-                    archived: arch,
-                },
-            ),
-            Some(4) => self.delete(h, ids, false),
-            Some(5) => self.dispatch(h, Action::Restore(ids)),
-            Some(6) => self.delete(h, ids, true),
-            Some(7) => self.dispatch(h, Action::ClearSelection),
-            _ => {}
+            Download => {
+                if let Some(row) = item {
+                    self.download(h, &row.id, &row.name);
+                }
+            }
+            Rename => {
+                if let Some(row) = item {
+                    self.rename(h, &row.id, &row.name);
+                }
+            }
+            Move => self.move_to(h, ids),
+            Star(starred) => {
+                if let Some(row) = item {
+                    self.dispatch(
+                        h,
+                        Action::Star {
+                            id: row.id,
+                            starred,
+                        },
+                    );
+                }
+            }
+            Info => {
+                if let Some(row) = item {
+                    self.queue_drive_modal(h, DriveModal::Info(row.id));
+                }
+            }
+            Archive(archived) => self.dispatch(h, Action::Archive { ids, archived }),
+            Trash => self.delete(h, ids, false),
+            Restore => self.dispatch(h, Action::Restore(ids)),
+            Delete => self.delete(h, ids, true),
+            ClearSelection => self.dispatch(h, Action::ClearSelection),
         }
     }
     unsafe fn rename(&mut self, h: HWND, id: &str, name: &str) {
@@ -1577,6 +1577,14 @@ impl State {
         let cmd = down(VK_CONTROL);
         let shift = down(VK_SHIFT);
         let a = self.ctl.snapshot();
+        if cmd && shift && k == u16::from(b'N') && a.scope == Scope::Drive && a.ready {
+            if a.can_request_native_write() {
+                self.dispatch(h, Action::PrepareRemoteWrites);
+            } else {
+                self.new_folder(h);
+            }
+            return true;
+        }
         if cmd && k == 0xbc && (a.ready || a.can_open_login_network_settings()) {
             self.open_settings(h);
             return true;
@@ -1763,6 +1771,30 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // only and are not needed while that window is hidden.
             data.queue_settings_retirement(h);
         }
+        WM_ACTIVATE | WM_ACTIVATEAPP => {
+            let active = if msg == WM_ACTIVATE {
+                (w & 0xffff) != WA_INACTIVE as usize
+            } else {
+                w != 0
+            };
+            if active {
+                data.saw_activation.set(true);
+                data.external_deactivation.set(false);
+            } else if data.saw_activation.get()
+                && (msg == WM_ACTIVATEAPP || inactive_backdrop::externally_inactive(h, l as HWND))
+            {
+                data.external_deactivation.set(true);
+            }
+            PostMessageW(h, PRIVACY_SHIELD_SYNC, 0, 0);
+            return DefWindowProcW(h, msg, w, l);
+        }
+        PRIVACY_SHIELD_SYNC => {
+            let _after = FlushAfterState(data, h);
+            if let Ok(mut state) = data.state.try_borrow_mut() {
+                state.adopt_privacy_shield(h, data.external_deactivation.get());
+            }
+            return 0;
+        }
         WM_SIZE | WM_EXITSIZEMOVE => {
             data.clock.output_changed(h, false);
             if msg == WM_SIZE && w as u32 == SIZE_MINIMIZED {
@@ -1822,6 +1854,110 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // asynchronously committed catalog search.
             data.search_pill_dirty.set(true);
             data.queue_search(h);
+            return 0;
+        }
+        SHOW_DRIVE_MODAL => {
+            let next = data.state.try_borrow_mut().ok().and_then(|mut state| {
+                let task = state.drive_modal.take()?;
+                if state.closing {
+                    return None;
+                }
+                let frame = state.ctl.snapshot();
+                let info = if let DriveModal::Info(id) = &task {
+                    let row = frame.row(id)?;
+                    Some(window_file_info_dialog::FileInfo::from_row(row))
+                } else {
+                    None
+                };
+                let backdrop = match task {
+                    DriveModal::WriteConsent(_) => None,
+                    _ => state.app_backdrop(h),
+                };
+                Some((
+                    task,
+                    info,
+                    state.depth,
+                    state.colors,
+                    frame.language,
+                    state.motion_policy(),
+                    backdrop,
+                ))
+            });
+            if let Some((task, info, dpi, colors, language, policy, backdrop)) = next {
+                // Modal creation, Enter/focus and repaint can re-enter the HWND.
+                // Never keep the UI state borrowed until the dialog returns.
+                let mut action = None;
+                let mut folder = None;
+                match task {
+                    DriveModal::NewFolder(target) => {
+                        if let Some(name) =
+                            new_folder_form::prompt(h, dpi, colors, language, policy, backdrop)
+                        {
+                            folder = Some((target, name));
+                        }
+                    }
+                    DriveModal::Info(_) => {
+                        if let Some(info) = info.as_ref() {
+                            window_file_info_dialog::show(
+                                h, dpi, colors, language, policy, backdrop, info,
+                            );
+                        }
+                    }
+                    DriveModal::Logout => {
+                        if window_logout_dialog::prompt(h, dpi, colors, language, policy, backdrop)
+                        {
+                            action = Some(Action::Logout);
+                        }
+                    }
+                    DriveModal::WriteConsent(offer) => {
+                        let prompt = format!(
+                            "{}\r\n\r\n{} ({})\r\n\r\n{}",
+                            language.text(
+                                "Allow changes only in this verified private Telegram storage?",
+                                "Разрешить изменения только в этом проверенном приватном хранилище Telegram?",
+                            ),
+                            offer.title, offer.channel_id,
+                            language.text(
+                                "Applies until RE-TeleDrive is closed. No folder will be created yet.",
+                                "Это действует до закрытия RE-TeleDrive. Папка пока не будет создана.",
+                            ),
+                        );
+                        let accepted = ask(
+                            h,
+                            language.text("Allow storage changes", "Разрешить изменение хранилища"),
+                            &prompt,
+                        );
+                        action = Some(if accepted {
+                            Action::EnableRemoteWrites {
+                                offer: offer.serial,
+                            }
+                        } else {
+                            Action::CancelRemoteWrites {
+                                offer: offer.serial,
+                            }
+                        });
+                    }
+                }
+                if IsWindow(h) != 0 {
+                    let _after = FlushAfterState(data, h);
+                    if let Ok(mut state) = data.state.try_borrow_mut()
+                        && !state.closing
+                    {
+                        if let Some((target, name)) = folder {
+                            state.error = state
+                                .ctl
+                                .dispatch_folder_create_at(target, name)
+                                .err()
+                                .unwrap_or_default();
+                            SetTimer(h, PULSE, 75, None);
+                        }
+                        if let Some(action) = action {
+                            state.dispatch(h, action);
+                        }
+                        state.invalidate(h);
+                    }
+                }
+            }
             return 0;
         }
         welcome_host::SHOW_LANGUAGE => {
@@ -1916,6 +2052,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
+            a.inactive_backdrop = None;
             a.refresh_colors(h);
             a.update_content_motion(h);
             a.advance_suggestions(h, Instant::now());
@@ -1924,6 +2061,58 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_NCACTIVATE => {
             desktop_host::apply_window_border(h, a.colors, w != 0);
             // Normal caption drawing, sizing and hit testing remain Win32-owned.
+        }
+        WM_TIMER if w == PRIVACY_SHIELD_TIMER => {
+            let continuing = a.privacy_since.is_some_and(|since| {
+                a.inactive_backdrop
+                    .as_ref()
+                    .map_or(since.elapsed() < inactive_backdrop::OPEN_TIME, |frame| {
+                        frame.is_opening(since.elapsed(), true)
+                    })
+            });
+            if !continuing {
+                KillTimer(h, PRIVACY_SHIELD_TIMER);
+            }
+            a.invalidate(h);
+            return 0;
+        }
+        WM_PAINT if a.privacy_since.is_some() => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            if !dc.is_null() {
+                let mut rc = RECT::default();
+                if GetClientRect(h, &mut rc) != 0 {
+                    let l = a.layout(h);
+                    let elapsed = a
+                        .privacy_since
+                        .map_or(Duration::ZERO, |since| since.elapsed());
+                    let animate = a.motion_policy() == crate::motion::Policy::Full;
+                    let mut painted = a
+                        .inactive_backdrop
+                        .as_ref()
+                        .is_some_and(|frame| frame.paint_opening(dc, rc, elapsed, animate));
+                    if !painted && !a.welcome_visible() {
+                        // If the owner DPI/client changed, rebuild from its
+                        // normal renderer, never stretch a previous bitmap.
+                        a.inactive_backdrop = inactive_backdrop::InactiveBackdrop::capture(
+                            l.client.w,
+                            l.client.h,
+                            l.dpi,
+                            a.colors,
+                            |target| a.paint_backdrop_scene(h, target, l),
+                        );
+                        painted = a
+                            .inactive_backdrop
+                            .as_ref()
+                            .is_some_and(|frame| frame.paint_opening(dc, rc, elapsed, animate));
+                    }
+                    if !painted {
+                        inactive_backdrop::paint_solid(dc, rc, a.colors.background);
+                    }
+                }
+            }
+            EndPaint(h, &ps);
+            return 0;
         }
         WM_PAINT => {
             let paint_started = (a.smoke || a.frame_diagnostics.is_some()).then(Instant::now);
@@ -2693,7 +2882,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     PostMessageW(h, WM_CLOSE, 0, 0);
                     return 0;
                 }
-                a.act_at(h, hit, msg == WM_LBUTTONDBLCLK, point);
+                a.act_pointer(h, hit, msg == WM_LBUTTONDBLCLK, point, w);
             }
             return 0;
         }
@@ -2711,9 +2900,36 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             let d = a.content_hit(h, c.x, c.y);
-            if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
-                a.row_menu(h, i, p, false);
-            } else if !a.ctl.snapshot().selected.is_empty() {
+            let frame = a.ctl.snapshot();
+            if sx == -1 && sy == -1 && !frame.selected.is_empty() {
+                // Shift+F10 / context-menu key targets the first selected item
+                // at its actual row position instead of the mouse's location.
+                if let Some(i) = frame
+                    .rows
+                    .iter()
+                    .position(|row| frame.selected.contains(&row.id))
+                {
+                    let layout = a.layout(h);
+                    let r = layout.cell(i).overlap(layout.list).unwrap_or(layout.list);
+                    let mut at = POINT {
+                        x: r.x + r.w / 2,
+                        y: r.y + r.h / 2,
+                    };
+                    ClientToScreen(h, &mut at);
+                    a.selection_menu(h, at);
+                }
+            } else if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
+                if frame.selected.len() > 1
+                    && frame
+                        .rows
+                        .get(i)
+                        .is_some_and(|row| frame.selected.contains(&row.id))
+                {
+                    a.selection_menu(h, p);
+                } else {
+                    a.row_menu(h, i, p, false);
+                }
+            } else if !frame.selected.is_empty() {
                 a.selection_menu(h, p);
             }
             return 0;
@@ -2732,29 +2948,55 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         PREVIEW => {
-            let Some(item) = a.ctl.snapshot().preview.clone() else {
+            let snapshot = a.ctl.snapshot();
+            let Some(item) = snapshot.preview.clone() else {
                 return 0;
             };
             let dpi = a.depth;
-            let observer: Option<PreviewObserver> = (a.smoke
+            let colors = a.colors;
+            let language = snapshot.language;
+            let raster = snapshot.retained_thumbnail(&item.id);
+            let caps = preview_dialog::Capabilities {
+                download: snapshot.permits("download") && snapshot.row(&item.id).is_some(),
+                motion: a.motion_policy() == crate::motion::Policy::Full && !colors.high_contrast,
+            };
+            let backdrop = if caps.motion { a.app_backdrop(h) } else { None };
+            let observer: Option<preview_dialog::PreviewObserver> = (a.smoke
                 && search_host::synthetic_suggestions_enabled())
-            .then_some(search_smoke::observe_preview_open as PreviewObserver);
-            // This ordinary Win32 window has its own modal message pump.
-            // Let the owner process async/pulse/geometry messages while the
-            // viewer is open, instead of holding a mutable borrow across it.
+            .then_some(search_smoke::observe_preview_open as preview_dialog::PreviewObserver);
+            // Let this real Win32 owner process paint, actor and focus events.
             drop(a);
             drop(_after);
-            viewer(h, dpi, &item.name, &preview_text(&item.content), observer);
+            let exit = preview_dialog::show(
+                h,
+                dpi,
+                colors,
+                language,
+                &item,
+                raster.as_deref(),
+                backdrop,
+                caps,
+                observer,
+            );
             if IsWindow(h) != 0 {
                 let _after = FlushAfterState(data, h);
                 if let Ok(mut state) = data.state.try_borrow_mut() {
                     state.dispatch(h, Action::DismissPreview);
+                    if exit == preview_dialog::Exit::Download {
+                        let live = state.ctl.snapshot();
+                        if live.permits("download")
+                            && let Some(row) = live.row(&item.id).cloned()
+                        {
+                            state.download(h, &row.id, &row.name);
+                        }
+                    }
                 }
             }
             return 0;
         }
         WM_CLOSE => {
             if !a.closing {
+                crate::window_lifecycle::record(crate::window_lifecycle::Event::MainClose);
                 a.dismiss_suggestions(h);
                 a.welcome_teardown(h);
                 a.closing = true;
@@ -2769,9 +3011,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_DESTROY => {
+            crate::window_lifecycle::record(crate::window_lifecycle::Event::MainDestroyed);
             a.welcome_teardown(h);
             a.desktop.tray.take();
             a.settings_warm_disarm(h);
+            KillTimer(h, PRIVACY_SHIELD_TIMER);
             KillTimer(h, PULSE);
             a.frame_clock.stop(h);
             PostQuitMessage(0);
@@ -3321,6 +3565,7 @@ pub fn run(
         if win.is_null() {
             return Err("Could not create the native RE-TeleDrive window.".into());
         }
+        crate::window_lifecycle::record(crate::window_lifecycle::Event::WindowCreated);
         if smoke_test {
             use windows_sys::Win32::UI::HiDpi::{
                 AreDpiAwarenessContextsEqual, GetWindowDpiAwarenessContext,
@@ -3429,6 +3674,9 @@ pub fn run(
                 activation.as_ref(),
             ) {
                 frame_clock::Wake::Failed => {
+                    crate::window_lifecycle::record(
+                        crate::window_lifecycle::Event::GetMessageFailed,
+                    );
                     DestroyWindow(win);
                     return Err("The Windows message loop failed.".into());
                 }
@@ -3775,23 +4023,6 @@ unsafe fn ask(h: HWND, title: &str, text: &str) -> bool {
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
     ) == IDYES
 }
-unsafe fn file_details(h: HWND, l: Language, row: &crate::state::Row) {
-    let m = format!(
-        "{}\r\n{}: {}\r\n{}: {}\r\n{}",
-        row.name,
-        l.text("File size", "Размер"),
-        paint::size(row.size),
-        l.text("Last modified", "Изменён"),
-        paint::date(row.modified),
-        row.path
-    );
-    MessageBoxW(
-        h,
-        wide(&m).as_ptr(),
-        wide(l.text("File information", "Сведения")).as_ptr(),
-        MB_OK | MB_ICONINFORMATION,
-    );
-}
 unsafe fn read_edit(h: HWND, max: usize) -> String {
     let len = (GetWindowTextLengthW(h).max(0) as usize).min(max);
     let mut data = vec![0u16; len + 1];
@@ -3908,9 +4139,6 @@ unsafe fn input_dialog(
     prompt(owner, dpi, title, caption, preset, secure, false, None)
 }
 type PreviewObserver = unsafe fn(HWND, HWND, HWND);
-unsafe fn viewer(owner: HWND, dpi: u32, title: &str, text: &str, observe: Option<PreviewObserver>) {
-    prompt(owner, dpi, title, "", text, false, true, observe);
-}
 unsafe fn prompt(
     owner: HWND,
     dpi: u32,
@@ -4097,60 +4325,4 @@ unsafe fn prompt(
     } else {
         None
     }
-}
-fn preview_text(v: &serde_json::Value) -> String {
-    fn push(out: &mut String, s: &str) {
-        let left = 16384usize.saturating_sub(out.len());
-        let mut stop = s.len().min(left);
-        while !s.is_char_boundary(stop) {
-            stop -= 1;
-        }
-        out.push_str(&s[..stop]);
-    }
-    let mut out = String::new();
-    match v["kind"].as_str().unwrap_or_default() {
-        "text" | "documentText" => push(
-            &mut out,
-            v["text"].as_str().or(v["content"].as_str()).unwrap_or(""),
-        ),
-        "spreadsheet" => {
-            for sheet in v["sheets"].as_array().into_iter().flatten().take(12) {
-                push(&mut out, sheet["name"].as_str().unwrap_or("Sheet"));
-                push(&mut out, "\n");
-                for row in sheet["rows"].as_array().into_iter().flatten().take(150) {
-                    for cell in row.as_array().into_iter().flatten().take(20) {
-                        push(&mut out, cell.as_str().unwrap_or(""));
-                        push(&mut out, "\t");
-                    }
-                    push(&mut out, "\n");
-                }
-            }
-        }
-        "presentation" => {
-            for slide in v["slides"].as_array().into_iter().flatten().take(80) {
-                push(
-                    &mut out,
-                    &format!("Slide {}\n", slide["index"].as_u64().unwrap_or(0)),
-                );
-                for line in slide["lines"].as_array().into_iter().flatten().take(120) {
-                    push(&mut out, line.as_str().unwrap_or(""));
-                    push(&mut out, "\n");
-                }
-                push(&mut out, "\n");
-            }
-        }
-        "archive" => {
-            for entry in v["entries"].as_array().into_iter().flatten().take(250) {
-                push(&mut out, entry["path"].as_str().unwrap_or(""));
-                push(&mut out, "\n");
-            }
-        }
-        _ => push(
-            &mut out,
-            "No native preview for this format. Use Download to open the original file.",
-        ),
-    };
-    out.replace('\0', "�")
-        .replace("\r\n", "\n")
-        .replace('\n', "\r\n")
 }

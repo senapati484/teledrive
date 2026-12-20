@@ -51,7 +51,7 @@ impl Rect {
             (self.h - 2 * y).max(0),
         )
     }
-    fn overlap(self, other: Self) -> Option<Self> {
+    pub(crate) fn overlap(self, other: Self) -> Option<Self> {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
         let w = self.right().min(other.right()) - x;
@@ -277,8 +277,6 @@ pub enum Hit {
     EmptyCreate,
     ScrollThumb,
     ScrollTrack,
-    SelectionAct,
-    Clear,
     SetTheme(Theme),
     SetLanguage(Language),
     Logout,
@@ -539,7 +537,6 @@ pub struct Layout {
     pub cols: usize,
     pub grid: bool,
     pub row_count: usize,
-    pub selected: bool,
     pub settings: bool,
     bands: [Option<GridBand>; 2],
     chips: DriveChips,
@@ -595,14 +592,12 @@ impl Layout {
             widths,
             sort_width,
         );
-        let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
         let body_top = content_top
             + p(if s.grid || s.rows.is_empty() {
                 134
             } else {
                 176
             })
-            + toolbar
             + chips.extra;
         let list = Rect::new(
             list_x,
@@ -676,7 +671,6 @@ impl Layout {
             cols,
             grid: s.grid,
             row_count: s.rows.len(),
-            selected: !s.selected.is_empty(),
             settings: s.scope == Scope::Settings,
             bands,
             chips,
@@ -882,14 +876,6 @@ impl Layout {
             )
         })
     }
-    fn selection(self, i: u8) -> Rect {
-        Rect::new(
-            self.list.x + self.p(if i == 0 { 0 } else { 40 }),
-            self.content_top + self.p(126) + self.chips.extra,
-            self.p(if i == 0 { 38 } else { 156 }),
-            self.p(37),
-        )
-    }
     fn settings_option(self, row: i32, col: i32) -> Rect {
         Rect::new(
             self.list.x + self.p(12 + col * 108),
@@ -950,8 +936,6 @@ impl Layout {
             Hit::CheckAll => self.header_check(),
             Hit::EmptyUpload | Hit::EmptyCreate => self.list,
             Hit::ScrollThumb | Hit::ScrollTrack => return self.scrollbar().map(|bar| bar.track),
-            Hit::SelectionAct => self.selection(1),
-            Hit::Clear => self.selection(0),
             _ => return Some(self.sheet),
         })
     }
@@ -1203,7 +1187,7 @@ impl Layout {
                 return hit;
             }
         }
-        if can_new(s)
+        if (can_new(s) || s.can_request_native_write())
             && self
                 .hover_rect(Hit::New)
                 .is_some_and(|rect| rect.contains(x, y))
@@ -1266,14 +1250,6 @@ impl Layout {
         ] {
             if cell.contains(x, y) {
                 return hit;
-            }
-        }
-        if self.selected {
-            if self.selection(0).contains(x, y) {
-                return Hit::Clear;
-            }
-            if self.selection(1).contains(x, y) {
-                return Hit::SelectionAct;
             }
         }
         if !self.grid && self.row_count > 0 && self.header_check().contains(x, y) {
@@ -3823,7 +3799,7 @@ unsafe fn paint_body(
         );
         account_avatar(dc, l, &f, p, h == Hit::AccountAvatar);
         if l.new_visible {
-            let enabled = can_new(s);
+            let enabled = can_new(s) || s.can_request_native_write();
             let r = l.new_rect();
             let (edge, bg, ink) = if p.high_contrast {
                 (
@@ -4219,27 +4195,6 @@ unsafe fn paint_body(
                 (fill, border, ink, ink),
                 false,
             );
-            if l.selected {
-                let bar = Rect::new(
-                    l.list.x,
-                    l.content_top + l.p(124) + l.chips.extra,
-                    l.list.w,
-                    l.p(40),
-                );
-                round(dc, bar, l.p(9), p.active);
-                button(
-                    dc,
-                    l,
-                    l.selection(0),
-                    "×",
-                    f.regular,
-                    p,
-                    false,
-                    h == Hit::Clear,
-                );
-                let n = format!("{} {}  ▾", s.selected.len(), t(lang, "selected", "выбрано"));
-                text(dc, l.selection(1), &n, f.regular, p.active_text, false);
-            }
             paint_drive_viewport(dc, l, dirty, s, h, &f, p, false);
         }
         let foot = Rect::new(l.list.x, l.sheet.bottom() - l.p(31), l.list.w, l.p(24));
@@ -4959,7 +4914,7 @@ mod tests {
                     assert_eq!(date.y, last.y);
                     assert_eq!(size.y, date.y);
                 }
-                assert!(l.selection(1).y >= size.bottom());
+                assert!(l.list.y >= size.bottom());
                 assert_eq!(
                     l.with_category_blend([26, 74, 0, 0, 0]).category_band(),
                     l.category_band()

@@ -24,6 +24,9 @@ impl ThumbnailCatalog {
     pub fn get(&self, id: &str) -> Option<&Thumbnail> {
         self.0.get(id).map(Arc::as_ref)
     }
+    pub fn retained(&self, id: &str) -> Option<Arc<Thumbnail>> {
+        self.0.get(id).cloned()
+    }
 }
 
 #[derive(Default)]
