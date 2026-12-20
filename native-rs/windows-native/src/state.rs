@@ -305,6 +305,14 @@ pub struct Row {
     pub archived: bool,
     pub trashed: bool,
 }
+/// Local, profile-owned quick-search results, independent of the committed
+/// search route, the projected category, and the main Snapshot mailbox.
+#[derive(Clone)]
+pub struct SearchSuggestions {
+    pub serial: u64,
+    pub rows: Vec<Row>,
+}
+
 impl Row {
     pub(crate) fn from_file(f: &TeleFile) -> Self {
         let last = f.number("lastOpenedAt");
@@ -573,6 +581,10 @@ pub enum Action {
     },
     Navigate(Scope),
     Open(String),
+    OpenSearchSuggestion {
+        serial: u64,
+        id: String,
+    },
     Breadcrumb(usize),
     Select {
         id: String,

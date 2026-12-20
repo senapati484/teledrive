@@ -4,8 +4,8 @@
 use crate::backup_runtime::{BackupRuntime, wait_tick};
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
-    Action, Auth, Language, Mode, Model, Preview, ProxyChange, ProxyFeedback, QrCode, Scope,
-    Snapshot,
+    Action, Auth, Language, Mode, Model, Preview, ProxyChange, ProxyFeedback, QrCode, Row, Scope,
+    SearchSuggestions, Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
@@ -63,9 +63,46 @@ fn now() -> u64 {
         .as_millis() as u64
 }
 
+const QUICK_RESULTS: usize = 5;
+
+struct QuickRequest {
+    serial: u64,
+    query: Option<String>,
+}
+struct QuickOffer {
+    request: Arc<QuickRequest>,
+    catalog_generation: u64,
+    rows: Vec<Row>,
+}
+type QuickInbox = Arc<Mutex<Option<Arc<QuickOffer>>>>;
+
+// A public Action never supplies an authorization. Only dispatch can convert
+// an exact, delivered actor offer into this private one-shot reservation.
+enum QueueItem {
+    Action(Action),
+    OpenSuggested {
+        offer: Arc<QuickOffer>,
+        id: String,
+        preview: bool,
+    },
+}
+impl QueueItem {
+    fn is_io(&self) -> bool {
+        match self {
+            Self::Action(action) => action.is_io(),
+            Self::OpenSuggested { preview, .. } => *preview,
+        }
+    }
+}
+
 pub struct Controller {
     snapshot: Snapshot,
-    sender: Option<mpsc::Sender<Action>>,
+    sender: Option<mpsc::Sender<QueueItem>>,
+    quick_tx: watch::Sender<Option<Arc<QuickRequest>>>,
+    quick_inbox: QuickInbox,
+    quick_current: Option<Arc<QuickRequest>>,
+    quick_displayed: Option<Arc<QuickOffer>>,
+    quick_pending: bool,
     stop: watch::Sender<bool>,
     mailbox: Shared,
     worker: Option<JoinHandle<()>>,
@@ -81,6 +118,9 @@ impl Controller {
         let mode = Mode::from_flags(live, writable)?;
         let (sender, rx) = mpsc::channel(QUEUE_LIMIT);
         let (stop, halt) = watch::channel(false);
+        let (quick_tx, quick_rx) = watch::channel(None);
+        let quick_inbox = Arc::new(Mutex::new(None));
+        let quick_out = Arc::clone(&quick_inbox);
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let out = Arc::clone(&mailbox);
         let worker = thread::Builder::new()
@@ -90,7 +130,9 @@ impl Controller {
                     .enable_all()
                     .build()
                 {
-                    Ok(rt) => rt.block_on(run_actor(profile, mode, rx, halt, &out)),
+                    Ok(rt) => rt.block_on(run_actor(
+                        profile, mode, rx, halt, &out, quick_rx, &quick_out,
+                    )),
                     Err(_) => {
                         let mut s = Snapshot::starting(mode);
                         s.auth = Auth::Unavailable;
@@ -104,6 +146,11 @@ impl Controller {
         Ok(Self {
             snapshot: Snapshot::starting(mode),
             sender: Some(sender),
+            quick_tx,
+            quick_inbox,
+            quick_current: None,
+            quick_displayed: None,
+            quick_pending: false,
             stop,
             mailbox,
             worker: Some(worker),
@@ -125,10 +172,10 @@ impl Controller {
         let serial = self.thumbnail_serial.saturating_add(1);
         if self.sender.as_ref().is_some_and(|sender| {
             sender
-                .try_send(Action::RequestThumbnails {
+                .try_send(QueueItem::Action(Action::RequestThumbnails {
                     serial,
                     ids: ids.clone(),
-                })
+                }))
                 .is_ok()
         }) {
             self.pending_thumbnails = !ids.is_empty();
@@ -137,6 +184,52 @@ impl Controller {
         }
         self.pending_thumbnails
     }
+    /// Send only the most recent draft through a dedicated actor lane.
+    /// Neither a committed view nor storage progress is touched by typing.
+    pub fn request_search_suggestions(&mut self, serial: u64, query: Option<String>) -> bool {
+        if self.closing
+            || self
+                .quick_current
+                .as_ref()
+                .is_some_and(|q| q.serial >= serial)
+        {
+            return false;
+        }
+        let query = query
+            .map(|text| {
+                text.chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect::<String>()
+            })
+            .filter(|text| !text.trim().is_empty());
+        let request = Arc::new(QuickRequest { serial, query });
+        if self.quick_tx.send(Some(Arc::clone(&request))).is_err() {
+            return false;
+        }
+        self.quick_pending = request.query.is_some();
+        self.quick_current = Some(request);
+        self.quick_displayed = None;
+        true
+    }
+
+    /// Independent result polling: the actor replaces, rather than queues,
+    /// a result. A late result for an old draft is never delivered.
+    pub fn take_search_suggestions(&mut self) -> Option<SearchSuggestions> {
+        let offer = self.quick_inbox.try_lock().ok()?.take()?;
+        let current = self.quick_current.as_ref()?;
+        if self.closing || !Arc::ptr_eq(current, &offer.request) || current.query.is_none() {
+            return None;
+        }
+        self.quick_pending = false;
+        let result = SearchSuggestions {
+            serial: current.serial,
+            rows: offer.rows.clone(),
+        };
+        self.quick_displayed = Some(offer);
+        Some(result)
+    }
+
     pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
@@ -151,21 +244,57 @@ impl Controller {
         } else {
             action
         };
-        let io = action.is_io();
         let proxy_change = matches!(&action, Action::SetProxy(_));
+        let queued = match action {
+            Action::OpenSearchSuggestion { serial, id } => {
+                let locale = self.snapshot.language;
+                let stale = || no_suggestion(locale);
+                let offer = self
+                    .quick_displayed
+                    .as_ref()
+                    .filter(|offer| {
+                        offer.request.serial == serial
+                            && self
+                                .quick_current
+                                .as_ref()
+                                .is_some_and(|q| Arc::ptr_eq(q, &offer.request))
+                            && can_suggest(&self.snapshot)
+                    })
+                    .ok_or_else(stale)?;
+                let row = offer
+                    .rows
+                    .iter()
+                    .find(|row| row.id == id)
+                    .ok_or_else(stale)?;
+                if !row.is_dir && !self.snapshot.capabilities.preview {
+                    return Err(stale());
+                }
+                QueueItem::OpenSuggested {
+                    preview: !row.is_dir,
+                    offer: Arc::clone(offer),
+                    id,
+                }
+            }
+            action => QueueItem::Action(action),
+        };
+        let used_offer = matches!(&queued, QueueItem::OpenSuggested { .. });
+        let io = queued.is_io();
         if io && self.pending_io {
             return Err("Another storage operation is still running".into());
         }
         self.sender
             .as_ref()
             .ok_or("Storage worker is not available")?
-            .try_send(action)
+            .try_send(queued)
             .map_err(|e| match e {
                 mpsc::error::TrySendError::Full(_) => "Storage worker queue is full".to_owned(),
                 mpsc::error::TrySendError::Closed(_) => {
                     "Storage worker is not available".to_owned()
                 }
             })?;
+        if used_offer {
+            self.quick_displayed = None;
+        }
         if io {
             self.pending_io = true;
             self.snapshot.busy = true;
@@ -190,6 +319,7 @@ impl Controller {
             self.pending_io
                 || self.pending_views > 0
                 || self.pending_thumbnails
+                || self.quick_pending
                 || self.snapshot.backup.running
         }
     }
@@ -249,6 +379,8 @@ impl Controller {
             self.sender = None;
             self.pending_views = 0;
             self.pending_thumbnails = false;
+            self.quick_pending = false;
+            self.quick_displayed = None;
             if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
                 self.snapshot.auth = Auth::Unavailable;
                 self.snapshot.ready = false;
@@ -277,6 +409,10 @@ impl Controller {
         if !self.closing {
             self.closing = true;
             self.sender = None;
+            self.quick_pending = false;
+            self.quick_displayed = None;
+            self.quick_current = None;
+            self.quick_tx.send_replace(None);
             self.stop.send_replace(true);
             self.snapshot.status = self
                 .snapshot
@@ -498,9 +634,11 @@ async fn change_proxy(
 async fn run_actor(
     profile: PathBuf,
     mode: Mode,
-    mut rx: mpsc::Receiver<Action>,
+    mut rx: mpsc::Receiver<QueueItem>,
     mut stop: watch::Receiver<bool>,
     out: &Shared,
+    mut quick_rx: watch::Receiver<Option<Arc<QuickRequest>>>,
+    quick_out: &QuickInbox,
 ) {
     let mut m = Model::new(mode);
     let language = startup_language();
@@ -553,6 +691,7 @@ async fn run_actor(
     publish(out, m.frame.clone(), true, 0);
     let mut deferred = None;
     let mut sync = SyncClock::default();
+    let mut quick_catalog = QuickCatalog::default();
     let mut thumbnails = ThumbnailQueue::default();
     let mut thumbnail_serial = 0;
     while !*stop.borrow() {
@@ -590,6 +729,7 @@ async fn run_actor(
                         m.frame.catalog_loaded = previous_catalog;
                     }
                     let _ = state(&mut session, &mut m).await;
+                    quick_catalog.invalidate();
                     m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));
                     m.project_folders(session.files());
                     if m.project(session.files(), now()).is_err() {
@@ -597,6 +737,26 @@ async fn run_actor(
                         m.clear_selection();
                     }
                     publish(out, m.frame.clone(), false, 0);
+                    continue;
+                },
+                changed=quick_rx.changed()=>{
+                    if changed.is_err() { break; }
+                    // Never hold the watch lock across ranking or allocation.
+                    let request = quick_rx.borrow_and_update().clone();
+                    if let Some(request) = request && let Some(query) = request.query.as_deref() {
+                        let rows = if can_suggest(&m.frame) {
+                            quick_catalog.rows(session.files(), query)
+                        } else { Vec::new() };
+                        let offer = Arc::new(QuickOffer { request, rows, catalog_generation: quick_catalog.generation });
+                        let previous = quick_out.lock().unwrap_or_else(|p| p.into_inner()).replace(offer);
+                        drop(previous);
+                    } else {
+                        // Empty drafts free the rank projection without
+                        // revoking an independently queued, reserved click.
+                        quick_catalog.ranking = None;
+                        let previous = quick_out.lock().unwrap_or_else(|p| p.into_inner()).take();
+                        drop(previous);
+                    }
                     continue;
                 },
                 _=std::future::ready(()), if thumbnails.has_pending()=>{
@@ -618,12 +778,45 @@ async fn run_actor(
                 }
             }
         };
-        let Some(mut action) = next else {
+        let Some(item) = next else {
             break;
         };
         if *stop.borrow() {
             break;
         }
+        let mut action = match item {
+            QueueItem::OpenSuggested { offer, id, preview } => {
+                let result =
+                    open_suggestion(&offer, &id, &mut session, &mut m, quick_catalog.generation)
+                        .await;
+                if preview {
+                    // Session::preview can reload an offline catalog.
+                    quick_catalog.invalidate();
+                }
+                match result {
+                    Ok(true) => {
+                        m.frame.status = ready_text(&m);
+                        if let Err(error) = m.project(session.files(), now()) {
+                            m.frame.rows.clear();
+                            m.clear_selection();
+                            m.frame.status = error;
+                        }
+                    }
+                    Ok(false) => {
+                        m.frame.status = m
+                            .frame
+                            .language
+                            .text("Preview ready", "Предпросмотр готов")
+                            .into()
+                    }
+                    Err(error) => m.frame.status = error,
+                }
+                m.frame.busy = false;
+                publish(out, m.frame.clone(), preview, usize::from(!preview));
+                continue;
+            }
+            QueueItem::Action(action) => action,
+        };
         action = match action {
             Action::SetProxy(change) => {
                 // Testing does not replace or close the current SDK session.
@@ -656,12 +849,15 @@ async fn run_actor(
         let mut count = 1;
         if matches!(action, Action::Search(_)) {
             while let Ok(a) = rx.try_recv() {
-                if matches!(a, Action::Search(_)) {
-                    action = a;
-                    count += 1;
-                } else {
-                    deferred = Some(a);
-                    break;
+                match a {
+                    QueueItem::Action(Action::Search(q)) => {
+                        action = Action::Search(q);
+                        count += 1;
+                    }
+                    item => {
+                        deferred = Some(item);
+                        break;
+                    }
                 }
             }
         }
@@ -698,6 +894,7 @@ async fn run_actor(
                     m.frame.status = result.unwrap_or_else(|e| e);
                 }
                 m.project_folders(session.files());
+                quick_catalog.invalidate();
                 true
             }
             action => match view_action(action, &mut m) {
@@ -725,6 +922,124 @@ async fn run_actor(
     // Session drop closes only this app's profile/connection; no remote
     // logout, deletion, implicit backup, or additional write on close.
 }
+fn can_suggest(frame: &Snapshot) -> bool {
+    frame.ready
+        && frame.auth == Auth::Ready
+        && frame.catalog_loaded
+        && frame.scope != Scope::Settings
+}
+fn no_suggestion(language: Language) -> String {
+    language
+        .text(
+            "Search suggestion is no longer available",
+            "Подсказка поиска больше недоступна",
+        )
+        .into()
+}
+
+#[derive(Default)]
+struct QuickCatalog {
+    generation: u64,
+    ranking: Option<Vec<TeleFile>>,
+}
+impl QuickCatalog {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.saturating_add(1);
+        self.ranking = None;
+    }
+    fn rows(&mut self, files: &[TeleFile], query: &str) -> Vec<Row> {
+        // search() takes a contiguous slice. Keep a small field projection
+        // rather than copying attachments, segments or cryptographic metadata.
+        // Pinned global autocomplete excludes Trash *before* fuzzy capping;
+        // normal Drive Search (list_view) excludes archived and backups too.
+        let ranking = self.ranking.get_or_insert_with(|| {
+            files
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| !f.flag("trashed") && !f.id().is_empty())
+                .map(|(ordinal, f)| {
+                    TeleFile(
+                        match json!({
+                            "id": f.id(), "name": f.name(), "folderPath": f.folder_path(),
+                            "mime": f.mime(), "ordinal": ordinal
+                        }) {
+                            Value::Object(map) => map,
+                            _ => unreachable!(),
+                        },
+                    )
+                })
+                .collect()
+        });
+        cat::search(ranking, query, cat::SearchFilters::default(), 0)
+            .into_iter()
+            .filter_map(|candidate| {
+                let f = files.get(usize::try_from(candidate.number("ordinal")).ok()?)?;
+                (!f.flag("trashed") && f.id() == candidate.id()).then(|| Row::from_file(f))
+            })
+            .take(QUICK_RESULTS)
+            .collect()
+    }
+}
+
+fn current_suggestion<'a>(files: &'a [TeleFile], offered: &Row) -> Option<&'a TeleFile> {
+    let mut same = files.iter().filter(|f| f.id() == offered.id);
+    let current = same.next()?;
+    if same.next().is_some() || current.flag("trashed") {
+        return None;
+    }
+    let row = Row::from_file(current);
+    (row.name == offered.name && row.path == offered.path && row.is_dir == offered.is_dir)
+        .then_some(current)
+}
+
+async fn open_suggestion(
+    offer: &QuickOffer,
+    id: &str,
+    session: &mut Session,
+    m: &mut Model,
+    generation: u64,
+) -> Result<bool, String> {
+    let locale = m.frame.language;
+    let invalid = || no_suggestion(locale);
+    if !can_suggest(&m.frame)
+        || offer.catalog_generation != generation
+        || offer.request.query.is_none()
+    {
+        return Err(invalid());
+    }
+    let offered = offer
+        .rows
+        .iter()
+        .find(|row| row.id == id)
+        .ok_or_else(invalid)?;
+    let current = current_suggestion(session.files(), offered).ok_or_else(invalid)?;
+    if offered.is_dir {
+        let path = current.full_path();
+        let scope = if current.is_backup() {
+            if !cat::under_backup(&path) {
+                return Err(invalid());
+            }
+            Scope::Backups
+        } else if current.flag("archived") {
+            Scope::Archived
+        } else {
+            Scope::Drive
+        };
+        m.navigate(scope);
+        m.visit(&path);
+        return Ok(true);
+    }
+    // The current tab (e.g. Trash) is not the scope of this nontrashed
+    // result. Preserve that tab and still enforce the actual read capability.
+    if !m.frame.capabilities.preview {
+        return Err(invalid());
+    }
+    let preview = safe_preview(session, id, offered.name.clone()).await?;
+    current_suggestion(session.files(), offered).ok_or_else(invalid)?;
+    m.frame.preview = Some(preview);
+    Ok(false)
+}
+
 fn ready_text(m: &Model) -> String {
     let l = m.frame.language;
     match m.frame.auth {
@@ -919,6 +1234,20 @@ async fn edit(session: &mut Session, m: &mut Model, q: Value) -> Result<(), Stri
     }
     result.map(drop)
 }
+async fn safe_preview(session: &mut Session, id: &str, name: String) -> Result<Preview, String> {
+    let content = session
+        .preview(id)
+        .await
+        .map_err(|_| "A safe preview is not available for this file")?;
+    if !matches!(
+        content["kind"].as_str(),
+        Some("text" | "documentText" | "metadata")
+    ) {
+        return Err("This file cannot be previewed natively; use Download".into());
+    }
+    Ok(Preview { name, content })
+}
+
 async fn auth(session: &mut Session, m: &mut Model, q: Value) -> Result<String, String> {
     let result = session
         .command(q)
@@ -1143,17 +1472,7 @@ async fn io_action(
                 .ok_or("Select a file to preview")?
                 .name
                 .clone();
-            let content = session
-                .preview(&id)
-                .await
-                .map_err(|_| "A safe preview is not available for this file")?;
-            if !matches!(
-                content["kind"].as_str(),
-                Some("text" | "documentText" | "metadata")
-            ) {
-                return Err("This file cannot be previewed natively; use Download".into());
-            }
-            m.frame.preview = Some(Preview { name, content });
+            m.frame.preview = Some(safe_preview(session, &id, name).await?);
             Ok(l.text("Preview ready", "Предпросмотр готов").into())
         }
         Action::SetTheme(theme) => {
@@ -1286,6 +1605,205 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
     }
+    fn wait_for_quick(c: &mut Controller, serial: u64) -> SearchSuggestions {
+        let deadline = std::time::Instant::now() + Duration::from_secs(12);
+        loop {
+            c.poll();
+            if let Some(offer) = c.take_search_suggestions() {
+                assert_eq!(offer.serial, serial);
+                return offer;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "suggestions never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    #[test]
+    fn quick_suggestions_prefilter_all_trash_before_ranking_and_cap_at_five() {
+        fn file(id: &str, name: &str, folder: &str, trashed: bool, archived: bool) -> TeleFile {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "folderPath": folder, "mime": "text/plain",
+                "trashed": trashed, "archived": archived
+            }))
+            .unwrap()
+        }
+        let mut files = (0..70)
+            .map(|i| file(&format!("trash-{i}"), "needle", "/", true, false))
+            .collect::<Vec<_>>();
+        files.extend([
+            file("backup", "needle Alpha", "/TeleDrive Backups", false, false),
+            file("archived", "needle Beta", "/", false, true),
+            file("full", "needle", "/", false, false),
+            file("D", "needle Delta", "/", false, false),
+            file("E", "needle Echo", "/", false, false),
+            file("F", "needle Foxtrot", "/", false, false),
+            file("Z", "needle Zulu", "/", false, false),
+        ]);
+        let mut ranking = QuickCatalog::default();
+        let rows = ranking.rows(&files, "needle");
+        assert_eq!(
+            rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            ["full", "backup", "archived", "D", "E"]
+        );
+        assert!(rows[2].archived);
+        let selected = &rows[0];
+        assert!(current_suggestion(&files, selected).is_some());
+        let index = files.iter().position(|f| f.id() == "full").unwrap();
+        files[index].set("trashed", true);
+        assert!(current_suggestion(&files, selected).is_none());
+        files[index].set("trashed", false);
+        files[index].set("name", "renamed needle");
+        assert!(current_suggestion(&files, selected).is_none());
+        files[index].set("name", "needle");
+        files.push(files[index].clone());
+        assert!(current_suggestion(&files, selected).is_none());
+    }
+
+    #[test]
+    fn quick_suggestions_are_independent_and_only_current_offers_open_off_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("suggestions");
+        let local = dir.path().join("needle-motion.txt");
+        std::fs::write(&local, "Synthetic preview text").unwrap();
+        let mut c = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut c, |s| s.ready && s.catalog_loaded && !s.busy);
+        c.dispatch(Action::CreateFolder("Collection".into()))
+            .unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "Collection")
+        });
+        let parent = c
+            .snapshot()
+            .rows
+            .iter()
+            .find(|r| r.name == "Collection")
+            .unwrap()
+            .id
+            .clone();
+        c.dispatch(Action::Open(parent)).unwrap();
+        wait_for(&mut c, |s| s.path() == "/Collection");
+        c.dispatch(Action::CreateFolder("needle folder".into()))
+            .unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "needle folder")
+        });
+        let dir_id = c
+            .snapshot()
+            .rows
+            .iter()
+            .find(|r| r.name == "needle folder")
+            .unwrap()
+            .id
+            .clone();
+        c.dispatch(Action::Upload(vec![local])).unwrap();
+        wait_for(&mut c, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "needle-motion.txt")
+        });
+        let file_id = c
+            .snapshot()
+            .rows
+            .iter()
+            .find(|r| r.name == "needle-motion.txt")
+            .unwrap()
+            .id
+            .clone();
+        c.dispatch(Action::Search("committed-xyz".into())).unwrap();
+        c.dispatch(Action::SetCategory(Some(cat::FileCategory::Images)))
+            .unwrap();
+        wait_for(&mut c, |s| {
+            s.scope == Scope::Search && s.category == Some(cat::FileCategory::Images)
+        });
+        assert!(c.snapshot().rows.is_empty());
+        let pre_catalog = std::fs::read(profile.join("catalog.json")).unwrap();
+        let before = c.snapshot().status.clone();
+        assert_eq!(c.pending_views, 0);
+        assert!(c.request_search_suggestions(1, Some("needle".into())));
+        assert!(!c.snapshot().busy && !c.pending_io && c.pending_views == 0);
+        assert!(c.has_pending());
+        let offer = wait_for_quick(&mut c, 1);
+        assert_eq!(offer.rows.len(), 2);
+        assert!(offer.rows.iter().any(|r| r.id == dir_id));
+        assert!(offer.rows.iter().any(|r| r.id == file_id));
+        assert_eq!(c.snapshot().query, "committed-xyz");
+        assert_eq!(c.snapshot().category, Some(cat::FileCategory::Images));
+        assert_eq!(c.snapshot().status, before);
+        assert_eq!(
+            std::fs::read(profile.join("catalog.json")).unwrap(),
+            pre_catalog
+        );
+        assert_eq!(c.pending_views, 0);
+        assert!(!c.snapshot().busy && !c.quick_pending);
+        assert!(c.dispatch(Action::Open(dir_id.clone())).is_err());
+        assert!(
+            c.dispatch(Action::OpenSearchSuggestion {
+                serial: 1,
+                id: "forged".into()
+            })
+            .is_err()
+        );
+
+        assert!(c.request_search_suggestions(2, Some("".into())));
+        assert!(c.take_search_suggestions().is_none());
+        assert!(
+            c.dispatch(Action::OpenSearchSuggestion {
+                serial: 1,
+                id: dir_id.clone()
+            })
+            .is_err()
+        );
+        assert!(!c.request_search_suggestions(1, Some("needle".into())));
+        // Coalesced drafts cannot leak the superseded serial or alter the
+        // committed query, regardless of how far the earlier CPU work got.
+        assert!(c.request_search_suggestions(3, Some("old needle".into())));
+        assert!(c.request_search_suggestions(4, Some("needle folder".into())));
+        let _ = wait_for_quick(&mut c, 4);
+        assert!(
+            c.dispatch(Action::OpenSearchSuggestion {
+                serial: 3,
+                id: dir_id.clone()
+            })
+            .is_err()
+        );
+
+        c.dispatch(Action::Navigate(Scope::Trash)).unwrap();
+        wait_for(&mut c, |s| s.scope == Scope::Trash);
+        assert!(!c.snapshot().permits("preview"));
+        assert!(c.request_search_suggestions(5, Some("needle-motion".into())));
+        let preview_offer = wait_for_quick(&mut c, 5);
+        assert!(preview_offer.rows.iter().any(|r| r.id == file_id));
+        c.dispatch(Action::OpenSearchSuggestion {
+            serial: 5,
+            id: file_id,
+        })
+        .unwrap();
+        // The presenter's post-click clearing must not race the queued open.
+        assert!(c.request_search_suggestions(6, None));
+        wait_for(&mut c, |s| s.preview.is_some() && !s.busy);
+        assert_eq!(c.snapshot().scope, Scope::Trash);
+        assert_eq!(
+            c.snapshot().preview.as_ref().unwrap().content["text"],
+            "Synthetic preview text"
+        );
+
+        assert!(c.request_search_suggestions(7, Some("needle folder".into())));
+        let folder_offer = wait_for_quick(&mut c, 7);
+        assert!(folder_offer.rows.iter().any(|r| r.id == dir_id));
+        c.dispatch(Action::OpenSearchSuggestion {
+            serial: 7,
+            id: dir_id,
+        })
+        .unwrap();
+        assert!(c.request_search_suggestions(8, None));
+        wait_for(&mut c, |s| {
+            s.scope == Scope::Drive && s.path() == "/Collection/needle folder"
+        });
+        assert!(c.snapshot().preview.is_none());
+        assert!(c.snapshot().query.is_empty());
+    }
+
     #[test]
     fn corrupt_proxy_leaves_live_settings_available_but_preserves_the_file() {
         let work = tempfile::tempdir().unwrap();
