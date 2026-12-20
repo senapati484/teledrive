@@ -15,6 +15,8 @@ mod motion_surface;
 #[cfg(windows)]
 mod native_aa;
 #[cfg(windows)]
+mod native_typeface;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod settings_model;

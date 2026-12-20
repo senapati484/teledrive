@@ -157,7 +157,7 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
             .unwrap_or("Telegram Proxy Setup"),
     );
     b.0.push(9); // Standard dialog units and Per-Monitor V2 native scaling.
-    b.text("Segoe UI");
+    b.text(crate::native_typeface::ui_family());
     b.label([12, 10, 326, 19], u16::MAX, copy.notice);
     b.label([12, 34, 326, 11], u16::MAX, copy.field);
     b.item(

@@ -1678,24 +1678,7 @@ fn font_with_quality(dpi: u32, n: i32, weight: i32, quality: u32) -> HFONT {
     font_px(px(dpi, n), weight, quality)
 }
 fn font_px(height: i32, weight: i32, quality: u32) -> HFONT {
-    unsafe {
-        CreateFontW(
-            -height,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as u32,
-            0,
-            0,
-            quality,
-            DEFAULT_PITCH as u32,
-            wide("Segoe UI").as_ptr(),
-        )
-    }
+    crate::native_typeface::font_px(height, weight, quality)
 }
 unsafe fn fill(dc: HDC, r: Rect, c: u32) {
     unsafe {

@@ -1927,6 +1927,7 @@ dependencies = [
  "fs2",
  "grammers-session",
  "libc",
+ "miniz_oxide 0.8.9",
  "re-teledrive",
  "re-teledrive-catalog",
  "re-teledrive-content",

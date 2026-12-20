@@ -80,7 +80,7 @@ jobs:
           python native-rs/windows-native/ci/audit.py pe "$exe"
           if ($LASTEXITCODE -ne 0) { throw 'Native Windows PE audit failed.' }
           $package = Join-Path $env:RUNNER_TEMP 're-teledrive-native-package'
-          python native-rs/windows-native/ci/package.py --exe "$exe" --license LICENSE --notices native-rs/windows-native/ICON-SOURCES.md --quickstart native-rs/windows-native/START-RU.md --out "$package" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA"
+          python native-rs/windows-native/ci/package.py --exe "$exe" --license LICENSE --notices native-rs/windows-native/ICON-SOURCES.md --font-notices native-rs/windows-native/assets/fonts/FONT-NOTICES.txt --quickstart native-rs/windows-native/START-RU.md --out "$package" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA"
           if ($LASTEXITCODE -ne 0) { throw 'Portable native package failed.' }
 
       - name: Resize and reopen the packaged Win32 GUI offline
@@ -324,6 +324,7 @@ jobs:
             ${{ runner.temp }}/re-teledrive-native-package/LICENSE
             ${{ runner.temp }}/re-teledrive-native-package/ICON-SOURCES.md
             ${{ runner.temp }}/re-teledrive-native-package/START-RU.md
+            ${{ runner.temp }}/re-teledrive-native-package/FONT-NOTICES.txt
           if-no-files-found: error
           include-hidden-files: false
           retention-days: 14
