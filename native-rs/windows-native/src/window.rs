@@ -1463,7 +1463,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     if msg == WM_NCCREATE {
         let record = &*(l as *const CREATESTRUCTW);
         SetWindowLongPtrW(h, GWLP_USERDATA, record.lpCreateParams as isize);
-        return 1;
+        // Let USER32 apply the supplied caption and other non-client defaults.
+        return DefWindowProcW(h, msg, w, l);
     }
     if msg == WM_NCDESTROY {
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
@@ -2473,6 +2474,10 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 DestroyWindow(win);
                 return Err("The real Windows HWND is not Per-Monitor V2 DPI aware.".into());
             }
+            if read_edit(win, 80) != "RE-TeleDrive" {
+                DestroyWindow(win);
+                return Err("The real Windows HWND did not retain the application caption.".into());
+            }
             eprintln!(
                 "Window DPI: {}; per-monitor v2 active",
                 GetDpiForWindow(win)
@@ -2744,7 +2749,8 @@ unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     if msg == WM_NCCREATE {
         let r = &*(l as *const CREATESTRUCTW);
         SetWindowLongPtrW(h, GWLP_USERDATA, r.lpCreateParams as isize);
-        return 1;
+        // The native preview caption must retain the supplied file name.
+        return DefWindowProcW(h, msg, w, l);
     }
     if msg == WM_NCDESTROY {
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
