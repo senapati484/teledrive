@@ -451,6 +451,10 @@ impl State {
                 "Timed out after {} completed resize steps.",
                 self.smoke_results.len()
             ));
+            eprintln!(
+                "Native smoke watchdog: {} resize steps completed; closing fixture.",
+                self.smoke_results.len()
+            );
             self.closing = true;
             self.ctl.request_shutdown();
         }
@@ -1320,14 +1324,6 @@ impl State {
             );
         }
     }
-    unsafe fn preview(&mut self, h: HWND) {
-        let Some(v) = self.ctl.snapshot().preview.clone() else {
-            return;
-        };
-        let text = preview_text(&v.content);
-        viewer(h, self.depth, &v.name, &text);
-        self.dispatch(h, Action::DismissPreview);
-    }
     unsafe fn key(&mut self, h: HWND, k: u16) -> bool {
         let cmd = down(VK_CONTROL);
         let shift = down(VK_SHIFT);
@@ -2058,7 +2054,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         PREVIEW => {
-            a.preview(h);
+            let Some(item) = a.ctl.snapshot().preview.clone() else {
+                return 0;
+            };
+            let dpi = a.depth;
+            let observer: Option<PreviewObserver> = (a.smoke
+                && search_host::synthetic_suggestions_enabled())
+            .then_some(search_smoke::observe_preview_open as PreviewObserver);
+            // This ordinary Win32 window has its own modal message pump.
+            // Let the owner process async/pulse/geometry messages while the
+            // viewer is open, instead of holding a mutable borrow across it.
+            drop(a);
+            drop(_after);
+            viewer(h, dpi, &item.name, &preview_text(&item.content), observer);
+            if IsWindow(h) != 0 {
+                let _after = FlushAfterState(data, h);
+                if let Ok(mut state) = data.state.try_borrow_mut() {
+                    state.dispatch(h, Action::DismissPreview);
+                }
+            }
             return 0;
         }
         WM_CLOSE => {
@@ -2763,10 +2777,11 @@ unsafe fn input_dialog(
     preset: &str,
     secure: bool,
 ) -> Option<String> {
-    prompt(owner, dpi, title, caption, preset, secure, false)
+    prompt(owner, dpi, title, caption, preset, secure, false, None)
 }
-unsafe fn viewer(owner: HWND, dpi: u32, title: &str, text: &str) {
-    prompt(owner, dpi, title, "", text, false, true);
+type PreviewObserver = unsafe fn(HWND, HWND, HWND);
+unsafe fn viewer(owner: HWND, dpi: u32, title: &str, text: &str, observe: Option<PreviewObserver>) {
+    prompt(owner, dpi, title, "", text, false, true, observe);
 }
 unsafe fn prompt(
     owner: HWND,
@@ -2776,6 +2791,7 @@ unsafe fn prompt(
     initial: &str,
     secure: bool,
     read_only: bool,
+    observe: Option<PreviewObserver>,
 ) -> Option<String> {
     let px = |v| paint::px(dpi, v);
     let p = Box::new(RefCell::new(Prompt {
@@ -2904,11 +2920,14 @@ unsafe fn prompt(
     EnableWindow(owner, 0);
     ShowWindow(h, SW_SHOW);
     SetFocus(if read_only { cancel } else { edit });
+    if let Some(observe) = observe {
+        observe(owner, h, edit);
+    }
     if !read_only {
         SendMessageW(edit, EM_SETSEL, 0, -1);
     }
     let mut message = MSG::default();
-    while !p.borrow().done {
+    while IsWindow(h) != 0 && !p.borrow().done {
         let check = GetMessageW(&mut message, null_mut(), 0, 0);
         if check <= 0 {
             if check == 0 {

@@ -56,6 +56,13 @@ pub(crate) struct PopoutSmoke {
 
 impl PopoutSmoke {
     fn go(&mut self, stage: PopoutStage) {
+        // This state machine is entered only after the synthetic smoke gate.
+        eprintln!(
+            "[search-popup-smoke {}] {:?} -> {:?}",
+            if self.light { "light" } else { "dark" },
+            self.stage,
+            stage,
+        );
         self.stage = stage;
         self.since = Some(Instant::now());
     }
@@ -241,6 +248,7 @@ pub(in crate::window) unsafe fn record_suggestions_presented(
                 "search-suggestions-early.bmp"
             },
         )?;
+        eprintln!("[search-popup-smoke] early frame captured (light={light})");
         s.smoke_search.popout.early = true;
         s.smoke_search.suggestions_motion_frames += 1;
     }
@@ -257,6 +265,7 @@ pub(in crate::window) unsafe fn record_suggestions_presented(
                 "search-suggestions-settled.bmp"
             },
         )?;
+        eprintln!("[search-popup-smoke] settled frame captured (light={light})");
         s.smoke_search.popout.settled = true;
     }
     Ok(())
@@ -266,99 +275,81 @@ pub(in crate::window) unsafe fn record_suggestions_presented(
 enum PreviewWatch {
     #[default]
     Idle,
-    Waiting {
-        owner: HWND,
-        timer: usize,
-        deadline: Instant,
-    },
+    Waiting(HWND),
     Opened,
     Failed(&'static str),
 }
+
 thread_local! {
     static PREVIEW_WATCH: Cell<PreviewWatch> = const { Cell::new(PreviewWatch::Idle) };
 }
 
-unsafe fn watch_preview(owner: HWND) -> Result<(), String> {
+fn watch_preview(owner: HWND) -> Result<(), String> {
     PREVIEW_WATCH.with(|slot| {
-        if matches!(slot.get(), PreviewWatch::Waiting { .. }) {
+        if matches!(slot.get(), PreviewWatch::Waiting(_)) {
             return Err("A synthetic Search preview is already being verified.".into());
         }
-        let timer = SetTimer(null_mut(), 0, 25, Some(verify_preview_proc));
-        if timer == 0 {
-            return Err("Could not start the synthetic Search preview timer.".into());
-        }
-        slot.set(PreviewWatch::Waiting {
-            owner,
-            timer,
-            deadline: Instant::now() + Duration::from_secs(4),
-        });
+        slot.set(PreviewWatch::Waiting(owner));
+        eprintln!("[search-popup-smoke] native text preview watch armed");
         Ok(())
     })
 }
 
-unsafe extern "system" fn verify_preview_proc(_: HWND, _: u32, timer_id: usize, _: u32) {
+unsafe fn is_owned_prompt(owner: HWND, dialog: HWND) -> bool {
+    if owner.is_null()
+        || dialog.is_null()
+        || dialog == owner
+        || GetWindow(dialog, GW_OWNER) != owner
+    {
+        return false;
+    }
+    let mut classname = [0u16; 64];
+    let n = GetClassNameW(dialog, classname.as_mut_ptr(), classname.len() as i32);
+    n > 0 && String::from_utf16_lossy(&classname[..n as usize]) == "RETeleDriveNative.Prompt"
+}
+
+/// The synthetic read-only preview's visible boundary, before its nested
+/// pump. No guessed HWNDs, thread timers, cross-window scans or polling.
+pub(in crate::window) unsafe fn observe_preview_open(owner: HWND, dialog: HWND, edit: HWND) {
     PREVIEW_WATCH.with(|slot| {
-        let PreviewWatch::Waiting {
-            owner,
-            timer,
-            deadline,
-        } = slot.get()
-        else {
-            return;
-        };
-        if timer != timer_id {
+        if !matches!(slot.get(), PreviewWatch::Waiting(armed) if armed == owner) {
             return;
         }
-        let finish = |state| {
-            KillTimer(null_mut(), timer);
-            slot.set(state);
+        let record_failure = |reason| {
+            slot.set(PreviewWatch::Failed(reason));
+            eprintln!("[search-popup-smoke] preview failed: {reason}");
         };
-        if IsWindow(owner) == 0 {
-            finish(PreviewWatch::Failed(
-                "Search preview owner closed unexpectedly.",
-            ));
+        if !is_owned_prompt(owner, dialog) {
+            record_failure("The shown preview is not the synthetic app's owned native prompt.");
             return;
         }
-        // Find only the enabled popup owned by this exact smoke application.
-        // Never enumerate foreign windows, read the desktop, or close another app.
-        let dialog = GetWindow(owner, GW_ENABLEDPOPUP);
-        if !dialog.is_null()
-            && dialog != owner
-            && GetWindow(dialog, GW_OWNER) == owner
-            && IsWindowVisible(dialog) != 0
+
+        let valid_edit = !edit.is_null()
+            && GetParent(edit) == dialog
+            && IsWindowVisible(edit) != 0
+            && (GetWindowLongW(edit, GWL_STYLE) as u32 & ES_READONLY as u32) != 0;
+        if IsWindowVisible(dialog) != 0 && valid_edit {
+            // Paint and measure the real shown widgets; don't test controller
+            // payload as a proxy for a working native dialog.
+            UpdateWindow(dialog);
+            UpdateWindow(edit);
+        }
+        if IsWindowVisible(dialog) != 0
+            && valid_edit
+            && read_edit(dialog, 120) == TEXT
+            && read_edit(edit, 1024) == MARKER
         {
-            let mut classname = [0u16; 64];
-            let n = GetClassNameW(dialog, classname.as_mut_ptr(), classname.len() as i32);
-            if n > 0
-                && String::from_utf16_lossy(&classname[..n as usize]) == "RETeleDriveNative.Prompt"
-            {
-                let edit = FindWindowExW(dialog, null_mut(), wide("EDIT").as_ptr(), null());
-                let title = read_edit(dialog, 120);
-                if !edit.is_null()
-                    && (GetWindowLongW(edit, GWL_STYLE) as u32 & ES_READONLY as u32) != 0
-                    && title.starts_with(PREFIX)
-                {
-                    let correct = title == TEXT && read_edit(edit, 1024) == MARKER;
-                    if PostMessageW(dialog, WM_CLOSE, 0, 0) == 0 {
-                        finish(PreviewWatch::Failed(
-                            "Could not close the synthetic native preview.",
-                        ));
-                    } else if correct {
-                        finish(PreviewWatch::Opened);
-                    } else {
-                        finish(PreviewWatch::Failed(
-                            "The clicked result did not show the expected local text.",
-                        ));
-                    }
-                    return;
-                }
-            }
+            slot.set(PreviewWatch::Opened);
+            eprintln!("[search-popup-smoke] real preview EDIT and title verified");
+        } else {
+            record_failure("The native viewer did not show the expected fixture text.");
         }
-        if Instant::now() >= deadline {
-            finish(PreviewWatch::Failed(
-                "The owned native text preview did not open.",
-            ));
-        }
+
+        // Use this exact owned Prompt's normal Close handler synchronously,
+        // even on a failed assertion. Its done bit then prevents entry into
+        // an undeliverable inner GetMessage; normal teardown stays in Prompt.
+        SendMessageW(dialog, WM_CLOSE, 0, 0);
+        eprintln!("[search-popup-smoke] native preview Close delivered");
     });
 }
 

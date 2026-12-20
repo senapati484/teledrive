@@ -255,7 +255,12 @@ jobs:
                 if ($visibleWindow -and $modules.Count -gt 0) { $windowAudited = $true }
                 if ($proc.WaitForExit(75)) { break }
               }
-              if (-not $proc.HasExited) { throw 'Windows GUI resize smoke did not finish within 45 seconds.' }
+              if (-not $proc.HasExited) {
+                $proc.Kill($true)
+                $proc.WaitForExit()
+                if ($stderr.Wait(2000) -and $stderr.Result) { Write-Host $stderr.Result }
+                throw 'Windows GUI resize smoke did not finish within 45 seconds.'
+              }
               if ($proc.ExitCode -ne 0) {
                 if ($stderr.Wait(1000) -and $stderr.Result) { Write-Host $stderr.Result }
                 throw "Windows GUI resize smoke exited with code $($proc.ExitCode)."

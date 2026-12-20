@@ -2,7 +2,7 @@
 use super::*;
 use windows_sys::Win32::UI::Controls::EM_GETSEL;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 enum Stage {
     #[default]
     Start,
@@ -112,6 +112,22 @@ unsafe fn selection(edit: HWND) -> (u32, u32) {
     (start, end)
 }
 
+fn go_basic(s: &mut State, next: Stage) {
+    if s.smoke && std::env::var_os("RE_TELEDRIVE_SEARCH_SYNTHETIC").is_some_and(|v| v == "1") {
+        eprintln!(
+            "[search-edit-smoke {}] {:?} -> {:?}",
+            if s.smoke_search.light {
+                "light"
+            } else {
+                "dark"
+            },
+            s.smoke_search.stage,
+            next,
+        );
+    }
+    s.smoke_search.stage = next;
+}
+
 pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     let stage = s.smoke_search.stage;
     let input = s.edit;
@@ -123,7 +139,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             SetWindowTextW(input, wide("").as_ptr());
             ordinary_search_pixel(s, false)?;
             click_search_icon(h, s)?;
-            s.smoke_search.stage = Stage::EmptyFocus;
+            go_basic(s, Stage::EmptyFocus);
         }
         Stage::EmptyFocus if GetFocus() == input => {
             ordinary_search_pixel(s, true)?;
@@ -131,16 +147,16 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 return Err("Search smoke: an empty click created a selection.".into());
             }
             post(input, WM_CHAR, b'x' as usize, 1)?;
-            s.smoke_search.stage = Stage::Input;
+            go_basic(s, Stage::Input);
         }
         Stage::Input if read_edit(input, 256) == "x" => {
             post(input, WM_KEYDOWN, VK_TAB as usize, 1)?;
-            s.smoke_search.stage = Stage::BlurBeforeClick;
+            go_basic(s, Stage::BlurBeforeClick);
         }
         Stage::BlurBeforeClick if GetFocus() != input => {
             ordinary_search_pixel(s, false)?;
             click_search_icon(h, s)?;
-            s.smoke_search.stage = Stage::TextFocus;
+            go_basic(s, Stage::TextFocus);
         }
         Stage::TextFocus if GetFocus() == input => {
             ordinary_search_pixel(s, true)?;
@@ -151,26 +167,26 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 );
             }
             post(input, WM_KEYDOWN, VK_TAB as usize, 1)?;
-            s.smoke_search.stage = Stage::ExitFocus;
+            go_basic(s, Stage::ExitFocus);
         }
         Stage::ExitFocus if GetFocus() != input => {
             SetWindowTextW(input, wide("").as_ptr());
             if s.smoke_search.light {
                 s.smoke_search.verified_light = true;
                 click_theme(h, s)?;
-                s.smoke_search.stage = Stage::RestoreDark;
+                go_basic(s, Stage::RestoreDark);
             } else {
                 s.smoke_search.verified_dark = true;
                 click_theme(h, s)?;
-                s.smoke_search.stage = Stage::LightTheme;
+                go_basic(s, Stage::LightTheme);
             }
         }
         Stage::LightTheme if s.ctl.snapshot().theme == Theme::Light => {
             s.smoke_search.light = true;
-            s.smoke_search.stage = Stage::Start;
+            go_basic(s, Stage::Start);
         }
         Stage::RestoreDark if s.ctl.snapshot().theme == Theme::Dark => {
-            s.smoke_search.stage = Stage::Done;
+            go_basic(s, Stage::Done);
             return Ok(true);
         }
         Stage::Done => return Ok(true),
@@ -181,4 +197,4 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
 
 #[path = "window_search_suggestions_smoke.rs"]
 mod suggestions;
-pub(super) use suggestions::{advance_popout, record_suggestions_presented};
+pub(super) use suggestions::{advance_popout, observe_preview_open, record_suggestions_presented};
