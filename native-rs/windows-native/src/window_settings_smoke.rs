@@ -9,6 +9,8 @@ enum Stage {
     Begin,
     Opening,
     Appearance,
+    ScrollDown,
+    ScrollUp,
     SaveTheme,
     LeavingCompactSection,
     Returning,
@@ -21,6 +23,12 @@ pub(super) struct SettingsSmoke {
     pub exercised: bool,
     pub verified_reopen: bool,
     pub motion_paints: usize,
+    pub tab_paints: usize,
+    pub scroll_intermediates: usize,
+    pub reduced_verified: bool,
+    reduced_paint: bool,
+    tab_early: Option<f32>,
+    tab_late: bool,
     start: Option<Instant>,
     early_alpha: Option<f32>,
     late: bool,
@@ -28,6 +36,16 @@ pub(super) struct SettingsSmoke {
 impl SettingsSmoke {
     pub fn has_started_animation(&self) -> bool {
         self.stage == Stage::Returning
+    }
+}
+
+pub(super) fn forced_policy() -> Option<crate::motion::Policy> {
+    if expected_reopen() {
+        Some(crate::motion::Policy::Reduced)
+    } else if is_exercise() {
+        Some(crate::motion::Policy::Full)
+    } else {
+        None
     }
 }
 
@@ -73,16 +91,15 @@ unsafe fn click_panel(h: HWND, s: &State, hit: SettingsHit) -> Result<(), String
 // Called after both real resize and repaint evidence and outside the default
 // move/size loop. It posts actual mouse/key messages, never invokes setters.
 pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
-    if !is_exercise() {
-        if expected_reopen() {
-            if s.ctl.snapshot().theme != Theme::Dark {
-                return Err(
-                    "The second Windows process did not read the persisted dark theme.".into(),
-                );
-            }
-            s.smoke_settings.verified_reopen = true;
-        }
+    let reopen = expected_reopen();
+    if !is_exercise() && !reopen {
         return Ok(true);
+    }
+    if reopen {
+        if s.ctl.snapshot().theme != Theme::Dark {
+            return Err("The second Windows process did not read the persisted dark theme.".into());
+        }
+        s.smoke_settings.verified_reopen = true;
     }
     if s.ctl.has_pending() {
         return Ok(false);
@@ -102,6 +119,45 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             s.smoke_settings.stage = Stage::Appearance;
         }
         Stage::Appearance if s.settings.active == Section::Appearance => {
+            if reopen {
+                if s.settings_body_frame().is_some() {
+                    return Err("A reduced-motion tab started an animation.".into());
+                }
+                if s.smoke_settings.reduced_paint {
+                    s.smoke_settings.reduced_verified = true;
+                    s.smoke_settings.stage = Stage::Done;
+                    return Ok(true);
+                }
+            } else if s.settings_body_frame().is_none() {
+                if s.smoke_settings.tab_paints < 2 || !s.smoke_settings.tab_late {
+                    return Err(format!(
+                        "Settings tab animation was not drawn in two distinct states: {} frames.",
+                        s.smoke_settings.tab_paints
+                    ));
+                }
+                if s.settings_layout(h).max_scroll < 20 {
+                    return Err(
+                        "Cannot exercise wheel scrolling: Appearance unexpectedly fits.".into(),
+                    );
+                }
+                if PostMessageW(h, WM_MOUSEWHEEL, ((-120i16 as u16 as usize) << 16), 0) == 0 {
+                    return Err("Could not send the Settings wheel test.".into());
+                }
+                s.smoke_settings.stage = Stage::ScrollDown;
+            }
+        }
+        Stage::ScrollDown if s.settings.scroll > 0 => {
+            if !s.settings_scroll_pending() {
+                if s.smoke_settings.scroll_intermediates == 0 {
+                    return Err("Settings wheel jumped without any intermediate position.".into());
+                }
+                if PostMessageW(h, WM_MOUSEWHEEL, (120usize << 16), 0) == 0 {
+                    return Err("Could not reverse the Settings wheel test.".into());
+                }
+                s.smoke_settings.stage = Stage::ScrollUp;
+            }
+        }
+        Stage::ScrollUp if s.settings.scroll == 0 && !s.settings_scroll_pending() => {
             click_panel(h, s, SettingsHit::SetTheme(Theme::Dark))?;
             s.smoke_settings.stage = Stage::SaveTheme;
         }
@@ -160,6 +216,57 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
         _ => {}
     }
     Ok(false)
+}
+
+pub(super) unsafe fn record_tab(
+    h: HWND,
+    s: &mut State,
+    sample: Option<Frame>,
+    composited: bool,
+) -> Result<(), String> {
+    if s.smoke_settings.stage == Stage::ScrollDown
+        && s.settings.scroll > 0
+        && s.settings.scroll < s.settings_scroll_target()
+    {
+        s.smoke_settings.scroll_intermediates += 1;
+    }
+    if s.smoke_settings.stage != Stage::Appearance || s.settings.active != Section::Appearance {
+        return Ok(());
+    }
+    if expected_reopen() {
+        s.smoke_settings.reduced_paint |= sample.is_none() && !composited;
+        return Ok(());
+    }
+    if !is_exercise() || !composited {
+        return Ok(());
+    }
+    let Some(sample) = sample else {
+        return Ok(());
+    };
+    s.smoke_settings.tab_paints += 1;
+    let name = if s.smoke_settings.tab_early.is_none() && sample.opacity < 0.86 {
+        s.smoke_settings.tab_early = Some(sample.opacity);
+        "tab-early.bmp"
+    } else if s
+        .smoke_settings
+        .tab_early
+        .is_some_and(|alpha| sample.opacity > alpha + 0.09)
+        && sample.opacity > 0.81
+        && !s.smoke_settings.tab_late
+    {
+        s.smoke_settings.tab_late = true;
+        "tab-late.bmp"
+    } else {
+        return Ok(());
+    };
+    let l = s.layout(h);
+    crate::visual_evidence::capture(
+        h,
+        &evidence_dir()?.join(name),
+        l.client.w,
+        l.client.h,
+        |dc| s.paint_settings_frame(h, dc, Some(sample)),
+    )
 }
 
 pub(super) unsafe fn record(

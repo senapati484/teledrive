@@ -7,7 +7,7 @@ uses HWND, native controls/dialogs and GDI rather than a browser engine.
 | Original settings page | Visible and usable now | Persistence / missing behavior |
 | --- | --- | --- |
 | Telegram Account | Current session, existing sign-in/out, current channel info when supplied | Existing isolated client session. No multiple saved accounts, channel discovery or rebind UI. |
-| Device Backup | Original categories/limitations and button to browse existing backups | No new folder watcher, schedules, exclusions editor, remote backup runner or deletion of originals. |
+| Device Backup | Select/remove local source folders, local run/cancel, fixed output folder, counters, Off/6/12/24-hour cadence while the app runs; browse existing catalog backups separately | Configuration and journal persist in the protected per-user local profile. Unchanged files are skipped and past object bytes kept. Local copies are not encrypted, never leave this computer, and source files are never erased. No watch-on-change, remote runner, automatic restore, or exclusions editor. |
 | Security & App Lock | Original sections and explicit native availability | No device-credential/passcode lock, inactivity watcher or privacy shield. |
 | General | Windows launch-at-login state, start in tray, notifications, background-only notifications and test button when shell can accept requests | Windows startup entry is OS-owned; the other preferences are saved per profile. A submitted toast may still be suppressed by Windows. |
 | Network & Proxy | Original network section with unavailable controls annotated | No native proxy profile editor, test/import/revert or route switching UI. |
@@ -20,15 +20,38 @@ The Storage footer in the Drive sidebar is a separate, opaque card with
 reserved space; it is not the Settings > Storage page. Toolbar geometry and
 hitboxes are shared with the native vector drawing. The original outline
 paths and their licenses are listed in `ICON-SOURCES.md`. Folders and files
-have distinct grouped grid/table layouts; preview wells use per-type icons
-instead of fetched thumbnails.
+have distinct grouped grid/table layouts. Visible local PNG/JPEG files can display real bounded 128-pixel thumbnails; unsupported, encrypted, missing, remote and oversized files retain their type icons. No remote thumbnail prefetch is performed.
 
 Window motion uses the original 350 ms Drive entry, a fade plus 8-DIP rise,
 in a native GDI composition below the fixed header. It honors the Windows
-client-animation setting in normal use. Other original transition curves
-are catalogued in `MOTION-REFERENCE.md`; the existence of a sampler does not
-mean every menu, toast, drag state, or dialog is wired or identical.
+client-animation setting in normal use. Settings separately animates the keyed tab body with the original 450 ms curve, opacity, 12-DIP lift and .99→1 scale. Its sidebar and header stay fixed. Main Drive ordinary routes do not gain a fabricated full-page animation; a re-mounted empty state may appear with its original effect. See `MOTION-REFERENCE.md` for still-unwired menu, toast and drag effects.
 
 The Windows CI suite uses a disposable offline profile. It does not connect
 Telegram, change registry startup entries, display test desktop
 notifications, capture the desktop, or exercise a physical DPI switch.
+
+## Rendering and scrolling
+
+Windows requests Per-Monitor V2 in the executable manifest, not bitmap
+stretching. The app paints with native physical integer viewport dimensions.
+Text uses grayscale antialiasing when enabled in Windows rather than RGB
+subpixel ClearType on the buffered surface. Icons and small rounded corners
+use bounded 4×4 coverage samples, not a double-scaled full-window bitmap.
+Neutral light/dark backplates appear under the selected rail rows, view mode,
+filters, file wells and Settings cards. Empty folder glyphs and header/info
+icons do not carry a dedicated tinted plate. Ordinary primary CTAs, glyph
+colors and OS high-contrast cues remain distinct.
+
+Drive list and grid, including all routes sharing them, and the Settings
+scrollable bodies (including Device Backup) share native smooth wheel/page
+motion, including high-resolution wheel deltas. Dragged scrollbar thumbs
+move directly. Pointer hit testing follows the visible offset and the
+Settings transition content transform. Reduced motion snaps rather than
+animating. Windows-owned menus and OS dialogs retain system scrolling and
+selection behavior.
+
+CI verifies the live HWND awareness and DPI, two isolated process launches,
+clicks that switch the Settings body, real wheel movement through intermediate
+painted offsets, and a reduced-motion tab paint. It additionally renders
+physical 96 and 144 DPI buffers on Windows without rescaling a 96-DPI image;
+this is not a physical monitor change on the hosted runner.

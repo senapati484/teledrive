@@ -11,6 +11,8 @@ mod motion;
 #[cfg(windows)]
 mod motion_surface;
 #[cfg(windows)]
+mod native_aa;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod settings_model;
@@ -20,6 +22,8 @@ mod settings_panel;
 mod theme;
 #[cfg(windows)]
 mod visual_evidence;
+#[cfg(windows)]
+mod widget_motion;
 #[cfg(windows)]
 mod window;
 

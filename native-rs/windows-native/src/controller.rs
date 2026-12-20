@@ -1,8 +1,10 @@
 //! The Win32 surface only enqueues commands and polls prepared snapshots. The
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
+use crate::backup_runtime::{BackupRuntime, wait_tick};
 use crate::state::{Action, Auth, Language, Mode, Model, Preview, QrCode, Scope, Snapshot};
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
+use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_session::{ProfileOpenIssue, Session, classify_profile_open};
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -27,6 +29,7 @@ struct Mailbox {
     progress: Option<String>,
     completed_io: bool,
     completed_views: usize,
+    thumbnails_done: Option<u64>,
 }
 type Shared = Arc<Mutex<Mailbox>>;
 fn publish(shared: &Shared, frame: Snapshot, completed_io: bool, completed_views: usize) {
@@ -43,6 +46,10 @@ fn publish(shared: &Shared, frame: Snapshot, completed_io: bool, completed_views
 fn progress(shared: &Shared, text: String) {
     shared.lock().unwrap_or_else(|e| e.into_inner()).progress = Some(text);
 }
+fn thumbnails_done(shared: &Shared, serial: u64) {
+    let mut m = shared.lock().unwrap_or_else(|e| e.into_inner());
+    m.thumbnails_done = Some(m.thumbnails_done.map_or(serial, |prior| prior.max(serial)));
+}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -58,6 +65,9 @@ pub struct Controller {
     worker: Option<JoinHandle<()>>,
     pending_io: bool,
     pending_views: usize,
+    visible_thumbnails: Vec<String>,
+    thumbnail_serial: u64,
+    pending_thumbnails: bool,
     closing: bool,
 }
 impl Controller {
@@ -93,11 +103,33 @@ impl Controller {
             worker: Some(worker),
             pending_io: true,
             pending_views: 0,
+            visible_thumbnails: Vec::new(),
+            thumbnail_serial: 0,
+            pending_thumbnails: false,
             closing: false,
         })
     }
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
+    }
+    pub fn set_visible_thumbnails(&mut self, ids: Vec<String>) -> bool {
+        if self.closing || ids.len() > 12 || ids == self.visible_thumbnails {
+            return self.pending_thumbnails;
+        }
+        let serial = self.thumbnail_serial.saturating_add(1);
+        if self.sender.as_ref().is_some_and(|sender| {
+            sender
+                .try_send(Action::RequestThumbnails {
+                    serial,
+                    ids: ids.clone(),
+                })
+                .is_ok()
+        }) {
+            self.pending_thumbnails = !ids.is_empty();
+            self.visible_thumbnails = ids;
+            self.thumbnail_serial = serial;
+        }
+        self.pending_thumbnails
     }
     pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
         if self.closing {
@@ -145,7 +177,10 @@ impl Controller {
         if self.closing {
             !self.shutdown_ready()
         } else {
-            self.pending_io || self.pending_views > 0
+            self.pending_io
+                || self.pending_views > 0
+                || self.pending_thumbnails
+                || self.snapshot.backup.running
         }
     }
     /// Synchronous and nonblocking: call after window events or from WM_TIMER.
@@ -165,12 +200,16 @@ impl Controller {
             progress,
             completed_io,
             completed_views,
+            thumbnails_done,
         }) = update
         {
             if completed_io {
                 self.pending_io = false;
             }
             self.pending_views = self.pending_views.saturating_sub(completed_views);
+            if thumbnails_done == Some(self.thumbnail_serial) {
+                self.pending_thumbnails = false;
+            }
             if let Some(frame) = frame {
                 self.snapshot = frame;
                 change = true;
@@ -199,6 +238,7 @@ impl Controller {
             let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
             self.sender = None;
             self.pending_views = 0;
+            self.pending_thumbnails = false;
             if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
                 self.snapshot.auth = Auth::Unavailable;
                 self.snapshot.ready = false;
@@ -412,6 +452,7 @@ async fn run_actor(
 ) {
     let mut m = Model::new(mode);
     let language = startup_language();
+    let backup_profile = profile.clone();
     let mut session = match open_profile(profile, mode, &mut stop, out, language).await {
         Some(Ok(s)) => s,
         None => return,
@@ -436,6 +477,8 @@ async fn run_actor(
         Ok::<_, String>(())
     };
     let result = tokio::select! {biased;_=stop.changed()=>return,r=boot=>r};
+    let mut backup = BackupRuntime::open(backup_profile, !mode.is_telegram()).await;
+    m.frame.backup = backup.snapshot.clone();
     m.frame.busy = false;
     m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));
     let _ = m.project(session.files(), now());
@@ -443,8 +486,11 @@ async fn run_actor(
     publish(out, m.frame.clone(), true, 0);
     let mut deferred = None;
     let mut sync = SyncClock::default();
+    let mut thumbnails = ThumbnailQueue::default();
+    let mut thumbnail_serial = 0;
     while !*stop.borrow() {
         sync.configure(&m.frame, tokio::time::Instant::now());
+        let backup_delay = backup.delay();
         let next = if let Some(a) = deferred.take() {
             Some(a)
         } else {
@@ -452,6 +498,19 @@ async fn run_actor(
                 biased;
                 _=stop.changed()=>break,
                 a=rx.recv()=>a,
+                result=backup.completed()=>{
+                    backup.finished(result);
+                    m.frame.backup = backup.snapshot.clone();
+                    publish(out, m.frame.clone(), false, 0);
+                    continue;
+                },
+                _=wait_tick(backup_delay)=>{
+                    if backup.tick() {
+                        m.frame.backup = backup.snapshot.clone();
+                        publish(out, m.frame.clone(), false, 0);
+                    }
+                    continue;
+                },
                 _=wait_for_sync(sync.next)=>{
                     let previous_catalog = m.frame.catalog_loaded;
                     let result = tokio::select! {
@@ -472,6 +531,23 @@ async fn run_actor(
                     }
                     publish(out, m.frame.clone(), false, 0);
                     continue;
+                },
+                _=std::future::ready(()), if thumbnails.has_pending()=>{
+                    if let Some(id) = thumbnails.next() {
+                        let thumb = tokio::select! {
+                            biased;
+                            _=stop.changed()=>break,
+                            ready=session.thumbnail(&id)=>ready,
+                        };
+                        if let Some(next) = thumbnails.insert(id, thumb) {
+                            m.frame.thumbnails = next;
+                            publish(out, m.frame.clone(), false, 0);
+                        }
+                    }
+                    if !thumbnails.has_pending() {
+                        thumbnails_done(out, thumbnail_serial);
+                    }
+                    continue;
                 }
             }
         };
@@ -481,6 +557,23 @@ async fn run_actor(
         if *stop.borrow() {
             break;
         }
+        action = match action {
+            Action::Backup(request) => {
+                backup.request(request).await;
+                m.frame.backup = backup.snapshot.clone();
+                publish(out, m.frame.clone(), false, 1);
+                continue;
+            }
+            Action::RequestThumbnails { serial, ids } => {
+                thumbnail_serial = serial;
+                thumbnails.visible(if !mode.is_telegram() { ids } else { Vec::new() });
+                if !thumbnails.has_pending() {
+                    thumbnails_done(out, thumbnail_serial);
+                }
+                continue;
+            }
+            other => other,
+        };
         // Drop intermediate search strings while preserving the order of
         // navigation/mutation barriers in the same queue.
         let mut count = 1;
@@ -551,6 +644,7 @@ async fn run_actor(
         m.frame.busy = false;
         publish(out, m.frame.clone(), io, if io { 0 } else { count });
     }
+    backup.shutdown().await;
     // Session drop closes only this app's profile/connection; no remote
     // logout, deletion, implicit backup, or additional write on close.
 }
@@ -1184,6 +1278,112 @@ mod tests {
         frame.auth = Auth::Phone;
         clock.configure(&frame, begin);
         assert!(clock.next.is_none());
+    }
+
+    fn isolated_profile_root() -> tempfile::TempDir {
+        #[cfg(windows)]
+        {
+            let base = std::env::var_os("LOCALAPPDATA").expect("runner per-user data folder");
+            tempfile::tempdir_in(base).unwrap()
+        }
+        #[cfg(not(windows))]
+        tempfile::tempdir().unwrap()
+    }
+    #[test]
+    fn actor_backs_up_a_selected_temp_folder_and_reopens_its_schedule() {
+        use crate::backup_engine::{BackupStatus, Schedule};
+        use crate::state::BackupRequest;
+        let root = isolated_profile_root();
+        let profile = root.path().join("profile");
+        let input = root.path().join("selected");
+        std::fs::create_dir(&input).unwrap();
+        let source = input.join("note.txt");
+        std::fs::write(&source, b"Only this synthetic document").unwrap();
+        let mut actor = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut actor, |s| s.ready && s.backup.view.is_some());
+        actor
+            .dispatch(Action::Backup(BackupRequest::Add(input)))
+            .unwrap();
+        wait_for(&mut actor, |s| {
+            s.backup.view.as_ref().is_some_and(|v| v.sources.len() == 1)
+        });
+        actor
+            .dispatch(Action::Backup(BackupRequest::SetSchedule(Schedule::Hours6)))
+            .unwrap();
+        wait_for(&mut actor, |s| {
+            s.backup
+                .view
+                .as_ref()
+                .is_some_and(|v| v.schedule == Schedule::Hours6)
+        });
+        actor.dispatch(Action::Backup(BackupRequest::Run)).unwrap();
+        wait_for(&mut actor, |s| {
+            !s.backup.running
+                && s.backup
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.last_run.as_ref())
+                    .is_some_and(|run| run.status == BackupStatus::Success && run.copied == 1)
+        });
+        let view = actor.snapshot().backup.view.as_ref().unwrap();
+        let saved = std::fs::read_dir(&view.output)
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|file| file.path().extension().is_some_and(|x| x == "snapshot"))
+            .unwrap();
+        assert_eq!(
+            std::fs::read(saved.path()).unwrap(),
+            b"Only this synthetic document"
+        );
+        assert_eq!(
+            std::fs::read(source).unwrap(),
+            b"Only this synthetic document"
+        );
+        close(&mut actor);
+        let mut reopened = Controller::start(profile, false, false).unwrap();
+        wait_for(&mut reopened, |s| {
+            s.ready
+                && s.backup
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.schedule == Schedule::Hours6 && v.last_run.is_some())
+        });
+        close(&mut reopened);
+    }
+
+    #[test]
+    fn visible_thumbnail_queue_uses_the_protected_offline_copy() {
+        let root = isolated_profile_root();
+        let profile = root.path().join("profile");
+        let path = root.path().join("fixture.png");
+        let original = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2,
+            8, 6, 0, 0, 0, 114, 182, 13, 36, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 240, 31, 12, 129, 52, 24, 0, 0, 73, 200, 9, 247, 249, 171, 182, 13, 0, 0, 0, 0,
+            73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        std::fs::write(&path, original).unwrap();
+        let mut actor = Controller::start(profile, false, false).unwrap();
+        wait_for(&mut actor, |s| s.ready && !s.busy);
+        actor.dispatch(Action::Upload(vec![path.clone()])).unwrap();
+        wait_for(&mut actor, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "fixture.png")
+        });
+        let id = actor
+            .snapshot()
+            .rows
+            .iter()
+            .find(|r| r.name == "fixture.png")
+            .unwrap()
+            .id
+            .clone();
+        std::fs::write(&path, b"changed after local import").unwrap();
+        assert!(actor.set_visible_thumbnails(vec![id.clone()]));
+        wait_for(&mut actor, |s| s.thumbnail(&id).is_some());
+        let thumb = actor.snapshot().thumbnail(&id).unwrap();
+        assert_eq!((thumb.width, thumb.height), (2, 2));
+        assert_eq!(&thumb.bgra[..4], &[0, 0, 255, 255]);
+        close(&mut actor);
     }
 
     #[test]

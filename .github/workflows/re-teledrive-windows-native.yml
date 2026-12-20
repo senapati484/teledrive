@@ -132,15 +132,26 @@ jobs:
                   raise ValueError("grow, shrink, maximize and restore must all pass in order")
               if report.get("offline_ready") is not True:
                   raise ValueError("normal offline library readiness was not confirmed")
+              dpi = report.get("window_dpi")
+              if report.get("per_monitor_v2") is not True or type(dpi) is not int or not 48 <= dpi <= 768:
+                  raise ValueError("the actual HWND must report a Per-Monitor V2 DPI context")
               if sys.argv[2] == "initial-launch":
                   if report.get("settings_exercised") is not True:
                       raise ValueError("native settings input and rendering were not confirmed")
                   motion = report.get("motion_paints")
                   if type(motion) is not int or motion < 2:
                       raise ValueError("the returning native Drive did not animate")
+                  tab = report.get("settings_tab_paints")
+                  wheel = report.get("scroll_intermediates")
+                  if type(tab) is not int or tab < 2:
+                      raise ValueError("the Settings tab did not render distinct intermediate content")
+                  if type(wheel) is not int or wheel < 1:
+                      raise ValueError("native wheel movement did not render an intermediate offset")
               elif sys.argv[2] == "reopen-same-profile":
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")
+                  if report.get("reduced_tab_verified") is not True:
+                      raise ValueError("the reduced-motion Settings tab did not paint immediately")
               else:
                   raise ValueError("unexpected Windows smoke launch")
               for check in checks:
@@ -154,7 +165,11 @@ jobs:
                 ", ".join(f"{name}={report[name]}" for name in checks))
           print("Settings exercised: " + str(report["settings_exercised"]) +
                 "; settings persisted after reopen: " + str(report["settings_reopened"]) +
-                "; actually composited entrance frames: " + str(report["motion_paints"]))
+                "; actually composited entrance frames: " + str(report["motion_paints"]) +
+                "; Settings-tab frames: " + str(report["settings_tab_paints"]) +
+                "; wheel intermediate offsets: " + str(report["scroll_intermediates"]) +
+                "; reduced tab: " + str(report["reduced_tab_verified"]) +
+                "; live HWND Per-Monitor V2 DPI: " + str(report["window_dpi"]))
           '@
 
           function Invoke-OfflineSmoke([string]$launchName) {
@@ -246,6 +261,12 @@ jobs:
             ${{ runner.temp }}/re-teledrive-native-visual-check/settings-appearance.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/motion-early.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/motion-late.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/tab-early.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/tab-late.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-96.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark-96.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-144.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark-144.png
           if-no-files-found: error
           include-hidden-files: false
           retention-days: 7

@@ -5,7 +5,10 @@ import pathlib
 import struct
 import zlib
 
-ALLOWED = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late")
+LIVE = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late",
+        "tab-early", "tab-late")
+SCALING = ("drive-light-96", "drive-dark-96", "drive-light-144", "drive-dark-144")
+ALLOWED = (*LIVE, *SCALING)
 LIMIT = 12 * 1024**2 + 54
 
 
@@ -63,14 +66,25 @@ def main():
     cli.add_argument("source", type=pathlib.Path)
     cli.add_argument("output", type=pathlib.Path)
     args = cli.parse_args()
-    frames = [parse(args.source / f"{name}.bmp") for name in ALLOWED]
-    check(all(frame[:2] == frames[0][:2] for frame in frames), "window resized during visual checks")
-    check(frames[0][:2] == frames[1][:2] and frames[0][2] != frames[1][2],
-          "light and dark frames must have the same dimensions and different pixels")
-    check(frames[0][2] != frames[2][2], "moving to Settings did not change the frame")
-    check(frames[3][2] != frames[4][2], "the two actually rendered entrance frames are identical")
+    frames = {name: parse(args.source / f"{name}.bmp") for name in ALLOWED}
+    check(all(frames[name][:2] == frames[LIVE[0]][:2] for name in LIVE),
+          "window resized during live visual checks")
+    check(frames["drive-dark"][2] != frames["drive-light"][2],
+          "light and dark live frames must differ")
+    check(frames["drive-dark"][2] != frames["settings-appearance"][2],
+          "moving to Settings did not change the frame")
+    check(frames["motion-early"][2] != frames["motion-late"][2],
+          "the two rendered Drive entrance frames are identical")
+    check(frames["tab-early"][2] != frames["tab-late"][2],
+          "the two rendered Settings tab-content frames are identical")
+    for dpi in (96, 144):
+        light, dark = frames[f"drive-light-{dpi}"], frames[f"drive-dark-{dpi}"]
+        check(light[:2] == dark[:2] and light[2] != dark[2],
+              f"physical {dpi} DPI light and dark frames must differ")
+    for low, high in zip(frames["drive-light-96"][:2], frames["drive-light-144"][:2], strict=True):
+        check(abs(2 * high - 3 * low) <= 2, "physical 144 DPI raster is not 1.5x the logical canvas")
     args.output.mkdir()
-    for name, (w, h, bgra) in zip(ALLOWED, frames, strict=True):
+    for name, (w, h, bgra) in frames.items():
         with (args.output / f"{name}.png").open("xb") as f:
             f.write(encode(w, h, bgra))
         print(f"{name}: native smoke frame {w}x{h}")

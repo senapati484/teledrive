@@ -1,6 +1,9 @@
 //! UI-facing state. No paths to account files, session credentials, telegram
 //! calls, window handles, or catalog mutations belong in this projection.
+pub use crate::backup_runtime::{BackupRequest, BackupSnapshot};
+use crate::thumbnail_cache::ThumbnailCatalog;
 pub use re_teledrive::native_session::SyncInterval;
+use re_teledrive::native_session::Thumbnail;
 use re_teledrive_catalog::{self as cat, TeleFile, ViewOptions, ViewScope};
 pub use re_teledrive_catalog::{DateRange, FileCategory, SearchFilters, SizeRange, ViewSort};
 use serde_json::Value;
@@ -422,6 +425,8 @@ pub struct Snapshot {
     pub usage_bytes: u64,
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
+    pub backup: BackupSnapshot,
+    pub(crate) thumbnails: ThumbnailCatalog,
     pub desktop: DesktopPrefs,
     pub transfer_notice: Option<(u64, TransferNotice)>,
     pub auth: Auth,
@@ -455,6 +460,8 @@ impl Snapshot {
             usage_bytes: 0,
             sync_interval: SyncInterval::default(),
             storage_summary: None,
+            backup: BackupSnapshot::default(),
+            thumbnails: ThumbnailCatalog::default(),
             desktop: DesktopPrefs::default(),
             transfer_notice: None,
             auth: Auth::Starting,
@@ -505,6 +512,9 @@ impl Snapshot {
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|f| f.id == id)
     }
+    pub fn thumbnail(&self, id: &str) -> Option<&Thumbnail> {
+        self.thumbnails.get(id)
+    }
     pub fn path(&self) -> &str {
         self.breadcrumbs
             .last()
@@ -514,6 +524,11 @@ impl Snapshot {
 
 // Intentionally not Debug: login actions contain sensitive input.
 pub enum Action {
+    Backup(BackupRequest),
+    RequestThumbnails {
+        serial: u64,
+        ids: Vec<String>,
+    },
     Navigate(Scope),
     Open(String),
     Breadcrumb(usize),

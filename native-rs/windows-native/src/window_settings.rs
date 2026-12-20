@@ -1,6 +1,20 @@
 //! Connect actual Win32 pointer/keyboard events to the original Settings page.
 use super::*;
 use crate::{
+    settings_panel::{BackupCompletedRun, BackupCompletion, BackupPanelStatus, BackupSourceStatus},
+    state::BackupRequest,
+};
+use re_teledrive_native::backup_engine::{BackupStatus, Schedule};
+use std::os::windows::ffi::OsStrExt;
+use windows_sys::Win32::{
+    System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
+    UI::Shell::{
+        BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW,
+        SHGetPathFromIDListW,
+    },
+};
+
+use crate::{
     desktop_platform::{
         AutostartState, LaunchMode, NotificationAvailability, NotificationKind, NotificationOutcome,
     },
@@ -103,18 +117,52 @@ impl State {
                 .then_some(s.desktop.notifications_background_only),
             notification_test: notify,
         };
-        SettingsLayout::new(client, dpi, section, self.settings.scroll, s, caps)
-    }
-
-    pub(super) unsafe fn settings_move(&mut self, h: HWND, delta: i32) {
-        let layout = self.settings_layout(h);
-        self.settings.scroll = self
-            .settings
-            .scroll
-            .saturating_add(delta)
-            .clamp(0, layout.max_scroll);
-        self.settings.focus = None;
-        self.invalidate(h);
+        let backup = s.backup.view.as_ref().map(|view| {
+            let last = view.last_run.as_ref().map(|last| BackupCompletedRun {
+                status: match last.status {
+                    BackupStatus::Success => BackupCompletion::Success,
+                    BackupStatus::Partial => BackupCompletion::Partial,
+                    BackupStatus::Failed => BackupCompletion::Failed,
+                    BackupStatus::Cancelled => BackupCompletion::Cancelled,
+                },
+                copied: last.copied,
+                skipped: last.skipped,
+                failed: last.failed,
+                missing_roots: last.missing_roots,
+                completed_unix_ms: last.completed_unix_ms,
+                warning: last.warning.clone(),
+            });
+            BackupPanelStatus {
+                sources: view
+                    .sources
+                    .iter()
+                    .map(|item| BackupSourceStatus {
+                        id: item.id,
+                        path: item.path.clone(),
+                    })
+                    .collect(),
+                schedule_minutes: view.schedule.hours() * 60,
+                output: view.output.clone(),
+                output_exists: view.output_ready,
+                last_run: last,
+                next_due_unix_ms: view.next_due_unix_ms,
+                running: s.backup.running,
+                cancelling: s.backup.cancelling,
+                can_edit: s.ready && !s.backup.running,
+                can_run: s.ready && !s.backup.running && !view.sources.is_empty(),
+                can_cancel: s.backup.running && !s.backup.cancelling,
+                can_open_folder: view.output_ready,
+            }
+        });
+        SettingsLayout::new_with_backup(
+            client,
+            dpi,
+            section,
+            self.settings.scroll,
+            s,
+            caps,
+            backup.as_ref(),
+        )
     }
 
     pub(super) unsafe fn settings_key(&mut self, h: HWND, key: u16) -> bool {
@@ -128,6 +176,16 @@ impl State {
                     SettingsHit::Back
                 },
             );
+            return true;
+        }
+        if [VK_NEXT, VK_PRIOR, VK_HOME, VK_END].contains(&key) {
+            let step = match key {
+                VK_NEXT => self.settings_layout(h).viewport.h,
+                VK_PRIOR => -self.settings_layout(h).viewport.h,
+                VK_HOME => i32::MIN,
+                _ => i32::MAX,
+            };
+            self.scroll_delta(h, step);
             return true;
         }
         if key == VK_RETURN || key == 0x20 {
@@ -167,14 +225,15 @@ impl State {
             SettingsHit::Back => self.dispatch(h, Action::Navigate(Scope::Drive)),
             SettingsHit::ShowSections => {
                 self.settings.menu = true;
-                self.settings.scroll = 0;
+                self.reset_settings_scroll();
                 self.settings.focus = None;
             }
             SettingsHit::Navigate(section) => {
                 self.settings.active = section;
                 self.settings.menu = false;
-                self.settings.scroll = 0;
+                self.reset_settings_scroll();
                 self.settings.focus = None;
+                SetTimer(h, PULSE, 75, None);
             }
             SettingsHit::SetTheme(theme) if frame.permits("settings") && !frame.busy => {
                 self.dispatch(h, Action::SetTheme(theme))
@@ -293,6 +352,65 @@ impl State {
                     ),
                 )
             }
+            SettingsHit::BackupAddRoot if frame.backup.view.is_some() && !frame.backup.running => {
+                if let Some(path) = choose_backup_source(
+                    h,
+                    lang.text(
+                        "Choose a folder to back up",
+                        "Выберите папку для резервного копирования",
+                    ),
+                ) {
+                    self.dispatch(h, Action::Backup(BackupRequest::Add(path)));
+                }
+            }
+            SettingsHit::BackupRemoveRoot(id)
+                if frame.backup.view.is_some() && !frame.backup.running =>
+            {
+                self.dispatch(h, Action::Backup(BackupRequest::Remove(id)));
+            }
+            SettingsHit::BackupSetSchedule(minutes)
+                if frame.backup.view.is_some() && !frame.backup.running =>
+            {
+                if minutes % 60 == 0 {
+                    if let Some(schedule) = Schedule::from_hours(minutes / 60) {
+                        self.dispatch(h, Action::Backup(BackupRequest::SetSchedule(schedule)));
+                    }
+                }
+            }
+            SettingsHit::BackupRunNow if frame.backup.view.is_some() && !frame.backup.running => {
+                self.dispatch(h, Action::Backup(BackupRequest::Run));
+            }
+            SettingsHit::BackupCancel if frame.backup.running && !frame.backup.cancelling => {
+                self.dispatch(h, Action::Backup(BackupRequest::Cancel));
+            }
+            SettingsHit::BackupOpenFolder => {
+                if let Some(view) = frame.backup.view.as_ref().filter(|v| v.output_ready) {
+                    let path: Vec<u16> = view
+                        .output
+                        .as_os_str()
+                        .encode_wide()
+                        .chain(Some(0))
+                        .collect();
+                    if view.output.is_dir() {
+                        let result = ShellExecuteW(
+                            h,
+                            wide("open").as_ptr(),
+                            path.as_ptr(),
+                            null(),
+                            null(),
+                            SW_SHOWNORMAL,
+                        ) as isize;
+                        if result <= 32 {
+                            self.error = lang
+                                .text(
+                                    "Could not open the backup folder",
+                                    "Не удалось открыть папку копий",
+                                )
+                                .into();
+                        }
+                    }
+                }
+            }
             SettingsHit::TestNotification if !self.smoke => {
                 if let Some(tray) = &self.desktop.tray {
                     let result = tray.notify(
@@ -319,14 +437,45 @@ impl State {
             }
             _ => {}
         }
+        self.update_content_motion(h);
         self.invalidate(h);
     }
 
     pub(super) unsafe fn paint_settings(&self, h: HWND, dc: HDC) {
+        self.paint_settings_frame(h, dc, self.settings_body_frame());
+    }
+
+    pub(super) unsafe fn paint_settings_frame(
+        &self,
+        h: HWND,
+        dc: HDC,
+        frame: Option<crate::motion::Frame>,
+    ) -> bool {
         let l = self.settings_layout(h);
         let s = self.ctl.snapshot();
         settings_panel::draw(dc, &l, s, self.colors, self.settings.focus);
-        if !self.error.is_empty() {
+        let composited = frame.is_some_and(|frame| {
+            let v = Self::settings_body_rect(&l);
+            crate::widget_motion::composite_settings(
+                dc,
+                v,
+                l.dpi,
+                frame,
+                self.colors.surface,
+                |source| {
+                    settings_panel::draw(source, &l, s, self.colors, self.settings.focus);
+                    true
+                },
+            )
+        });
+        let message = if !self.error.is_empty() {
+            &self.error
+        } else if l.section == Section::Backup {
+            s.backup.error.unwrap_or("")
+        } else {
+            ""
+        };
+        if !message.is_empty() {
             let client = self.layout(h).client;
             let w = paint::px(l.dpi, 406).min(client.w - 20).max(1);
             let h = paint::px(l.dpi, 42);
@@ -336,7 +485,7 @@ impl State {
                 FillRect(dc, &r.win(), brush);
                 DeleteObject(brush);
             }
-            let text = wide(&self.error);
+            let text = wide(message);
             let mut rc = r.inset(8, 4).win();
             SetBkMode(dc, TRANSPARENT as i32);
             SetTextColor(dc, self.colors.text);
@@ -348,7 +497,40 @@ impl State {
                 DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
             );
         }
+        composited
     }
+}
+
+unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
+    let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+    if hr < 0 {
+        return None;
+    }
+    let title = wide(title);
+    let mut display = [0u16; 260];
+    let info = BROWSEINFOW {
+        hwndOwner: h,
+        pidlRoot: null(),
+        pszDisplayName: display.as_mut_ptr(),
+        lpszTitle: title.as_ptr(),
+        ulFlags: (BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE) as u32,
+        lpfn: None,
+        lParam: 0,
+        iImage: 0,
+    };
+    let id = SHBrowseForFolderW(&info);
+    let mut path = [0u16; 260];
+    let extracted = !id.is_null() && SHGetPathFromIDListW(id, path.as_mut_ptr()) != 0;
+    if !id.is_null() {
+        CoTaskMemFree(id.cast());
+    }
+    CoUninitialize();
+    if !extracted {
+        return None;
+    }
+    let len = path.iter().position(|unit| *unit == 0)?;
+    let folder = PathBuf::from(OsString::from_wide(&path[..len]));
+    folder.is_absolute().then_some(folder)
 }
 
 unsafe fn copy_text(h: HWND, value: &str) -> bool {
