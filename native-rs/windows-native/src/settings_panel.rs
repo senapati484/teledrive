@@ -2800,13 +2800,131 @@ fn same_scrolled_item(stored: &Item, live: &Item, scroll: i32) -> bool {
     }
 }
 
+/// One cancellable UI-thread idle step; "Ready" always applies to the
+/// current painter/monitor, not to an earlier section or appearance.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScrollWarmStep {
+    More,
+    Ready,
+    Unavailable,
+}
+
+#[cfg(windows)]
+const SCROLL_STRIP_PIXELS: i32 = 112 * 1024;
+#[cfg(windows)]
+const SCROLL_STRIP_HEIGHT: i32 = 64;
+#[cfg(windows)]
+const SCROLL_STRIP_COUNT: usize = 96;
+#[cfg(windows)]
+struct ScrollBands {
+    bounds: Rect,
+    height: i32,
+    strips: Vec<(Rect, Surface)>,
+}
+
+#[cfg(windows)]
+impl ScrollBands {
+    fn new(bounds: Rect) -> Option<Self> {
+        if !(1..=4096).contains(&bounds.w) || bounds.h <= 0 {
+            return None;
+        }
+        let height = (SCROLL_STRIP_PIXELS / bounds.w).min(SCROLL_STRIP_HEIGHT);
+        Some(Self {
+            bounds,
+            height,
+            strips: Vec::new(),
+        })
+    }
+
+    fn count(&self) -> usize {
+        (self.bounds.h as usize).div_ceil(self.height as usize)
+    }
+
+    fn next(&self) -> Option<Rect> {
+        let y = self
+            .strips
+            .last()
+            .map_or(self.bounds.y, |(r, _)| bottom(*r));
+        let h = (bottom(self.bounds) - y).min(self.height);
+        (h > 0).then_some(Rect::new(self.bounds.x, y, self.bounds.w, h))
+    }
+
+    unsafe fn prime_one(
+        &mut self,
+        reference: HDC,
+        items: &[Item],
+        painter: &SettingsPainter<'_>,
+        base: u32,
+    ) -> bool {
+        let Some(r) = self.next() else {
+            return true;
+        };
+        let mut count = 0;
+        let mut label_bytes = 0usize;
+        for item in raster_items(items, r) {
+            count += 1;
+            if let Item::Text(_, text, ..) = item {
+                label_bytes = label_bytes.saturating_add(text.len());
+            }
+            if count > 96 || label_bytes > 16 * 1024 {
+                return false;
+            }
+        }
+        let Some(bitmap) = (unsafe { Surface::new(reference, r) }) else {
+            return false;
+        };
+        unsafe {
+            if !fill(bitmap.dc, r, base)
+                || IntersectClipRect(bitmap.dc, r.x, r.y, right(r), bottom(r)) <= NULLREGION as i32
+            {
+                return false;
+            }
+            SetBkMode(bitmap.dc, TRANSPARENT as i32);
+            draw_items(
+                bitmap.dc,
+                items,
+                painter.layout.dpi,
+                painter.palette,
+                &painter.fonts,
+            );
+        }
+        self.strips.push((r, bitmap));
+        true
+    }
+
+    unsafe fn blit(&self, target: HDC, source: Rect, scroll: i32) -> bool {
+        if intersection(self.bounds, source) != Some(source) || self.next().is_some() {
+            return false;
+        }
+        self.strips.iter().all(|(bounds, raster)| {
+            let Some(src) = intersection(*bounds, source) else {
+                return true;
+            };
+            unsafe {
+                BitBlt(
+                    target,
+                    src.x,
+                    src.y - scroll,
+                    src.w,
+                    src.h,
+                    raster.dc,
+                    src.x,
+                    src.y,
+                    SRCCOPY,
+                ) != 0
+            }
+        })
+    }
+}
+
 #[cfg(windows)]
 struct ScrollRaster {
     key: RasterKey,
     fonts: Rc<Fonts>,
     document_items: Vec<Item>,
-    document: Surface,
-    chrome: Option<(Surface, Vec<Item>)>,
+    document: ScrollBands,
+    chrome: Option<(ScrollBands, Vec<Item>)>,
 }
 #[cfg(windows)]
 impl ScrollRaster {
@@ -2826,15 +2944,8 @@ impl ScrollRaster {
                 .is_none_or(|(_, items)| items == &l.static_items)
     }
 
-    unsafe fn capture(
-        target: HDC,
-        painter: &SettingsPainter<'_>,
-        key: RasterKey,
-        document: Rect,
-    ) -> Option<Self> {
+    fn plan(painter: &SettingsPainter<'_>, key: RasterKey, document: Rect) -> Option<Self> {
         let l = painter.layout;
-        // Bound retained text as well as GDI memory. The authoritative
-        // renderer still draws very long or otherwise exceptional panes.
         let mut label_bytes = 0usize;
         let mut items = Vec::with_capacity(l.body_items.len());
         for item in &l.body_items {
@@ -2853,25 +2964,17 @@ impl ScrollRaster {
             items.push(normal);
         }
 
-        let p = painter.palette;
-        let surface = unsafe { Surface::new(target, document)? };
-        if !unsafe { fill(surface.dc, document, p.surface) } {
-            return None;
-        }
-        unsafe {
-            SetBkMode(surface.dc, TRANSPARENT as i32);
-            draw_items(surface.dc, &items, l.dpi, p, &painter.fonts);
-        }
-        // The document and optional chrome share a single ~16 MiB budget.
+        // The document and optional chrome share one ~16 MiB GDI budget.
         let combined = i64::from(document.w) * i64::from(document.h)
             + i64::from(l.client.w) * i64::from(l.client.h);
+        let document = ScrollBands::new(document)?;
+        if document.count() > SCROLL_STRIP_COUNT {
+            return None;
+        }
         let chrome = if chrome_cache_fits(l.client) && combined <= MAX_PANEL_PIXELS as i64 {
-            unsafe { Surface::new(target, l.client) }
-                .filter(|surface| unsafe {
-                    fill(surface.dc, l.client, p.background)
-                        && painter.draw(surface.dc, PanelPaint::ScrollBackdrop)
-                })
-                .map(|surface| (surface, l.static_items.clone()))
+            ScrollBands::new(l.client)
+                .filter(|bands| document.count() + bands.count() <= SCROLL_STRIP_COUNT)
+                .map(|bands| (bands, l.static_items.clone()))
         } else {
             None
         };
@@ -2879,10 +2982,98 @@ impl ScrollRaster {
             key,
             fonts: Rc::clone(&painter.fonts),
             document_items: items,
-            document: surface,
+            document,
             chrome,
         })
     }
+
+    fn ready(&self) -> bool {
+        self.document.next().is_none()
+            && self
+                .chrome
+                .as_ref()
+                .is_none_or(|(bands, _)| bands.next().is_none())
+    }
+
+    fn retire_one(&mut self) -> bool {
+        if let Some((chrome, _)) = &mut self.chrome
+            && chrome.strips.pop().is_some()
+        {
+            return true;
+        }
+        self.document.strips.pop().is_some()
+    }
+
+    unsafe fn prime_one(&mut self, reference: HDC, painter: &SettingsPainter<'_>) -> bool {
+        if self.document.next().is_some() {
+            return unsafe {
+                self.document.prime_one(
+                    reference,
+                    &self.document_items,
+                    painter,
+                    painter.palette.surface,
+                )
+            };
+        }
+        if let Some((chrome, items)) = &mut self.chrome {
+            return unsafe {
+                chrome.prime_one(reference, items, painter, painter.palette.background)
+            };
+        }
+        true
+    }
+}
+
+#[cfg(windows)]
+unsafe fn scroll_key(
+    reference: HDC,
+    painter: &SettingsPainter<'_>,
+    monitor: usize,
+    document: Rect,
+) -> Option<RasterKey> {
+    if reference.is_null()
+        || painter.fonts.0.iter().any(|font| font.is_null())
+        || unsafe {
+            GetGraphicsMode(reference) != GM_COMPATIBLE
+                || GetMapMode(reference) != MM_TEXT
+                || GetDeviceCaps(reference, BITSPIXEL as i32) != 32
+                || GetDeviceCaps(reference, PLANES as i32) != 1
+        }
+    {
+        return None;
+    }
+    // A default compatible memory DC has a monochrome stock bitmap,
+    // even on a 32-bit display. Don't create strips from that reference.
+    if unsafe { GetObjectType(reference) } == OBJ_MEMDC as u32 {
+        let mut bitmap = BITMAP::default();
+        if unsafe {
+            GetObjectW(
+                GetCurrentObject(reference, OBJ_BITMAP as u32),
+                size_of::<BITMAP>() as i32,
+                (&mut bitmap as *mut BITMAP).cast(),
+            )
+        } != size_of::<BITMAP>() as i32
+            || bitmap.bmBitsPixel != 32
+            || bitmap.bmPlanes != 1
+        {
+            return None;
+        }
+    }
+    let l = painter.layout;
+    let device = |r: Rect| DeviceRect::new(r.x, r.y, r.w, r.h);
+    let region = SettingsMotionRegion {
+        clip: device(l.viewport),
+        content: device(document),
+        contour: l
+            .sheet_contour()
+            .map(|(r, radius)| PanelContour::new(device(r), radius)),
+    };
+    let mut key = unsafe { RasterKey::new(reference, painter, monitor, region) };
+    key.scroll = 0;
+    key.rail = None;
+    key.fixed_focus = None;
+    key.body_focus = None;
+    Some(key)
 }
 
 #[cfg(windows)]
@@ -2901,93 +3092,103 @@ impl SettingsRasterCache {
         self.scroll_rejected = None;
     }
 
-    /// Draw an active vertical scroll frame into the caller's private
-    /// backing DC. The caller supplies the existing ordinary fallback and
-    /// retires the bank when scrolling stops. No HWND or global cache.
+    // Only called by the owning window's idle scheduler, never during
+    // a paint or an active gesture. Planning, allocating one strip, and
+    // retiring one stale strip are deliberately distinct work steps.
+    pub(crate) unsafe fn prime_scroll_step(
+        &mut self,
+        reference: HDC,
+        painter: &SettingsPainter<'_>,
+        monitor: usize,
+    ) -> ScrollWarmStep {
+        let pending = scroll_document(painter.layout).and_then(|(doc, _)| {
+            unsafe { scroll_key(reference, painter, monitor, doc) }.map(|key| (doc, key))
+        });
+        let Some((doc, key)) = pending else {
+            if self.scroll.as_mut().is_some_and(ScrollRaster::retire_one) {
+                return ScrollWarmStep::More;
+            }
+            self.clear_scroll();
+            return ScrollWarmStep::Unavailable;
+        };
+        if self.scroll_rejected == Some(key) {
+            if self.scroll.as_mut().is_some_and(ScrollRaster::retire_one) {
+                return ScrollWarmStep::More;
+            }
+            self.scroll = None;
+            return ScrollWarmStep::Unavailable;
+        }
+        self.scroll_rejected = None;
+        if let Some(raster) = &mut self.scroll {
+            if !raster.matches(key, painter) {
+                if raster.retire_one() {
+                    return ScrollWarmStep::More;
+                }
+                self.scroll = None;
+                return ScrollWarmStep::More;
+            }
+            if raster.ready() {
+                return ScrollWarmStep::Ready;
+            }
+            if !unsafe { raster.prime_one(reference, painter) } {
+                self.scroll_rejected = Some(key);
+                return ScrollWarmStep::More;
+            }
+            return if raster.ready() {
+                ScrollWarmStep::Ready
+            } else {
+                ScrollWarmStep::More
+            };
+        }
+        self.scroll = ScrollRaster::plan(painter, key, doc);
+        if self.scroll.is_none() {
+            self.scroll_rejected = Some(key);
+            return ScrollWarmStep::Unavailable;
+        }
+        ScrollWarmStep::More
+    }
+
+    /// Read a completely warmed immutable bank or let the caller draw the
+    /// ordinary frame. No capture/rebuild/retirement work is done here;
+    /// cold and partially warmed gestures never pay rasterization on paint.
     pub(crate) unsafe fn paint_scroll(
         &mut self,
         target: HDC,
         painter: &SettingsPainter<'_>,
         monitor: usize,
     ) -> bool {
-        self.clear_entrance();
+        let Some(raster) = self.scroll.as_ref().filter(|bank| bank.ready()) else {
+            return false;
+        };
+        if target.is_null() || unsafe { GetObjectType(target) } != OBJ_MEMDC as u32 {
+            return false;
+        }
         let l = painter.layout;
-        let Some((document, dst)) = scroll_document(l) else {
-            self.clear_scroll();
+        let Some((doc, dst)) = scroll_document(l) else {
             return false;
         };
-        if target.is_null()
-            || painter.fonts.0.iter().any(|font| font.is_null())
-            || unsafe {
-                GetObjectType(target) != OBJ_MEMDC as u32
-                    || GetGraphicsMode(target) != GM_COMPATIBLE
-                    || GetMapMode(target) != MM_TEXT
-                    || GetDeviceCaps(target, BITSPIXEL as i32) != 32
-                    || GetDeviceCaps(target, PLANES as i32) != 1
-            }
-        {
-            self.clear_scroll();
-            return false;
-        }
-        let device = |r: Rect| DeviceRect::new(r.x, r.y, r.w, r.h);
-        let region = SettingsMotionRegion {
-            clip: device(l.viewport),
-            content: device(document),
-            contour: l
-                .sheet_contour()
-                .map(|(r, radius)| PanelContour::new(device(r), radius)),
-        };
-        let mut key = unsafe { RasterKey::new(target, painter, monitor, region) };
-        key.scroll = 0;
-        key.rail = None;
-        key.fixed_focus = None;
-        key.body_focus = None;
-        if self
-            .scroll
-            .as_ref()
-            .is_some_and(|r| !r.matches(key, painter))
-        {
-            self.clear_scroll();
-        }
-        if self.scroll_rejected == Some(key) {
-            return false;
-        }
-        self.scroll_rejected = None;
-        if self.scroll.is_none() {
-            self.scroll = unsafe { ScrollRaster::capture(target, painter, key, document) };
-        }
-        let Some(raster) = self.scroll.as_ref() else {
-            self.scroll_rejected = Some(key);
+        let Some(key) = (unsafe { scroll_key(target, painter, monitor, doc) }) else {
             return false;
         };
+        if self.scroll_rejected == Some(key) || !raster.matches(key, painter) {
+            return false;
+        }
         let Some(source_y) = dst.y.checked_add(l.scroll) else {
-            self.clear_scroll();
             return false;
         };
         let backdrop = match raster.chrome.as_ref() {
-            Some((chrome, _)) => unsafe { chrome.copy_to(target, l.client) },
+            Some((chrome, _)) => unsafe { chrome.blit(target, l.client, 0) },
             None => unsafe { painter.draw(target, PanelPaint::ScrollBackdrop) },
         };
         let composed = backdrop
             && unsafe {
-                // Source coordinates refer to the normalized document; target
-                // coordinates use the live scroll offset and retain the dirty
-                // DC's actual clip (including complex clipping regions).
-                BitBlt(
-                    target,
-                    dst.x,
-                    dst.y,
-                    dst.w,
-                    dst.h,
-                    raster.document.dc,
-                    dst.x,
-                    source_y,
-                    SRCCOPY,
-                ) != 0
+                let source = Rect::new(dst.x, source_y, dst.w, dst.h);
+                raster.document.blit(target, source, l.scroll)
                     && painter.draw(target, PanelPaint::ScrollOverlays)
             };
         if !composed {
-            self.clear_scroll();
+            // Do not destroy a generation of surfaces inside an active
+            // frame after a device failure. Idle will retire the stale bank.
             self.scroll_rejected = Some(key);
         }
         composed
@@ -3652,7 +3853,61 @@ mod tests {
                     .map(|t| t.hit)
                     .or(Some(SettingsHit::Back));
                 let p = SettingsPainter::new(&l, Palette::standard(dark), focus);
+                let count = |cache: &SettingsRasterCache| {
+                    cache.scroll.as_ref().map_or(0, |bank| {
+                        bank.document.strips.len()
+                            + bank
+                                .chrome
+                                .as_ref()
+                                .map_or(0, |(bands, _)| bands.strips.len())
+                    })
+                };
                 unsafe {
+                    if trial == 0 || trial == 4 {
+                        // A first visible paint must use the ordinary path:
+                        // neither no bank nor a stale bank may rasterize here.
+                        assert!(fill(cached.dc, client, 0x0071249b));
+                        let before = count(&cache);
+                        assert!(!cache.paint_scroll(cached.dc, &p, 1));
+                        assert_eq!(count(&cache), before);
+                        assert_eq!(GetPixel(cached.dc, 18, 14), 0x0071249b);
+                        assert!(p.draw_complete(cached.dc));
+                        if trial == 0 {
+                            assert_eq!(
+                                cache.prime_scroll_step(cached.dc, &p, 1),
+                                ScrollWarmStep::More
+                            );
+                            assert_eq!(count(&cache), 0, "planning rasterized a strip");
+                            assert_eq!(
+                                cache.prime_scroll_step(cached.dc, &p, 1),
+                                ScrollWarmStep::More
+                            );
+                            assert_eq!(count(&cache), 1);
+                            assert!(!cache.paint_scroll(cached.dc, &p, 1));
+                            assert_eq!(count(&cache), 1, "active paint advanced partial warming");
+                        }
+                    }
+                    let mut ready = false;
+                    for _ in 0..(SCROLL_STRIP_COUNT * 2 + 4) {
+                        let before = count(&cache);
+                        let completion = cache.prime_scroll_step(cached.dc, &p, 1);
+                        let after = count(&cache);
+                        assert!(
+                            after.abs_diff(before) <= 1,
+                            "one idle step moved multiple strips"
+                        );
+                        match completion {
+                            ScrollWarmStep::More => {}
+                            ScrollWarmStep::Ready => {
+                                ready = true;
+                                break;
+                            }
+                            ScrollWarmStep::Unavailable => panic!(
+                                "five-root Backup warming refused at {dpi} DPI, trial {trial}"
+                            ),
+                        }
+                    }
+                    assert!(ready && count(&cache) >= 2 && count(&cache) <= SCROLL_STRIP_COUNT);
                     let mut slots = [0; 2];
                     for (idx, target) in [cached.dc, ordinary.dc].into_iter().enumerate() {
                         assert!(fill(target, client, 0x0071249b));
@@ -3711,10 +3966,10 @@ mod tests {
                 }
                 let scroll = cache.scroll.as_ref().unwrap();
                 if trial == 0 {
-                    warm_document = Some(scroll.document.dc);
+                    warm_document = Some(scroll.document.strips[0].1.dc);
                 } else if trial < 4 {
                     assert_eq!(
-                        Some(scroll.document.dc),
+                        Some(scroll.document.strips[0].1.dc),
                         warm_document,
                         "translation, rail or focus caused a scroll document rebuild",
                     );
@@ -3733,6 +3988,88 @@ mod tests {
             assert!(cache.scroll.is_none() && cache.scroll_rejected.is_none());
             cache.clear();
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scroll_strips_are_capped_and_match_rounded_ink_and_text_across_every_seam() {
+        use crate::motion_surface::tests::Pixels;
+        let frame = Rect::new(0, 0, 310, 169);
+        let items = [
+            Item::Surface(
+                Rect::new(9, 47, 281, 86),
+                22,
+                Tone::Muted,
+                Some(Tone::Border),
+            ),
+            Item::Text(
+                Rect::new(19, 43, 238, 44),
+                "Русский текст / rounded seam".into(),
+                Type::Title,
+                Tone::Text,
+                false,
+                false,
+            ),
+            Item::Glyph(Rect::new(241, 95, 36, 51), Icon::Cloud, 29, Tone::AccentInk),
+        ];
+        for (dpi, dark) in [(96, false), (144, true)] {
+            let l = SettingsLayout::new(
+                frame,
+                dpi,
+                Section::Backup,
+                0,
+                &snapshot(),
+                PanelCaps::default(),
+            );
+            let p = Palette::standard(dark);
+            let painter = SettingsPainter::new(&l, p, None);
+            let warmed = Pixels::new(frame.w, frame.h);
+            let direct = Pixels::new(frame.w, frame.h);
+            let mut strips = ScrollBands::new(frame).unwrap();
+            assert_eq!(strips.height, 64);
+            assert_eq!(strips.count(), 3);
+            for y in [64, 128] {
+                assert!(
+                    items
+                        .iter()
+                        .any(|i| i.bounds().y < y && bottom(i.bounds()) > y)
+                );
+            }
+            unsafe {
+                for index in 0..3 {
+                    assert_eq!(strips.strips.len(), index);
+                    assert!(strips.prime_one(warmed.dc, &items, &painter, p.surface));
+                }
+                assert!(strips.next().is_none());
+                for shift in [0, 11, 33] {
+                    let source = Rect::new(0, shift, frame.w, frame.h - shift);
+                    assert!(fill(warmed.dc, frame, p.surface));
+                    assert!(fill(direct.dc, frame, p.surface));
+                    assert!(strips.blit(warmed.dc, source, shift));
+                    let moved = items.clone().map(|mut i| {
+                        i.moved_y(-shift);
+                        i
+                    });
+                    SetBkMode(direct.dc, TRANSPARENT as i32);
+                    draw_items(direct.dc, &moved, dpi, p, &painter.fonts);
+                    let have = exact_test_bitmap(warmed.dc, frame);
+                    let want = exact_test_bitmap(direct.dc, frame);
+                    if let Some(i) = have.iter().zip(&want).position(|(a, b)| a != b) {
+                        panic!(
+                            "Strip seam at {dpi} DPI, dark={dark}, offset={shift}, ({},{}): {:06X} vs {:06X}",
+                            i % frame.w as usize,
+                            i / frame.w as usize,
+                            have[i],
+                            want[i],
+                        );
+                    }
+                }
+            }
+        }
+        let wide = ScrollBands::new(Rect::new(0, 0, 3_840, 2_160)).unwrap();
+        assert!(wide.height <= SCROLL_STRIP_HEIGHT);
+        assert!(wide.bounds.w * wide.height <= SCROLL_STRIP_PIXELS);
+        assert!(ScrollBands::new(Rect::new(0, 0, 4_097, 900)).is_none());
     }
 
     #[cfg(windows)]
