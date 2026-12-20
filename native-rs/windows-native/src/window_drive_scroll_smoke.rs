@@ -12,6 +12,7 @@ const ROWS: usize = 128;
 const ROW_SIZE: u64 = 24;
 const INPUTS: u8 = 12;
 const INPUT_GAP: Duration = Duration::from_millis(48);
+const DENSE_MIN_PAINTS: usize = 4;
 const BURST_LIMIT: Duration = Duration::from_secs(4);
 const ROUTE_LIMIT: Duration = Duration::from_secs(6);
 const MAX_SAMPLES: usize = 512;
@@ -23,6 +24,7 @@ enum Phase {
     Opening,
     Forward,
     Reverse,
+    Dense,
     Returning,
     Done,
 }
@@ -54,7 +56,7 @@ impl Direction {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Geometry {
     viewport_px: i32,
     row_px: i32,
@@ -85,10 +87,13 @@ struct Burst {
     direction: Direction,
     began: Instant,
     delivered: u8,
+    first_input: Option<Instant>,
     last_input: Option<Instant>,
     from: i32,
     last_offset: i32,
     destination: i32,
+    first_changed_paint: Option<Instant>,
+    first_changed_offset: Option<i32>,
     last_changed_paint: Option<Instant>,
     input_at_last_change: Option<u8>,
     continuous_between_inputs: usize,
@@ -105,10 +110,13 @@ impl Burst {
             direction,
             began: now,
             delivered: 0,
+            first_input: None,
             last_input: None,
             from,
             last_offset: from,
             destination,
+            first_changed_paint: None,
+            first_changed_offset: None,
             last_changed_paint: None,
             input_at_last_change: None,
             continuous_between_inputs: 0,
@@ -178,6 +186,10 @@ impl Burst {
                     .filter(|t| !t.is_zero())
                     .ok_or("Drive EndPaint timestamps did not increase.")?;
                 self.gaps.push(gap);
+            }
+            if self.first_changed_paint.is_none() {
+                self.first_changed_paint = Some(finished);
+                self.first_changed_offset = Some(offset);
             }
             self.last_changed_paint = Some(finished);
             if moving && self.input_at_last_change == Some(self.delivered) {
@@ -257,17 +269,46 @@ impl Burst {
     }
 
     fn verify(&self, geom: Geometry) -> Result<(), String> {
+        self.verify_pattern(geom, usize::from(INPUTS) + 2, "paced")
+    }
+
+    fn verify_dense(&self, geom: Geometry) -> Result<(), String> {
+        self.verify_pattern(geom, DENSE_MIN_PAINTS, "dense")?;
+        let first = self
+            .first_input
+            .ok_or("Dense Drive wheel queue never recorded its first post.")?;
+        let last = self
+            .last_input
+            .ok_or("Dense Drive wheel queue never recorded its last post.")?;
+        if last < first || self.first_changed_paint.is_none_or(|end| end <= last) {
+            return Err("Dense Drive wheel timing did not separate the full queued input batch from its first changed paint.".into());
+        }
+        let initial_change = self
+            .first_changed_offset
+            .ok_or("Dense Drive first changed end paint is missing.")?;
+        if !self.direction.progressed(self.from, initial_change) || self.at_goal(initial_change) {
+            return Err("Dense Drive wheel queue did not produce real intermediate content before its target.".into());
+        }
+        Ok(())
+    }
+
+    fn verify_pattern(
+        &self,
+        geom: Geometry,
+        min_paints: usize,
+        pattern: &str,
+    ) -> Result<(), String> {
         let term = self
             .settled
             .ok_or("The Drive wheel burst never presented its settled position.")?;
         if self.delivered != INPUTS
-            || self.paints.len() < usize::from(INPUTS) + 2
+            || self.paints.len() < min_paints
             || self.continuous_between_inputs < 2
             || self.gaps.len() != self.paints.len().saturating_sub(1)
             || (term.goal.offset / geom.viewport_px).abs_diff(self.from / geom.viewport_px) < 3
         {
             return Err(format!(
-                "Drive {} wheel burst was not meaningful: events={}, distinct paints={}, changes without a new wheel message={}, EndPaint intervals={}, px={}->{}, viewport={}.",
+                "Drive {} {pattern} wheel burst was not meaningful: events={}, distinct paints={}, changes without a new wheel message={}, EndPaint intervals={}, px={}->{}, viewport={}.",
                 self.direction.name(),
                 self.delivered,
                 self.paints.len(),
@@ -305,6 +346,29 @@ impl Burst {
             "active_wm_paint_to_end_paint": durations(&self.paints),
         })
     }
+
+    fn dense_report(&self, geom: Geometry, hz: Option<u32>) -> serde_json::Value {
+        let mut out = self.report(geom, hz);
+        let duration = |end: Option<Instant>| {
+            end.zip(self.first_input)
+                .and_then(|(end, first)| end.checked_duration_since(first))
+                .map(rounded_ms)
+        };
+        out["input_pattern"] = "Real WM_MOUSEWHEEL messages posted in one UI turn, then no further synthetic wheel posts. Multiple inputs can contribute to one paint; this does not timestamp message dispatch or infer that input was lost.".into();
+        if let Some(map) = out.as_object_mut() {
+            map.remove("changes_without_a_new_wheel_message");
+        }
+        out["changes_without_another_test_post"] = self.continuous_between_inputs.into();
+        out["posted_span_ms"] = duration(self.last_input).into();
+        out["first_post_to_first_changed_end_paint_ms"] = duration(self.first_changed_paint).into();
+        out["first_changed_offset_px"] = self.first_changed_offset.into();
+        out["whole_batch_posted_before_first_changed_paint"] = self
+            .first_changed_paint
+            .zip(self.last_input)
+            .is_some_and(|(end, last)| end > last)
+            .into();
+        out
+    }
 }
 
 /// Deliberate test-only object: no profile is provisioned or touched without
@@ -316,11 +380,12 @@ pub(super) struct DriveScrollSmoke {
     geometry: Option<Geometry>,
     current: Option<Burst>,
     completed: Vec<Burst>,
+    dense: Option<Burst>,
 }
 
 impl DriveScrollSmoke {
     pub(super) fn measuring(&self) -> bool {
-        matches!(self.phase, Phase::Forward | Phase::Reverse)
+        matches!(self.phase, Phase::Forward | Phase::Reverse | Phase::Dense)
     }
 
     pub(super) fn phase(&self) -> String {
@@ -352,11 +417,12 @@ impl DriveScrollSmoke {
             "viewport_px": geom.viewport_px, "row_height_px": geom.row_px,
             "max_scroll_px": geom.max_scroll, "sampled_reported_monitor_refresh_hz": hz,
             "wheel_message_min_spacing_ms": rounded_ms(INPUT_GAP),
-            "verified": self.phase == Phase::Done && self.completed.len() == 2,
+            "verified": self.phase == Phase::Done && self.completed.len() == 2 && self.dense.as_ref().is_some_and(|b| b.settled.is_some()),
             "end_paint_intervals": interval_report(&gaps, hz),
             "active_wm_paint_to_end_paint": durations(&paints),
             "paint_duration_note": "Elapsed wall time for changed list paints; the last distinct paint may be the natural settled paint. Not CPU time or DWM/vblank latency.",
             "directions": self.completed.iter().map(|b| b.report(geom, hz)).collect::<Vec<_>>(),
+            "dense": self.dense.as_ref().map(|b| b.dense_report(geom, hz)),
         })
     }
 }
@@ -508,6 +574,24 @@ fn valid_rows(s: &Snapshot) -> bool {
     true
 }
 
+unsafe fn post_wheel(
+    h: HWND,
+    burst: &mut Burst,
+    geom: Geometry,
+    posted: Instant,
+) -> Result<(), String> {
+    // Upper word carries a signed, possibly high-resolution/sub-notch delta.
+    // Ordinary WM_MOUSEWHEEL route; no forced redraws or additional test timer.
+    let wparam = usize::from(burst.direction.signed_wheel(geom.wheel_units) as u16) << 16;
+    if PostMessageW(h, WM_MOUSEWHEEL, wparam, geom.screen_lparam) == 0 {
+        return Err("Could not post native Drive wheel input.".into());
+    }
+    burst.delivered += 1;
+    burst.first_input.get_or_insert(posted);
+    burst.last_input = Some(posted);
+    Ok(())
+}
+
 unsafe fn post_next(
     h: HWND,
     burst: &mut Burst,
@@ -515,17 +599,29 @@ unsafe fn post_next(
     now: Instant,
 ) -> Result<(), String> {
     if burst.due(now) {
-        // Upper word carries a signed (possibly high-resolution/sub-notch) delta.
-        // Post genuine WM_MOUSEWHEEL input to the production native HWND; do not
-        // invalidate here or wait on an additional UI test timer.
-        let wparam = usize::from(burst.direction.signed_wheel(geom.wheel_units) as u16) << 16;
-        if PostMessageW(h, WM_MOUSEWHEEL, wparam, geom.screen_lparam) == 0 {
-            return Err("Could not post native Drive wheel input.".into());
-        }
-        burst.delivered += 1;
-        burst.last_input = Some(now);
+        post_wheel(h, burst, geom, Instant::now())?;
     }
     Ok(())
+}
+
+unsafe fn post_dense(h: HWND, s: &State, prior: Geometry) -> Result<Burst, String> {
+    if IsZoomed(h) == 0 || geometry(h, s)? != prior {
+        return Err(
+            "Dense Drive wheel trial did not start on the same maximized viewport at its top."
+                .into(),
+        );
+    }
+    let l = s.layout(h);
+    let x = l.list.x + l.list.w / 2;
+    let y = l.list.y + l.list.h / 2;
+    if !matches!(l.hit(x,y,s.ctl.snapshot()), Hit::Cell(i) if i < ROWS) {
+        return Err("Dense Drive wheel anchor did not hit an actual synthetic list row.".into());
+    }
+    let mut burst = Burst::new(Direction::Forward, 0, prior.travel_px, Instant::now());
+    for _ in 0..INPUTS {
+        post_wheel(h, &mut burst, prior, Instant::now())?;
+    }
+    Ok(burst)
 }
 
 pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
@@ -589,7 +685,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             post_next(h, &mut burst, geom, now)?;
             proof.current = Some(burst);
         }
-        Phase::Forward | Phase::Reverse => {
+        Phase::Forward | Phase::Reverse | Phase::Dense => {
             let geom = live_geometry(s)?;
             let moving = s.frame_clock.roles() & frame_clock::MOTION != 0;
             let proof = &mut s.smoke_drive_scroll;
@@ -605,14 +701,25 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             }
             burst.observe_clock(s.scroll, moving, now)?;
             if burst.settled.is_none() {
-                post_next(h, burst, geom, now)?;
+                if phase != Phase::Dense {
+                    post_next(h, burst, geom, now)?;
+                }
+                return Ok(false);
+            }
+            let actual = burst
+                .settled
+                .ok_or("Missing naturally settled Drive offset.")?
+                .goal
+                .offset;
+            if phase == Phase::Dense {
+                burst.verify_dense(geom)?;
+                proof.dense = proof.current.take();
+                proof.phase = Phase::Returning;
+                proof.pending_since = Some(now);
+                // Return through the normal actor and prove we did not alter its catalog.
+                s.dispatch(h, Action::Navigate(Scope::Drive));
             } else {
                 burst.verify(geom)?;
-                let actual = burst
-                    .settled
-                    .ok_or("Missing naturally settled Drive offset.")?
-                    .goal
-                    .offset;
                 proof.completed.push(
                     proof
                         .current
@@ -625,11 +732,9 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                     proof.current = Some(back);
                     proof.phase = Phase::Reverse;
                 } else {
-                    proof.phase = Phase::Returning;
-                    proof.pending_since = Some(now);
-                    // Return through the ordinary actor and verify the synthetic
-                    // catalog's root was unchanged by the benchmark.
-                    s.dispatch(h, Action::Navigate(Scope::Drive));
+                    let dense = post_dense(h, s, geom)?;
+                    s.smoke_drive_scroll.current = Some(dense);
+                    s.smoke_drive_scroll.phase = Phase::Dense;
                 }
             }
         }
@@ -830,6 +935,48 @@ mod tests {
             forward.settled.unwrap().inactive_after_goal,
             Duration::from_millis(1)
         );
+    }
+
+    #[test]
+    fn dense_batch_uses_real_post_span_and_distinct_paints_without_weakening_paced_minimum() {
+        let at = Instant::now();
+        let time = |millis| at + Duration::from_millis(millis);
+        let g = Geometry {
+            viewport_px: 200,
+            row_px: 40,
+            max_scroll: 2000,
+            wheel_units: 120,
+            travel_px: 800,
+            screen_lparam: 0,
+            geometry_serial: 1,
+        };
+        let mut burst = Burst::new(Direction::Forward, 0, 800, at);
+        burst.delivered = INPUTS;
+        burst.first_input = Some(at);
+        burst.last_input = Some(time(1));
+        for (scroll, start, end, moving) in [
+            (100, 10, 12, true),
+            (340, 30, 32, true),
+            (690, 60, 62, true),
+            (800, 109, 111, false),
+        ] {
+            burst
+                .record(scroll, moving, time(start), time(end), true)
+                .unwrap();
+        }
+        burst.observe_clock(800, false, time(119)).unwrap();
+        assert!(burst.verify(g).is_err());
+        burst.verify_dense(g).unwrap();
+        let report = burst.dense_report(g, Some(60));
+        assert_eq!(report["posted_span_ms"], 1.0);
+        assert_eq!(report["first_post_to_first_changed_end_paint_ms"], 12.0);
+        assert_eq!(
+            report["whole_batch_posted_before_first_changed_paint"],
+            true
+        );
+        assert_eq!(report["end_paint_intervals"]["sample_count"], 3);
+        burst.first_changed_paint = Some(at);
+        assert!(burst.verify_dense(g).is_err());
     }
 
     #[test]
