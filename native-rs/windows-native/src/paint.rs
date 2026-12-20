@@ -301,6 +301,32 @@ impl Layout {
             _ => return Some(self.sheet),
         })
     }
+    // Keep smoke probes on unadorned pixels, outside the child EDIT and
+    // virtualized content. Coordinates are in the same layout raster as paint.
+    fn smoke_probes(self, p: Palette) -> [(i32, i32, u32); 3] {
+        [
+            (self.client.w - 2, self.client.h - 2, p.background),
+            (
+                self.sheet.right() - self.p(8),
+                self.sheet.y + self.sheet.h / 2,
+                p.surface,
+            ),
+            (self.client.w - 2, self.p(3), p.background),
+        ]
+    }
+    pub fn smoke_hits(self, s: &Snapshot) -> bool {
+        let edit = self.edit();
+        let drive = self.nav_rect(0);
+        let list = self.tool(1);
+        self.hit(edit.x + edit.w / 2, edit.y + edit.h / 2, s) == Hit::Search
+            && self.hit(drive.x + drive.w / 2, drive.y + drive.h / 2, s) == Hit::Nav(0)
+            && self.hit(list.x + list.w / 2, list.y + list.h / 2, s) == Hit::List
+            && self.scroll <= self.max_scroll
+            && edit.x >= self.search.x
+            && edit.y >= self.search.y
+            && edit.right() <= self.search.right()
+            && edit.bottom() <= self.search.bottom()
+    }
     pub fn visible(self, dirty: Rect) -> std::ops::Range<usize> {
         if self.list.h == 0 || dirty.bottom() <= self.list.y || dirty.y >= self.list.bottom() {
             return 0..0;
@@ -1416,8 +1442,15 @@ fn columns(l: Layout, r: Rect) -> [i32; 4] {
     ]
 }
 
-/// Buffer only the invalidated client rectangle (Folio architecture, TeleDrive design).
-/// If GDI resource allocation fails, the same clipped drawing path paints directly.
+#[derive(Clone, Copy, Default)]
+pub struct PaintResult {
+    pub drawn: bool,
+    pub explicitly_cleared: bool,
+}
+
+/// Dirty-region back buffer. On a full smoke paint seed sample pixels before
+/// the actual drawing, then observe their final colors inside the same GDI
+/// bitmap that is blitted to the HWND. Screen visibility cannot skew the read.
 pub unsafe fn render(
     dc: HDC,
     l: Layout,
@@ -1428,10 +1461,11 @@ pub unsafe fn render(
     detail: &str,
     auth: &str,
     qr: bool,
-) {
+    probe: bool,
+) -> PaintResult {
     unsafe {
         if dirty.w <= 0 || dirty.h <= 0 {
-            return;
+            return PaintResult::default();
         }
         let memory = if i64::from(dirty.w) * i64::from(dirty.h) <= 16_777_216 {
             CreateCompatibleDC(dc)
@@ -1442,19 +1476,58 @@ pub unsafe fn render(
             let bitmap = CreateCompatibleBitmap(dc, dirty.w, dirty.h);
             if !bitmap.is_null() {
                 let old = SelectObject(memory, bitmap);
-                SetViewportOrgEx(memory, -dirty.x, -dirty.y, null_mut());
-                paint_body(memory, l, dirty, s, h, p, detail, auth, qr);
-                BitBlt(
-                    dc, dirty.x, dirty.y, dirty.w, dirty.h, memory, dirty.x, dirty.y, SRCCOPY,
-                );
-                SelectObject(memory, old);
+                if !old.is_null() && old as isize != -1 {
+                    let translated = SetViewportOrgEx(memory, -dirty.x, -dirty.y, null_mut()) != 0;
+                    if translated {
+                        let samples = (probe && dirty == l.client).then(|| l.smoke_probes(p));
+                        let seeded = samples.as_ref().is_some_and(|samples| {
+                            let marker = GetNearestColor(memory, color(0xff17ba));
+                            marker != u32::MAX
+                                && samples.iter().all(|&(x, y, expected)| {
+                                    dirty.contains(x, y)
+                                        && marker != GetNearestColor(memory, expected)
+                                        && SetPixelV(memory, x, y, marker) != 0
+                                        && GetPixel(memory, x, y) == marker
+                                })
+                        });
+                        paint_body(memory, l, dirty, s, h, p, detail, auth, qr);
+                        let explicitly_cleared = seeded
+                            && samples.as_ref().is_some_and(|samples| {
+                                samples.iter().all(|&(x, y, expected)| {
+                                    let near = GetNearestColor(memory, expected);
+                                    near != u32::MAX && GetPixel(memory, x, y) == near
+                                })
+                            });
+                        let drawn = BitBlt(
+                            dc, dirty.x, dirty.y, dirty.w, dirty.h, memory, dirty.x, dirty.y,
+                            SRCCOPY,
+                        ) != 0;
+                        SelectObject(memory, old);
+                        DeleteObject(bitmap);
+                        DeleteDC(memory);
+                        if drawn {
+                            return PaintResult {
+                                drawn,
+                                explicitly_cleared,
+                            };
+                        }
+                        paint_body(dc, l, dirty, s, h, p, detail, auth, qr);
+                        return PaintResult {
+                            drawn: true,
+                            explicitly_cleared: false,
+                        };
+                    }
+                    SelectObject(memory, old);
+                }
                 DeleteObject(bitmap);
-                DeleteDC(memory);
-                return;
             }
             DeleteDC(memory);
         }
         paint_body(dc, l, dirty, s, h, p, detail, auth, qr);
+        PaintResult {
+            drawn: true,
+            explicitly_cleared: false,
+        }
     }
 }
 
@@ -1464,6 +1537,29 @@ mod tests {
     #[test]
     fn dpi_scaling_follows_96_dip() {
         assert_eq!([px(96, 64), px(144, 64), px(192, 64)], [64, 96, 128]);
+    }
+    #[test]
+    fn resize_geometry_keeps_edit_and_hits_in_sync_at_three_dpis() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144] {
+            for grid in [false, true] {
+                s.grid = grid;
+                for (w, h) in [(1230, 810), (795, 555), (1500, 900), (795, 555)] {
+                    let l = Layout::new(Rect::new(0, 0, px(dpi, w), px(dpi, h)), dpi, &s, i32::MAX);
+                    assert!(l.smoke_hits(&s));
+                    assert_eq!(l.scroll, 0);
+                    assert!(l.sheet.right() <= l.client.w);
+                    assert!(l.sheet.bottom() <= l.client.h);
+                    assert!(
+                        l.smoke_probes(Palette::standard(false))
+                            .iter()
+                            .all(|&(x, y, _)| l.client.contains(x, y))
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn file_labels() {

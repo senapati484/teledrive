@@ -7,8 +7,9 @@ use crate::{
     theme::{self, Palette, wide},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::OsString,
+    io::Write,
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr::{null, null_mut},
@@ -38,18 +39,143 @@ const PULSE: usize = 1;
 const GEOMETRY: u32 = WM_APP + 1;
 const PREVIEW: u32 = WM_APP + 2;
 
+/// Geometry notifications can arrive synchronously inside native sizing, a
+/// popup or an owned control update. Record them without borrowing app state.
+struct WindowData {
+    state: RefCell<State>,
+    geometry_pending: Cell<bool>,
+    geometry_posted: Cell<bool>,
+    paint_deferred: Cell<bool>,
+    dpi_rect: Cell<Option<RECT>>,
+}
+impl WindowData {
+    fn new(state: State) -> Self {
+        Self {
+            state: RefCell::new(state),
+            geometry_pending: Cell::new(false),
+            geometry_posted: Cell::new(false),
+            paint_deferred: Cell::new(false),
+            dpi_rect: Cell::new(None),
+        }
+    }
+    fn queue_geometry(&self, h: HWND) {
+        self.geometry_pending.set(true);
+        self.flush(h);
+    }
+    fn flush(&self, h: HWND) {
+        // A nested menu can dispatch a posted notification while a caller
+        // legitimately owns State. Retry when that caller actually releases
+        // the borrow, not immediately in the nested message pump.
+        if self.state.try_borrow().is_err() {
+            return;
+        }
+        unsafe {
+            if self.geometry_pending.get()
+                && !self.geometry_posted.get()
+                && PostMessageW(h, GEOMETRY, 0, 0) != 0
+            {
+                self.geometry_posted.set(true);
+            }
+            if self.paint_deferred.replace(false) {
+                InvalidateRect(h, null(), 0);
+            }
+        }
+    }
+}
+
+struct FlushAfterState<'a>(&'a WindowData, HWND);
+impl Drop for FlushAfterState<'_> {
+    fn drop(&mut self) {
+        self.0.flush(self.1);
+    }
+}
+
+unsafe fn child_rect(owner: HWND, child: HWND) -> Option<Rect> {
+    let mut r = RECT::default();
+    if child.is_null() || GetWindowRect(child, &mut r) == 0 {
+        return None;
+    }
+    let mut first = POINT {
+        x: r.left,
+        y: r.top,
+    };
+    let mut last = POINT {
+        x: r.right,
+        y: r.bottom,
+    };
+    if ScreenToClient(owner, &mut first) == 0 || ScreenToClient(owner, &mut last) == 0 {
+        return None;
+    }
+    Some(Rect::new(
+        first.x,
+        first.y,
+        last.x - first.x,
+        last.y - first.y,
+    ))
+}
+
+fn effective_dpi(h: HWND, fallback: u32) -> u32 {
+    let dpi = unsafe { GetDpiForWindow(h) };
+    if dpi == 0 { fallback } else { dpi }
+}
+
+unsafe fn apply_geometry(h: HWND, data: &WindowData) {
+    data.geometry_posted.set(false);
+    if !data.geometry_pending.get() || data.state.try_borrow().is_err() {
+        return;
+    }
+    let _after = FlushAfterState(data, h);
+    data.geometry_pending.set(false);
+    if let Some(r) = data.dpi_rect.take() {
+        // SetWindowPos may deliver WM_WINDOWPOSCHANGED/WM_SIZE in this call;
+        // the new rectangle is already copied out of WM_DPICHANGED's lParam.
+        SetWindowPos(
+            h,
+            null_mut(),
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    let Ok(mut s) = data.state.try_borrow_mut() else {
+        data.geometry_pending.set(true);
+        return;
+    };
+    let dpi = effective_dpi(h, s.depth);
+    let font_changed = dpi != s.font_dpi;
+    s.depth = dpi;
+    s.hover = Hit::Nothing;
+    s.ignore_release = false;
+    let l = s.layout(h);
+    s.scroll = l.scroll;
+    if l.client.w > 0 && l.client.h > 0 && IsIconic(h) == 0 {
+        s.edit_layout(h, font_changed);
+        s.geometry_seq = s.geometry_seq.saturating_add(1);
+        s.invalidate(h);
+    }
+}
+
 struct State {
     ctl: Controller,
     edit: HWND,
     depth: u32,
     font: HFONT,
+    font_dpi: u32,
     brush: HBRUSH,
     colors: Palette,
     theme: Theme,
     scroll: i32,
     wheel: i32,
     hover: Hit,
-    painted: bool,
+    paint_seq: u64,
+    geometry_seq: u64,
+    last_full_paint: Option<PaintEvidence>,
+    smoke_pending: Option<SmokePending>,
+    smoke_results: Vec<SmokeStep>,
+    smoke_error: Option<String>,
+    smoke_offline_ready: bool,
     ignore_release: bool,
     smoke: bool,
     start: Instant,
@@ -68,13 +194,20 @@ impl State {
             edit: null_mut(),
             depth: 96,
             font: null_mut(),
+            font_dpi: 0,
             brush: null_mut(),
             colors,
             theme,
             scroll: 0,
             wheel: 0,
             hover: Hit::Nothing,
-            painted: false,
+            paint_seq: 0,
+            geometry_seq: 0,
+            last_full_paint: None,
+            smoke_pending: None,
+            smoke_results: Vec::new(),
+            smoke_error: None,
+            smoke_offline_ready: false,
             ignore_release: false,
             smoke,
             start: Instant::now(),
@@ -90,7 +223,7 @@ impl State {
         GetClientRect(hwnd, &mut rc);
         Layout::new(
             Rect::from_win(rc),
-            self.depth,
+            effective_dpi(hwnd, self.depth),
             self.ctl.snapshot(),
             self.scroll,
         )
@@ -122,17 +255,22 @@ impl State {
                 DeleteObject(self.font);
             }
             self.font = n;
+            if !n.is_null() {
+                self.font_dpi = self.depth;
+            }
         }
         let dim = self.layout(hwnd).edit();
-        SetWindowPos(
-            self.edit,
-            null_mut(),
-            dim.x,
-            dim.y,
-            dim.w,
-            dim.h,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        );
+        if child_rect(hwnd, self.edit) != Some(dim) {
+            SetWindowPos(
+                self.edit,
+                null_mut(),
+                dim.x,
+                dim.y,
+                dim.w,
+                dim.h,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
         let frame = self.ctl.snapshot();
         let cue = wide(frame.language.text("Search in Drive", "Поиск на Диске"));
         SendMessageW(self.edit, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
@@ -188,20 +326,11 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        if self.smoke
-            && self.ctl.snapshot().ready
-            && self.ctl.snapshot().catalog_loaded
-            && self.painted
-            && !self.closing
-        {
-            let ready = self.ready_at.get_or_insert_with(Instant::now);
-            if ready.elapsed() >= Duration::from_millis(2250) {
-                self.confirmed_smoke = true;
-                self.closing = true;
-                self.ctl.request_shutdown();
-            }
-        }
         if self.smoke && self.start.elapsed() > Duration::from_secs(12) && !self.closing {
+            self.smoke_error = Some(format!(
+                "Timed out after {} completed resize steps.",
+                self.smoke_results.len()
+            ));
             self.closing = true;
             self.ctl.request_shutdown();
         }
@@ -852,21 +981,49 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         SetWindowLongPtrW(h, GWLP_USERDATA, 0);
         return DefWindowProcW(h, msg, w, l);
     }
-    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<State>;
+    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *const WindowData;
     if p.is_null() {
         return DefWindowProcW(h, msg, w, l);
     }
-    let Ok(mut a) = (&*p).try_borrow_mut() else {
-        // Native nested dialog/menu loops can synchronously reenter the disabled owner.
-        return if msg == WM_ERASEBKGND {
-            1
-        } else {
-            DefWindowProcW(h, msg, w, l)
-        };
+    let data = &*p;
+    match msg {
+        WM_SIZE | WM_EXITSIZEMOVE => {
+            data.queue_geometry(h);
+            if w as u32 != SIZE_MINIMIZED && IsIconic(h) == 0 {
+                InvalidateRect(h, null(), 0);
+            }
+            return 0;
+        }
+        WM_DPICHANGED => {
+            if l != 0 {
+                data.dpi_rect.set(Some(*(l as *const RECT)));
+            }
+            data.queue_geometry(h);
+            return 0;
+        }
+        GEOMETRY => {
+            apply_geometry(h, data);
+            return 0;
+        }
+        // The dirty region is always cleared and drawn by WM_PAINT (no
+        // separate class background erase, avoiding flashes on every drag).
+        WM_ERASEBKGND => return 1,
+        _ => {}
+    }
+    let _after = FlushAfterState(data, h);
+    let Ok(mut a) = data.state.try_borrow_mut() else {
+        if msg == WM_PAINT {
+            // Do not leave an undeliverable low-priority WM_PAINT spinning in
+            // a native modal loop, and don't silently lose the invalidation.
+            data.paint_deferred.set(true);
+            ValidateRect(h, null());
+            return 0;
+        }
+        return DefWindowProcW(h, msg, w, l);
     };
     match msg {
         WM_CREATE => {
-            a.depth = GetDpiForWindow(h).max(96);
+            a.depth = effective_dpi(h, 96);
             let instance = GetModuleHandleW(null());
             a.edit = CreateWindowExW(
                 0,
@@ -891,33 +1048,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             SetTimer(h, PULSE, 75, None);
             return 0;
         }
-        WM_ERASEBKGND => return 1,
         WM_GETMINMAXINFO if l != 0 => {
             let m = &mut *(l as *mut MINMAXINFO);
             m.ptMinTrackSize.x = paint::px(a.depth, 756);
             m.ptMinTrackSize.y = paint::px(a.depth, 525);
-            return 0;
-        }
-        WM_SIZE | GEOMETRY => {
-            a.edit_layout(h, false);
-            a.scroll = a.layout(h).scroll;
-            a.invalidate(h);
-            return 0;
-        }
-        WM_DPICHANGED => {
-            a.depth = (w as u16 as u32).max(72);
-            let r = &*(l as *const RECT);
-            SetWindowPos(
-                h,
-                null_mut(),
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-            a.edit_layout(h, true);
-            a.invalidate(h);
             return 0;
         }
         WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
@@ -935,21 +1069,35 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let dc = BeginPaint(h, &mut ps);
             if !dc.is_null() {
                 let frame = a.ctl.snapshot();
-                paint::render(
+                let layout = a.layout(h);
+                let dirty = Rect::from_win(ps.rcPaint);
+                let observed = paint::render(
                     dc,
-                    a.layout(h),
-                    Rect::from_win(ps.rcPaint),
+                    layout,
+                    dirty,
                     frame,
                     a.hover,
                     a.colors,
                     &a.error,
                     auth_label(frame),
                     frame.permits("login_qr"),
+                    a.smoke && frame.ready && frame.catalog_loaded,
                 );
-                a.painted |= frame.ready
+                if a.smoke
+                    && frame.ready
                     && frame.catalog_loaded
-                    && ps.rcPaint.right > ps.rcPaint.left
-                    && ps.rcPaint.bottom > ps.rcPaint.top;
+                    && dirty == layout.client
+                    && observed.drawn
+                {
+                    a.paint_seq = a.paint_seq.saturating_add(1);
+                    a.last_full_paint = Some(PaintEvidence {
+                        serial: a.paint_seq,
+                        geometry: a.geometry_seq,
+                        client: layout.client,
+                        dpi: layout.dpi,
+                        cleared: observed.explicitly_cleared,
+                    });
+                }
             }
             EndPaint(h, &ps);
             return 0;
@@ -1066,7 +1214,232 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         _ => {}
     }
+    // DefWindowProc for the caption and sizing frame runs its own modal
+    // message pump. Drop before calling it, not after it returns: WM_SIZE,
+    // WM_DPICHANGED, and WM_PAINT must see an available app state there.
+    drop(a);
+    drop(_after);
     DefWindowProcW(h, msg, w, l)
+}
+
+#[derive(Clone, Copy)]
+struct PaintEvidence {
+    serial: u64,
+    geometry: u64,
+    client: Rect,
+    dpi: u32,
+    cleared: bool,
+}
+#[derive(Clone, Copy)]
+struct SmokePending {
+    step: SmokeStep,
+    before: Rect,
+    paint_serial: u64,
+    geometry: u64,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SmokeStep {
+    Grow,
+    Shrink,
+    Maximize,
+    Restore,
+}
+const SMOKE_STEPS: [SmokeStep; 4] = [
+    SmokeStep::Grow,
+    SmokeStep::Shrink,
+    SmokeStep::Maximize,
+    SmokeStep::Restore,
+];
+impl SmokeStep {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Grow => "grow",
+            Self::Shrink => "shrink",
+            Self::Maximize => "maximize",
+            Self::Restore => "restore",
+        }
+    }
+    fn observes(self, before: Rect, after: Rect, maximized: bool) -> bool {
+        match self {
+            Self::Grow => !maximized && after.w > before.w && after.h > before.h,
+            Self::Shrink => !maximized && after.w < before.w && after.h < before.h,
+            Self::Maximize => maximized && after.w > before.w && after.h > before.h,
+            Self::Restore => !maximized && after.w < before.w && after.h < before.h,
+        }
+    }
+}
+
+unsafe fn monitor_work(h: HWND) -> Rect {
+    let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+        Rect::from_win(info.rcWork)
+    } else {
+        Rect::new(
+            0,
+            0,
+            GetSystemMetrics(SM_CXSCREEN),
+            GetSystemMetrics(SM_CYSCREEN),
+        )
+    }
+}
+
+unsafe fn smoke_normal_size(h: HWND, big: bool) -> bool {
+    let work = monitor_work(h);
+    if work.w < 600 || work.h < 430 {
+        return false;
+    }
+    let dpi = effective_dpi(h, 96);
+    let small_w = (work.w * 72 / 100)
+        .max(paint::px(dpi, 756))
+        .min(work.w - 70);
+    let small_h = (work.h * 72 / 100)
+        .max(paint::px(dpi, 525))
+        .min(work.h - 65);
+    let (w, hgt, pad) = if big {
+        (
+            (work.w * 9 / 10).max(small_w + 30).min(work.w - 26),
+            (work.h * 9 / 10).max(small_h + 25).min(work.h - 26),
+            12,
+        )
+    } else {
+        (small_w, small_h, 20)
+    };
+    SetWindowPos(
+        h,
+        null_mut(),
+        work.x + pad,
+        work.y + pad,
+        w,
+        hgt,
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    ) != 0
+}
+
+/// Invoked from the outer GetMessage loop. The state borrow ends before
+/// SetWindowPos/ShowWindow, so their synchronous HWND callbacks are real.
+unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
+    enum Next {
+        Step(SmokeStep),
+        Close,
+    }
+    let next = {
+        let Ok(mut s) = data.state.try_borrow_mut() else {
+            return;
+        };
+        if !s.smoke || s.closing || s.confirmed_smoke || s.smoke_error.is_some() {
+            return;
+        }
+        let frame = s.ctl.snapshot();
+        let offline_ready = frame.mode == crate::state::Mode::Offline
+            && frame.auth == Auth::Ready
+            && frame.ready
+            && frame.catalog_loaded
+            && s.error.is_empty();
+        if !offline_ready || s.ctl.has_pending() {
+            return;
+        }
+        let l = s.layout(h);
+        let Some(paint) = s
+            .last_full_paint
+            .filter(|e| e.client == l.client && e.dpi == l.dpi)
+        else {
+            return;
+        };
+        let maximized = IsZoomed(h) != 0;
+        let now = Instant::now();
+        if let Some(pending) = s.smoke_pending {
+            if paint.serial <= pending.paint_serial
+                || paint.geometry <= pending.geometry
+                || !pending.step.observes(pending.before, l.client, maximized)
+            {
+                return;
+            }
+            let edit_moved = child_rect(h, s.edit) == Some(l.edit());
+            let hit = l.smoke_hits(frame);
+            if !(edit_moved && hit && paint.cleared) {
+                s.smoke_error = Some(format!(
+                    "{} resize check failed: edit={edit_moved}, hit={hit}, pixels={}.",
+                    pending.step.label(),
+                    paint.cleared
+                ));
+                Some(Next::Close)
+            } else {
+                s.smoke_results.push(pending.step);
+                s.smoke_pending = None;
+                None
+            }
+        } else {
+            let ready = *s.ready_at.get_or_insert(now);
+            if let Some(step) = SMOKE_STEPS.get(s.smoke_results.len()).copied() {
+                s.smoke_pending = Some(SmokePending {
+                    step,
+                    before: l.client,
+                    paint_serial: paint.serial,
+                    geometry: s.geometry_seq,
+                });
+                Some(Next::Step(step))
+            } else if ready.elapsed() >= Duration::from_millis(2250) {
+                s.confirmed_smoke = true;
+                s.smoke_offline_ready = offline_ready;
+                Some(Next::Close)
+            } else {
+                None
+            }
+        }
+    };
+    match next {
+        Some(Next::Close) => {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        }
+        Some(Next::Step(step)) => {
+            let ok = match step {
+                SmokeStep::Grow => smoke_normal_size(h, true),
+                SmokeStep::Shrink => smoke_normal_size(h, false),
+                SmokeStep::Maximize => {
+                    ShowWindow(h, SW_MAXIMIZE);
+                    true
+                }
+                SmokeStep::Restore => {
+                    ShowWindow(h, SW_RESTORE);
+                    true
+                }
+            };
+            if !ok {
+                data.state.borrow_mut().smoke_error =
+                    Some(format!("Could not apply {} to HWND.", step.label()));
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+        }
+        None => {}
+    }
+}
+
+fn report_resize_smoke(steps: &[SmokeStep], offline_ready: bool) -> Result<(), String> {
+    let Some(path) = std::env::var_os("RE_TELEDRIVE_RESIZE_SMOKE_REPORT").map(PathBuf::from) else {
+        return Ok(());
+    };
+    if !path.is_absolute() {
+        return Err("Resize smoke report path must be absolute.".into());
+    }
+    let expected = SMOKE_STEPS.as_slice();
+    if steps != expected || !offline_ready {
+        return Err("The resize smoke did not complete all four transitions.".into());
+    }
+    let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
+       "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready});
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|_| "Could not create a new smoke report at the designated path.")?;
+    file.write_all(report.to_string().as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "Could not finish the resize smoke report.".to_owned())
 }
 
 pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
@@ -1085,7 +1458,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
         if !register(instance, &prompt_class, Some(prompt_proc), 0) {
             return Err("Could not register RE-TeleDrive's native dialog.".into());
         }
-        let state = Box::new(RefCell::new(State::new(controller, smoke_test)));
+        let data = Box::new(WindowData::new(State::new(controller, smoke_test)));
         let win = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1098,10 +1471,14 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
             null_mut(),
             null_mut(),
             instance,
-            (&*state as *const RefCell<State>).cast(),
+            (&*data as *const WindowData).cast(),
         );
         if win.is_null() {
             return Err("Could not create the native RE-TeleDrive window.".into());
+        }
+        if smoke_test && !smoke_normal_size(win, false) {
+            DestroyWindow(win);
+            return Err("The desktop work area could not host the native resize smoke.".into());
         }
         ShowWindow(
             win,
@@ -1122,8 +1499,9 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 break;
             }
             if message.message == WM_KEYDOWN {
+                let _after = FlushAfterState(&data, win);
                 // Native EDIT handles text, IME, Ctrl+A and clipboard itself.
-                if let Ok(mut s) = state.try_borrow_mut() {
+                if let Ok(mut s) = data.state.try_borrow_mut() {
                     let input = message.hwnd == s.edit && GetFocus() == s.edit;
                     if input && message.wParam as u16 == VK_RETURN {
                         s.search(win);
@@ -1145,10 +1523,21 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
             }
             TranslateMessage(&message);
             DispatchMessageW(&message);
+            if smoke_test && IsWindow(win) != 0 {
+                advance_resize_smoke(win, &data);
+            }
         }
-        let s = state.borrow();
-        if smoke_test && !s.confirmed_smoke {
-            return Err("Native HWND smoke test did not reach ready state plus WM_PAINT.".into());
+        let s = data.state.borrow();
+        if smoke_test {
+            if let Some(e) = &s.smoke_error {
+                return Err(e.clone());
+            }
+            if !s.confirmed_smoke {
+                return Err(
+                    "Native HWND smoke test did not verify and paint four window sizes.".into(),
+                );
+            }
+            report_resize_smoke(&s.smoke_results, s.smoke_offline_ready)?;
         }
         Ok(())
     }
