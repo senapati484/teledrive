@@ -186,23 +186,54 @@ impl Layout {
             self.p(25),
         )
     }
+    fn compact_sidebar(self) -> bool {
+        self.client.h < self.p(548)
+    }
+    fn storage(self) -> Rect {
+        let bottom = (self.client.h - self.p(14)).max(0);
+        let height = self
+            .p(if self.compact_sidebar() { 59 } else { 96 })
+            .min(bottom);
+        Rect::new(self.p(12), bottom - height, self.nav - self.p(24), height)
+    }
     fn nav_rect(self, i: usize) -> Rect {
+        let start = self.header + self.p(69);
+        let available = (self.storage().y - self.p(10) - start).max(0);
+        let settings_gap = if available >= self.p(314) {
+            self.p(8)
+        } else {
+            0
+        };
+        let gap = self.p(4);
+        let stride = ((available + gap - settings_gap) / NAV.len() as i32).min(self.p(44));
+        let top = start + stride * i as i32 + if i == NAV.len() - 1 { settings_gap } else { 0 };
         Rect::new(
             self.p(12),
-            self.header + self.p(69 + i as i32 * 44 + if i == 6 { 9 } else { 0 }),
+            top,
             self.nav - self.p(24),
-            self.p(40),
+            (stride - gap).max(0),
         )
     }
     fn new_rect(self) -> Rect {
         Rect::new(self.p(16), self.header + self.p(8), self.p(100), self.p(48))
     }
     fn tool(self, i: i32) -> Rect {
+        let size = self.p(40);
+        let gap = self.p(5);
         Rect::new(
-            self.sheet.right() - self.p(160) + self.p(i * 43),
-            self.sheet.y + self.p(39),
-            self.p(44),
-            self.p(35),
+            self.list.right() - 3 * size - 2 * gap + i * (size + gap),
+            self.sheet.y + self.p(37),
+            size,
+            size,
+        )
+    }
+    fn centered_icon(self, slot: Rect, size_dip: i32) -> Rect {
+        let size = self.p(size_dip).min(slot.w).min(slot.h);
+        Rect::new(
+            slot.x + (slot.w - size) / 2,
+            slot.y + (slot.h - size) / 2,
+            size,
+            size,
         )
     }
     fn category(self, i: usize) -> Rect {
@@ -225,7 +256,7 @@ impl Layout {
     }
     fn crumbs(self, s: &Snapshot) -> impl Iterator<Item = (usize, Rect)> {
         let n = s.breadcrumbs.len().min(3);
-        let width = (self.list.w - self.p(153)).max(self.p(48));
+        let width = (self.tool(0).x - self.list.x - self.p(12)).max(self.p(40));
         let slot = if n > 0 { width / n as i32 } else { width };
         (0..n).map(move |i| {
             let index = if i == 0 {
@@ -292,7 +323,7 @@ impl Layout {
             Hit::Bread(_) => Rect::new(
                 self.list.x,
                 self.sheet.y + self.p(38),
-                self.list.w - self.p(153),
+                self.tool(0).x - self.list.x - self.p(12),
                 self.p(38),
             ),
             Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) => self.cell(i),
@@ -777,6 +808,160 @@ unsafe fn button(
     }
 }
 
+/// Explicit outline shapes use device pixels, not an arbitrary font's glyph box.
+unsafe fn paint_toolbar_icon(dc: HDC, l: Layout, slot: Rect, kind: Hit, c: u32) {
+    unsafe {
+        let b = l.centered_icon(slot, 22);
+        if b.w < 4 || b.h < 4 {
+            return;
+        }
+        let pen = CreatePen(PS_SOLID, l.p(2).max(1), c);
+        if pen.is_null() {
+            return;
+        }
+        let old = SelectObject(dc, pen);
+        if old.is_null() || old as isize == -1 {
+            DeleteObject(pen);
+            return;
+        }
+        let to = |x: i32, y: i32| {
+            (
+                b.x + (x * (b.w - 1) + 11) / 22,
+                b.y + (y * (b.h - 1) + 11) / 22,
+            )
+        };
+        let stroke = |coords: &[(i32, i32)]| {
+            if let Some((&first, tail)) = coords.split_first() {
+                let (x, y) = to(first.0, first.1);
+                MoveToEx(dc, x, y, null_mut());
+                for &(x, y) in tail {
+                    let (x, y) = to(x, y);
+                    LineTo(dc, x, y);
+                }
+            }
+        };
+        match kind {
+            Hit::Refresh => {
+                stroke(&[
+                    (19, 8),
+                    (17, 4),
+                    (14, 2),
+                    (8, 2),
+                    (4, 5),
+                    (2, 9),
+                    (2, 13),
+                    (4, 17),
+                    (8, 20),
+                    (14, 20),
+                    (18, 17),
+                    (20, 13),
+                ]);
+                stroke(&[(20, 2), (20, 8), (14, 8)]);
+            }
+            Hit::List => {
+                for y in [4, 11, 18] {
+                    stroke(&[(2, y), (4, y)]);
+                    stroke(&[(7, y), (21, y)]);
+                }
+            }
+            Hit::Grid => {
+                stroke(&[(2, 2), (20, 2), (20, 20), (2, 20), (2, 2)]);
+                for i in [8, 14] {
+                    stroke(&[(2, i), (20, i)]);
+                    stroke(&[(i, 2), (i, 20)]);
+                }
+            }
+            _ => {}
+        }
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+}
+
+unsafe fn storage_card(dc: HDC, l: Layout, s: &Snapshot, f: &Fonts, p: Palette) {
+    unsafe {
+        let card = l.storage();
+        if card.h < l.p(40) {
+            return;
+        }
+        round(dc, card, l.p(12), p.border);
+        round(dc, card.inset(1, 1), l.p(12), p.storage_panel());
+        let l10n = s.language;
+        let x = card.x + l.p(12);
+        let w = card.w - l.p(24);
+        let bytes = size(s.usage_bytes);
+        let kind = if matches!(s.mode, crate::state::Mode::Offline) {
+            t(l10n, "Local storage", "Локальное хранилище")
+        } else {
+            t(l10n, "Telegram Cloud Storage", "Хранилище Telegram")
+        };
+        if l.compact_sidebar() {
+            let bytes_w = l.p(60).min(w / 2);
+            text(
+                dc,
+                Rect::new(x, card.y + l.p(6), w - bytes_w - l.p(6), l.p(19)),
+                t(l10n, "Storage", "Хранилище"),
+                f.small,
+                p.secondary_text,
+                false,
+            );
+            text(
+                dc,
+                Rect::new(x + w - bytes_w, card.y + l.p(6), bytes_w, l.p(19)),
+                &bytes,
+                f.small,
+                p.text,
+                true,
+            );
+            round(
+                dc,
+                Rect::new(x, card.y + l.p(29), w, l.p(3)),
+                l.p(3),
+                p.muted,
+            );
+            text(
+                dc,
+                Rect::new(x, card.y + l.p(35), w, l.p(18)),
+                kind,
+                f.small,
+                p.primary,
+                false,
+            );
+        } else {
+            text(
+                dc,
+                Rect::new(x, card.y + l.p(8), w, l.p(22)),
+                t(l10n, "Storage", "Хранилище"),
+                f.regular,
+                p.secondary_text,
+                false,
+            );
+            round(
+                dc,
+                Rect::new(x, card.y + l.p(35), w, l.p(4)),
+                l.p(4),
+                p.muted,
+            );
+            text(
+                dc,
+                Rect::new(x, card.y + l.p(48), w, l.p(18)),
+                &bytes,
+                f.small,
+                p.text,
+                false,
+            );
+            text(
+                dc,
+                Rect::new(x, card.y + l.p(68), w, l.p(18)),
+                kind,
+                f.small,
+                p.primary,
+                false,
+            );
+        }
+    }
+}
+
 unsafe fn paint_body(
     dc: HDC,
     l: Layout,
@@ -976,42 +1161,7 @@ unsafe fn paint_body(
                 false,
             );
         }
-        let storage = Rect::new(l.p(15), l.client.h - l.p(100), l.nav - l.p(35), l.p(75));
-        fill(dc, Rect::new(storage.x, storage.y, storage.w, 1), p.border);
-        text(
-            dc,
-            Rect::new(storage.x, storage.y + l.p(7), storage.w, l.p(21)),
-            t(lang, "☁   Storage", "☁   Хранилище"),
-            f.small,
-            p.secondary_text,
-            false,
-        );
-        round(
-            dc,
-            Rect::new(storage.x, storage.y + l.p(32), storage.w, l.p(4)),
-            l.p(4),
-            p.muted,
-        );
-        text(
-            dc,
-            Rect::new(storage.x, storage.y + l.p(40), storage.w, l.p(19)),
-            &size(s.usage_bytes),
-            f.small,
-            p.text,
-            false,
-        );
-        text(
-            dc,
-            Rect::new(storage.x, storage.y + l.p(59), storage.w, l.p(19)),
-            if matches!(s.mode, crate::state::Mode::Offline) {
-                t(lang, "Local storage", "Локальное хранилище")
-            } else {
-                t(lang, "Telegram Cloud Storage", "Хранилище Telegram")
-            },
-            f.small,
-            p.primary,
-            false,
-        );
+        storage_card(dc, l, s, &f, p);
         round(dc, l.sheet, l.p(18), p.surface);
         let flag = if matches!(s.mode, crate::state::Mode::Offline) {
             t(
@@ -1122,7 +1272,12 @@ unsafe fn paint_body(
             if s.breadcrumbs.is_empty() {
                 text(
                     dc,
-                    Rect::new(l.list.x, l.sheet.y + l.p(40), l.list.w - l.p(155), l.p(35)),
+                    Rect::new(
+                        l.list.x,
+                        l.sheet.y + l.p(40),
+                        l.tool(0).x - l.list.x - l.p(12),
+                        l.p(35),
+                    ),
                     label(lang, s.scope),
                     f.title,
                     p.text,
@@ -1144,15 +1299,25 @@ unsafe fn paint_body(
                     );
                 }
             }
-            for (i, (b, sym, sel)) in [
-                (Hit::Refresh, "↻", false),
-                (Hit::List, "≡", !s.grid),
-                (Hit::Grid, "▦", s.grid),
+            for (i, (hit, active)) in [
+                (Hit::Refresh, false),
+                (Hit::List, !s.grid),
+                (Hit::Grid, s.grid),
             ]
             .into_iter()
             .enumerate()
             {
-                button(dc, l, l.tool(i as i32), sym, f.regular, p, sel, h == b);
+                let slot = l.tool(i as i32);
+                if active || h == hit {
+                    round(dc, slot, l.p(13), if active { p.active } else { p.muted });
+                }
+                paint_toolbar_icon(
+                    dc,
+                    l,
+                    slot,
+                    hit,
+                    if active { p.active_text } else { p.text },
+                );
             }
             for (i, (en, ru)) in [
                 ("All", "Все"),
@@ -1558,6 +1723,59 @@ mod tests {
                             .all(|&(x, y, _)| l.client.contains(x, y))
                     );
                 }
+            }
+        }
+    }
+    #[test]
+    fn sidebar_preserves_settings_then_storage_when_space_is_short() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        for dpi in [96, 120, 144] {
+            for h in [420, 460, 485, 505, 548, 610, 815] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, 752), px(dpi, h)), dpi, &s, 0);
+                let card = l.storage();
+                assert!(card.bottom() < l.client.h);
+                assert!(l.nav_rect(0).y >= l.new_rect().bottom());
+                for i in 0..NAV.len() {
+                    let r = l.nav_rect(i);
+                    assert!(r.h >= px(dpi, 22));
+                    assert!(r.bottom() + px(dpi, 10) <= card.y);
+                    assert_eq!(l.hit(r.x + r.w / 2, r.y + r.h / 2, &s), Hit::Nav(i));
+                    if i > 0 {
+                        assert!(r.y > l.nav_rect(i - 1).bottom());
+                    }
+                }
+                assert_eq!(
+                    l.hit(card.x + card.w / 2, card.y + card.h / 2, &s),
+                    Hit::Nothing
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn toolbar_uses_one_hit_cell_and_balanced_glyph_margins() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        for dpi in [96, 120, 144] {
+            for width in [752, 940, 1200] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 505)), dpi, &s, 0);
+                for (i, hit) in [Hit::Refresh, Hit::List, Hit::Grid].into_iter().enumerate() {
+                    let slot = l.tool(i as i32);
+                    let ink = l.centered_icon(slot, 22);
+                    assert_eq!((slot.w, slot.h), (px(dpi, 40), px(dpi, 40)));
+                    assert!(ink.w >= px(dpi, 22));
+                    assert!((ink.x - slot.x - (slot.right() - ink.right())).abs() <= 1);
+                    assert!((ink.y - slot.y - (slot.bottom() - ink.bottom())).abs() <= 1);
+                    assert_eq!(l.hit(slot.x + slot.w / 2, slot.y + slot.h / 2, &s), hit);
+                    assert_eq!(l.hover_rect(hit), Some(slot));
+                    if i > 0 {
+                        let prev = l.tool(i as i32 - 1);
+                        assert_eq!(slot.x - prev.right(), px(dpi, 5));
+                        assert_eq!(l.hit(prev.right(), slot.y + slot.h / 2, &s), Hit::Nothing);
+                    }
+                }
+                assert_eq!(l.tool(2).right(), l.list.right());
             }
         }
     }

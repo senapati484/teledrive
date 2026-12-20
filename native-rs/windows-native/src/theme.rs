@@ -75,6 +75,10 @@ impl Palette {
             }
         }
     }
+    /// The sidebar footer is a real opaque surface in both themes (and in high contrast).
+    pub const fn storage_panel(self) -> u32 {
+        self.surface
+    }
     pub fn for_theme(pref: Theme) -> Self {
         let dark = match pref {
             Theme::Dark => true,
