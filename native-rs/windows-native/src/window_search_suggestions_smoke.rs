@@ -687,7 +687,7 @@ mod tests {
                         palette,
                         elapsed,
                         reduced,
-                        false,
+                        1.0,
                         None
                     ));
                     assert_ne!(GdiFlush(), 0);
