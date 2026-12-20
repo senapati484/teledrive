@@ -406,8 +406,17 @@ pub struct QrCode {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preview {
+    /// Exact previewed catalog item, never inferred from a display name.
+    pub id: String,
     pub name: String,
     pub content: Value,
+}
+/// A private, short-lived offer for the exact connected Telegram storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeWriteOffer {
+    pub serial: u64,
+    pub title: String,
+    pub channel_id: i64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StorageSummary {
@@ -515,6 +524,7 @@ pub struct Snapshot {
     pub usage_bytes: u64,
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
+    pub native_write_offer: Option<NativeWriteOffer>,
     pub backup: BackupSnapshot,
     pub proxy: ProxySnapshot,
     pub(crate) thumbnails: ThumbnailCatalog,
@@ -556,6 +566,7 @@ impl Snapshot {
             usage_bytes: 0,
             sync_interval: SyncInterval::default(),
             storage_summary: None,
+            native_write_offer: None,
             backup: BackupSnapshot::default(),
             proxy: ProxySnapshot::default(),
             thumbnails: ThumbnailCatalog::default(),
@@ -612,6 +623,17 @@ impl Snapshot {
     }
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|f| f.id == id)
+    }
+    pub fn can_request_native_write(&self) -> bool {
+        self.mode == Mode::TelegramReadOnly
+            && self.ready
+            && self.catalog_loaded
+            && !self.busy
+            && self.scope == Scope::Drive
+            && self
+                .storage_summary
+                .and_then(|storage| storage.channel_id)
+                .is_some()
     }
     pub fn can_import_local_folder(&self) -> bool {
         self.mode == Mode::Offline
@@ -671,6 +693,13 @@ pub enum Action {
     SetFilters(SearchFilters),
     Refresh,
     CreateFolder(String),
+    PrepareRemoteWrites,
+    EnableRemoteWrites {
+        offer: u64,
+    },
+    CancelRemoteWrites {
+        offer: u64,
+    },
     Rename {
         id: String,
         name: String,
@@ -727,6 +756,9 @@ impl Action {
             Self::Refresh
                 | Self::SetProxy(_)
                 | Self::CreateFolder(_)
+                | Self::PrepareRemoteWrites
+                | Self::EnableRemoteWrites { .. }
+                | Self::CancelRemoteWrites { .. }
                 | Self::Rename { .. }
                 | Self::Move { .. }
                 | Self::Star { .. }

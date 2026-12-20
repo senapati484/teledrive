@@ -133,6 +133,10 @@ type QuickInbox = Arc<Mutex<Option<Arc<QuickOffer>>>>;
 // an exact, delivered actor offer into this private one-shot reservation.
 enum QueueItem {
     Action(Action),
+    CreateFolderAt {
+        target: FolderCreateTarget,
+        name: String,
+    },
     OpenSuggested {
         offer: Arc<QuickOffer>,
         id: String,
@@ -143,9 +147,19 @@ impl QueueItem {
     fn is_io(&self) -> bool {
         match self {
             Self::Action(action) => action.is_io(),
+            Self::CreateFolderAt { .. } => true,
             Self::OpenSuggested { preview, .. } => *preview,
         }
     }
+}
+
+/// Parent pinned before showing the native name dialog. The fields are not
+/// caller-controlled, and the actor must still recheck them before writing.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FolderCreateTarget {
+    mode: Mode,
+    path: String,
+    id: Option<String>,
 }
 
 pub struct Controller {
@@ -303,6 +317,40 @@ impl Controller {
         Some(result)
     }
 
+    pub(crate) fn capture_folder_create_target(&self) -> Result<FolderCreateTarget, String> {
+        let frame = &self.snapshot;
+        folder_creation_allowed(frame)?;
+        let path = cat::normalize_path(frame.path());
+        let id = if path == "/" {
+            None
+        } else {
+            Some(
+                frame
+                    .folders
+                    .iter()
+                    .find(|row| row.path == path)
+                    .map(|row| row.id.clone())
+                    .ok_or_else(|| folder_target_changed(frame.language).to_owned())?,
+            )
+        };
+        Ok(FolderCreateTarget {
+            mode: frame.mode,
+            path,
+            id,
+        })
+    }
+
+    pub(crate) fn dispatch_folder_create_at(
+        &mut self,
+        target: FolderCreateTarget,
+        name: String,
+    ) -> Result<(), String> {
+        if self.capture_folder_create_target()? != target {
+            return Err(folder_target_changed(self.snapshot.language).into());
+        }
+        self.enqueue(QueueItem::CreateFolderAt { target, name })
+    }
+
     pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
@@ -327,8 +375,11 @@ impl Controller {
         } else {
             action
         };
-        let proxy_change = matches!(&action, Action::SetProxy(_));
         let queued = match action {
+            Action::CreateFolder(name) => QueueItem::CreateFolderAt {
+                target: self.capture_folder_create_target()?,
+                name,
+            },
             Action::OpenSearchSuggestion { serial, id } => {
                 let locale = self.snapshot.language;
                 let stale = || no_suggestion(locale);
@@ -360,6 +411,14 @@ impl Controller {
             }
             action => QueueItem::Action(action),
         };
+        self.enqueue(queued)
+    }
+
+    fn enqueue(&mut self, queued: QueueItem) -> Result<(), String> {
+        if self.closing {
+            return Err("RE-TeleDrive is closing".into());
+        }
+        let proxy_change = matches!(&queued, QueueItem::Action(Action::SetProxy(_)));
         let used_offer = matches!(&queued, QueueItem::OpenSuggested { .. });
         let io = queued.is_io();
         if io && self.pending_io {
@@ -1001,7 +1060,7 @@ async fn run_actor(
         if *stop.borrow() {
             break;
         }
-        let mut action = match item {
+        let (mut action, folder_target) = match item {
             QueueItem::OpenSuggested { offer, id, preview } => {
                 let result =
                     open_suggestion(&offer, &id, &mut session, &mut m, quick_catalog.generation)
@@ -1032,7 +1091,10 @@ async fn run_actor(
                 publish(out, m.frame.clone(), preview, usize::from(!preview));
                 continue;
             }
-            QueueItem::Action(action) => action,
+            QueueItem::Action(action) => (action, None),
+            QueueItem::CreateFolderAt { target, name } => {
+                (Action::CreateFolder(name), Some(target))
+            }
         };
         action = match action {
             Action::RetryTelegram | Action::ConfigureTelegram { .. } => {
@@ -1129,7 +1191,12 @@ async fn run_actor(
         }
         let rebuild = match action {
             action if action.is_io() => {
-                let result = io_action(action, &mut session, &mut m, &profile, out).await;
+                let result =
+                    if let (Action::CreateFolder(name), Some(target)) = (&action, folder_target) {
+                        create_folder_at(&mut session, &mut m, target, name).await
+                    } else {
+                        io_action(action, &mut session, &mut m, &profile, out).await
+                    };
                 if refresh {
                     sync.ran(tokio::time::Instant::now(), result.is_ok());
                 }
@@ -1457,6 +1524,137 @@ fn folder_id(files: &[TeleFile], path: &str) -> Result<Option<String>, String> {
     }
     Ok(Some(id))
 }
+fn folder_target_changed(l: Language) -> &'static str {
+    l.text(
+        "The destination changed. Open the intended folder and try again.",
+        "Место назначения изменилось. Откройте нужную папку и повторите попытку.",
+    )
+}
+
+fn folder_creation_allowed(frame: &Snapshot) -> Result<(), String> {
+    let l = frame.language;
+    if frame.mode == Mode::TelegramReadOnly {
+        return Err(l
+            .text(
+                "This Telegram Drive is read-only. No folder was created.",
+                "Диск Telegram открыт только для чтения. Папка не создана.",
+            )
+            .into());
+    }
+    if !frame.ready || !frame.catalog_loaded || !frame.permits("create_folder") {
+        return Err(l
+            .text(
+                "Creating folders is unavailable in this location.",
+                "В этом разделе нельзя создавать папки.",
+            )
+            .into());
+    }
+    Ok(())
+}
+
+fn validate_folder_target(
+    frame: &Snapshot,
+    files: &[TeleFile],
+    target: &FolderCreateTarget,
+) -> Result<(), String> {
+    folder_creation_allowed(frame)?;
+    if frame.mode != target.mode
+        || cat::normalize_path(frame.path()) != target.path
+        || !folder_id(files, &target.path).is_ok_and(|id| id == target.id)
+    {
+        return Err(folder_target_changed(frame.language).into());
+    }
+    Ok(())
+}
+
+fn invalid_folder_name(l: Language) -> &'static str {
+    l.text(
+        "Enter a valid folder name.",
+        "Введите допустимое имя папки.",
+    )
+}
+
+fn folder_creation_error(m: &mut Model, error: &(dyn std::error::Error + 'static)) -> String {
+    let l = m.frame.language;
+    if let Some(cat::Error(kind)) = error.downcast_ref::<cat::Error>() {
+        // These exact errors precede publication in the catalog core, so the
+        // last verified remote catalog remains valid and the user can retry.
+        if let Some(message) = match *kind {
+            "already_exists" | "id_conflict" => Some(l.text(
+                "A folder with this name already exists here.",
+                "Здесь уже есть папка с таким именем.",
+            )),
+            "empty" | "slash" | "invalid_name" => Some(invalid_folder_name(l)),
+            "backup_readonly" => Some(l.text(
+                "The backup folder is read-only.",
+                "Папка резервных копий доступна только для чтения.",
+            )),
+            _ => None,
+        } {
+            return message.into();
+        }
+    }
+    if m.frame.mode.is_telegram() {
+        // Unknown errors can occur after a journal write; do not retry or
+        // keep mutating the old projection until the catalog is reverified.
+        m.frame.catalog_loaded = false;
+        l.text(
+            "Folder creation could not be confirmed. Refresh before retrying.",
+            "Не удалось подтвердить создание папки. Обновите диск перед повторной попыткой.",
+        )
+        .into()
+    } else {
+        l.text(
+            "Could not update the local catalog. Check write access and available disk space.",
+            "Не удалось обновить локальный каталог. Проверьте доступ на запись и свободное место.",
+        )
+        .into()
+    }
+}
+
+async fn create_folder_at(
+    session: &mut Session,
+    m: &mut Model,
+    target: FolderCreateTarget,
+    input: &str,
+) -> Result<String, String> {
+    validate_folder_target(&m.frame, session.files(), &target)?;
+    let l = m.frame.language;
+    if input.len() > 4096 {
+        return Err(invalid_folder_name(l).into());
+    }
+    let name = cat::normalized_name(input);
+    if name.is_empty()
+        || name.chars().count() > 255
+        || matches!(name.as_str(), "." | "..")
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err(invalid_folder_name(l).into());
+    }
+    session
+        .command(json!({"action":"create_folder","folderId":target.id,"name":name}))
+        .await
+        .map_err(|error| folder_creation_error(m, error.as_ref()))?;
+    // All category and non-All size filters exclude every directory. Reveal
+    // this confirmed creation in the original parent without changing sort,
+    // date filtering, or scope. Never touch filters on an unsuccessful write.
+    use cat::SizeRange;
+    let hidden = m.frame.category.is_some() || !matches!(m.frame.filters.size, SizeRange::All);
+    if hidden {
+        m.frame.category = None;
+        m.frame.filters.size = SizeRange::All;
+        Ok(l.text(
+            "Folder created. File filters were cleared to show it.",
+            "Папка создана. Фильтры файлов сброшены, чтобы её показать.",
+        )
+        .into())
+    } else {
+        Ok(l.text("Folder created", "Папка создана").into())
+    }
+}
+
 fn auth_value(s: &str) -> Result<&str, String> {
     let max = 512;
     if s.is_empty() || s.len() > max || s.chars().any(char::is_control) {
@@ -1507,7 +1705,11 @@ async fn safe_preview(session: &mut Session, id: &str, name: String) -> Result<P
     ) {
         return Err("This file cannot be previewed natively; use Download".into());
     }
-    Ok(Preview { name, content })
+    Ok(Preview {
+        id: id.to_owned(),
+        name,
+        content,
+    })
 }
 
 async fn auth(session: &mut Session, m: &mut Model, q: Value) -> Result<String, String> {
@@ -1539,17 +1741,6 @@ async fn io_action(
             // The refresh control's busy appearance is sufficient. Do not
             // add a success caption absent from the original Drive.
             Ok(String::new())
-        }
-        Action::CreateFolder(name) => {
-            permits(m, "create_folder")?;
-            let folder = folder_id(session.files(), m.frame.path())?;
-            edit(
-                session,
-                m,
-                json!({"action":"create_folder","folderId":folder,"name":name}),
-            )
-            .await?;
-            Ok(l.text("Folder created", "Папка создана").into())
         }
         Action::Rename { id, name } => {
             permits(m, "rename")?;

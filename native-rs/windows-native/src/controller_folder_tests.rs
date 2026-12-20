@@ -609,3 +609,146 @@ fn read_only_unavailable_live_profile_refuses_local_folder_before_account_open()
     }
     shutdown(actor);
 }
+
+#[test]
+fn create_folder_reveals_verified_folder_without_changing_parent_sort_or_date() {
+    use re_teledrive_catalog::{DateRange, FileCategory, SearchFilters, SizeRange, ViewSort};
+    let work = tempfile::tempdir().unwrap();
+    let profile = work.path().join("offline-create-and-reopen");
+    let mut actor = open_offline(&profile);
+    create_folder(&mut actor, "Заметки");
+    open(&mut actor, "Заметки", "/Заметки");
+    let parent = actor.capture_folder_create_target().unwrap();
+    actor.dispatch(Action::SetSort(ViewSort::NameDesc)).unwrap();
+    actor
+        .dispatch(Action::SetCategory(Some(FileCategory::Images)))
+        .unwrap();
+    actor
+        .dispatch(Action::SetFilters(SearchFilters {
+            date: DateRange::Week,
+            size: SizeRange::Large,
+        }))
+        .unwrap();
+    complete(&mut actor);
+    let name = "За неделю 📁";
+    actor
+        .dispatch_folder_create_at(parent, name.into())
+        .unwrap();
+    complete(&mut actor);
+    assert!(actor.snapshot().catalog_loaded);
+    assert_eq!(actor.snapshot().path(), "/Заметки");
+    assert_eq!(actor.snapshot().category, None);
+    assert!(matches!(actor.snapshot().filters.size, SizeRange::All));
+    assert!(matches!(actor.snapshot().filters.date, DateRange::Week));
+    assert!(matches!(actor.snapshot().sort, ViewSort::NameDesc));
+    let id = row(&actor, name, true).id.clone();
+    shutdown(actor);
+
+    let mut reopened = open_offline(&profile);
+    open(&mut reopened, "Заметки", "/Заметки");
+    assert_eq!(row(&reopened, name, true).id, id);
+    shutdown(reopened);
+}
+
+#[test]
+fn captured_folder_destination_cannot_follow_an_already_queued_navigation() {
+    let work = tempfile::tempdir().unwrap();
+    let profile = work.path().join("offline-create-with-queued-navigation");
+    let mut actor = open_offline(&profile);
+    create_folder(&mut actor, "Original");
+    open(&mut actor, "Original", "/Original");
+    let target = actor.capture_folder_create_target().unwrap();
+    actor.dispatch(Action::Navigate(Scope::Drive)).unwrap();
+    // The rendered snapshot has not been polled; the actor must apply the
+    // navigation first, then refuse the captured target, not use the root.
+    assert_eq!(actor.snapshot().path(), "/Original");
+    actor
+        .dispatch_folder_create_at(target, "Wrong parent".into())
+        .unwrap();
+    complete(&mut actor);
+    assert_eq!(actor.snapshot().path(), "/");
+    assert_eq!(
+        actor.snapshot().status,
+        super::folder_target_changed(actor.snapshot().language)
+    );
+    assert_eq!(listed(&actor), vec![("Original", true)]);
+    open(&mut actor, "Original", "/Original");
+    assert!(listed(&actor).is_empty());
+    shutdown(actor);
+}
+
+#[test]
+fn local_folder_rejections_report_reason_without_changing_catalog_or_filters() {
+    use re_teledrive_catalog::{DateRange, SearchFilters, SizeRange};
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("offline-validation");
+    let mut actor = open_offline(&profile);
+    create_folder(&mut actor, "Unique");
+    let original = fs::read(profile.join("catalog.json")).unwrap();
+    actor
+        .dispatch(Action::SetFilters(SearchFilters {
+            date: DateRange::All,
+            size: SizeRange::Small,
+        }))
+        .unwrap();
+    complete(&mut actor);
+    for (name, expected) in [
+        ("Unique", "already exists"),
+        ("/wrong", "valid folder name"),
+    ] {
+        actor.dispatch(Action::CreateFolder(name.into())).unwrap();
+        complete(&mut actor);
+        assert!(
+            actor.snapshot().status.contains(expected),
+            "{}",
+            actor.snapshot().status
+        );
+        assert!(actor.snapshot().catalog_loaded);
+        assert!(matches!(actor.snapshot().filters.size, SizeRange::Small));
+        assert!(actor.snapshot().rows.is_empty());
+        assert_eq!(fs::read(profile.join("catalog.json")).unwrap(), original);
+    }
+    shutdown(actor);
+}
+
+#[test]
+fn synthetic_live_folder_capabilities_and_known_rejections_do_not_turn_off_verified_catalog() {
+    use crate::state::{Language, Model};
+    use re_teledrive_catalog as cat;
+    let mut model = Model::new(Mode::TelegramReadOnly);
+    model.refresh_state(&serde_json::json!({"auth":"ready","language":"en",
+        "capabilities":["create_folder","move"]}));
+    model.frame.catalog_loaded = true;
+    assert!(
+        super::folder_creation_allowed(&model.frame)
+            .unwrap_err()
+            .contains("read-only")
+    );
+    assert!(!model.frame.capabilities.create_folder);
+
+    let mut model = Model::new(Mode::TelegramWritable);
+    model.refresh_state(&serde_json::json!({"auth":"ready","language":"en",
+        "capabilities":["create_folder","move"]}));
+    model.frame.catalog_loaded = true;
+    let parent = super::FolderCreateTarget {
+        mode: Mode::TelegramWritable,
+        path: "/".into(),
+        id: None,
+    };
+    assert!(super::validate_folder_target(&model.frame, &[], &parent).is_ok());
+    model.frame.language = Language::Russian;
+    assert!(
+        super::folder_creation_error(&mut model, &cat::Error("already_exists"))
+            .contains("уже есть")
+    );
+    assert!(model.frame.catalog_loaded);
+    assert!(
+        super::folder_creation_error(&mut model, &cat::Error("invalid_name"))
+            .contains("допустимое")
+    );
+    assert!(model.frame.catalog_loaded);
+    let err = std::io::Error::other("synthetic opaque commit failure");
+    let error = super::folder_creation_error(&mut model, &err);
+    assert!(error.contains("подтвердить") && !error.contains("synthetic"));
+    assert!(!model.frame.catalog_loaded);
+}
