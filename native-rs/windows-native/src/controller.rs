@@ -2,7 +2,7 @@
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
 use crate::state::{Action, Auth, Language, Mode, Model, Preview, QrCode, Scope, Snapshot};
-use crate::state::{StorageSummary, SyncInterval};
+use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use re_teledrive::native_session::{ProfileOpenIssue, Session, classify_profile_open};
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -269,6 +269,13 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
         .as_u64()
         .and_then(SyncInterval::from_millis)
         .unwrap_or_default();
+    m.frame.desktop = DesktopPrefs {
+        start_minimized: prefs["startMinimizedToTray"].as_bool().unwrap_or(false),
+        notifications_enabled: prefs["notificationsEnabled"].as_bool().unwrap_or(true),
+        notifications_background_only: prefs["notificationsBackgroundOnly"]
+            .as_bool()
+            .unwrap_or(true),
+    };
     if m.frame.scope == Scope::Settings {
         storage_summary(session, m).await;
     }
@@ -490,6 +497,11 @@ async fn run_actor(
         }
         let io = action.is_io();
         let refresh = matches!(action, Action::Refresh);
+        let transfer = match &action {
+            Action::Upload(_) => Some(TransferNotice::Uploaded),
+            Action::Download { .. } => Some(TransferNotice::Downloaded),
+            _ => None,
+        };
         let opens_settings = matches!(action, Action::Navigate(Scope::Settings));
         if io {
             progress(
@@ -502,6 +514,13 @@ async fn run_actor(
                 let result = io_action(action, &mut session, &mut m, out).await;
                 if refresh {
                     sync.ran(tokio::time::Instant::now(), result.is_ok());
+                }
+                if let Some(notice) = transfer.filter(|_| result.is_ok()) {
+                    let next = m
+                        .frame
+                        .transfer_notice
+                        .map_or(1, |(seq, _)| seq.saturating_add(1));
+                    m.frame.transfer_notice = Some((next, notice));
                 }
                 if let Err(e) = state(&mut session, &mut m).await {
                     m.frame.status = e;
@@ -921,6 +940,18 @@ async fn io_action(
             command(session, json!({"action":"set_windows_setting","key":"syncIntervalMs","value":interval.as_millis()})).await?;
             Ok(
                 l.text("Sync interval saved", "Интервал синхронизации сохранён")
+                    .into(),
+            )
+        }
+        Action::SetDesktopPreference(preference, value) => {
+            permits(m, "settings")?;
+            command(
+                session,
+                json!({"action":"set_windows_setting","key":preference.key(),"value":value}),
+            )
+            .await?;
+            Ok(
+                l.text("Windows preference saved", "Настройка Windows сохранена")
                     .into(),
             )
         }

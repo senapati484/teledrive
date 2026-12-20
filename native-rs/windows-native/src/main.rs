@@ -3,7 +3,19 @@
 #[cfg(windows)]
 use re_teledrive_native::{controller, state};
 #[cfg(windows)]
+mod desktop_platform;
+#[cfg(windows)]
+mod icons;
+#[cfg(windows)]
+mod motion;
+#[cfg(windows)]
+mod motion_surface;
+#[cfg(windows)]
 mod paint;
+#[cfg(windows)]
+mod settings_model;
+#[cfg(windows)]
+mod settings_panel;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

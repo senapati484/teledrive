@@ -1,5 +1,12 @@
 //! Win32 message pump, native controls/dialogs, and capability-gated user commands.
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
+#[path = "window_desktop.rs"]
+mod desktop_host;
+#[path = "window_settings.rs"]
+mod settings_host;
+#[path = "window_settings_smoke.rs"]
+mod settings_smoke;
+
 use crate::{
     controller::Controller,
     paint::{self, Hit, Layout, Rect},
@@ -36,6 +43,7 @@ use windows_sys::Win32::{
     },
 };
 const PULSE: usize = 1;
+const MOTION_TIMER: usize = 2;
 const GEOMETRY: u32 = WM_APP + 1;
 const PREVIEW: u32 = WM_APP + 2;
 
@@ -114,6 +122,19 @@ unsafe fn child_rect(owner: HWND, child: HWND) -> Option<Rect> {
     ))
 }
 
+fn client_motion_policy() -> crate::motion::Policy {
+    let mut enabled = 1i32;
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&mut enabled as *mut i32).cast(),
+            0,
+        )
+    };
+    crate::motion::Policy::from_client_animations(ok != 0 && enabled != 0)
+}
+
 fn effective_dpi(h: HWND, fallback: u32) -> u32 {
     let dpi = unsafe { GetDpiForWindow(h) };
     if dpi == 0 { fallback } else { dpi }
@@ -159,6 +180,8 @@ unsafe fn apply_geometry(h: HWND, data: &WindowData) {
 
 struct State {
     ctl: Controller,
+    settings: settings_host::SettingsUi,
+    desktop: desktop_host::DesktopState,
     edit: HWND,
     depth: u32,
     font: HFONT,
@@ -169,6 +192,8 @@ struct State {
     scroll: i32,
     wheel: i32,
     hover: Hit,
+    mounted_drive: bool,
+    motion: Option<crate::motion::Transition>,
     paint_seq: u64,
     geometry_seq: u64,
     last_full_paint: Option<PaintEvidence>,
@@ -176,6 +201,7 @@ struct State {
     smoke_results: Vec<SmokeStep>,
     smoke_error: Option<String>,
     smoke_offline_ready: bool,
+    smoke_settings: settings_smoke::SettingsSmoke,
     ignore_release: bool,
     smoke: bool,
     start: Instant,
@@ -191,6 +217,8 @@ impl State {
         let colors = Palette::for_theme(theme);
         Self {
             ctl,
+            settings: settings_host::SettingsUi::default(),
+            desktop: desktop_host::DesktopState::default(),
             edit: null_mut(),
             depth: 96,
             font: null_mut(),
@@ -201,6 +229,8 @@ impl State {
             scroll: 0,
             wheel: 0,
             hover: Hit::Nothing,
+            mounted_drive: false,
+            motion: None,
             paint_seq: 0,
             geometry_seq: 0,
             last_full_paint: None,
@@ -208,6 +238,7 @@ impl State {
             smoke_results: Vec::new(),
             smoke_error: None,
             smoke_offline_ready: false,
+            smoke_settings: settings_smoke::SettingsSmoke::default(),
             ignore_release: false,
             smoke,
             start: Instant::now(),
@@ -258,6 +289,15 @@ impl State {
             if !n.is_null() {
                 self.font_dpi = self.depth;
             }
+        }
+        if self.ctl.snapshot().scope == Scope::Settings {
+            if IsWindowVisible(self.edit) != 0 {
+                ShowWindow(self.edit, SW_HIDE);
+            }
+            return;
+        }
+        if IsWindowVisible(self.edit) == 0 {
+            ShowWindow(self.edit, SW_SHOWNOACTIVATE);
         }
         let dim = self.layout(hwnd).edit();
         if child_rect(hwnd, self.edit) != Some(dim) {
@@ -316,6 +356,8 @@ impl State {
                 self.refresh_colors(h);
             }
             self.edit_layout(h, false);
+            self.update_mount_motion(h);
+            self.transfer_notice(h);
             let l = self.layout(h);
             self.scroll = l.scroll;
             self.invalidate(h);
@@ -342,6 +384,60 @@ impl State {
         }
         false
     }
+    unsafe fn update_mount_motion(&mut self, h: HWND) {
+        let snap = self.ctl.snapshot();
+        let visible = snap.ready && snap.scope != Scope::Settings;
+        if (!self.smoke || self.smoke_settings.has_started_animation())
+            && visible
+            && !self.mounted_drive
+        {
+            let now = Instant::now();
+            let transition = crate::motion::Transition::enter(crate::motion::Effect::Content, now);
+            if transition.is_active(now, self.motion_policy()) {
+                self.motion = Some(transition);
+                SetTimer(h, MOTION_TIMER, crate::motion::FRAME_INTERVAL_MS, None);
+            }
+        }
+        if !visible {
+            self.motion = None;
+            KillTimer(h, MOTION_TIMER);
+        }
+        self.mounted_drive = visible;
+    }
+
+    fn motion_policy(&self) -> crate::motion::Policy {
+        if self.smoke && self.smoke_settings.has_started_animation() {
+            crate::motion::Policy::from_client_animations(true)
+        } else {
+            client_motion_policy()
+        }
+    }
+
+    fn motion_frame(&self) -> Option<crate::motion::Frame> {
+        let transition = self.motion.as_ref()?;
+        Some(transition.sample(Instant::now(), self.motion_policy()))
+    }
+
+    unsafe fn content_hit(&self, h: HWND, x: i32, y: i32) -> Hit {
+        let l = self.layout(h);
+        let bounds = l.motion_body();
+        let (x, y) = if bounds.contains(x, y) {
+            if let Some(frame) = self.motion_frame() {
+                let (dx, dy) = crate::motion_surface::shift(frame, l.dpi);
+                let mapped = (x - dx, y - dy);
+                if !bounds.contains(mapped.0, mapped.1) {
+                    return Hit::Nothing;
+                }
+                mapped
+            } else {
+                (x, y)
+            }
+        } else {
+            (x, y)
+        };
+        l.hit(x, y, self.ctl.snapshot())
+    }
+
     unsafe fn move_scroll(&mut self, h: HWND, delta: i32) {
         let a = self.layout(h);
         let target = self.scroll.saturating_add(delta).clamp(0, a.max_scroll);
@@ -371,12 +467,53 @@ impl State {
                     self.dispatch(h, Action::ClearSelection);
                 }
             }
-            Hit::Nav(i) => self.dispatch(h, Action::Navigate(paint::NAV[i])),
+            Hit::Nav(i) => {
+                let scope = paint::NAV[i];
+                if scope == Scope::Settings {
+                    self.open_settings(h);
+                } else {
+                    self.dispatch(h, Action::Navigate(scope));
+                }
+            }
             Hit::Brand => self.dispatch(h, Action::Navigate(Scope::Drive)),
-            Hit::Settings => self.dispatch(h, Action::Navigate(Scope::Settings)),
+            Hit::Settings => self.open_settings(h),
             Hit::Search => self.focus_search(),
             Hit::New => self.new_menu(h, pos),
             Hit::Refresh => self.dispatch(h, Action::Refresh),
+            Hit::CheckAll => {
+                let deselect = !frame.rows.is_empty() && frame.selected.len() == frame.rows.len();
+                self.dispatch(
+                    h,
+                    if deselect {
+                        Action::ClearSelection
+                    } else {
+                        Action::SelectAll
+                    },
+                );
+            }
+            Hit::EmptyUpload => {
+                if frame.permits("upload") {
+                    let paths = file_dialog(h, false, None);
+                    if !paths.is_empty() {
+                        self.dispatch(h, Action::Upload(paths));
+                    }
+                }
+            }
+            Hit::EmptyCreate => {
+                if frame.permits("create_folder") {
+                    let lang = frame.language;
+                    if let Some(name) = input_dialog(
+                        h,
+                        self.depth,
+                        lang.text("New folder", "Новая папка"),
+                        lang.text("Name", "Имя"),
+                        "",
+                        false,
+                    ) {
+                        self.dispatch(h, Action::CreateFolder(name));
+                    }
+                }
+            }
             Hit::List => self.dispatch(h, Action::SetGrid(false)),
             Hit::Grid => self.dispatch(h, Action::SetGrid(true)),
             Hit::Theme => {
@@ -986,6 +1123,33 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         return DefWindowProcW(h, msg, w, l);
     }
     let data = &*p;
+    if msg == crate::desktop_platform::TRAY_CALLBACK_MESSAGE {
+        desktop_host::handle_tray(h, data, w, l);
+        return 0;
+    }
+    let reset_tray = data
+        .state
+        .try_borrow()
+        .ok()
+        .and_then(|s| s.desktop.taskbar_created)
+        .is_some_and(|id| id == msg);
+    if reset_tray {
+        let show = data.state.try_borrow_mut().ok().is_some_and(|mut s| {
+            let failure = s
+                .desktop
+                .tray
+                .as_ref()
+                .is_some_and(|tray| tray.reattach().is_err());
+            if failure {
+                s.desktop.tray.take();
+            }
+            failure
+        });
+        if show {
+            ShowWindow(h, SW_RESTORE);
+        }
+        return 0;
+    }
     match msg {
         WM_SIZE | WM_EXITSIZEMOVE => {
             data.queue_geometry(h);
@@ -1067,28 +1231,70 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
+            if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
+                a.paint_settings(h, dc);
+                EndPaint(h, &ps);
+                return 0;
+            }
             if !dc.is_null() {
                 let frame = a.ctl.snapshot();
                 let layout = a.layout(h);
                 let dirty = Rect::from_win(ps.rcPaint);
-                let observed = paint::render(
-                    dc,
-                    layout,
-                    dirty,
-                    frame,
-                    a.hover,
-                    a.colors,
-                    &a.error,
-                    auth_label(frame),
-                    frame.permits("login_qr"),
-                    a.smoke && frame.ready && frame.catalog_loaded,
-                );
-                if a.smoke
-                    && frame.ready
-                    && frame.catalog_loaded
-                    && dirty == layout.client
-                    && observed.drawn
-                {
+                let motion_sample = a.motion_frame();
+                let animated = motion_sample.is_some_and(|frame_motion| {
+                    crate::motion_surface::composite_enter(
+                        dc,
+                        layout.client,
+                        layout.motion_body(),
+                        layout.dpi,
+                        frame_motion,
+                        a.colors.background,
+                        |surface| {
+                            paint::render(
+                                surface,
+                                layout,
+                                layout.client,
+                                frame,
+                                a.hover,
+                                a.colors,
+                                &a.error,
+                                auth_label(frame),
+                                frame.permits("login_qr"),
+                                false,
+                            )
+                            .drawn
+                        },
+                    )
+                });
+                let observed = if animated {
+                    paint::PaintResult {
+                        drawn: true,
+                        explicitly_cleared: false,
+                    }
+                } else {
+                    paint::render(
+                        dc,
+                        layout,
+                        dirty,
+                        frame,
+                        a.hover,
+                        a.colors,
+                        &a.error,
+                        auth_label(frame),
+                        frame.permits("login_qr"),
+                        a.smoke && frame.ready && frame.catalog_loaded,
+                    )
+                };
+                let ready = frame.ready && frame.catalog_loaded;
+                if a.smoke && animated {
+                    if let Some(sample) = motion_sample {
+                        if let Err(error) = settings_smoke::record(h, &mut a, layout, sample) {
+                            a.smoke_error = Some(error);
+                            PostMessageW(h, WM_CLOSE, 0, 0);
+                        }
+                    }
+                }
+                if a.smoke && ready && !animated && dirty == layout.client && observed.drawn {
                     a.paint_seq = a.paint_seq.saturating_add(1);
                     a.last_full_paint = Some(PaintEvidence {
                         serial: a.paint_seq,
@@ -1100,6 +1306,19 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             }
             EndPaint(h, &ps);
+            return 0;
+        }
+        WM_TIMER if w == MOTION_TIMER => {
+            let region = a.layout(h).motion_body();
+            InvalidateRect(h, &region.win(), 0);
+            if !a
+                .motion
+                .as_ref()
+                .is_some_and(|motion| motion.is_active(Instant::now(), a.motion_policy()))
+            {
+                a.motion = None;
+                KillTimer(h, MOTION_TIMER);
+            }
             return 0;
         }
         WM_TIMER if w == PULSE => {
@@ -1115,13 +1334,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.wheel %= 120;
             if steps != 0 {
                 let step = paint::px(a.depth, 144);
-                a.move_scroll(h, -steps * step);
+                if a.ctl.snapshot().scope == Scope::Settings {
+                    a.settings_move(h, -steps * step);
+                } else {
+                    a.move_scroll(h, -steps * step);
+                }
             }
             return 0;
         }
+        WM_MOUSEMOVE if a.ctl.snapshot().scope == Scope::Settings => return 0,
         WM_MOUSEMOVE => {
             let (x, y) = coords(l);
-            let next = a.layout(h).hit(x, y, a.ctl.snapshot());
+            let next = a.content_hit(h, x, y);
             if a.hover != next {
                 if a.hover == Hit::Nothing && next != Hit::Nothing {
                     let mut track = TRACKMOUSEEVENT {
@@ -1150,6 +1374,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.hover = Hit::Nothing;
             return 0;
         }
+        WM_LBUTTONUP if a.ctl.snapshot().scope == Scope::Settings => {
+            let (x, y) = coords(l);
+            if let Some(hit) = a.settings_layout(h).hit(x, y) {
+                a.settings_action(h, hit);
+            }
+            return 0;
+        }
+        WM_LBUTTONDBLCLK if a.ctl.snapshot().scope == Scope::Settings => return 0,
         WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
             if msg == WM_LBUTTONUP && a.ignore_release {
                 a.ignore_release = false;
@@ -1160,7 +1392,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
 
             let (x, y) = coords(l);
-            let hit = a.layout(h).hit(x, y, a.ctl.snapshot());
+            let hit = a.content_hit(h, x, y);
             let mut point = POINT { x, y };
             ClientToScreen(h, &mut point);
             // Dispatch selection on button-up. A double-click opens only actual entries.
@@ -1169,6 +1401,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
+        WM_CONTEXTMENU if a.ctl.snapshot().scope == Scope::Settings => return 0,
         WM_CONTEXTMENU => {
             let (sx, sy) = coords(l);
             let p = if sx == -1 && sy == -1 {
@@ -1178,7 +1411,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             };
             let mut c = p;
             ScreenToClient(h, &mut c);
-            let d = a.layout(h).hit(c.x, c.y, a.ctl.snapshot());
+            let d = a.content_hit(h, c.x, c.y);
             if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
                 a.row_menu(h, i, p);
             } else if !a.ctl.snapshot().selected.is_empty() {
@@ -1187,7 +1420,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_KEYDOWN => {
-            if a.key(h, w as u16) {
+            if a.ctl.snapshot().scope == Scope::Settings {
+                if a.settings_key(h, w as u16) {
+                    return 0;
+                }
+            } else if a.key(h, w as u16) {
                 return 0;
             }
         }
@@ -1208,7 +1445,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_DESTROY => {
+            a.desktop.tray.take();
             KillTimer(h, PULSE);
+            KillTimer(h, MOTION_TIMER);
             PostQuitMessage(0);
             return 0;
         }
@@ -1343,6 +1582,29 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
             return;
         }
         let l = s.layout(h);
+        if s.smoke_results.len() == SMOKE_STEPS.len()
+            && s.ready_at
+                .is_some_and(|time| time.elapsed() >= Duration::from_millis(2250))
+        {
+            match settings_smoke::advance(h, &mut s) {
+                Ok(false) => return,
+                Err(error) => {
+                    s.smoke_error = Some(error);
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                    return;
+                }
+                Ok(true) => {
+                    if let Err(error) = visual_smoke(h, &s, l) {
+                        s.smoke_error = Some(error);
+                    } else {
+                        s.confirmed_smoke = true;
+                        s.smoke_offline_ready = offline_ready;
+                    }
+                    PostMessageW(h, WM_CLOSE, 0, 0);
+                    return;
+                }
+            }
+        }
         let Some(paint) = s
             .last_full_paint
             .filter(|e| e.client == l.client && e.dpi == l.dpi)
@@ -1373,7 +1635,7 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                 None
             }
         } else {
-            let ready = *s.ready_at.get_or_insert(now);
+            s.ready_at.get_or_insert(now);
             if let Some(step) = SMOKE_STEPS.get(s.smoke_results.len()).copied() {
                 s.smoke_pending = Some(SmokePending {
                     step,
@@ -1382,14 +1644,6 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                     geometry: s.geometry_seq,
                 });
                 Some(Next::Step(step))
-            } else if ready.elapsed() >= Duration::from_millis(2250) {
-                if let Err(error) = visual_smoke(h, &s, l) {
-                    s.smoke_error = Some(error);
-                } else {
-                    s.confirmed_smoke = true;
-                    s.smoke_offline_ready = offline_ready;
-                }
-                Some(Next::Close)
             } else {
                 None
             }
@@ -1450,7 +1704,11 @@ fn visual_smoke(h: HWND, state: &State, l: Layout) -> Result<(), String> {
     Ok(())
 }
 
-fn report_resize_smoke(steps: &[SmokeStep], offline_ready: bool) -> Result<(), String> {
+fn report_resize_smoke(
+    steps: &[SmokeStep],
+    offline_ready: bool,
+    settings: &settings_smoke::SettingsSmoke,
+) -> Result<(), String> {
     let Some(path) = std::env::var_os("RE_TELEDRIVE_RESIZE_SMOKE_REPORT").map(PathBuf::from) else {
         return Ok(());
     };
@@ -1462,7 +1720,7 @@ fn report_resize_smoke(steps: &[SmokeStep], offline_ready: bool) -> Result<(), S
         return Err("The resize smoke did not complete all four transitions.".into());
     }
     let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
-       "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready});
+       "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1512,15 +1770,17 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
             DestroyWindow(win);
             return Err("The desktop work area could not host the native resize smoke.".into());
         }
-        ShowWindow(
-            win,
-            if smoke_test {
-                SW_SHOWNOACTIVATE
-            } else {
-                SW_SHOW
-            },
-        );
-        UpdateWindow(win);
+        if smoke_test {
+            ShowWindow(win, SW_SHOWNOACTIVATE);
+            UpdateWindow(win);
+        } else {
+            {
+                let mut state = data.state.borrow_mut();
+                state.desktop.taskbar_created = crate::desktop_platform::taskbar_created_message();
+                state.desktop.tray = crate::desktop_platform::TrayIcon::install(win).ok();
+            }
+            desktop_host::initial_visibility(win, &data);
+        }
         let mut message = MSG::default();
         loop {
             let r = GetMessageW(&mut message, null_mut(), 0, 0);
@@ -1543,7 +1803,8 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                         SetFocus(win);
                         continue;
                     }
-                    if message.wParam as u16 == VK_TAB {
+                    if message.wParam as u16 == VK_TAB && s.ctl.snapshot().scope != Scope::Settings
+                    {
                         if input {
                             SetFocus(win);
                         } else {
@@ -1555,8 +1816,12 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
             }
             TranslateMessage(&message);
             DispatchMessageW(&message);
-            if smoke_test && IsWindow(win) != 0 {
-                advance_resize_smoke(win, &data);
+            if IsWindow(win) != 0 {
+                if smoke_test {
+                    advance_resize_smoke(win, &data);
+                } else {
+                    desktop_host::initial_visibility(win, &data);
+                }
             }
         }
         let s = data.state.borrow();
@@ -1569,7 +1834,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                     "Native HWND smoke test did not verify and paint four window sizes.".into(),
                 );
             }
-            report_resize_smoke(&s.smoke_results, s.smoke_offline_ready)?;
+            report_resize_smoke(&s.smoke_results, s.smoke_offline_ready, &s.smoke_settings)?;
         }
         Ok(())
     }

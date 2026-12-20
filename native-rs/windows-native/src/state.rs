@@ -364,6 +364,44 @@ impl StorageSummary {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DesktopPrefs {
+    pub start_minimized: bool,
+    pub notifications_enabled: bool,
+    pub notifications_background_only: bool,
+}
+impl Default for DesktopPrefs {
+    fn default() -> Self {
+        Self {
+            start_minimized: false,
+            notifications_enabled: true,
+            notifications_background_only: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopPreference {
+    StartMinimized,
+    NotificationsEnabled,
+    NotificationsBackgroundOnly,
+}
+impl DesktopPreference {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::StartMinimized => "startMinimizedToTray",
+            Self::NotificationsEnabled => "notificationsEnabled",
+            Self::NotificationsBackgroundOnly => "notificationsBackgroundOnly",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferNotice {
+    Uploaded,
+    Downloaded,
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub scope: Scope,
@@ -384,6 +422,8 @@ pub struct Snapshot {
     pub usage_bytes: u64,
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
+    pub desktop: DesktopPrefs,
+    pub transfer_notice: Option<(u64, TransferNotice)>,
     pub auth: Auth,
     pub category: Option<FileCategory>,
     pub filters: SearchFilters,
@@ -415,6 +455,8 @@ impl Snapshot {
             usage_bytes: 0,
             sync_interval: SyncInterval::default(),
             storage_summary: None,
+            desktop: DesktopPrefs::default(),
+            transfer_notice: None,
             auth: Auth::Starting,
             category: None,
             filters: SearchFilters::default(),
@@ -518,6 +560,7 @@ pub enum Action {
     SetTheme(Theme),
     SetLanguage(Language),
     SetSyncInterval(SyncInterval),
+    SetDesktopPreference(DesktopPreference, bool),
     LoginPhone(String),
     LoginCode(String),
     LoginPassword(String),
@@ -543,6 +586,7 @@ impl Action {
                 | Self::SetTheme(_)
                 | Self::SetLanguage(_)
                 | Self::SetSyncInterval(_)
+                | Self::SetDesktopPreference(_, _)
                 | Self::LoginPhone(_)
                 | Self::LoginCode(_)
                 | Self::LoginPassword(_)

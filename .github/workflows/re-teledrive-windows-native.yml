@@ -132,6 +132,17 @@ jobs:
                   raise ValueError("grow, shrink, maximize and restore must all pass in order")
               if report.get("offline_ready") is not True:
                   raise ValueError("normal offline library readiness was not confirmed")
+              if sys.argv[2] == "initial-launch":
+                  if report.get("settings_exercised") is not True:
+                      raise ValueError("native settings input and rendering were not confirmed")
+                  motion = report.get("motion_paints")
+                  if type(motion) is not int or motion < 2:
+                      raise ValueError("the returning native Drive did not animate")
+              elif sys.argv[2] == "reopen-same-profile":
+                  if report.get("settings_reopened") is not True:
+                      raise ValueError("the second process did not read the saved background theme")
+              else:
+                  raise ValueError("unexpected Windows smoke launch")
               for check in checks:
                   count = report.get(check)
                   if type(count) is not int or count < len(stages):
@@ -141,6 +152,9 @@ jobs:
               raise SystemExit(1) from None
           print("Native Windows offline library ready; resize passed: " + ", ".join(stages) + "; " +
                 ", ".join(f"{name}={report[name]}" for name in checks))
+          print("Settings exercised: " + str(report["settings_exercised"]) +
+                "; settings persisted after reopen: " + str(report["settings_reopened"]) +
+                "; actually composited entrance frames: " + str(report["motion_paints"]))
           '@
 
           function Invoke-OfflineSmoke([string]$launchName) {
@@ -154,8 +168,11 @@ jobs:
             $start.RedirectStandardError = $true
             $start.Environment['RE_TELEDRIVE_RESIZE_SMOKE_REPORT'] = $report
             $start.Environment.Remove('RE_TELEDRIVE_VISUAL_SMOKE_DIR') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_EXPECT_DARK_REOPEN') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
+            } else {
+              $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
             $start.ArgumentList.Add('--smoke-test')
             $start.ArgumentList.Add('--profile')
@@ -204,7 +221,7 @@ jobs:
               }
             }
 
-            $resizeEvidenceVerifier | python - $report
+            $resizeEvidenceVerifier | python - $report $launchName
             if ($LASTEXITCODE -ne 0) { throw "Packaged Windows GUI did not prove readiness and resize checks for $launchName." }
           }
 
@@ -226,6 +243,9 @@ jobs:
           path: |
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/settings-appearance.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/motion-early.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/motion-late.png
           if-no-files-found: error
           include-hidden-files: false
           retention-days: 7

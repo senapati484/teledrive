@@ -5,7 +5,7 @@ import pathlib
 import struct
 import zlib
 
-ALLOWED = ("drive-dark", "drive-light")
+ALLOWED = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late")
 LIMIT = 12 * 1024**2 + 54
 
 
@@ -64,8 +64,11 @@ def main():
     cli.add_argument("output", type=pathlib.Path)
     args = cli.parse_args()
     frames = [parse(args.source / f"{name}.bmp") for name in ALLOWED]
+    check(all(frame[:2] == frames[0][:2] for frame in frames), "window resized during visual checks")
     check(frames[0][:2] == frames[1][:2] and frames[0][2] != frames[1][2],
           "light and dark frames must have the same dimensions and different pixels")
+    check(frames[0][2] != frames[2][2], "moving to Settings did not change the frame")
+    check(frames[3][2] != frames[4][2], "the two actually rendered entrance frames are identical")
     args.output.mkdir()
     for name, (w, h, bgra) in zip(ALLOWED, frames, strict=True):
         with (args.output / f"{name}.png").open("xb") as f:
