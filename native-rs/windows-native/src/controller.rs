@@ -4,14 +4,15 @@
 use crate::backup_runtime::{BackupRuntime, wait_tick};
 use crate::proxy_config::ProxyRoute;
 use crate::state::{
-    Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model, Preview, ProxyChange,
-    ProxyFeedback, QrCode, Row, Scope, SearchSuggestions, Snapshot,
+    Action, Auth, Language, LoginIssue, LoginStartupCase, Mode, Model, NativeWriteOffer, Preview,
+    ProxyChange, ProxyFeedback, QrCode, Row, Scope, SearchSuggestions, Snapshot,
 };
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
 use re_teledrive::native_session::{
-    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, OwnedConnectionRoute,
-    ProfileOpenIssue, Session, TelegramApplication, classify_profile_open,
+    LocalFolderImportError, NativeConnectIssue, NativeTelegramSettings, NativeWriteAccess,
+    NativeWriteIssue, OwnedConnectionRoute, ProfileOpenIssue, Session, TelegramApplication,
+    classify_profile_open,
 };
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -156,7 +157,7 @@ impl QueueItem {
 /// Parent pinned before showing the native name dialog. The fields are not
 /// caller-controlled, and the actor must still recheck them before writing.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct FolderCreateTarget {
+pub struct FolderCreateTarget {
     mode: Mode,
     path: String,
     id: Option<String>,
@@ -173,6 +174,7 @@ pub struct Controller {
     stop: watch::Sender<bool>,
     mailbox: Shared,
     worker: Option<JoinHandle<()>>,
+    worker_failed: bool,
     pending_io: bool,
     pending_views: usize,
     visible_thumbnails: Vec<String>,
@@ -241,6 +243,7 @@ impl Controller {
             stop,
             mailbox,
             worker: Some(worker),
+            worker_failed: false,
             pending_io: true,
             pending_views: 0,
             visible_thumbnails: Vec::new(),
@@ -317,7 +320,7 @@ impl Controller {
         Some(result)
     }
 
-    pub(crate) fn capture_folder_create_target(&self) -> Result<FolderCreateTarget, String> {
+    pub fn capture_folder_create_target(&self) -> Result<FolderCreateTarget, String> {
         let frame = &self.snapshot;
         folder_creation_allowed(frame)?;
         let path = cat::normalize_path(frame.path());
@@ -340,7 +343,7 @@ impl Controller {
         })
     }
 
-    pub(crate) fn dispatch_folder_create_at(
+    pub fn dispatch_folder_create_at(
         &mut self,
         target: FolderCreateTarget,
         name: String,
@@ -354,6 +357,28 @@ impl Controller {
     pub fn dispatch(&mut self, action: Action) -> Result<(), String> {
         if self.closing {
             return Err("RE-TeleDrive is closing".into());
+        }
+        if matches!(&action, Action::PrepareRemoteWrites)
+            && !self.snapshot.can_request_native_write()
+        {
+            return Err(native_write_feedback(
+                self.snapshot.language,
+                NativeWriteIssue::Unavailable,
+            )
+            .into());
+        }
+        if let Action::EnableRemoteWrites { offer } | Action::CancelRemoteWrites { offer } = &action
+            && !self
+                .snapshot
+                .native_write_offer
+                .as_ref()
+                .is_some_and(|current| current.serial == *offer)
+        {
+            return Err(native_write_feedback(
+                self.snapshot.language,
+                NativeWriteIssue::StaleOffer,
+            )
+            .into());
         }
         if matches!(&action, Action::LoginCode(_)) {
             // A form must attach the generation for which it accepted input.
@@ -530,11 +555,13 @@ impl Controller {
             let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
             self.sender = None;
             self.snapshot.login_recovery = false;
+            self.snapshot.native_write_offer = None;
             self.pending_views = 0;
             self.pending_thumbnails = false;
             self.quick_pending = false;
             self.quick_displayed = None;
             if !self.closing && (panicked || self.snapshot.auth != Auth::Unavailable) {
+                self.worker_failed = true;
                 self.snapshot.auth = Auth::Unavailable;
                 self.snapshot.login_challenge = 0;
                 self.snapshot.login_issue = self
@@ -581,6 +608,12 @@ impl Controller {
             self.snapshot.busy = true;
         }
     }
+    /// The worker ended unexpectedly and the controller reported it. Normal
+    /// window shutdown and expected login recovery/profile errors are excluded.
+    pub fn worker_failed(&self) -> bool {
+        self.worker_failed
+    }
+
     pub fn shutdown_ready(&self) -> bool {
         self.worker.as_ref().is_none_or(JoinHandle::is_finished)
     }
@@ -598,6 +631,11 @@ async fn sync_catalog(session: &mut Session, m: &mut Model) -> Result<(), String
         .await
         .map_err(|_| "Could not read the complete catalog; no changes were made".to_owned())?;
     m.frame.catalog_loaded = true;
+    if m.frame.mode.is_telegram() {
+        // Drive, not only Settings, needs its exact active Telegram channel
+        // to decide whether an explicit edit-authorization offer is possible.
+        storage_summary(session, m).await;
+    }
     Ok(())
 }
 async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
@@ -605,7 +643,17 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
         .command(json!({"action":"state"}))
         .await
         .map_err(|_| "Could not read the private profile".to_owned())?;
+    if m.frame.mode.is_telegram() {
+        m.frame.mode = if session.native_write_enabled() {
+            Mode::TelegramWritable
+        } else {
+            Mode::TelegramReadOnly
+        };
+    }
     m.refresh_state(&v);
+    if !m.frame.ready {
+        m.frame.storage_summary = None;
+    }
     let (issue, attempt) = session.native_login_outcome();
     m.frame.login_issue = issue.map(login_issue);
     m.frame.login_attempt = attempt;
@@ -970,6 +1018,7 @@ async fn run_actor(
     let mut quick_catalog = QuickCatalog::default();
     let mut thumbnails = ThumbnailQueue::default();
     let mut thumbnail_serial = 0;
+    let mut native_write = NativeWriteFlow::default();
     while !*stop.borrow() {
         sync.configure(&m.frame, tokio::time::Instant::now());
         let backup_delay = backup.delay();
@@ -1012,6 +1061,7 @@ async fn run_actor(
                         m.frame.rows.clear();
                         m.clear_selection();
                     }
+                    native_write.reconcile(&mut m.frame);
                     publish(out, m.frame.clone(), false, 0);
                     continue;
                 },
@@ -1191,12 +1241,23 @@ async fn run_actor(
         }
         let rebuild = match action {
             action if action.is_io() => {
-                let result =
-                    if let (Action::CreateFolder(name), Some(target)) = (&action, folder_target) {
-                        create_folder_at(&mut session, &mut m, target, name).await
-                    } else {
-                        io_action(action, &mut session, &mut m, &profile, out).await
-                    };
+                let result = match action {
+                    Action::CreateFolder(name) if folder_target.is_some() => {
+                        create_folder_at(
+                            &mut session,
+                            &mut m,
+                            folder_target.expect("captured target"),
+                            &name,
+                        )
+                        .await
+                    }
+                    action @ (Action::PrepareRemoteWrites
+                    | Action::EnableRemoteWrites { .. }
+                    | Action::CancelRemoteWrites { .. }) => {
+                        tokio::select! { biased; _ = stop.changed() => break, r = native_write.apply(action, &mut session, &mut m) => r }
+                    }
+                    other => io_action(other, &mut session, &mut m, &profile, out).await,
+                };
                 if refresh {
                     sync.ran(tokio::time::Instant::now(), result.is_ok());
                 }
@@ -1235,6 +1296,7 @@ async fn run_actor(
             }
         }
         m.frame.busy = false;
+        native_write.reconcile(&mut m.frame);
         publish(out, m.frame.clone(), io, if io { 0 } else { count });
     }
     backup.shutdown().await;
@@ -1524,6 +1586,107 @@ fn folder_id(files: &[TeleFile], path: &str) -> Result<Option<String>, String> {
     }
     Ok(Some(id))
 }
+fn native_write_feedback(l: Language, issue: NativeWriteIssue) -> &'static str {
+    match issue {
+        NativeWriteIssue::Unavailable => l.text("Telegram editing is not available here.", "В этом режиме нельзя изменять диск Telegram."),
+        NativeWriteIssue::OwnershipRequired => l.text("You must own the selected private Telegram channel.", "Вы должны быть владельцем выбранного закрытого канала Telegram."),
+        NativeWriteIssue::VerificationUnavailable => l.text("Could not verify the current Telegram account or channel. Editing is still disabled.", "Не удалось проверить аккаунт или канал Telegram. Изменения по-прежнему отключены."),
+        NativeWriteIssue::CatalogUnavailable => l.text("This channel does not have a complete, supported catalog for editing. Nothing was changed.", "В канале нет полного поддерживаемого каталога для записи. Ничего не изменилось."),
+        NativeWriteIssue::StaleOffer => l.text("This confirmation expired or the drive changed. Open it again.", "Подтверждение устарело или диск изменился. Откройте его заново."),
+    }
+}
+
+#[derive(Default)]
+struct NativeWriteFlow {
+    serial: u64,
+    pending: Option<(u64, NativeWriteAccess)>,
+}
+impl NativeWriteFlow {
+    fn reconcile(&mut self, frame: &mut Snapshot) {
+        if self.pending.as_ref().is_some_and(|(_, access)| {
+            !frame.can_request_native_write()
+                || access.is_expired()
+                || frame.storage_summary.and_then(|s| s.channel_id) != Some(access.channel_id())
+        }) {
+            self.pending = None;
+        }
+        if self.pending.is_none() {
+            frame.native_write_offer = None;
+        }
+    }
+
+    async fn apply(
+        &mut self,
+        action: Action,
+        session: &mut Session,
+        m: &mut Model,
+    ) -> Result<String, String> {
+        self.reconcile(&mut m.frame);
+        let l = m.frame.language;
+        let rejected = |issue| native_write_feedback(l, issue).to_owned();
+        match action {
+            Action::PrepareRemoteWrites => {
+                self.pending = None;
+                m.frame.native_write_offer = None;
+                if !m.frame.can_request_native_write() {
+                    return Err(rejected(NativeWriteIssue::Unavailable));
+                }
+                let serial = self
+                    .serial
+                    .checked_add(1)
+                    .ok_or_else(|| rejected(NativeWriteIssue::Unavailable))?;
+                let access = session
+                    .prepare_native_write_access()
+                    .await
+                    .map_err(rejected)?;
+                if m.frame.storage_summary.and_then(|s| s.channel_id) != Some(access.channel_id()) {
+                    return Err(rejected(NativeWriteIssue::StaleOffer));
+                }
+                self.serial = serial;
+                m.frame.native_write_offer = Some(NativeWriteOffer {
+                    serial,
+                    title: access.title().to_owned(),
+                    channel_id: access.channel_id(),
+                });
+                self.pending = Some((serial, access));
+                Ok(String::new())
+            }
+            Action::EnableRemoteWrites { offer } => {
+                if !self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(serial, _)| *serial == offer)
+                {
+                    return Err(rejected(NativeWriteIssue::StaleOffer));
+                }
+                let (_, access) = self.pending.take().expect("matching one-shot offer");
+                m.frame.native_write_offer = None;
+                session
+                    .enable_native_write_access(access)
+                    .await
+                    .map_err(rejected)?;
+                Ok(l.text(
+                    "Telegram editing enabled for this session. Nothing was changed yet.",
+                    "Запись в Telegram разрешена на этот сеанс. Пока ничего не изменилось.",
+                )
+                .into())
+            }
+            Action::CancelRemoteWrites { offer } => {
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(serial, _)| *serial == offer)
+                {
+                    self.pending = None;
+                    m.frame.native_write_offer = None;
+                }
+                Ok(ready_text(m))
+            }
+            _ => Err(rejected(NativeWriteIssue::Unavailable)),
+        }
+    }
+}
+
 fn folder_target_changed(l: Language) -> &'static str {
     l.text(
         "The destination changed. Open the intended folder and try again.",

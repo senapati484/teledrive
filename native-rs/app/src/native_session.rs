@@ -153,6 +153,59 @@ pub struct NativeTelegramSettings {
     pub application: TelegramApplication,
 }
 
+/// Typed, non-sensitive failures for the local owner of a native live session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeWriteIssue {
+    Unavailable,
+    OwnershipRequired,
+    VerificationUnavailable,
+    CatalogUnavailable,
+    StaleOffer,
+}
+impl std::fmt::Display for NativeWriteIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unavailable => "Telegram editing is not available for this session",
+            Self::OwnershipRequired => "The selected storage must be a private channel you own",
+            Self::VerificationUnavailable => {
+                "Ownership or current Telegram account could not be verified"
+            }
+            Self::CatalogUnavailable => {
+                "A complete supported writable catalog could not be verified"
+            }
+            Self::StaleOffer => "The storage confirmation has expired or the session changed",
+        })
+    }
+}
+impl std::error::Error for NativeWriteIssue {}
+
+/// One opaque consent candidate minted by the connected native Session.
+/// Kept in the actor; the window may display only its title and channel ID.
+/// No serialized token, credentials, or remote authority are created here.
+pub struct NativeWriteAccess {
+    pub(crate) scope: std::sync::Arc<()>,
+    pub(crate) account_id: i64,
+    pub(crate) channel_id: i64,
+    pub(crate) title: String,
+    pub(crate) until: std::time::Instant,
+}
+impl NativeWriteAccess {
+    pub fn channel_id(&self) -> i64 {
+        self.channel_id
+    }
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn is_expired(&self) -> bool {
+        std::time::Instant::now() >= self.until
+    }
+    pub(crate) fn matches(&self, scope: &std::sync::Arc<()>, channel_id: i64) -> bool {
+        std::sync::Arc::ptr_eq(&self.scope, scope)
+            && self.channel_id == channel_id
+            && !self.is_expired()
+    }
+}
+
 /// Non-sensitive diagnostics for opening a profile. Only a conflicting
 /// operating-system lock may be retried automatically by a frontend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +338,28 @@ impl Session {
     /// requesting another code still requires a separate, explicit command.
     pub async fn change_native_login_phone(&mut self) -> Result<(), SessionError> {
         self.app.change_native_login_phone().await
+    }
+
+    /// Prepare a read-only permission check for the exact currently loaded
+    /// Telegram storage. This cannot authorize a write on its own.
+    pub async fn prepare_native_write_access(
+        &mut self,
+    ) -> Result<NativeWriteAccess, NativeWriteIssue> {
+        self.app.prepare_native_write_access().await
+    }
+
+    /// Consume the owner's explicit confirmation. Verify the same account,
+    /// exact owned channel and complete compatible catalog before changing
+    /// policy. This action itself never publishes anything to Telegram.
+    pub async fn enable_native_write_access(
+        &mut self,
+        offer: NativeWriteAccess,
+    ) -> Result<(), NativeWriteIssue> {
+        self.app.enable_native_write_access(offer).await
+    }
+
+    pub fn native_write_enabled(&self) -> bool {
+        self.app.native_write_enabled()
     }
 
     /// Snapshot of the current catalog. Until an explicit live sync, it may be empty.
@@ -726,6 +801,68 @@ mod route_tests {
             (Some(NativeConnectIssue::MissingConfiguration), 0)
         );
         assert!(storage::lock(&profile).is_err());
+        assert!(!profile.join("account").exists());
+    }
+
+    #[tokio::test]
+    async fn granting_native_writes_requires_the_same_live_session_channel_and_unexpired_offer() {
+        use std::{
+            sync::Arc,
+            time::{Duration, Instant},
+        };
+        let scope = Arc::new(());
+        let now = Instant::now();
+        let offer = NativeWriteAccess {
+            scope: scope.clone(),
+            account_id: 1,
+            channel_id: 5,
+            title: "Synthetic".into(),
+            until: now + Duration::from_secs(60),
+        };
+        assert!(offer.matches(&scope, 5));
+        assert!(!offer.matches(&scope, 6));
+        assert!(!offer.matches(&Arc::new(()), 5));
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("local");
+        let mut s = Session::open(local.clone(), false, false).await.unwrap();
+        assert!(matches!(
+            s.prepare_native_write_access().await,
+            Err(NativeWriteIssue::Unavailable)
+        ));
+        assert_eq!(
+            s.enable_native_write_access(offer).await,
+            Err(NativeWriteIssue::Unavailable)
+        );
+        assert!(!s.native_write_enabled());
+        assert!(!local.join("account").exists());
+        let expired = NativeWriteAccess {
+            scope: scope.clone(),
+            account_id: 1,
+            channel_id: 5,
+            title: String::new(),
+            until: now,
+        };
+        assert!(!expired.matches(&scope, 5));
+
+        let profile = tmp.path().join("live-recovery");
+        let mut s = Session::open_native_login(profile.clone(), true, false, |_| {
+            Err(NativeConnectIssue::MissingConfiguration)
+        })
+        .await
+        .unwrap();
+        assert!(matches!(
+            s.prepare_native_write_access().await,
+            Err(NativeWriteIssue::Unavailable)
+        ));
+        assert_eq!(
+            s.enable_native_write_access(expired).await,
+            Err(NativeWriteIssue::Unavailable)
+        );
+        assert!(!s.native_write_enabled());
+        assert_eq!(
+            s.native_login_outcome(),
+            (Some(NativeConnectIssue::MissingConfiguration), 0)
+        );
         assert!(!profile.join("account").exists());
     }
 
