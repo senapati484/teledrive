@@ -419,16 +419,9 @@ fn folder_fixture(r: &Row) -> bool {
 }
 
 fn file_fixture(r: &Row, leaf: &str, parent: &str) -> bool {
-    r.name == leaf
-        && r.path
-            == if parent == "/" {
-                format!("/{leaf}")
-            } else {
-                format!("{parent}/{leaf}")
-            }
-        && !r.is_dir
-        && r.size == BODY.len() as u64
-        && unmodified(r)
+    // Row::from_file keeps the parent path for a file and the complete
+    // path only for a directory. Name and exact parent are separate checks.
+    r.name == leaf && r.path == parent && !r.is_dir && r.size == BODY.len() as u64 && unmodified(r)
 }
 
 fn unmodified(r: &Row) -> bool {
@@ -801,6 +794,30 @@ mod tests {
         for pair in GESTURES.windows(2) {
             assert_ne!(pair[0].expected, pair[1].expected);
         }
+    }
+
+    #[test]
+    fn file_witness_requires_the_exact_separate_leaf_and_parent() {
+        let mut witness = Row {
+            id: "synthetic".into(),
+            name: HIDDEN.into(),
+            path: FOLDER_PATH.into(),
+            mime: "text/plain".into(),
+            is_dir: false,
+            starred: false,
+            archived: false,
+            trashed: false,
+            size: BODY.len() as u64,
+            modified: 0,
+        };
+        assert!(file_fixture(&witness, HIDDEN, FOLDER_PATH));
+        assert!(!file_fixture(&witness, HIDDEN, "/"));
+        assert!(!file_fixture(&witness, B, FOLDER_PATH));
+        witness.path = format!("{FOLDER_PATH}/{HIDDEN}");
+        assert!(!file_fixture(&witness, HIDDEN, FOLDER_PATH));
+        witness.path = FOLDER_PATH.into();
+        witness.is_dir = true;
+        assert!(!file_fixture(&witness, HIDDEN, FOLDER_PATH));
     }
 
     #[test]
