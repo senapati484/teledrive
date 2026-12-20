@@ -2136,6 +2136,276 @@ unsafe fn render_table_row(
     }
 }
 
+// Only wide table-scroll paints use these opaque exact-pixel row interiors.
+// Cold full frames and the grid/thumbnail renderer remain untouched.
+const TABLE_TILE_COUNT: usize = 24;
+const TABLE_TILE_BYTES: usize = 12 * 1024 * 1024;
+const TABLE_TILE_FILL_PER_FRAME: usize = 3;
+
+struct TableTile {
+    index: usize,
+    selected: bool,
+    hot: bool,
+    name: String,
+    mime: String,
+    directory: bool,
+    starred: bool,
+    size: u64,
+    modified: u64,
+    bytes: usize,
+    pixels: crate::motion_surface::Surface,
+}
+impl TableTile {
+    fn matches(&self, item: &Row, selected: bool, hot: bool) -> bool {
+        self.selected == selected
+            && self.hot == hot
+            && self.name == item.name
+            && self.mime == item.mime
+            && self.directory == item.is_dir
+            && self.starred == item.starred
+            && self.size == item.size
+            && self.modified == item.modified
+    }
+}
+struct TableTiles {
+    rows: Vec<TableTile>,
+    path: String,
+    scope: Scope,
+    language: Language,
+    width: i32,
+    client_width: i32,
+    row_height: i32,
+    dpi: u32,
+    palette: [u32; 14],
+    fonts: Rc<Fonts>,
+}
+fn table_palette_key(p: Palette) -> [u32; 14] {
+    [
+        p.background,
+        p.surface,
+        p.text,
+        p.secondary_text,
+        p.secondary,
+        p.muted,
+        p.active,
+        p.active_text,
+        p.primary,
+        p.primary_text,
+        p.border,
+        p.danger,
+        u32::from(p.dark),
+        u32::from(p.high_contrast),
+    ]
+}
+impl TableTiles {
+    fn matches(&self, l: Layout, s: &Snapshot, f: &Rc<Fonts>, p: Palette) -> bool {
+        !l.grid
+            && s.ready
+            && s.catalog_loaded
+            && !s.rows.is_empty()
+            && self.path == s.path()
+            && self.scope == s.scope
+            && self.language == s.language
+            && self.width == l.list.w
+            && self.client_width == l.client.w
+            && self.row_height == l.row_h
+            && self.dpi == l.dpi
+            && self.palette == table_palette_key(p)
+            && Rc::ptr_eq(&self.fonts, f)
+    }
+}
+thread_local! {
+    static TABLE_TILES: RefCell<Option<TableTiles>> = const { RefCell::new(None) };
+    static TABLE_TILE_CACHE_ENABLED: Cell<bool> = const { Cell::new(true) };
+}
+pub(crate) fn set_table_tile_cache_enabled(enabled: bool) {
+    TABLE_TILE_CACHE_ENABLED.with(|option| option.set(enabled));
+    if !enabled {
+        retire_table_row_surfaces();
+    }
+}
+pub(crate) fn retire_table_row_surfaces() {
+    let _ = TABLE_TILES.try_with(|state| {
+        if let Ok(mut entry) = state.try_borrow_mut() {
+            entry.take();
+        }
+    });
+}
+
+fn row_tile_clip(l: Layout, row: Rect, dirty: Rect) -> Option<(Rect, Rect)> {
+    let body = row.inset(1, 0);
+    let clip = body.overlap(l.list)?.overlap(dirty)?;
+    // At the rounded table perimeter the base is not uniformly p.surface.
+    // Never cover those pixels or the one-pixel side strokes with a tile.
+    let padding = l.p(10);
+    (clip.y >= l.table_header().y + padding && clip.bottom() <= l.list.bottom() - padding)
+        .then_some((body, clip))
+}
+
+unsafe fn copy_row_tile(
+    target: HDC,
+    tile: &crate::motion_surface::Surface,
+    body: Rect,
+    clip: Rect,
+) -> bool {
+    unsafe {
+        BitBlt(
+            target,
+            clip.x,
+            clip.y,
+            clip.w,
+            clip.h,
+            tile.dc,
+            clip.x - body.x,
+            clip.y - body.y,
+            SRCCOPY,
+        ) != 0
+    }
+}
+
+unsafe fn paint_cached_table_rows(
+    dc: HDC,
+    l: Layout,
+    dirty: Rect,
+    s: &Snapshot,
+    h: Hit,
+    f: &Rc<Fonts>,
+    p: Palette,
+) -> bool {
+    // Only reuse solid pixel tiles inside our own ordinary compatible
+    // memory frame. The final renderer still publishes one complete frame.
+    if l.list.w < l.p(340)
+        || l.row_h <= 0
+        || s.path().len() > 4096
+        || f.row.is_null()
+        || f.small.is_null()
+        || unsafe {
+            GetObjectType(dc) != OBJ_MEMDC as u32
+                || GetGraphicsMode(dc) != GM_COMPATIBLE
+                || GetMapMode(dc) != MM_TEXT
+                || GetDeviceCaps(dc, BITSPIXEL as i32) != 32
+                || GetDeviceCaps(dc, PLANES as i32) != 1
+        }
+    {
+        return false;
+    }
+    let Some(byte_count) = usize::try_from(l.list.w - 2)
+        .ok()
+        .and_then(|w| w.checked_mul(l.row_h as usize))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|&bytes| bytes <= TABLE_TILE_BYTES / 4)
+    else {
+        return false;
+    };
+    TABLE_TILES
+        .try_with(|slot| {
+            let Ok(mut cache) = slot.try_borrow_mut() else {
+                return false;
+            };
+            if !cache.as_ref().is_some_and(|old| old.matches(l, s, f, p)) {
+                *cache = Some(TableTiles {
+                    rows: Vec::new(),
+                    path: s.path().to_owned(),
+                    scope: s.scope,
+                    language: s.language,
+                    width: l.list.w,
+                    client_width: l.client.w,
+                    row_height: l.row_h,
+                    dpi: l.dpi,
+                    palette: table_palette_key(p),
+                    fonts: Rc::clone(f),
+                });
+            }
+            let tiles = &mut cache.as_mut().expect("installed table tile bank").rows;
+            let first = ((l.scroll / l.row_h) as usize).saturating_sub(3);
+            let last = ((l.scroll.saturating_add(l.list.h) / l.row_h) as usize).saturating_add(4);
+            tiles.retain(|r| (first..=last).contains(&r.index));
+            let mut budget = TABLE_TILE_FILL_PER_FRAME;
+            for i in l.visible(dirty) {
+                let item = &s.rows[i];
+                let selected = s.selected.contains(&item.id);
+                let hot =
+                    !selected && matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
+                let row = l.cell(i);
+                if let Some((body, clip)) = row_tile_clip(l, row, dirty) {
+                    if let Some(ix) = tiles.iter().position(|r| r.index == i) {
+                        let found = &tiles[ix];
+                        if found.matches(item, selected, hot)
+                            && unsafe { copy_row_tile(dc, &found.pixels, body, clip) }
+                        {
+                            continue;
+                        }
+                        // New snapshot fields, hover/selection or a device
+                        // rejected the old source. Never publish a stale tile.
+                        tiles.swap_remove(ix);
+                    }
+                    if budget > 0 && item.name.len() <= 4096 && item.mime.len() <= 256 {
+                        budget -= 1;
+                        let extent = Rect::new(0, 0, body.w, body.h);
+                        if let Some(tile) =
+                            unsafe { crate::motion_surface::Surface::new(dc, extent) }
+                            && unsafe { crate::motion_surface::fill(tile.dc, extent, p.surface) }
+                        {
+                            unsafe {
+                                render_table_row(
+                                    tile.dc,
+                                    l,
+                                    Rect::new(-1, 0, row.w, row.h),
+                                    item,
+                                    selected,
+                                    hot,
+                                    s.language,
+                                    f,
+                                    p,
+                                );
+                            }
+                            if unsafe { copy_row_tile(dc, &tile, body, clip) } {
+                                if tiles.len() >= TABLE_TILE_COUNT
+                                    || tiles.iter().map(|r| r.bytes).sum::<usize>()
+                                        > TABLE_TILE_BYTES - byte_count
+                                {
+                                    // Keep current visible rows rather than a
+                                    // history of every file scrolled past.
+                                    let pivot = (l.scroll / l.row_h) as usize;
+                                    if let Some(ix) = tiles
+                                        .iter()
+                                        .enumerate()
+                                        .max_by_key(|(_, r)| r.index.abs_diff(pivot))
+                                        .map(|(ix, _)| ix)
+                                    {
+                                        tiles.swap_remove(ix);
+                                    }
+                                }
+                                if tiles.len() < TABLE_TILE_COUNT
+                                    && tiles.iter().map(|r| r.bytes).sum::<usize>()
+                                        <= TABLE_TILE_BYTES - byte_count
+                                {
+                                    tiles.push(TableTile {
+                                        index: i,
+                                        selected,
+                                        hot,
+                                        name: item.name.clone(),
+                                        mime: item.mime.clone(),
+                                        directory: item.is_dir,
+                                        starred: item.starred,
+                                        size: item.size,
+                                        modified: item.modified,
+                                        bytes: byte_count,
+                                        pixels: tile,
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                }
+                unsafe { render_table_row(dc, l, row, item, selected, hot, s.language, f, p) };
+            }
+            true
+        })
+        .unwrap_or(false)
+}
+
 /// Source-side center crop matches object-cover without ever making GDI stretch
 /// to an oversized temporary destination for an extreme-aspect-ratio image.
 fn thumbnail_crop(width: u32, height: u32, dest: Rect) -> Option<Rect> {
@@ -3104,8 +3374,9 @@ unsafe fn paint_drive_viewport(
     dirty: Rect,
     s: &Snapshot,
     h: Hit,
-    f: &Fonts,
+    f: &Rc<Fonts>,
     p: Palette,
+    tile_rows: bool,
 ) {
     unsafe {
         let lang = s.language;
@@ -3138,7 +3409,11 @@ unsafe fn paint_drive_viewport(
                     false,
                 );
             }
-            for i in l.visible(dirty) {
+            let cached = tile_rows
+                && !l.grid
+                && saved > 0
+                && paint_cached_table_rows(dc, l, dirty, s, h, f, p);
+            for i in l.visible(dirty).filter(|_| !cached) {
                 let row = &s.rows[i];
                 let active = s.selected.contains(&row.id);
                 let hot = matches!(h,Hit::Cell(n)|Hit::Check(n)|Hit::RowMenu(n) if n==i);
@@ -3193,12 +3468,32 @@ unsafe fn paint_body(
     unsafe {
         let f = Fonts::cached(l.dpi, font_quality());
         let lang = s.language;
+        if l.grid || !s.ready || !s.catalog_loaded || s.rows.is_empty() {
+            retire_table_row_surfaces();
+        } else {
+            let _ = TABLE_TILES.try_with(|slot| {
+                if let Ok(mut cached) = slot.try_borrow_mut()
+                    && cached.as_ref().is_some_and(|old| !old.matches(l, s, &f, p))
+                {
+                    cached.take();
+                }
+            });
+        }
         if only_drive_viewport(l, dirty, s) {
             // This region is inside the panel, away from its rounded
             // perimeter. Continue to paint the exact body/card border and
             // the scrollbar, not any background chrome or labels.
             fill(dc, dirty, p.surface);
-            paint_drive_viewport(dc, l, dirty, s, h, &f, p);
+            paint_drive_viewport(
+                dc,
+                l,
+                dirty,
+                s,
+                h,
+                &f,
+                p,
+                TABLE_TILE_CACHE_ENABLED.with(Cell::get),
+            );
             return;
         }
         fill(dc, dirty, p.background);
@@ -3768,7 +4063,7 @@ unsafe fn paint_body(
                 let n = format!("{} {}  ▾", s.selected.len(), t(lang, "selected", "выбрано"));
                 text(dc, l.selection(1), &n, f.regular, p.active_text, false);
             }
-            paint_drive_viewport(dc, l, dirty, s, h, &f, p);
+            paint_drive_viewport(dc, l, dirty, s, h, &f, p, false);
         }
         let foot = Rect::new(l.list.x, l.sheet.bottom() - l.p(31), l.list.w, l.p(24));
         let status = if !detail.is_empty() {
@@ -4000,6 +4295,212 @@ mod tests {
                 assert_eq!(dirty.pixel(view.x, view.y - 1), OLD);
                 assert_eq!(dirty.pixel(view.x, view.bottom()), OLD);
             }
+        }
+    }
+
+    #[test]
+    fn table_tile_crop_keeps_native_side_strokes_and_rounded_perimeter() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144, 192] {
+            let client = Rect::new(0, 0, px(dpi, 1140), px(dpi, 615));
+            let l = Layout::new(client, dpi, &s, 0);
+            let first = Rect::new(l.list.x, l.list.y - l.p(9), l.list.w, l.row_h);
+            let (body, clipped) = row_tile_clip(l, first, l.list).unwrap();
+            assert_eq!(body.x, first.x + 1);
+            assert_eq!(body.right(), first.right() - 1);
+            assert_eq!(clipped.x, body.x);
+            assert_eq!(clipped.y, l.list.y);
+            assert_eq!(clipped.bottom(), first.bottom());
+            assert_eq!(clipped.y - body.y, l.p(9));
+            let lower = Rect::new(l.list.x, l.list.bottom() - l.p(11), l.list.w, l.row_h);
+            assert_eq!(row_tile_clip(l, lower, l.list), None);
+            let flat_only = Rect::new(lower.x, lower.y, lower.w, l.p(11) - l.p(10));
+            let (_, clipped) = row_tile_clip(l, lower, flat_only).unwrap();
+            assert_eq!(clipped.bottom(), l.list.bottom() - l.p(10));
+        }
+    }
+
+    #[test]
+    fn warm_table_row_tiles_match_the_original_translated_viewport_every_rgb_pixel() {
+        use crate::motion_surface::Surface;
+
+        // Read the staging DIB in one batch, not one slow GetPixel per pixel.
+        struct Capture {
+            dc: HDC,
+            old: HGDIOBJ,
+            bitmap: HBITMAP,
+            bits: *mut u8,
+            bytes: usize,
+        }
+        impl Capture {
+            unsafe fn new(clip: Rect) -> Self {
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: clip.w,
+                        biHeight: -clip.h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                unsafe {
+                    let dc = CreateCompatibleDC(null_mut());
+                    assert!(!dc.is_null());
+                    let mut raw = null_mut();
+                    let map = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut raw, null_mut(), 0);
+                    assert!(!map.is_null() && !raw.is_null());
+                    let old = SelectObject(dc, map);
+                    assert!(!old.is_null() && old as isize != -1);
+                    assert_ne!(SetViewportOrgEx(dc, -clip.x, -clip.y, null_mut()), 0);
+                    Self {
+                        dc,
+                        old,
+                        bitmap: map,
+                        bits: raw.cast(),
+                        bytes: clip.w as usize * clip.h as usize * 4,
+                    }
+                }
+            }
+            fn pixels(&self) -> &[u8] {
+                assert_ne!(unsafe { GdiFlush() }, 0);
+                unsafe { std::slice::from_raw_parts(self.bits, self.bytes) }
+            }
+        }
+        impl Drop for Capture {
+            fn drop(&mut self) {
+                unsafe {
+                    SelectObject(self.dc, self.old);
+                    DeleteObject(self.bitmap);
+                    DeleteDC(self.dc);
+                }
+            }
+        }
+
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.busy = false;
+        s.catalog_loaded = true;
+        s.language = Language::Russian;
+        s.rows = (0..48)
+            .map(|i| Row {
+                id: format!("row-{i}"),
+                name: format!(
+                    "Файл [#{i}] — very.long.fully.visible.or.ellipsized letter ü and Ж.txt"
+                ),
+                path: "/".into(),
+                is_dir: i % 5 == 0,
+                size: 1234 + i * 50_000,
+                modified: 1_706_745_600_000 + i * 86_400_000,
+                mime: if i % 3 == 0 {
+                    "image/png"
+                } else {
+                    "text/plain"
+                }
+                .into(),
+                starred: i % 2 == 0,
+                archived: false,
+                trashed: false,
+            })
+            .collect();
+        for (dpi, dark) in [(96, false), (144, true)] {
+            retire_table_row_surfaces();
+            s.rows[0].name = "Первый файл (исходный).txt".into();
+            s.rows[0].mime = "text/plain".into();
+            s.selected = vec!["row-2".into()];
+            let mut first_tile = None;
+            let p = Palette::standard(dark);
+            for trial in 0..4 {
+                if trial == 2 {
+                    s.selected = vec!["row-0".into(), "row-4".into()];
+                    s.rows[0].name = "Первый файл (обновлён).png".into();
+                    s.rows[0].mime = "image/png".into();
+                    s.rows[0].is_dir = false;
+                    s.rows[0].starred = false;
+                    s.rows[0].size += 21;
+                    s.rows[0].modified += 86_400_000;
+                }
+                let client = Rect::new(0, 0, px(dpi, 1140), px(dpi, 615));
+                let l = Layout::new(client, dpi, &s, px(dpi, 12 + trial * 6));
+                let dirty = Rect::new(
+                    l.list.x + i32::from(trial == 3),
+                    l.list.y,
+                    l.scrollbar().unwrap().track.right() - l.list.x - i32::from(trial == 3),
+                    l.list.h,
+                );
+                let hot = if trial < 2 {
+                    Hit::RowMenu(2)
+                } else {
+                    Hit::Cell(1)
+                };
+                let f = Fonts::cached(dpi, ANTIALIASED_QUALITY as u32);
+                unsafe {
+                    let direct = Capture::new(dirty);
+                    let fast = Capture::new(dirty);
+                    for (capture, cache) in [(&direct, false), (&fast, true)] {
+                        let source = Surface::new(capture.dc, dirty).unwrap();
+                        assert!(crate::motion_surface::fill(source.dc, dirty, p.surface));
+                        if trial == 3 {
+                            assert!(
+                                ExcludeClipRect(
+                                    source.dc,
+                                    dirty.x + 2,
+                                    dirty.y + 1,
+                                    dirty.x + 11,
+                                    dirty.y + 7,
+                                ) > NULLREGION as i32,
+                            );
+                        }
+                        paint_drive_viewport(source.dc, l, dirty, &s, hot, &f, p, cache);
+                        assert!(source.copy_to(capture.dc, dirty));
+                    }
+                    // Unused high byte in BI_RGB is not a visual alpha channel.
+                    for (ix, (expected, actual)) in direct
+                        .pixels()
+                        .chunks_exact(4)
+                        .zip(fast.pixels().chunks_exact(4))
+                        .enumerate()
+                    {
+                        assert_eq!(
+                            &actual[..3],
+                            &expected[..3],
+                            "cached 32-bit GDI row differs at dpi={dpi}, trial={trial}, x={}, y={}",
+                            dirty.x + (ix % dirty.w as usize) as i32,
+                            dirty.y + (ix / dirty.w as usize) as i32,
+                        );
+                    }
+                }
+                TABLE_TILES.with(|slot| {
+                    let borrow = slot.borrow();
+                    let list = &borrow.as_ref().expect("real row cache used").rows;
+                    assert!(list.len() <= TABLE_TILE_COUNT);
+                    assert!(list.iter().map(|r| r.bytes).sum::<usize>() <= TABLE_TILE_BYTES);
+                    let zero = list
+                        .iter()
+                        .find(|r| r.index == 0)
+                        .expect("clipped first row cached");
+                    if trial == 0 {
+                        first_tile = Some(zero.pixels.dc);
+                    } else if trial == 1 {
+                        assert_eq!(
+                            Some(zero.pixels.dc),
+                            first_tile,
+                            "repeated row rerasterized"
+                        );
+                    } else {
+                        assert!(
+                            zero.matches(&s.rows[0], true, false),
+                            "stale row survived snapshot"
+                        );
+                    }
+                });
+            }
+            retire_table_row_surfaces();
+            TABLE_TILES.with(|slot| assert!(slot.borrow().is_none()));
         }
     }
 
