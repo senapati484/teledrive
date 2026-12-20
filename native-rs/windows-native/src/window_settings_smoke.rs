@@ -12,6 +12,7 @@ enum Stage {
     ScrollDown,
     ScrollUp,
     SaveTheme,
+    AllSettings,
     RapidSettings,
     LeavingCompactSection,
     Returning,
@@ -47,6 +48,7 @@ pub(super) struct SettingsSmoke {
     pub filter_reflow_verified: bool,
     rapid_index: usize,
     fixed_chrome: Vec<u32>,
+    panes: PaneProof,
     seen_settings: Option<Section>,
     seen_drive: Option<Scope>,
     chip_before: Vec<u32>,
@@ -67,7 +69,11 @@ struct BurstBody {
 }
 impl SettingsSmoke {
     pub(super) fn phase(&self) -> String {
-        format!("{:?} / rapid index {}", self.stage, self.rapid_index)
+        let pane = self.panes.trial.as_ref().map(|v| v.section);
+        format!(
+            "{:?} / pane {pane:?} / rapid index {}",
+            self.stage, self.rapid_index
+        )
     }
 
     /// Seed resize evidence stays static. Only the separate real HWND route
@@ -78,6 +84,16 @@ impl SettingsSmoke {
 
     pub fn has_started_animation(&self) -> bool {
         self.stage == Stage::Returning
+    }
+
+    pub(super) fn panes_report(&self) -> serde_json::Value {
+        serde_json::json!({
+            "full_sections": self.panes.full_sections,
+            "reduced_sections": self.panes.reduced_sections,
+            "stopped_sections": self.panes.stopped_sections,
+            "corner_checks": self.panes.corner_checks,
+            "timing": interval_report(self.panes.timed_frames, &self.panes.gaps)
+        })
     }
 }
 
@@ -138,6 +154,262 @@ unsafe fn click_panel(h: HWND, s: &State, hit: SettingsHit) -> Result<(), String
         .ok_or_else(|| format!("Settings smoke target missing: {hit:?}."))?;
     click(h, wanted.rect)
 }
+#[derive(Default)]
+struct PaneProof {
+    index: usize,
+    trial: Option<PaneTrial>,
+    corners: Vec<u32>,
+    full_sections: Vec<&'static str>,
+    reduced_sections: Vec<&'static str>,
+    stopped_sections: Vec<&'static str>,
+    corner_checks: usize,
+    timed_frames: usize,
+    gaps: Vec<Duration>,
+}
+struct PaneTrial {
+    section: Section,
+    started: Instant,
+    generation: Option<u64>,
+    previous_present: Option<Instant>,
+    first_body: Option<(f32, Vec<u32>)>,
+    changed: bool,
+    settled: Option<Vec<u32>>,
+    stop_probe_posted: bool,
+    stopped: bool,
+}
+
+const ALL_SECTIONS: [Section; 9] = [
+    Section::Account,
+    Section::Backup,
+    Section::Security,
+    Section::General,
+    Section::Network,
+    Section::Appearance,
+    Section::Language,
+    Section::Storage,
+    Section::About,
+];
+
+fn interval_report(presentations: usize, gaps: &[Duration]) -> serde_json::Value {
+    let mut ordered: Vec<_> = gaps.iter().map(|t| t.as_secs_f64() * 1000.0).collect();
+    ordered.sort_by(f64::total_cmp);
+    let n = ordered.len();
+    let median = (n != 0).then(|| {
+        if n % 2 == 0 {
+            (ordered[n / 2 - 1] + ordered[n / 2]) / 2.0
+        } else {
+            ordered[n / 2]
+        }
+    });
+    let p95 = (n != 0).then(|| ordered[(n * 95).div_ceil(100) - 1]);
+    let round = |ms: f64| (ms * 1000.0).round() / 1000.0;
+    let estimated_slots = ordered
+        .iter()
+        .map(|&gap| (gap / (1000.0 / 60.0)).round().max(1.0) as usize)
+        .sum::<usize>();
+    serde_json::json!({
+        "kind": "consecutive HWND EndPaint timestamps within the same pane transition; not display FPS",
+        "presented_frames": presentations,
+        "interval_samples": n,
+        "median_ms": median.map(round),
+        "p95_ms": p95.map(round),
+        "max_ms": ordered.last().copied().map(round),
+        "estimated_nominal_16_7ms_slots": estimated_slots,
+        "estimated_extra_nominal_16_7ms_slots": estimated_slots.saturating_sub(n)
+    })
+}
+
+/// Outside, antialiased edge, and inside of each fixed rounded pane corner.
+/// <=7 DIP vertically excludes the scrollbar, which starts at 8 DIP.
+unsafe fn corner_pixels(
+    h: HWND,
+    l: &crate::settings_panel::SettingsLayout,
+) -> Result<Vec<u32>, String> {
+    let p = |n| paint::px(l.dpi, n);
+    let (sheet, radius) = l
+        .sheet_contour()
+        .ok_or("Settings corner proof needs the native desktop sheet.")?;
+    if sheet.w < p(96) || sheet.h < p(40) || radius < p(16) {
+        return Err("Settings corner proof needs the real rounded sheet.".into());
+    }
+    let left = sheet.x;
+    let right = sheet.right() - 1;
+    let top = sheet.y;
+    let bottom = sheet.bottom() - 1;
+    let offsets = [
+        (0, 0),
+        (2, 1),
+        (4, 3),
+        (7, 4),
+        (10, 6),
+        (13, 7),
+        (16, 3),
+        (20, 2),
+        (22, 4),
+    ];
+    GdiFlush();
+    let dc = GetDC(h);
+    if dc.is_null() {
+        return Err("Could not sample the Settings window corners.".into());
+    }
+    let mut pixels = Vec::with_capacity(4 * offsets.len());
+    for (x, y, dx, dy) in [
+        (left, top, 1, 1),
+        (right, top, -1, 1),
+        (left, bottom, 1, -1),
+        (right, bottom, -1, -1),
+    ] {
+        for (u, v) in offsets {
+            pixels.push(GetPixel(dc, x + dx * p(u), y + dy * p(v)));
+        }
+    }
+    ReleaseDC(h, dc);
+    if pixels.contains(&u32::MAX)
+        || pixels
+            .chunks_exact(offsets.len())
+            .any(|corner| corner.iter().all(|p| *p == corner[0]))
+    {
+        return Err("At least one Settings corner had no readable rounded mask.".into());
+    }
+    Ok(pixels)
+}
+
+fn pane_region(l: &crate::settings_panel::SettingsLayout) -> Result<Rect, String> {
+    let body = l
+        .motion_content()
+        .ok_or("The selected Settings shell has no real body.")?;
+    let v = l.viewport;
+    let x = body.x.max(v.x);
+    let y = body.y.max(v.y);
+    let p = |n| paint::px(l.dpi, n);
+    let right = body.right().min(v.right()).min(x + p(380));
+    let bottom = body.bottom().min(v.bottom()).min(y + p(110));
+    (right - x >= p(70) && bottom - y >= p(38))
+        .then(|| Rect::new(x, y, right - x, bottom - y))
+        .ok_or("The real Settings title/details did not fit within the visible pane.".into())
+}
+
+unsafe fn start_pane(h: HWND, s: &mut State, index: usize) -> Result<(), String> {
+    let section = ALL_SECTIONS[index];
+    if section == s.settings.active {
+        return Err("Settings suite would not mount a new destination.".into());
+    }
+    s.smoke_settings.panes.index = index;
+    s.smoke_settings.panes.trial = Some(PaneTrial {
+        section,
+        started: Instant::now(),
+        generation: None,
+        previous_present: None,
+        first_body: None,
+        changed: false,
+        settled: None,
+        stop_probe_posted: false,
+        stopped: false,
+    });
+    s.smoke_settings.stage = Stage::AllSettings;
+    click_panel(h, s, SettingsHit::Navigate(section))
+}
+
+unsafe fn start_all_panes(h: HWND, s: &mut State) -> Result<(), String> {
+    let l = s.settings_layout(h);
+    s.smoke_settings.panes.corners = corner_pixels(h, &l)?;
+    start_pane(h, s, 0)
+}
+
+unsafe fn verify_pane_corners(
+    h: HWND,
+    s: &mut State,
+    l: &crate::settings_panel::SettingsLayout,
+) -> Result<(), String> {
+    let expected = &s.smoke_settings.panes.corners;
+    let actual = corner_pixels(h, l)?;
+    if actual != *expected {
+        let changed = actual.iter().zip(expected).position(|(a, b)| a != b);
+        return Err(format!(
+            "Settings corner mask changed during a real paint of {:?} at sample {changed:?}.",
+            l.section
+        ));
+    }
+    s.smoke_settings.panes.corner_checks += 1;
+    Ok(())
+}
+
+/// Timestamp immediately after the owner presents and ends its paint.
+/// Sparse body probes only until motion is proven, or at static boundaries.
+unsafe fn record_all_panes(
+    hwnd: HWND,
+    s: &mut State,
+    sample: Option<Frame>,
+    composited: bool,
+    timestamp: Instant,
+) -> Result<(), String> {
+    let l = s.settings_layout(hwnd);
+    verify_pane_corners(hwnd, s, &l)?;
+    let section = s.settings.active;
+    let generation = s.settings_entrance_generation();
+    let pane = &mut s.smoke_settings.panes;
+    let Some(trial) = pane.trial.as_mut().filter(|v| v.section == section) else {
+        return Ok(()); // possible queued paint of prior pane before the click.
+    };
+    if let Some(frame) = sample {
+        if expected_reopen() {
+            return Err(format!("Reduced Motion unexpectedly animated {section:?}."));
+        }
+        if !composited || trial.settled.is_some() {
+            return Err(format!(
+                "Settings {section:?} did not present its active frame, or restarted after settling."
+            ));
+        }
+        let generation = generation.ok_or("Settings animation had no current accepted mount.")?;
+        if trial.generation.is_some_and(|prev| prev != generation) {
+            return Err(format!(
+                "Settings {section:?} presented a stale or restarted generation."
+            ));
+        }
+        trial.generation = Some(generation);
+        if let Some(previous) = trial.previous_present.replace(timestamp)
+            && timestamp > previous
+            && pane.gaps.len() < 1024
+        {
+            pane.gaps.push(timestamp - previous);
+        }
+        pane.timed_frames += 1;
+        if !trial.changed && (0.045..0.992).contains(&frame.opacity) {
+            let body = burst_pixels(hwnd, pane_region(&l)?)?;
+            if !body.iter().all(|p| *p == body[0]) {
+                if let Some((alpha, first)) = &trial.first_body {
+                    if frame.opacity > *alpha + 0.010 && body != *first {
+                        trial.changed = true;
+                    }
+                } else {
+                    trial.first_body = Some((frame.opacity, body));
+                }
+            }
+        }
+    } else {
+        if composited {
+            return Err("A static Settings frame was marked as animated.".into());
+        }
+        if trial.settled.is_none() || trial.stop_probe_posted && !trial.stopped {
+            let body = burst_pixels(hwnd, pane_region(&l)?)?;
+            if body.iter().all(|p| *p == body[0]) {
+                return Err(format!("The real {section:?} Settings pane was blank."));
+            }
+            if let Some(last) = &trial.settled {
+                if *last != body {
+                    return Err(format!(
+                        "Settings {section:?} moved after its transition was supposed to stop."
+                    ));
+                }
+                trial.stopped = true;
+            } else {
+                trial.settled = Some(body);
+            }
+        }
+    }
+    Ok(())
+}
+
 const RAPID_SECTIONS: [Section; 4] = [
     Section::Network,
     Section::General,
@@ -312,6 +584,8 @@ pub(super) unsafe fn record_presented(
         return Err("Fixed header pixels changed during rapid tab navigation.".into());
     }
     if s.smoke_settings.stage == Stage::RapidSettings {
+        let l = s.settings_layout(h);
+        verify_pane_corners(h, s, &l)?;
         let Some((section, generation, sample)) = s.smoke_settings.rapid_panel_paint.take() else {
             return Ok(());
         };
@@ -442,8 +716,7 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 }
                 if s.smoke_settings.reduced_paint {
                     s.smoke_settings.reduced_verified = true;
-                    s.smoke_settings.stage = Stage::Done;
-                    return Ok(true);
+                    start_all_panes(h, s)?;
                 }
             } else if s.settings_body_frame().is_none() {
                 if s.smoke_settings.tab_paints < 2 || !s.smoke_settings.tab_late {
@@ -504,9 +777,61 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 return Err("Rapid sidebar smoke expected the ordinary desktop layout.".into());
             }
             s.smoke_settings.fixed_chrome = header_pixels(h, l.dpi)?;
-            click_panel(h, s, SettingsHit::Navigate(RAPID_SECTIONS[0]))?;
-            s.smoke_settings.rapid_index = 0;
-            s.smoke_settings.stage = Stage::RapidSettings;
+            start_all_panes(h, s)?;
+        }
+        Stage::AllSettings => {
+            let trial = s
+                .smoke_settings
+                .panes
+                .trial
+                .as_mut()
+                .ok_or("Missing Settings pane trial.")?;
+            let section = trial.section;
+            if trial.started.elapsed() > Duration::from_secs(3) {
+                return Err(format!(
+                    "Native Settings motion proof timed out for {section:?}."
+                ));
+            }
+            if trial.settled.is_none() {
+                return Ok(false);
+            }
+            if !reopen && !trial.changed {
+                return Err(format!(
+                    "The native {section:?} Settings pane settled without two different intermediate body frames."
+                ));
+            }
+            if !trial.stop_probe_posted {
+                trial.stop_probe_posted = true;
+                InvalidateRect(h, null(), 0);
+                return Ok(false);
+            }
+            if !trial.stopped {
+                return Ok(false);
+            }
+            if s.settings_body_frame().is_some() {
+                return Err(format!(
+                    "Settings {section:?} remained active after a verified static repaint."
+                ));
+            }
+            let key = section.key();
+            if reopen {
+                s.smoke_settings.panes.reduced_sections.push(key);
+            } else {
+                s.smoke_settings.panes.full_sections.push(key);
+            }
+            s.smoke_settings.panes.stopped_sections.push(key);
+            eprintln!("[settings-pane-smoke] {key} verified (reduced={reopen})");
+            let next = s.smoke_settings.panes.index + 1;
+            if next < ALL_SECTIONS.len() {
+                start_pane(h, s, next)?;
+            } else if reopen {
+                s.smoke_settings.stage = Stage::Done;
+                return Ok(true);
+            } else {
+                click_panel(h, s, SettingsHit::Navigate(RAPID_SECTIONS[0]))?;
+                s.smoke_settings.rapid_index = 0;
+                s.smoke_settings.stage = Stage::RapidSettings;
+            }
         }
         Stage::RapidSettings
             if s.smoke_settings.seen_settings
@@ -694,6 +1019,10 @@ pub(super) unsafe fn record_tab(
     sample: Option<Frame>,
     composited: bool,
 ) -> Result<(), String> {
+    let presented = Instant::now();
+    if s.smoke_settings.stage == Stage::AllSettings {
+        return record_all_panes(h, s, sample, composited, presented);
+    }
     if s.smoke_settings.stage == Stage::ScrollDown
         && s.settings.scroll > 0
         && s.settings.scroll < s.settings_scroll_target()
@@ -739,14 +1068,7 @@ pub(super) unsafe fn record_tab(
     } else {
         return Ok(());
     };
-    let l = s.layout(h);
-    crate::visual_evidence::capture(
-        h,
-        &evidence_dir()?.join(name),
-        l.client.w,
-        l.client.h,
-        |dc| s.paint_settings_frame(h, dc, Some(sample)),
-    )
+    copy_presented(h, s, name)
 }
 
 pub(super) unsafe fn record(
@@ -806,4 +1128,32 @@ pub(super) unsafe fn record(
             )
         },
     )
+}
+
+#[cfg(test)]
+mod pane_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn timing_report_uses_intervals_and_not_claimed_monitor_fps() {
+        let v = interval_report(
+            5,
+            &[
+                Duration::from_millis(16),
+                Duration::from_millis(17),
+                Duration::from_millis(32),
+                Duration::from_millis(49),
+            ],
+        );
+        assert_eq!(v["presented_frames"], 5);
+        assert_eq!(v["interval_samples"], 4);
+        assert_eq!(v["median_ms"], 24.5);
+        assert_eq!(v["p95_ms"], 49.0);
+        assert_eq!(v["max_ms"], 49.0);
+        assert_eq!(v["estimated_nominal_16_7ms_slots"], 7);
+        assert_eq!(v["estimated_extra_nominal_16_7ms_slots"], 3);
+        let empty = interval_report(0, &[]);
+        assert!(empty["median_ms"].is_null());
+        assert_eq!(empty["interval_samples"], 0);
+    }
 }

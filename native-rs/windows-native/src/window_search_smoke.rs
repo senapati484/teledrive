@@ -6,11 +6,13 @@ use windows_sys::Win32::UI::Controls::EM_GETSEL;
 enum Stage {
     #[default]
     Start,
+    Hover,
     EmptyFocus,
     Input,
     BlurBeforeClick,
     TextFocus,
     ExitFocus,
+    BlurPaint,
     LightTheme,
     RestoreDark,
     Done,
@@ -22,6 +24,10 @@ pub(super) struct SearchSmoke {
     light: bool,
     pub verified_dark: bool,
     pub verified_light: bool,
+    pub hover_dark_verified: bool,
+    pub hover_light_verified: bool,
+    pub hover_outside_checks: usize,
+    hover_proof: hover::HoverProof,
     pub suggestions_dark_verified: bool,
     pub suggestions_light_verified: bool,
     pub suggestions_open_verified: bool,
@@ -137,6 +143,16 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     match stage {
         Stage::Start => {
             SetWindowTextW(input, wide("").as_ptr());
+            if hover::enabled(s) {
+                hover::begin(h, s)?;
+                go_basic(s, Stage::Hover);
+            } else {
+                ordinary_search_pixel(s, false)?;
+                click_search_icon(h, s)?;
+                go_basic(s, Stage::EmptyFocus);
+            }
+        }
+        Stage::Hover if hover::advance(h, s)? => {
             ordinary_search_pixel(s, false)?;
             click_search_icon(h, s)?;
             go_basic(s, Stage::EmptyFocus);
@@ -171,16 +187,14 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
         }
         Stage::ExitFocus if GetFocus() != input => {
             SetWindowTextW(input, wide("").as_ptr());
-            if s.smoke_search.light {
-                s.smoke_search.verified_light = true;
-                click_theme(h, s)?;
-                go_basic(s, Stage::RestoreDark);
+            if hover::enabled(s) {
+                hover::begin_blur(h, s)?;
+                go_basic(s, Stage::BlurPaint);
             } else {
-                s.smoke_search.verified_dark = true;
-                click_theme(h, s)?;
-                go_basic(s, Stage::LightTheme);
+                finish_theme(h, s)?;
             }
         }
+        Stage::BlurPaint if hover::advance(h, s)? => finish_theme(h, s)?,
         Stage::LightTheme if s.ctl.snapshot().theme == Theme::Light => {
             s.smoke_search.light = true;
             go_basic(s, Stage::Start);
@@ -194,6 +208,23 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     }
     Ok(false)
 }
+
+unsafe fn finish_theme(h: HWND, s: &mut State) -> Result<(), String> {
+    if s.smoke_search.light {
+        s.smoke_search.verified_light = true;
+        click_theme(h, s)?;
+        go_basic(s, Stage::RestoreDark);
+    } else {
+        s.smoke_search.verified_dark = true;
+        click_theme(h, s)?;
+        go_basic(s, Stage::LightTheme);
+    }
+    Ok(())
+}
+
+#[path = "window_edit_hover_smoke.rs"]
+mod hover;
+pub(super) use hover::record_edit_hover_presented;
 
 #[path = "window_search_suggestions_smoke.rs"]
 mod suggestions;
