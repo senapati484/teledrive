@@ -1038,6 +1038,20 @@ fn chip_row(layout: Layout, snapshot: &Snapshot) -> Result<Vec<Rect>, String> {
 
 // Called after both real resize and repaint evidence and outside the default
 // move/size loop. It posts actual mouse/key messages, never invokes setters.
+unsafe fn wheel_screen_position(h: HWND, s: &State) -> Result<LPARAM, String> {
+    let viewport = s.settings_layout(h).viewport;
+    let mut p = POINT {
+        x: viewport.x + viewport.w / 2,
+        y: viewport.y + viewport.h / 2,
+    };
+    if viewport.w <= 0 || viewport.h <= 0 || ClientToScreen(h, &mut p) == 0 {
+        return Err("The Settings wheel fixture could not locate its actual scroll panel.".into());
+    }
+    let x = i16::try_from(p.x).map_err(|_| "Unrepresentable Settings wheel X.")?;
+    let y = i16::try_from(p.y).map_err(|_| "Unrepresentable Settings wheel Y.")?;
+    Ok((x as u16 as isize) | ((y as u16 as isize) << 16))
+}
+
 pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     let reopen = expected_reopen();
     if !is_exercise() && !reopen {
@@ -1087,7 +1101,8 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                         "Cannot exercise wheel scrolling: Appearance unexpectedly fits.".into(),
                     );
                 }
-                if PostMessageW(h, WM_MOUSEWHEEL, ((-120i16 as u16 as usize) << 16), 0) == 0 {
+                let position = wheel_screen_position(h, s)?;
+                if PostMessageW(h, WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, position) == 0 {
                     return Err("Could not send the Settings wheel test.".into());
                 }
                 s.smoke_settings.stage = Stage::ScrollDown;
@@ -1098,7 +1113,8 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 if s.smoke_settings.scroll_intermediates == 0 {
                     return Err("Settings wheel jumped without any intermediate position.".into());
                 }
-                if PostMessageW(h, WM_MOUSEWHEEL, (120usize << 16), 0) == 0 {
+                let position = wheel_screen_position(h, s)?;
+                if PostMessageW(h, WM_MOUSEWHEEL, 120usize << 16, position) == 0 {
                     return Err("Could not reverse the Settings wheel test.".into());
                 }
                 s.smoke_settings.stage = Stage::ScrollUp;

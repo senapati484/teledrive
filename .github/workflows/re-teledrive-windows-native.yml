@@ -122,7 +122,10 @@ jobs:
 
           stages = ["grow", "shrink", "maximize", "restore"]
           checks = ["paint_checks", "edit_checks", "hit_checks", "pixel_checks"]
-          tabs_mode = {"tabs-polling": "polling", "tabs-event": "event"}.get(sys.argv[2])
+          launch = sys.argv[2]
+          settings_scroll_run = launch in {"settings-scroll", "settings-scroll-reference"}
+          uncached_scroll = launch in {"long-drive-scroll-reference", "settings-scroll-reference"}
+          tabs_mode = {"tabs-polling": "polling", "tabs-event": "event"}.get(launch)
           report_limit = (24 if tabs_mode else 16) * 1024  # independently bounded synthetic evidence
           try:
               path = Path(sys.argv[1])
@@ -139,6 +142,33 @@ jobs:
               report = json.loads(raw.decode("utf-8"))
               if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
                   raise ValueError("expected resize smoke report schema 1")
+              if settings_scroll_run:
+                  if (report.get("settings_scroll_only") is not True or report.get("status") != "passed"
+                      or report.get("offline_ready") is not True or report.get("per_monitor_v2") is not True
+                      or report.get("scroll_caches_enabled") is not (not uncached_scroll)):
+                      raise ValueError("wrong maximized Settings scroll fixture or cache mode")
+                  motion = report.get("settings_scroll", {})
+                  if (motion.get("verified") is not True or motion.get("maximized") is not True
+                      or motion.get("fixture_display_rows") != 5 or motion.get("max_scroll_px", 0) <= 0):
+                      raise ValueError("the genuine long Backup settings panel did not scroll in a maximized HWND")
+                  trials = motion.get("directions", [])
+                  expected = [("paced_down", -120), ("paced_up", 120), ("dense_partial_down", -30)]
+                  if [(x.get("input_pattern"), x.get("signed_wheel_delta")) for x in trials] != expected:
+                      raise ValueError("Settings missing exact paced/dense partial wheel patterns")
+                  for x in trials:
+                      series = x.get("end_paint_intervals", {})
+                      if (x.get("native_clock_stopped") is not True or x.get("untimed_endpoint_pixels_verified") is not True
+                          or x.get("received_messages") != x.get("posted_messages")
+                          or x.get("posted_messages", 0) < 2 or x.get("changed_paints", 0) < 3
+                          or x.get("end_offset_px") != x.get("expected_end_offset_px")
+                          or series.get("count", 0) < 2
+                          or any(type(series.get(k)) not in (float, int) or not math.isfinite(series[k])
+                                 for k in ("median_ms", "p95_ms", "max_ms"))):
+                          raise ValueError("Settings scrolling lacked actual pixel/settle/timing proof: " + x["input_pattern"])
+                  print("Native maximized Settings scrolling (" + ("reference" if uncached_scroll else "cached") + "): "
+                        + json.dumps(motion, sort_keys=True))
+                  raise SystemExit(0)
+
               if tabs_mode:
                   if (report.get("tab_latency_only") is not True or report.get("status") != "passed"
                       or report.get("offline_ready") is not True or report.get("per_monitor_v2") is not True
@@ -181,7 +211,7 @@ jobs:
                   raise SystemExit(0)
 
               initial = sys.argv[2] == "initial-launch"
-              drive_only = sys.argv[2] == "long-drive-scroll"
+              drive_only = launch in {"long-drive-scroll", "long-drive-scroll-reference"}
               if type(report.get("drive_only")) is not bool or report["drive_only"] != drive_only:
                   raise ValueError("incorrect native smoke route")
               if report.get("status") != "passed" or report.get("steps") != ([] if drive_only else stages):
@@ -263,6 +293,8 @@ jobs:
                   if type(suggest_frames) is not int or suggest_frames < 2:
                       raise ValueError("Live Search lacked a genuinely presented animated frame in each theme")
               elif drive_only:
+                  if report.get("scroll_caches_enabled") is not (not uncached_scroll):
+                      raise ValueError("incorrect Drive reference/live cache mode")
                   scroll = report.get("drive_scroll", {})
                   if scroll.get("verified") is not True or scroll.get("fixture_rows") != 128:
                       raise ValueError("normal native scrollbar motion on a 128-row Drive catalog was not verified")
@@ -323,7 +355,8 @@ jobs:
           if initial:
               print("Native Backups Create evidence: " + json.dumps(report["backups_create"], sort_keys=True))
           if drive_only:
-              print("Native Drive scrolling and frame pacing: " + json.dumps(report["drive_scroll"], sort_keys=True))
+              print("Native Drive scrolling and frame pacing (" + ("reference" if uncached_scroll else "cached")
+                    + "): " + json.dumps(report["drive_scroll"], sort_keys=True))
           print("Native Settings panes and frame pacing (clock=" + report["motion_clock"] + "): " +
                 json.dumps(report["settings_panes"], sort_keys=True))
           print("Settings exercised: " + str(report["settings_exercised"]) +
@@ -362,22 +395,37 @@ jobs:
             $start.Environment.Remove('RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_CREATE_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_SETTINGS_SCROLL_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_SCROLL_CACHE_REFERENCE') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
               $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
               $start.Environment['RE_TELEDRIVE_CREATE_SYNTHETIC'] = '1'
-            } elseif ($launchName -eq 'long-drive-scroll') {
+            } elseif ($launchName -in @('long-drive-scroll', 'long-drive-scroll-reference')) {
               $start.Environment['RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC'] = '1'
+            } elseif ($launchName -in @('settings-scroll', 'settings-scroll-reference')) {
+              $start.Environment['RE_TELEDRIVE_SETTINGS_SCROLL_SYNTHETIC'] = '1'
             } elseif ($launchName -in @('tabs-polling', 'tabs-event')) {
               $start.Environment['RE_TELEDRIVE_TAB_LATENCY_SYNTHETIC'] = $launchName.Substring(5)
             } else {
               $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
+            if ($launchName -like '*-reference') {
+              $start.Environment['RE_TELEDRIVE_SCROLL_CACHE_REFERENCE'] = '1'
+            }
+            $diagnosticsPath = $null
+            if ($launchName -in @('settings-scroll', 'settings-scroll-reference')) {
+              $diagnosticsPath = Join-Path $env:LOCALAPPDATA ("retd-local-cadence-" + [Guid]::NewGuid().ToString('N') + '.json')
+              $start.ArgumentList.Add('--frame-report')
+              $start.ArgumentList.Add($diagnosticsPath)
+            }
             $start.ArgumentList.Add('--smoke-test')
             $start.ArgumentList.Add('--profile')
             $launchProfile = if ($launchName -eq 'long-drive-scroll') { $scrollProfile }
-              elseif ($launchName -in @('tabs-polling', 'tabs-event')) { Join-Path $profileDir ($launchName + '-profile') }
-              else { $profile }
+              elseif ($launchName -eq 'long-drive-scroll-reference') { $scrollReference }
+              elseif ($launchName -in @('tabs-polling', 'tabs-event', 'settings-scroll', 'settings-scroll-reference')) {
+                Join-Path $profileDir ($launchName + '-profile')
+              } else { $profile }
             $start.ArgumentList.Add($launchProfile)
             # This run must use neither a connected Telegram account nor application
             # credentials. The in-process smoke test must verify all four resize
@@ -432,6 +480,15 @@ jobs:
 
             $resizeEvidenceVerifier | python - $report $launchName
             if ($LASTEXITCODE -ne 0) { throw "Packaged Windows GUI did not prove readiness and resize checks for $launchName." }
+            if ($diagnosticsPath) {
+              $out = Get-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
+              if ($out.Length -gt 16384 -or $out.Length -eq 0) { throw 'Unexpected local diagnostic report size.' }
+              $diag = Get-Content -LiteralPath $diagnosticsPath -Raw | ConvertFrom-Json -ErrorAction Stop
+              if ($diag.summary.schema -ne 1 -or $diag.summary.groups.maximized_settings.wheel.inputs -lt 2) {
+                throw 'The opt-in local diagnostic did not capture actual maximized Settings wheel input.'
+              }
+              Remove-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
+            }
           }
 
           Invoke-OfflineSmoke 'initial-launch'
@@ -456,7 +513,13 @@ jobs:
           )
           ConvertTo-Json -InputObject $synthetic -Depth 3 -Compress |
             Set-Content -LiteralPath (Join-Path $scrollProfile 'catalog.json') -Encoding utf8NoBOM -ErrorAction Stop
+          $scrollReference = Join-Path $profileDir 'synthetic-long-drive-reference-profile'
+          New-Item -ItemType Directory -Path $scrollReference -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath (Join-Path $scrollProfile 'catalog.json') -Destination (Join-Path $scrollReference 'catalog.json') -ErrorAction Stop
+          Invoke-OfflineSmoke 'long-drive-scroll-reference'
           Invoke-OfflineSmoke 'long-drive-scroll'
+          Invoke-OfflineSmoke 'settings-scroll-reference'
+          Invoke-OfflineSmoke 'settings-scroll'
           Invoke-OfflineSmoke 'tabs-polling'
           Invoke-OfflineSmoke 'tabs-event'
 

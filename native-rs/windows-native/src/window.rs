@@ -10,6 +10,8 @@ mod drive_popup;
 mod drive_scroll_smoke;
 #[path = "window_frame_clock.rs"]
 mod frame_clock;
+#[path = "window_frame_diagnostics.rs"]
+mod frame_diagnostics;
 #[path = "window_new_folder_dialog.rs"]
 mod new_folder_form;
 #[path = "window_proxy_dialog.rs"]
@@ -24,6 +26,8 @@ mod search_popup;
 mod search_smoke;
 #[path = "window_settings.rs"]
 mod settings_host;
+#[path = "window_settings_scroll_perf_smoke.rs"]
+mod settings_scroll_perf_smoke;
 #[path = "window_settings_smoke.rs"]
 mod settings_smoke;
 #[path = "window_tab_latency_smoke.rs"]
@@ -132,6 +136,7 @@ impl WindowData {
     }
     fn queue_settings_retirement(&self, h: HWND) {
         self.settings_retirement_pending.set(true);
+        paint::retire_table_row_surfaces();
         self.flush(h);
     }
     fn flush(&self, h: HWND) {
@@ -298,7 +303,11 @@ struct State {
     smoke_visual_done: bool,
     smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
     smoke_tabs_only: bool,
+    smoke_settings_scroll_only: bool,
+    smoke_settings_scroll_perf: settings_scroll_perf_smoke::SettingsScrollPerfSmoke,
     mailbox_event_active: bool,
+    scroll_caches_enabled: bool,
+    frame_diagnostics: Option<frame_diagnostics::FrameDiagnostics>,
     smoke_drive_only: bool,
     smoke_create_enabled: bool,
     ignore_release: bool,
@@ -357,7 +366,14 @@ impl State {
             smoke_visual_done: false,
             smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
             smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
+            smoke_settings_scroll_only: smoke && settings_scroll_perf_smoke::fixture_enabled(),
+            smoke_settings_scroll_perf:
+                settings_scroll_perf_smoke::SettingsScrollPerfSmoke::default(),
             mailbox_event_active: false,
+            scroll_caches_enabled: !(smoke
+                && std::env::var_os("RE_TELEDRIVE_SCROLL_CACHE_REFERENCE")
+                    .is_some_and(|v| v == "1")),
+            frame_diagnostics: None,
             smoke_drive_only: smoke
                 && std::env::var_os("RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC")
                     .is_some_and(|v| v == "1"),
@@ -470,7 +486,26 @@ impl State {
         }
         let clear_query = matches!(a, Action::Navigate(_) | Action::Breadcrumb(_));
         let open_folder = matches!(a, Action::Open(ref id) if self.ctl.snapshot().row(id).is_some_and(|row| row.is_dir));
+        let diagnostic_tab = self.frame_diagnostics.as_ref().and_then(|_| match &a {
+            Action::Navigate(Scope::Settings) => Some((
+                self.diagnostic_route(),
+                frame_diagnostics::Route::Settings(self.settings.active),
+                Instant::now(),
+            )),
+            Action::Navigate(scope) => Some((
+                self.diagnostic_route(),
+                frame_diagnostics::Route::View(*scope),
+                Instant::now(),
+            )),
+            _ => None,
+        });
         self.error = self.ctl.dispatch(a).err().unwrap_or_default();
+        if self.error.is_empty()
+            && let Some((source, target, at)) = diagnostic_tab
+            && let Some(diagnostics) = self.frame_diagnostics.as_mut()
+        {
+            diagnostics.accepted_tab(source, target, diagnostic_window_kind(hwnd), at);
+        }
         if open_folder {
             self.dismiss_suggestions(hwnd);
         }
@@ -500,7 +535,7 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        let smoke_limit = if self.smoke_tabs_only {
+        let smoke_limit = if self.smoke_tabs_only || self.smoke_settings_scroll_only {
             42
         } else if self.smoke_drive_only {
             24
@@ -556,7 +591,7 @@ impl State {
 
     fn motion_policy(&self) -> crate::motion::Policy {
         // Only this disposable, preseeded trial opts into Full Motion.
-        if self.smoke_drive_only || self.smoke_tabs_only {
+        if self.smoke_drive_only || self.smoke_tabs_only || self.smoke_settings_scroll_only {
             return crate::motion::Policy::Full;
         }
         if self.smoke
@@ -593,7 +628,43 @@ impl State {
     }
 
     unsafe fn move_scroll(&mut self, h: HWND, delta: i32) {
+        if let Some(diagnostics) = self.frame_diagnostics.as_mut() {
+            diagnostics.cancel_wheel();
+        }
         self.scroll_delta(h, delta);
+    }
+    fn diagnostic_route(&self) -> frame_diagnostics::Route {
+        let scope = self.ctl.snapshot().scope;
+        if scope == Scope::Settings {
+            frame_diagnostics::Route::Settings(self.settings.active)
+        } else {
+            frame_diagnostics::Route::View(scope)
+        }
+    }
+    fn diagnostic_offset(&self) -> i32 {
+        if self.ctl.snapshot().scope == Scope::Settings {
+            self.settings.scroll
+        } else {
+            self.scroll
+        }
+    }
+    unsafe fn observe_wheel_clock(&mut self, h: HWND, at: Instant) {
+        if self.frame_diagnostics.is_none() {
+            return;
+        }
+        let route = self.diagnostic_route();
+        let offset = self.diagnostic_offset();
+        let moving = self.focused_scroll_moving();
+        if let Some(diagnostics) = self.frame_diagnostics.as_mut() {
+            diagnostics.wheel_clock(
+                route,
+                diagnostic_window_kind(h),
+                self.geometry_seq,
+                offset,
+                moving,
+                at,
+            );
+        }
     }
     unsafe fn search(&mut self, h: HWND) {
         let q = read_edit(self.edit, 256);
@@ -1707,7 +1778,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // Normal caption drawing, sizing and hit testing remain Win32-owned.
         }
         WM_PAINT => {
-            let paint_started = a.smoke.then(Instant::now);
+            let paint_started = (a.smoke || a.frame_diagnostics.is_some()).then(Instant::now);
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
             let mut suggestions_drawn = None;
@@ -1715,7 +1786,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut empty_drawn = None;
             let mut tab_drive = None;
             let mut shown_drive_scroll = None;
+            let mut diagnostic_drive = None;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
+                paint::retire_table_row_surfaces();
                 let sample = a.settings_body_frame();
                 let mut settings_paint = (false, false, None);
                 // Stationary sheet AA uses a complete private backdrop even
@@ -1749,6 +1822,52 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     && let Some(scroll) = shown_scroll
                 {
                     a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
+                }
+                if let Some(started) = paint_started
+                    && a.frame_diagnostics.is_some()
+                {
+                    let route = a.diagnostic_route();
+                    let geometry = a.geometry_seq;
+                    let offset = shown_scroll.map_or(
+                        a.settings.scroll,
+                        scroll_host::ScrollPresentation::offset_px,
+                    );
+                    let full_destination = shown_scroll
+                        .is_some_and(|p| covers_damage(Rect::from_win(ps.rcPaint), p.viewport()));
+                    if let Some(diagnostics) = a.frame_diagnostics.as_mut() {
+                        diagnostics.paint(frame_diagnostics::Paint {
+                            route,
+                            window: diagnostic_window_kind(h),
+                            geometry,
+                            offset,
+                            started,
+                            ended: ended.unwrap_or(started),
+                            drawn,
+                            visible: drawn && (!composited || sample.is_some_and(visible_motion)),
+                            full_destination,
+                        });
+                    }
+                }
+                if a.smoke_settings_scroll_only {
+                    if let Some(started) = paint_started
+                        && sample.is_none()
+                        && let Some(scroll) = shown_scroll
+                    {
+                        let proof = settings_scroll_perf_smoke::Paint {
+                            offset: scroll.offset_px(),
+                            viewport: scroll.viewport(),
+                            dirty: Rect::from_win(ps.rcPaint),
+                            drawn: drawn && (!composited || sample.is_some_and(visible_motion)),
+                            started,
+                            ended: ended.unwrap_or(started),
+                        };
+                        if let Err(error) = settings_scroll_perf_smoke::record_paint(&mut a, proof)
+                        {
+                            a.smoke_error = Some(error);
+                            PostMessageW(h, WM_CLOSE, 0, 0);
+                        }
+                    }
+                    return 0;
                 }
                 if let Some(started) = paint_started
                     && a.smoke_tabs_only
@@ -1918,6 +2037,21 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     shown_drive_scroll = a.drive_scroll_presentation(layout);
                 }
                 if let Some(started) = paint_started
+                    && a.frame_diagnostics.is_some()
+                {
+                    diagnostic_drive = Some(frame_diagnostics::Paint {
+                        route: frame_diagnostics::Route::View(painted_scope),
+                        window: diagnostic_window_kind(h),
+                        geometry: a.geometry_seq,
+                        offset: layout.scroll,
+                        started,
+                        ended: started,
+                        drawn: observed.drawn && ready,
+                        visible: observed.drawn && visible_sample.is_none_or(visible_motion),
+                        full_destination: covers_damage(dirty, layout.list),
+                    });
+                }
+                if let Some(started) = paint_started
                     && a.smoke_tabs_only
                 {
                     let sample = visible_sample;
@@ -1957,6 +2091,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let ended = paint_started.map(|_| Instant::now());
             if let Some(scroll) = shown_drive_scroll {
                 a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
+            }
+            if let Some(mut paint) = diagnostic_drive
+                && let Some(diagnostics) = a.frame_diagnostics.as_mut()
+            {
+                paint.ended = ended.unwrap_or(paint.started);
+                diagnostics.paint(paint);
             }
             if a.smoke_tabs_only {
                 if let Some(mut proof) = tab_drive {
@@ -2018,6 +2158,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if active & frame_clock::SEARCH != 0 {
                 a.advance_suggestions(h, Instant::now());
             }
+            if a.frame_diagnostics.is_some() {
+                a.observe_wheel_clock(h, Instant::now());
+            }
             return 0;
         }
         WM_TIMER if w == PULSE => {
@@ -2035,11 +2178,34 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // should not scroll the file table underneath its own rectangle.
             let (x, y) = coords(l);
             let mut p = POINT { x, y };
-            if ScreenToClient(h, &mut p) != 0 && a.suggestion_pointer(h, p.x, p.y, Instant::now()).0
+            if ScreenToClient(h, &mut p) == 0
+                || a.suggestion_pointer(h, p.x, p.y, Instant::now()).0
+                || !a.wheel_owns_point(h, p.x, p.y)
             {
                 return 0;
             }
-            a.wheel_input(h, (w >> 16) as u16 as i16 as i32);
+            if a.smoke_settings_scroll_only
+                && let Err(error) =
+                    settings_scroll_perf_smoke::record_wheel(&mut a, w, l, Instant::now())
+            {
+                a.smoke_error = Some(error);
+                PostMessageW(h, WM_CLOSE, 0, 0);
+                return 0;
+            }
+            let delta = (w >> 16) as u16 as i16 as i32;
+            if delta != 0 && a.frame_diagnostics.is_some() {
+                let route = a.diagnostic_route();
+                let offset = a.diagnostic_offset();
+                let geometry = a.geometry_seq;
+                let window = diagnostic_window_kind(h);
+                if let Some(diagnostics) = a.frame_diagnostics.as_mut() {
+                    diagnostics.wheel_input(route, window, geometry, offset, Instant::now());
+                }
+            }
+            a.wheel_input(h, delta);
+            if a.frame_diagnostics.is_some() {
+                a.observe_wheel_clock(h, Instant::now());
+            }
             return 0;
         }
         WM_LBUTTONDOWN => {
@@ -2073,6 +2239,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             if a.scrollbar_down(h, x, y) {
+                if let Some(diagnostics) = a.frame_diagnostics.as_mut() {
+                    diagnostics.cancel_wheel();
+                }
                 return 0;
             }
             if a.ctl.snapshot().scope != Scope::Settings {
@@ -2362,6 +2531,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
     DefWindowProcW(h, msg, w, l)
 }
 
+fn diagnostic_window_kind(h: HWND) -> frame_diagnostics::WindowKind {
+    if unsafe { IsZoomed(h) } != 0 {
+        frame_diagnostics::WindowKind::Maximized
+    } else {
+        frame_diagnostics::WindowKind::Normal
+    }
+}
+
 fn visible_motion(sample: crate::motion::Frame) -> bool {
     sample.opacity.is_finite() && sample.opacity.clamp(0.0, 1.0) * 255.0 >= 0.5
 }
@@ -2495,6 +2672,18 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
             && frame.catalog_loaded
             && s.error.is_empty();
         if !offline_ready || s.ctl.has_pending() {
+            return;
+        }
+        if s.smoke_settings_scroll_only {
+            match settings_scroll_perf_smoke::advance(h, &mut s) {
+                Ok(false) => return,
+                Ok(true) => {
+                    s.confirmed_smoke = true;
+                    s.smoke_offline_ready = offline_ready;
+                }
+                Err(error) => s.smoke_error = Some(error),
+            }
+            PostMessageW(h, WM_CLOSE, 0, 0);
             return;
         }
         if s.smoke_tabs_only {
@@ -2718,11 +2907,22 @@ fn report_resize_smoke(
         return Err("Resize smoke report path must be absolute.".into());
     }
     let expected = SMOKE_STEPS.as_slice();
-    let isolated = state.smoke_drive_only || state.smoke_tabs_only;
+    let isolated =
+        state.smoke_drive_only || state.smoke_tabs_only || state.smoke_settings_scroll_only;
     if !offline_ready || (isolated && !steps.is_empty()) || (!isolated && steps != expected) {
         return Err("Native offline smoke did not complete its expected stage sequence.".into());
     }
-    let mut report = if state.smoke_tabs_only {
+    let mut report = if state.smoke_settings_scroll_only {
+        serde_json::json!({
+            "schema":1,"status":"passed","settings_scroll_only":true,
+            "offline_ready":offline_ready,"per_monitor_v2":true,"window_dpi":dpi,
+            "motion_clock":state.frame_clock.evidence_mode(),
+            "nominal_monitor_hz":state.frame_clock.evidence_refresh_hz(),
+            "output_vblank_wakes":state.frame_clock.vblank_frames(),
+            "native_clock_diagnostic":state.frame_clock.native_diagnostic(),
+            "settings_scroll":state.smoke_settings_scroll_perf.report(state.frame_clock.evidence_refresh_hz())
+        })
+    } else if state.smoke_tabs_only {
         serde_json::json!({
             "schema": 1, "status": "passed", "tab_latency_only": true,
             "offline_ready": offline_ready, "per_monitor_v2": true, "window_dpi": dpi,
@@ -2753,6 +2953,7 @@ fn report_resize_smoke(
        "per_monitor_v2":true,"window_dpi":dpi})
     };
     report["drive_only"] = state.smoke_drive_only.into();
+    report["scroll_caches_enabled"] = state.scroll_caches_enabled.into();
     report["native_clock_diagnostic"] = serde_json::json!(state.frame_clock.native_diagnostic());
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -2765,7 +2966,11 @@ fn report_resize_smoke(
         .map_err(|_| "Could not finish the resize smoke report.".to_owned())
 }
 
-pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
+pub fn run(
+    controller: Controller,
+    smoke_test: bool,
+    frame_report: Option<PathBuf>,
+) -> Result<(), String> {
     unsafe {
         // Win32 application manifest may already set awareness; an existing setting is retained.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2781,7 +2986,12 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
         if !register(instance, &prompt_class, Some(prompt_proc), 0) {
             return Err("Could not register RE-TeleDrive's native dialog.".into());
         }
-        let data = Box::new(WindowData::new(State::new(controller, smoke_test)));
+        let mut app = State::new(controller, smoke_test);
+        paint::set_table_tile_cache_enabled(app.scroll_caches_enabled);
+        app.frame_diagnostics = frame_report
+            .as_ref()
+            .map(|_| frame_diagnostics::FrameDiagnostics::default());
+        let data = Box::new(WindowData::new(app));
         let win = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -2952,8 +3162,36 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 &s,
             )?;
         }
+        if let Some(path) = frame_report.as_ref()
+            && let Some(diagnostics) = s.frame_diagnostics.as_ref()
+        {
+            let synth_free = serde_json::json!({
+                "kind": "Opt-in local Win32 window-paint aggregates; not physical display FPS",
+                "clock_source": s.frame_clock.evidence_mode(),
+                "nominal_monitor_hz": s.frame_clock.evidence_refresh_hz(),
+                "output_vblank_wakes": s.frame_clock.vblank_frames(),
+                "native_clock_diagnostic": s.frame_clock.native_diagnostic(),
+                "summary": diagnostics.report(),
+            });
+            write_local_frame_report(path, &synth_free)?;
+        }
         Ok(())
     }
+}
+fn write_local_frame_report(
+    path: &std::path::Path,
+    report: &serde_json::Value,
+) -> Result<(), String> {
+    let error = || "Could not save a new local frame report. Pick another file name.".to_owned();
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or_else(error)?).map_err(|_| error())?;
+    serde_json::to_writer_pretty(file.as_file_mut(), report).map_err(|_| error())?;
+    file.write_all(b"\n")
+        .and_then(|_| file.flush())
+        .and_then(|_| file.as_file().sync_all())
+        .map_err(|_| error())?;
+    file.persist_noclobber(path).map_err(|_| error())?;
+    Ok(())
 }
 unsafe fn register(instance: HMODULE, class: &[u16], proc: WNDPROC, flags: u32) -> bool {
     let c = WNDCLASSW {

@@ -332,6 +332,14 @@ pub(super) struct ScrollPresentation {
     offset: ScrollOffset,
     viewport: Rect,
 }
+impl ScrollPresentation {
+    pub(super) fn viewport(self) -> Rect {
+        self.viewport
+    }
+    pub(super) fn offset_px(self) -> i32 {
+        self.offset.at_dpi(self.offset.dpi)
+    }
+}
 
 fn fully_covers(dirty: Rect, viewport: Rect) -> bool {
     viewport.w > 0
@@ -344,6 +352,7 @@ fn fully_covers(dirty: Rect, viewport: Rect) -> bool {
 
 #[derive(Default)]
 pub(super) struct ContentMotion {
+    settings_painted_tween: bool,
     drive: ScrollEase,
     drive_layout: Option<Layout>,
     drive_damage: DrivePaintSchedule,
@@ -843,12 +852,23 @@ impl State {
 
         if self.ctl.snapshot().scope == Scope::Settings {
             let geometry = self.settings_scroll_geometry(h, false);
-            self.settings.scroll = self.content_motion.settings.position(now, policy);
+            let next = self.content_motion.settings.position(now, policy);
+            let changed = self.settings.scroll != next;
+            self.settings.scroll = next;
+            let animated = self.content_motion.settings_tab.is_active(now, policy);
+            if !self.content_motion.settings.is_active(now, policy) {
+                self.retire_settings_scroll_rasters();
+            }
+            let was_animated =
+                std::mem::replace(&mut self.content_motion.settings_painted_tween, animated);
             let r = geometry.viewport;
-            if r.w > 0 && r.h > 0 {
+            // Don't draw the same integer offset again during a pure scroll;
+            // tab alpha/placement and one final settled pane still get paint.
+            if (changed || animated || was_animated) && r.w > 0 && r.h > 0 {
                 InvalidateRect(h, &r.win(), 0);
             }
         } else {
+            self.content_motion.settings_painted_tween = false;
             let mut l = self.drive_scroll_layout(h, false);
             self.content_motion.drive.resize(l.max_scroll, now, policy);
             let scroll = self.content_motion.drive.position(now, policy);
@@ -888,6 +908,30 @@ impl State {
             }
         }
         self.sync_motion_timer(h, now, policy);
+    }
+
+    pub(super) unsafe fn wheel_owns_point(&mut self, h: HWND, x: i32, y: i32) -> bool {
+        if self.ctl.snapshot().scope == Scope::Settings {
+            self.settings_scroll_geometry(h, true)
+                .viewport
+                .contains(x, y)
+        } else {
+            let layout = self.drive_scroll_layout(h, true);
+            layout.list.contains(x, y)
+                || layout
+                    .scrollbar()
+                    .is_some_and(|bar| bar.track.contains(x, y))
+        }
+    }
+
+    pub(super) fn focused_scroll_moving(&self) -> bool {
+        let now = Instant::now();
+        let policy = self.motion_policy();
+        if self.ctl.snapshot().scope == Scope::Settings {
+            self.content_motion.settings.is_active(now, policy)
+        } else {
+            self.content_motion.drive.is_active(now, policy)
+        }
     }
 
     pub(super) unsafe fn wheel_input(&mut self, h: HWND, raw_delta: i32) {

@@ -133,6 +133,9 @@ impl State {
     pub(super) fn retire_settings_rasters(&mut self) {
         self.settings.raster_cache.get_mut().clear();
     }
+    pub(super) fn retire_settings_scroll_rasters(&mut self) {
+        self.settings.raster_cache.get_mut().clear_scroll();
+    }
 
     /// Do not keep newly failed work invisible above a scrolled panel. A
     /// persistent, already-shown Backup error never resets the user's scroll.
@@ -212,6 +215,7 @@ impl State {
                 .then_some(s.desktop.notifications_background_only),
             notification_test: notify,
         };
+        let synthetic_backup = self.smoke_settings_scroll_only && section == Section::Backup;
         let backup = s
             .backup
             .view
@@ -254,6 +258,11 @@ impl State {
                     can_open_folder: view.output_ready,
                 }
             });
+        let backup = if synthetic_backup {
+            Some(super::settings_scroll_perf_smoke::synthetic_backup_panel())
+        } else {
+            backup
+        };
         let proxy = (section == Section::Network).then(|| ProxyPanelStatus {
             active: s.proxy.running.as_ref().map(proxy_route_display),
             saved: s.proxy.saved.as_ref().map(proxy_route_display),
@@ -275,7 +284,11 @@ impl State {
             proxy.as_ref(),
             PanelFeedback {
                 host: &self.error,
-                backup_error: s.backup.error,
+                backup_error: if synthetic_backup {
+                    None
+                } else {
+                    s.backup.error
+                },
             },
         )
     }
@@ -382,6 +395,14 @@ impl State {
             SettingsHit::Navigate(section) => {
                 let reveal_compact = self.settings.menu && self.settings_layout(h).compact;
                 let changed = self.settings.active != section || reveal_compact;
+                if let Some(diagnostics) = self.frame_diagnostics.as_mut() {
+                    diagnostics.accepted_tab(
+                        super::frame_diagnostics::Route::Settings(self.settings.active),
+                        super::frame_diagnostics::Route::Settings(section),
+                        super::diagnostic_window_kind(h),
+                        Instant::now(),
+                    );
+                }
                 self.settings.active = section;
                 self.settings.menu = false;
                 if changed {
@@ -612,9 +633,20 @@ impl State {
         let shown_scroll = self.settings_scroll_presentation(&l);
         let painter = SettingsPainter::new(&l, self.colors, self.settings.focus);
         let active = frame.zip(l.motion_content());
-        let can_reuse_layers = active.is_some() && !self.settings_scroll_pending();
-        if !can_reuse_layers && let Ok(mut cache) = self.settings.raster_cache.try_borrow_mut() {
-            cache.clear();
+        let scrolling = self.settings_scroll_pending();
+        let can_reuse_layers = active.is_some() && !scrolling;
+        if let Ok(mut cache) = self.settings.raster_cache.try_borrow_mut() {
+            if !can_reuse_layers {
+                cache.clear_entrance();
+            }
+            if self.scroll_caches_enabled && scrolling && frame.is_none() {
+                let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as usize;
+                if cache.paint_scroll(dc, &painter, monitor) {
+                    return (true, false, shown_scroll);
+                }
+            } else {
+                cache.clear_scroll();
+            }
         }
         let composited = active.is_some_and(|(frame, content)| {
             let to_device = super::scroll_host::motion_device_rect;

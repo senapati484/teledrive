@@ -37,7 +37,11 @@ mod window_search;
 
 #[cfg(windows)]
 mod entry {
-    use std::{ffi::OsString, path::PathBuf, process::ExitCode};
+    use std::{
+        ffi::OsString,
+        path::{Component, Path, PathBuf, Prefix},
+        process::ExitCode,
+    };
 
     #[derive(Debug, Default)]
     struct Options {
@@ -45,6 +49,7 @@ mod entry {
         live: bool,
         writable: bool,
         smoke: bool,
+        frame_report: Option<PathBuf>,
     }
 
     fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
@@ -62,6 +67,21 @@ mod entry {
                 Some("--telegram") if !options.live => options.live = true,
                 Some("--allow-remote-write") if !options.writable => options.writable = true,
                 Some("--smoke-test") if !options.smoke => options.smoke = true,
+                Some("--frame-report") if options.frame_report.is_none() => {
+                    let path =
+                        PathBuf::from(args.next().ok_or("Missing local frame report path.")?);
+                    if !path.is_absolute()
+                        || path.file_name().is_none()
+                        || !path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                    {
+                        return Err(
+                            "Choose a new absolute local .json path for the frame report.".into(),
+                        );
+                    }
+                    options.frame_report = Some(path);
+                }
                 _ => return Err("unknown or repeated argument".into()),
             }
         }
@@ -71,7 +91,42 @@ mod entry {
         Ok(options)
     }
 
+    fn local_report_target(path: &Path) -> Result<PathBuf, String> {
+        let invalid =
+            || "Choose a new .json file in an existing folder on a local fixed disk.".to_owned();
+        let parent = path
+            .parent()
+            .ok_or_else(invalid)?
+            .canonicalize()
+            .map_err(|_| invalid())?;
+        // Resolve the parent before checking for a local drive; no UNC or
+        // mapped network destination is used for this opt-in report.
+        let drive = match parent.components().next() {
+            Some(Component::Prefix(p)) => match p.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => d,
+                _ => return Err(invalid()),
+            },
+            _ => return Err(invalid()),
+        };
+        let root = [u16::from(drive), u16::from(b':'), u16::from(b'\\'), 0];
+        // GetDriveTypeW documents value 3 as DRIVE_FIXED.
+        if unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) } != 3 {
+            return Err(invalid());
+        }
+        let target = parent.join(path.file_name().ok_or_else(invalid)?);
+        match target.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(target),
+            Ok(_) => Err("The frame report already exists. Choose a new file name.".into()),
+            Err(_) => Err(invalid()),
+        }
+    }
+
     fn start(options: Options) -> Result<(), String> {
+        let frame_report = options
+            .frame_report
+            .as_deref()
+            .map(local_report_target)
+            .transpose()?;
         let mut disposable = None;
         let profile = match options.profile {
             Some(path) => path,
@@ -93,7 +148,7 @@ mod entry {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let controller =
             crate::controller::Controller::start(profile, options.live, options.writable)?;
-        let result = crate::window::run(controller, options.smoke);
+        let result = crate::window::run(controller, options.smoke, frame_report);
         drop(disposable);
         result
     }
@@ -113,11 +168,16 @@ mod entry {
     pub fn run() -> ExitCode {
         let args = std::env::args_os().skip(1).collect::<Vec<_>>();
         let smoke = args.iter().any(|arg| arg == "--smoke-test");
+        let report_requested = args.iter().any(|arg| arg == "--frame-report");
         match parse(args).and_then(start) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 if smoke {
                     eprintln!("RE-TeleDrive smoke failed: {error}");
+                } else if report_requested
+                    && (error.contains("frame report") || error.contains(".json file"))
+                {
+                    display_error(&error);
                 } else {
                     // Don't reveal private profile paths or Telegram error payloads.
                     display_error(
