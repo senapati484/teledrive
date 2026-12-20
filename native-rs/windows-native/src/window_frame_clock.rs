@@ -45,8 +45,41 @@ struct Job {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Notice {
-    Blank(Option<u32>),
-    Fault(Option<u32>),
+    Blank(Option<u32>, AdapterRoute),
+    Fault(Option<u32>, NativeDiagnostic),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeDiagnostic {
+    stage: &'static str,
+    status: Option<u32>,
+}
+impl NativeDiagnostic {
+    const fn stage(stage: &'static str) -> Self {
+        Self {
+            stage,
+            status: None,
+        }
+    }
+    const fn status(stage: &'static str, status: i32) -> Self {
+        Self {
+            stage,
+            status: Some(status as u32),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdapterRoute {
+    GdiDisplayName,
+    DisplayDc,
+}
+impl AdapterRoute {
+    fn diagnostic(self) -> NativeDiagnostic {
+        NativeDiagnostic::stage(match self {
+            Self::GdiDisplayName => "output_from_gdi_display_name",
+            Self::DisplayDc => "output_from_display_dc",
+        })
+    }
 }
 
 #[derive(Default)]
@@ -231,10 +264,15 @@ impl Worker {
             }
             if adapter.is_none() {
                 hz = output_refresh(&job.device);
-                adapter = kernel.and_then(|api| api.open(&job.device));
+                match kernel.and_then(|api| api.open(&job.device)) {
+                    Ok(opened) => adapter = Some(opened),
+                    Err(reason) => {
+                        self.publish(job, Notice::Fault(hz, reason));
+                        continue;
+                    }
+                }
             }
             let Some(connection) = adapter.as_ref() else {
-                self.publish(job, Notice::Fault(hz));
                 continue;
             };
             // A new job may have arrived while OpenAdapter was in the driver.
@@ -249,14 +287,22 @@ impl Worker {
                     if last_frame.is_some_and(|last| {
                         now.saturating_duration_since(last) < Duration::from_micros(250)
                     }) {
-                        self.publish(job, Notice::Fault(hz));
+                        self.publish(
+                            job,
+                            Notice::Fault(hz, NativeDiagnostic::stage("implausibly_fast_vblank")),
+                        );
                     } else {
                         last_frame = Some(now);
-                        self.publish(job, Notice::Blank(hz));
+                        self.publish(job, Notice::Blank(hz, connection.route));
                     }
                 }
                 VBlank::Changed => {}
-                VBlank::Fault => self.publish(job, Notice::Fault(hz)),
+                VBlank::Fault(status) => {
+                    self.publish(
+                        job,
+                        Notice::Fault(hz, NativeDiagnostic::status("wait_vblank", status)),
+                    );
+                }
             }
         }
     }
@@ -265,7 +311,14 @@ impl Worker {
 // WDK d3dkmthk.h: a D3DKMT_HANDLE and VidPnSourceId are u32;
 // each D3DKMT_PTR_TYPE in the wait array is a HANDLE on Windows x64/Arm64.
 #[repr(C)]
-struct OpenAdapter {
+struct OpenAdapterFromGdiDisplayName {
+    device_name: DeviceName,
+    handle: u32,
+    luid: LUID,
+    source: u32,
+}
+#[repr(C)]
+struct OpenAdapterFromHdc {
     dc: HDC,
     handle: u32,
     luid: LUID,
@@ -283,67 +336,150 @@ struct WaitVBlank {
     count: u32,
     objects: [HANDLE; 8],
 }
+type OpenFromName = unsafe extern "system" fn(*mut OpenAdapterFromGdiDisplayName) -> i32;
+type OpenFromHdc = unsafe extern "system" fn(*mut OpenAdapterFromHdc) -> i32;
+type Close = unsafe extern "system" fn(*const CloseAdapter) -> i32;
+type Wait = unsafe extern "system" fn(*const WaitVBlank) -> i32;
 #[derive(Clone, Copy)]
 struct KmtApi {
-    open: unsafe extern "system" fn(*mut OpenAdapter) -> i32,
-    close: unsafe extern "system" fn(*const CloseAdapter) -> i32,
-    wait: unsafe extern "system" fn(*const WaitVBlank) -> i32,
+    named: Option<OpenFromName>,
+    hdc: Option<OpenFromHdc>,
+    close: Close,
+    wait: Wait,
 }
 impl KmtApi {
-    fn load() -> Option<Self> {
+    fn load() -> Result<Self, NativeDiagnostic> {
         // Win32 GDI is already statically imported by this app. No dynamic
         // DLL search path, and no uncancellable WaitForVBlank fallback.
         let gdi = unsafe { GetModuleHandleW(crate::theme::wide("gdi32.dll").as_ptr()) };
         if gdi.is_null() {
-            return None;
+            return Err(NativeDiagnostic::stage("gdi_module_missing"));
         }
-        Some(unsafe {
-            Self {
-                open: std::mem::transmute(GetProcAddress(
-                    gdi,
-                    c"D3DKMTOpenAdapterFromHdc".as_ptr().cast(),
-                )?),
-                close: std::mem::transmute(GetProcAddress(
-                    gdi,
-                    c"D3DKMTCloseAdapter".as_ptr().cast(),
-                )?),
-                wait: std::mem::transmute(GetProcAddress(
-                    gdi,
-                    c"D3DKMTWaitForVerticalBlankEvent2".as_ptr().cast(),
-                )?),
+        unsafe {
+            let named = GetProcAddress(gdi, c"D3DKMTOpenAdapterFromGdiDisplayName".as_ptr().cast())
+                .map(|entry| std::mem::transmute::<_, OpenFromName>(entry));
+            let hdc = GetProcAddress(gdi, c"D3DKMTOpenAdapterFromHdc".as_ptr().cast())
+                .map(|entry| std::mem::transmute::<_, OpenFromHdc>(entry));
+            if named.is_none() && hdc.is_none() {
+                return Err(NativeDiagnostic::stage("adapter_entry_missing"));
             }
+            let close = GetProcAddress(gdi, c"D3DKMTCloseAdapter".as_ptr().cast())
+                .ok_or(NativeDiagnostic::stage("close_adapter_entry_missing"))?;
+            let wait = GetProcAddress(gdi, c"D3DKMTWaitForVerticalBlankEvent2".as_ptr().cast())
+                .ok_or(NativeDiagnostic::stage("cancellable_vblank_entry_missing"))?;
+            Ok(Self {
+                named,
+                hdc,
+                close: std::mem::transmute::<_, Close>(close),
+                wait: std::mem::transmute::<_, Wait>(wait),
+            })
+        }
+    }
+
+    fn open(self, device: &DeviceName) -> Result<Adapter, NativeDiagnostic> {
+        let named = self.named.map(|open| self.open_named(device, open));
+        finish_open(named, || {
+            self.hdc.map(|open| {
+                // Only for the chosen display, with the documented display
+                // driver argument. Never request the primary/virtual desktop DC.
+                let display = crate::theme::wide("DISPLAY");
+                let dc = unsafe { CreateDCW(display.as_ptr(), device.as_ptr(), null(), null()) };
+                if dc.is_null() {
+                    return Err(NativeDiagnostic::stage("create_display_dc"));
+                }
+                let mut query = OpenAdapterFromHdc {
+                    dc,
+                    handle: 0,
+                    luid: LUID::default(),
+                    source: 0,
+                };
+                let status = unsafe { open(&mut query) };
+                unsafe { DeleteDC(dc) };
+                self.adapter(status, query.handle, query.source, AdapterRoute::DisplayDc)
+            })
         })
     }
-    fn open(self, device: &DeviceName) -> Option<Adapter> {
-        // A worker-owned display DC, not the window DC or a reused HWND.
-        let dc = unsafe { CreateDCW(null(), device.as_ptr(), null(), null()) };
-        if dc.is_null() {
-            return None;
-        }
-        let mut query = OpenAdapter {
-            dc,
+
+    fn open_named(
+        self,
+        device: &DeviceName,
+        open: OpenFromName,
+    ) -> Result<Adapter, NativeDiagnostic> {
+        // MONITORINFOEXW.szDevice was copied from the actual output, not
+        // guessed from the primary monitor or a driver description.
+        let mut query = OpenAdapterFromGdiDisplayName {
+            device_name: *device,
             handle: 0,
             luid: LUID::default(),
             source: 0,
         };
-        let result = unsafe { (self.open)(&mut query) };
-        unsafe { DeleteDC(dc) };
-        (result == 0 && query.handle != 0).then(|| Adapter {
+        let status = unsafe { open(&mut query) };
+        self.adapter(
+            status,
+            query.handle,
+            query.source,
+            AdapterRoute::GdiDisplayName,
+        )
+    }
+
+    fn adapter(
+        self,
+        status: i32,
+        handle: u32,
+        source: u32,
+        route: AdapterRoute,
+    ) -> Result<Adapter, NativeDiagnostic> {
+        let stage = match route {
+            AdapterRoute::GdiDisplayName => "open_gdi_display_name",
+            AdapterRoute::DisplayDc => "open_display_dc",
+        };
+        if status != 0 {
+            return Err(NativeDiagnostic::status(stage, status));
+        }
+        if handle == 0 {
+            return Err(NativeDiagnostic::stage(match route {
+                AdapterRoute::GdiDisplayName => "empty_gdi_display_adapter",
+                AdapterRoute::DisplayDc => "empty_display_dc_adapter",
+            }));
+        }
+        Ok(Adapter {
             api: self,
-            handle: query.handle,
-            source: query.source,
+            handle,
+            source,
+            route,
         })
     }
 }
+
+fn finish_open<T>(
+    named: Option<Result<T, NativeDiagnostic>>,
+    hdc: impl FnOnce() -> Option<Result<T, NativeDiagnostic>>,
+) -> Result<T, NativeDiagnostic> {
+    match named {
+        Some(Ok(adapter)) => Ok(adapter), // known real output; don't create any DC
+        Some(Err(named)) => {
+            // Keep the authoritative named-route failure if both routes
+            // fail. A successful compatibility route still overrides it.
+            if let Some(Ok(adapter)) = hdc() {
+                Ok(adapter)
+            } else {
+                Err(named)
+            }
+        }
+        None => hdc().unwrap_or(Err(NativeDiagnostic::stage("adapter_entry_missing"))),
+    }
+}
+
 struct Adapter {
     api: KmtApi,
     handle: u32,
     source: u32,
+    route: AdapterRoute,
 }
 enum VBlank {
     Signal,
     Changed,
-    Fault,
+    Fault(i32),
 }
 impl Adapter {
     fn wait(&self, command: HANDLE) -> VBlank {
@@ -357,9 +493,9 @@ impl Adapter {
             objects,
         };
         match unsafe { (self.api.wait)(&request) } {
-            0 => VBlank::Signal,  // STATUS_WAIT_0
-            1 => VBlank::Changed, // STATUS_WAIT_1: our cancellation/retarget event
-            _ => VBlank::Fault,   // unsupported, disconnected, or other driver error
+            0 => VBlank::Signal,             // STATUS_WAIT_0
+            1 => VBlank::Changed,            // STATUS_WAIT_1: our cancellation/retarget event
+            status => VBlank::Fault(status), // unsupported, disconnected, or other driver error
         }
     }
 }
@@ -451,6 +587,7 @@ pub(super) struct FrameClock {
     prefer_message: Cell<bool>,
     watchdog: Cell<Option<Instant>>,
     evidence: Cell<Evidence>,
+    native_diagnostic: Cell<Option<NativeDiagnostic>>,
 }
 impl FrameClock {
     pub(super) fn new() -> Self {
@@ -471,6 +608,7 @@ impl FrameClock {
             prefer_message: Cell::new(false),
             watchdog: Cell::new(None),
             evidence: Cell::new(Evidence::default()),
+            native_diagnostic: Cell::new(None),
         }
     }
 
@@ -508,6 +646,12 @@ impl FrameClock {
     pub(super) fn vblank_frames(&self) -> u64 {
         self.evidence.get().vblank_frames
     }
+    /// Last observed output route or fallback reason; never contains output
+    /// names, machine identifiers or driver paths. Kept across stop for smoke.
+    pub(super) fn native_diagnostic(&self) -> Option<(&'static str, Option<u32>)> {
+        self.native_diagnostic.get().map(|d| (d.stage, d.status))
+    }
+
     fn record(&self, source: Source) {
         let mut evidence = self.evidence.get();
         evidence.record(source, self.nominal.get());
@@ -585,7 +729,8 @@ impl FrameClock {
             worker.select(None);
         }
     }
-    fn reject_native(&self, owner: HWND) -> bool {
+    fn reject_native(&self, owner: HWND, reason: NativeDiagnostic) -> bool {
+        self.native_diagnostic.set(Some(reason));
         self.rejected.set(self.monitor.get());
         self.cancel_native();
         self.stop_software(owner);
@@ -601,6 +746,8 @@ impl FrameClock {
             Some(worker)
         }) else {
             self.worker_unavailable.set(true);
+            self.native_diagnostic
+                .set(Some(NativeDiagnostic::stage("worker_unavailable")));
             return false;
         };
         let start = Instant::now() + delay;
@@ -641,6 +788,9 @@ impl FrameClock {
                     OUTPUT_SETTLE
                 };
                 self.start_native(device, delay);
+            } else {
+                self.native_diagnostic
+                    .set(Some(NativeDiagnostic::stage("monitor_device_unavailable")));
             }
         }
         self.start_software(owner);
@@ -729,7 +879,8 @@ impl FrameClock {
             match wait {
                 WAIT_OBJECT_0 if worker.is_some() => {
                     match worker.and_then(|worker| worker.take()) {
-                        Some(Notice::Blank(hz)) => {
+                        Some(Notice::Blank(hz, route)) => {
+                            self.native_diagnostic.set(Some(route.diagnostic()));
                             self.remember_rate(hz);
                             self.native.set(true);
                             self.stop_software(owner);
@@ -737,9 +888,9 @@ impl FrameClock {
                             self.prefer_message.set(true);
                             return Wake::Frame;
                         }
-                        Some(Notice::Fault(hz)) => {
+                        Some(Notice::Fault(hz, reason)) => {
                             self.remember_rate(hz);
-                            if !self.reject_native(owner) {
+                            if !self.reject_native(owner, reason) {
                                 return Wake::Failed;
                             }
                         }
@@ -761,13 +912,15 @@ impl FrameClock {
                     return Wake::Frame;
                 }
                 WAIT_TIMEOUT if worker.is_some() => {
-                    if !self.reject_native(owner) {
+                    if !self.reject_native(owner, NativeDiagnostic::stage("output_watchdog")) {
                         return Wake::Failed;
                     }
                 }
                 WAIT_FAILED => {
                     if worker.is_some() {
-                        if !self.reject_native(owner) {
+                        if !self
+                            .reject_native(owner, NativeDiagnostic::stage("output_message_wait"))
+                        {
                             return Wake::Failed;
                         }
                     } else {
@@ -853,10 +1006,19 @@ mod tests {
         slot.select(Some(([10; 32], now)));
         let job = slot.job.unwrap();
         assert!(!slot.arm());
-        assert!(slot.publish(job.generation, Notice::Blank(Some(144))));
-        assert!(!slot.publish(job.generation, Notice::Blank(Some(144))));
+        assert!(slot.publish(
+            job.generation,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName)
+        ));
+        assert!(!slot.publish(
+            job.generation,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName)
+        ));
         assert!(!slot.arm());
-        assert_eq!(slot.notice.take(), Some(Notice::Blank(Some(144))));
+        assert_eq!(
+            slot.notice.take(),
+            Some(Notice::Blank(Some(144), AdapterRoute::GdiDisplayName))
+        );
         assert!(slot.arm());
         assert!(!slot.arm());
     }
@@ -867,22 +1029,43 @@ mod tests {
         let mut slot = Slot::default();
         slot.select(Some(([1; 32], now)));
         let first = slot.job.unwrap();
-        assert!(slot.publish(first.generation, Notice::Blank(Some(60))));
+        assert!(slot.publish(
+            first.generation,
+            Notice::Blank(Some(60), AdapterRoute::GdiDisplayName)
+        ));
         slot.select(Some(([2; 32], now + OUTPUT_SETTLE)));
         let second = slot.job.unwrap();
         assert_ne!(first.device, second.device);
         assert_eq!(second.start_at, now + OUTPUT_SETTLE);
         assert!(slot.notice.is_none());
-        assert!(!slot.publish(first.generation, Notice::Blank(Some(60))));
-        assert!(slot.publish(second.generation, Notice::Fault(Some(144))));
-        assert_eq!(slot.notice.take(), Some(Notice::Fault(Some(144))));
+        assert!(!slot.publish(
+            first.generation,
+            Notice::Blank(Some(60), AdapterRoute::GdiDisplayName)
+        ));
+        assert!(slot.publish(
+            second.generation,
+            Notice::Fault(Some(144), NativeDiagnostic::stage("test_fault"))
+        ));
+        assert_eq!(
+            slot.notice.take(),
+            Some(Notice::Fault(
+                Some(144),
+                NativeDiagnostic::stage("test_fault")
+            ))
+        );
         slot.select(None);
         assert!(!slot.arm());
-        assert!(!slot.publish(second.generation, Notice::Blank(Some(144))));
+        assert!(!slot.publish(
+            second.generation,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName)
+        ));
         slot.select(Some(([2; 32], now)));
         let resumed = slot.job.unwrap();
         slot.close();
-        assert!(!slot.publish(resumed.generation, Notice::Blank(Some(144))));
+        assert!(!slot.publish(
+            resumed.generation,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName)
+        ));
         assert!(!slot.arm());
     }
 
@@ -920,33 +1103,145 @@ mod tests {
         let first = worker.lock().job.unwrap();
         assert_eq!(event(command), WAIT_OBJECT_0);
         unsafe { ResetEvent(command) };
-        worker.publish(first, Notice::Blank(Some(144)));
-        worker.publish(first, Notice::Blank(Some(144)));
+        worker.publish(
+            first,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName),
+        );
+        worker.publish(
+            first,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName),
+        );
         assert_eq!(event(ready), WAIT_OBJECT_0);
         assert_eq!(event(ready), WAIT_TIMEOUT);
-        assert_eq!(worker.take(), Some(Notice::Blank(Some(144))));
+        assert_eq!(
+            worker.take(),
+            Some(Notice::Blank(Some(144), AdapterRoute::GdiDisplayName))
+        );
         worker.arm();
         assert_eq!(event(command), WAIT_OBJECT_0);
         unsafe { ResetEvent(command) };
         worker.select(Some(([2; 32], now + OUTPUT_SETTLE)));
         assert_eq!(event(command), WAIT_OBJECT_0);
-        worker.publish(first, Notice::Blank(Some(144)));
+        worker.publish(
+            first,
+            Notice::Blank(Some(144), AdapterRoute::GdiDisplayName),
+        );
         assert_eq!(event(ready), WAIT_TIMEOUT);
         let second = worker.lock().job.unwrap();
         worker.close();
         assert_eq!(event(command), WAIT_OBJECT_0);
-        worker.publish(second, Notice::Blank(Some(60)));
+        worker.publish(
+            second,
+            Notice::Blank(Some(60), AdapterRoute::GdiDisplayName),
+        );
         assert_eq!(event(ready), WAIT_TIMEOUT);
         assert!(worker.take().is_none());
     }
 
     #[test]
+    fn named_output_uses_the_exact_selected_name_and_vidpn_source() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        const CHOSEN: DeviceName = [
+            92, 92, 46, 92, 68, 73, 83, 80, 76, 65, 89, 57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0,
+        ]; // synthetic \.\DISPLAY9
+        static CLOSED: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "system" fn open(query: *mut OpenAdapterFromGdiDisplayName) -> i32 {
+            let query = unsafe { &mut *query };
+            if query.device_name != CHOSEN {
+                return 0xc000000d_u32 as i32; // STATUS_INVALID_PARAMETER
+            }
+            query.handle = 71;
+            query.source = 9;
+            0
+        }
+        unsafe extern "system" fn wait(query: *const WaitVBlank) -> i32 {
+            let query = unsafe { &*query };
+            if query.handle == 71
+                && query.source == 9
+                && query.count == 1
+                && query.objects[0] as usize == 123
+            {
+                0
+            } else {
+                0xc000000d_u32 as i32
+            }
+        }
+        unsafe extern "system" fn close(query: *const CloseAdapter) -> i32 {
+            CLOSED.store(unsafe { (*query).handle }, Ordering::Relaxed);
+            0
+        }
+        let api = KmtApi {
+            named: Some(open),
+            hdc: None,
+            close,
+            wait,
+        };
+        let adapter = api
+            .open_named(&CHOSEN, open)
+            .expect("exact, independent named route");
+        assert_eq!(adapter.route, AdapterRoute::GdiDisplayName);
+        assert!(matches!(adapter.wait(123usize as HANDLE), VBlank::Signal));
+        drop(adapter);
+        assert_eq!(CLOSED.load(Ordering::Relaxed), 71);
+        assert_eq!(
+            api.open_named(&[0; 32], open).err(),
+            Some(NativeDiagnostic::status(
+                "open_gdi_display_name",
+                0xc000000d_u32 as i32
+            )),
+        );
+    }
+
+    #[test]
+    fn compatibility_route_is_only_attempted_when_the_named_route_cannot_open() {
+        let named_failure =
+            NativeDiagnostic::status("open_gdi_display_name", 0xc000000d_u32 as i32);
+        let dc_failure = NativeDiagnostic::stage("create_display_dc");
+        let value = finish_open(Some(Ok(73)), || {
+            panic!("working named route never opens a DC")
+        });
+        assert_eq!(value, Ok(73));
+        assert_eq!(
+            finish_open(Some(Err(named_failure)), || Some(Ok(41))),
+            Ok(41)
+        );
+        assert_eq!(finish_open(None, || Some(Ok(41))), Ok(41));
+        assert_eq!(
+            finish_open(None::<Result<u32, _>>, || Some(Err(dc_failure))),
+            Err(dc_failure)
+        );
+        assert_eq!(
+            finish_open(Some(Err(named_failure)), || Some(Err::<u32, _>(dc_failure))),
+            Err(named_failure),
+        );
+    }
+
+    #[test]
     #[cfg(target_pointer_width = "64")]
     fn wdk_x64_and_arm64_abi_matches_exported_structures() {
-        assert_eq!(size_of::<OpenAdapter>(), 24);
+        assert_eq!(size_of::<OpenAdapterFromGdiDisplayName>(), 80);
+        assert_eq!(std::mem::align_of::<OpenAdapterFromGdiDisplayName>(), 4);
+        assert_eq!(
+            std::mem::offset_of!(OpenAdapterFromGdiDisplayName, device_name),
+            0
+        );
+        assert_eq!(
+            std::mem::offset_of!(OpenAdapterFromGdiDisplayName, handle),
+            64
+        );
+        assert_eq!(
+            std::mem::offset_of!(OpenAdapterFromGdiDisplayName, luid),
+            68
+        );
+        assert_eq!(
+            std::mem::offset_of!(OpenAdapterFromGdiDisplayName, source),
+            76
+        );
+        assert_eq!(size_of::<OpenAdapterFromHdc>(), 24);
         assert_eq!(size_of::<CloseAdapter>(), 4);
         assert_eq!(size_of::<WaitVBlank>(), 80);
-        assert_eq!(std::mem::offset_of!(OpenAdapter, source), 20);
+        assert_eq!(std::mem::offset_of!(OpenAdapterFromHdc, source), 20);
         assert_eq!(std::mem::offset_of!(WaitVBlank, objects), 16);
     }
 }
