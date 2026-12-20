@@ -826,8 +826,8 @@ impl Layout {
             size,
         )
     }
-    /// Branding owns only this part of the header above the sidebar. It has
-    /// no content/search/sidebar hit target and no drawing into their gutters.
+    /// Branding draws only into the existing linked header above the
+    /// sidebar: neither glyph extends into a neighboring hit target.
     pub(crate) fn header_brand_rects(self) -> (Rect, Rect) {
         let x = self.client.x + self.p(20);
         let right = (self.client.x + self.nav).min(self.client.right()) - self.p(12);
@@ -4716,10 +4716,19 @@ mod tests {
                 assert!(label.w >= l.p(135));
                 assert!(label.right() < l.search.x);
                 assert!(label.bottom() <= l.new_rect().y);
-                assert_eq!(
-                    l.hit(icon.x + icon.w / 2, icon.y + icon.h / 2, &s),
-                    Hit::Nothing
-                );
+                for r in [icon, label] {
+                    for (x, y) in [
+                        (r.x, r.y),
+                        (r.x + r.w / 2, r.y + r.h / 2),
+                        (r.right() - 1, r.bottom() - 1),
+                    ] {
+                        assert_eq!(
+                            l.hit(x, y, &s),
+                            Hit::Brand,
+                            "the existing Drive link must cover both icons and title: {dpi} dpi, width {w}"
+                        );
+                    }
+                }
             }
         }
     }
