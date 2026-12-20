@@ -32,6 +32,7 @@ pub(super) enum PopupKind {
     New,
     File,
     Filter,
+    Sort,
 }
 
 pub(super) struct PopupRow<'a> {
@@ -122,6 +123,15 @@ impl PopupKind {
                 item_radius: 12,
                 gap: 4,
             },
+            Self::Sort => Metrics {
+                width: 192,
+                row: 32,
+                pad: 4,
+                div: 9,
+                radius: 17,
+                item_radius: 12,
+                gap: 4,
+            },
         }
     }
 }
@@ -137,6 +147,8 @@ struct Geometry {
     row_h: i32,
     offset_max: i32,
     slide: i32,
+    side: Side,
+    origin: (i32, i32),
 }
 impl Geometry {
     fn make(
@@ -160,7 +172,11 @@ impl Geometry {
         let pad = p(m.pad);
         let row_h = p(m.row);
         let div_h = p(m.div);
-        let width = p(m.width).max(measured).min(p(385)).min(available_w);
+        let width = if kind == PopupKind::Sort {
+            p(m.width).min(available_w)
+        } else {
+            p(m.width).max(measured).min(p(385)).min(available_w)
+        };
         let mut yy = 0;
         let rows = rows
             .iter()
@@ -188,10 +204,12 @@ impl Geometry {
         let above = anchor.top.saturating_sub(gap).saturating_sub(height);
         let flip =
             below.saturating_add(height) > work.bottom - border && above >= work.top + border;
-        let start_x = if kind == PopupKind::File && !point {
-            anchor.right.saturating_sub(width)
+        let end = matches!(kind, PopupKind::File | PopupKind::Sort) && !point;
+        let anchor_x = if end { anchor.right } else { anchor.left };
+        let start_x = if end {
+            anchor_x.saturating_sub(width)
         } else {
-            anchor.left
+            anchor_x
         };
         let x = start_x.clamp(work.left + border, work.right - border - width);
         let y = (if flip { above } else { below })
@@ -214,6 +232,11 @@ impl Geometry {
             row_h,
             offset_max: (yy - body.h).max(0),
             slide,
+            side: if flip { Side::Top } else { Side::Bottom },
+            origin: (
+                panel.x + anchor_x.saturating_sub(x).clamp(0, width),
+                if flip { panel.bottom() } else { panel.y },
+            ),
         })
     }
     fn row(&self, index: usize, offset: i32) -> BoxPx {
@@ -292,6 +315,35 @@ impl Input {
         if let Some(i) = self.hot {
             self.offset = geometry.reveal(i, self.offset);
         }
+    }
+    fn keyboard(
+        &mut self,
+        rows: &[PopupRow<'_>],
+        geometry: &Geometry,
+        key: u16,
+        system: bool,
+        repeated: bool,
+        shift: bool,
+    ) -> (Outcome, bool) {
+        if matches!(key, VK_ESCAPE | VK_MENU | VK_F10) || (system && key == VK_F4) {
+            return (Outcome::Cancel, false);
+        }
+        if matches!(key, VK_RETURN | VK_SPACE) {
+            if !repeated && let Some(i) = self.hot.filter(|&i| rows[i].enabled) {
+                return (Outcome::Pick(rows[i].id), false);
+            }
+        } else if matches!(key, VK_UP | VK_DOWN | VK_HOME | VK_END | VK_TAB) {
+            let before = (self.hot, self.offset);
+            let backwards = matches!(key, VK_UP | VK_END) || (key == VK_TAB && shift);
+            self.next(
+                rows,
+                geometry,
+                if backwards { -1 } else { 1 },
+                matches!(key, VK_HOME | VK_END),
+            );
+            return (Outcome::Keep, before != (self.hot, self.offset));
+        }
+        (Outcome::Keep, false)
     }
 }
 
@@ -390,6 +442,166 @@ impl Drop for Layer {
         }
     }
 }
+// Limit CPU resampling and scratch memory even on an extreme DPI/monitor.
+// If this budget/allocation fails, keep the same fade and translation at 1x.
+const MAX_ZOOM_PIXELS: i64 = 512 * 1024;
+const ZOOM_SCALE: f32 = 0.95;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pose {
+    dy: i32,
+    opacity: u8,
+    scale: f32,
+}
+impl Pose {
+    const SHOWN: Self = Self {
+        dy: 0,
+        opacity: 255,
+        scale: 1.0,
+    };
+
+    fn entering(g: &Geometry, started: Option<Instant>, now: Instant) -> Self {
+        let Some(started) = started else {
+            return Self::SHOWN;
+        };
+        let sample = Transition::enter(Effect::Menu(g.side), started).sample(now, Policy::Full);
+        Self {
+            dy: (g.slide as f32 * (sample.offset_y.abs() / 8.0)).round() as i32,
+            opacity: (sample.opacity * 255.0).round() as u8,
+            scale: sample.scale,
+        }
+    }
+
+    fn exiting(self, g: &Geometry, started: Instant, now: Instant) -> Self {
+        let remaining = Transition::exit(Effect::Menu(g.side), started)
+            .sample(now, Policy::Full)
+            .opacity;
+        Self {
+            dy: self.dy, // An interrupted entrance never jumps or slides on exit.
+            opacity: (f32::from(self.opacity) * remaining).round() as u8,
+            scale: ZOOM_SCALE + (self.scale - ZOOM_SCALE) * remaining,
+        }
+    }
+
+    fn raster_point(self, g: &Geometry, x: i32, y: i32) -> Option<(i32, i32)> {
+        if self.opacity == 0 {
+            return None;
+        }
+        Some((
+            inverse_pixel(x, g.origin.0, self.scale).floor() as i32,
+            inverse_pixel(y, g.origin.1, self.scale).floor() as i32,
+        ))
+    }
+}
+
+// Destination center -> continuous coordinate in the original bitmap.
+// This edge-space convention is used identically for pixels and hit tests.
+fn inverse_pixel(pixel: i32, origin: i32, scale: f32) -> f32 {
+    ((pixel as f32 + 0.5) - origin as f32) / scale + origin as f32
+}
+
+#[derive(Clone, Copy)]
+struct Tap {
+    near: Option<usize>,
+    far: Option<usize>,
+    amount: u32,
+}
+fn tap(pixel: i32, origin: i32, scale: f32, limit: i32) -> Tap {
+    let source = inverse_pixel(pixel, origin, scale) - 0.5;
+    let base = source.floor() as i32;
+    let valid = |n: i32| (n >= 0 && n < limit).then_some(n as usize);
+    Tap {
+        near: valid(base),
+        far: valid(base + 1),
+        amount: ((source - base as f32) * 256.0).round() as u32,
+    }
+}
+
+struct Zoom {
+    layer: Layer,
+    x: Vec<Tap>,
+}
+impl Zoom {
+    fn new(source: &Layer) -> Option<Self> {
+        if i64::from(source.w) * i64::from(source.h) > MAX_ZOOM_PIXELS {
+            return None;
+        }
+        let mut x = Vec::new();
+        x.try_reserve_exact(source.w as usize).ok()?;
+        Some(Self {
+            layer: Layer::new(source.w, source.h)?,
+            x,
+        })
+    }
+
+    fn render(&mut self, source: &Layer, origin: (i32, i32), scale: f32) {
+        let w = source.w as usize;
+        let byte_count = w * source.h as usize * 4;
+        // Draw/matte completed on the source. Flush any use of the destination
+        // by the GDI batch as well before touching either mapped DIB.
+        unsafe {
+            GdiFlush();
+        }
+        let from = unsafe { std::slice::from_raw_parts(source.pixels, byte_count) };
+        let into = unsafe { std::slice::from_raw_parts_mut(self.layer.pixels, byte_count) };
+        self.x.clear();
+        self.x
+            .extend((0..source.w).map(|x| tap(x, origin.0, scale, source.w)));
+        let pixel = |row: Option<usize>, col: Option<usize>| {
+            let (Some(row), Some(col)) = (row, col) else {
+                return [0; 4];
+            };
+            let offset = (row * w + col) * 4;
+            [
+                from[offset],
+                from[offset + 1],
+                from[offset + 2],
+                from[offset + 3],
+            ]
+        };
+        for (y, out_row) in into.chunks_exact_mut(w * 4).enumerate() {
+            let yy = tap(y as i32, origin.1, scale, source.h);
+            for (xx, out) in self.x.iter().zip(out_row.chunks_exact_mut(4)) {
+                let a = pixel(yy.near, xx.near);
+                let b = pixel(yy.near, xx.far);
+                let c = pixel(yy.far, xx.near);
+                let d = pixel(yy.far, xx.far);
+                // Blend all premultiplied BGRA channels identically. Zero-fill
+                // out-of-bounds taps so fractional silhouette stays transparent.
+                for i in 0..4 {
+                    let ab = u32::from(a[i]) * (256 - xx.amount) + u32::from(b[i]) * xx.amount;
+                    let cd = u32::from(c[i]) * (256 - xx.amount) + u32::from(d[i]) * xx.amount;
+                    out[i] = ((ab * (256 - yy.amount) + cd * yy.amount + 32_768) >> 16) as u8;
+                }
+            }
+        }
+    }
+}
+
+fn present_pose(
+    hwnd: HWND,
+    g: &Geometry,
+    source: &Layer,
+    zoom: Option<&mut Zoom>,
+    mut pose: Pose,
+) -> Option<Pose> {
+    if let Some(zoom) = zoom
+        && pose.opacity > 0
+        && pose.scale < 1.0
+    {
+        zoom.render(source, g.origin, pose.scale);
+        if zoom.layer.present(hwnd, g, pose.dy, pose.opacity) {
+            return Some(pose);
+        }
+        // Compatible scale path unavailable. Try the ordinary layer, and
+        // expose the actual successful geometry to pointer inversion.
+    }
+    pose.scale = 1.0;
+    source
+        .present(hwnd, g, pose.dy, pose.opacity)
+        .then_some(pose)
+}
+
 struct Font(HFONT);
 impl Drop for Font {
     fn drop(&mut self) {
@@ -494,6 +706,23 @@ fn palette_roles(
     if !item.enabled {
         return (None, p.muted_label(), p.muted_label());
     }
+    if kind == PopupKind::Sort && item.selected {
+        let ink = if p.high_contrast {
+            p.active_text
+        } else {
+            p.by_theme(0x0b57d0, 0xa8c7fa)
+        };
+        let tint = if p.high_contrast {
+            p.active
+        } else {
+            theme::mix(
+                p.by_theme(0xffffff, 0x141518),
+                p.by_theme(0xc2e7ff, 0x004a77),
+                30,
+            )
+        };
+        return (Some(tint), ink, ink);
+    }
     if p.high_contrast {
         return (
             active.then_some(p.active),
@@ -555,6 +784,8 @@ fn draw(
         } else {
             unsafe { SelectObject(dc, font.0) }
         };
+        let bold = (kind == PopupKind::Sort && rows.iter().any(|r| r.selected))
+            .then(|| Font(paint::font(dpi, 12, 700)));
         for (i, item) in rows.iter().enumerate() {
             let r = g.row(i, input.offset);
             if let Some(separator) = g.rows[i].1 {
@@ -570,13 +801,11 @@ fn draw(
                     crate::native_aa::rounded_box(dc, r.rect(), g.row_radius, back, None);
                 }
             }
-            let leading = item.icon.is_some() || kind != PopupKind::Filter;
-            let inset = px(if kind == PopupKind::New {
-                14
-            } else if kind == PopupKind::File {
-                12
-            } else {
-                7
+            let leading = item.icon.is_some() || matches!(kind, PopupKind::New | PopupKind::File);
+            let inset = px(match kind {
+                PopupKind::New => 14,
+                PopupKind::File | PopupKind::Sort => 12,
+                PopupKind::Filter => 7,
             });
             let icon_size = if kind == PopupKind::New { 18 } else { 16 };
             let x = r.x + inset;
@@ -595,18 +824,31 @@ fn draw(
                 }
                 label_x += px(icon_size + if kind == PopupKind::New { 12 } else { 10 });
             }
-            let trailing = if item.selected || kind == PopupKind::Filter {
+            let check = item.selected && kind != PopupKind::Sort;
+            let trailing = if check || kind == PopupKind::Filter {
                 px(24)
             } else {
                 0
             };
+            let selected_font = if kind == PopupKind::Sort && item.selected {
+                bold.as_ref().filter(|f| !f.0.is_null())
+            } else {
+                None
+            };
+            let old_font =
+                selected_font.map_or(null_mut(), |font| unsafe { SelectObject(dc, font.0) });
             text(
                 dc,
                 BoxPx::new(label_x, r.y, r.right() - inset - trailing - label_x, r.h),
                 item.label,
                 ink,
             );
-            if item.selected {
+            if !old_font.is_null() && old_font as isize != -1 {
+                unsafe {
+                    SelectObject(dc, old_font);
+                }
+            }
+            if check {
                 icons::draw(
                     dc,
                     Icon::Check,
@@ -793,27 +1035,14 @@ fn reduce_motion() -> bool {
             || animated == 0
     }
 }
-fn frame(g: &Geometry, started: Option<Instant>) -> (i32, u8) {
-    let Some(started) = started else {
-        return (0, 255);
-    };
-    let side = if g.slide > 0 { Side::Top } else { Side::Bottom };
-    let motion =
-        Transition::enter(Effect::Menu(side), started).sample(Instant::now(), Policy::Full);
-    // Keep the baked physical-pixel text crisp rather than scaling the raster.
-    (
-        (g.slide as f32 * (motion.offset_y.abs() / 8.0)).round() as i32,
-        (motion.opacity * 255.0).round() as u8,
-    )
-}
-fn local_hit(hwnd: HWND, mut point: POINT, g: &Geometry, offset: i32) -> Option<usize> {
-    unsafe {
-        (ScreenToClient(hwnd, &mut point) != 0)
-            .then(|| g.at(point.x, point.y, offset))
-            .flatten()
+fn local_hit(hwnd: HWND, mut point: POINT, g: &Geometry, offset: i32, pose: Pose) -> Option<usize> {
+    if unsafe { ScreenToClient(hwnd, &mut point) } == 0 {
+        return None;
     }
+    let (x, y) = pose.raster_point(g, point.x, point.y)?;
+    g.at(x, y, offset)
 }
-fn mouse_button(message: u32) -> Option<(bool, u32)> {
+fn mouse_button(message: u32, w: WPARAM) -> Option<(bool, u32)> {
     match message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => Some((true, 1)),
         WM_LBUTTONUP => Some((false, 1)),
@@ -821,10 +1050,48 @@ fn mouse_button(message: u32) -> Option<(bool, u32)> {
         WM_RBUTTONUP => Some((false, 2)),
         WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => Some((true, 3)),
         WM_MBUTTONUP => Some((false, 3)),
-        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => Some((true, 4)),
-        WM_XBUTTONUP => Some((false, 4)),
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => Some((true, if w >> 16 == 2 { 5 } else { 4 })),
+        WM_XBUTTONUP => Some((false, if w >> 16 == 2 { 5 } else { 4 })),
         _ => None,
     }
+}
+
+/// A closing menu is visual only. Hold its capture across the fade and
+/// any mouse presses it has swallowed, so a later release cannot click the
+/// Drive owner underneath the menu.
+struct Closing {
+    started: Instant,
+    from: Pose,
+    picked: Option<usize>,
+    buttons: u32,
+}
+impl Closing {
+    fn begin(started: Instant, from: Pose, picked: Option<usize>, buttons: u32) -> Self {
+        Self {
+            started,
+            from,
+            picked,
+            buttons,
+        }
+    }
+
+    fn button(&mut self, down: bool, button: u32) {
+        let bit = 1 << button;
+        if down {
+            self.buttons |= bit;
+        } else {
+            self.buttons &= !bit;
+        }
+    }
+
+    fn finished(&self, now: Instant) -> bool {
+        self.buttons == 0
+            && (self.from.opacity == 0 || now.saturating_duration_since(self.started) >= ENTER)
+    }
+}
+
+fn still_owns_popup(owner: HWND, surface: HWND) -> bool {
+    unsafe { GetForegroundWindow() == owner && IsWindow(owner) != 0 && GetCapture() == surface }
 }
 
 /// The calling owner must be active on this thread. A zero-sized screen RECT
@@ -851,8 +1118,12 @@ pub(super) unsafe fn pick(
     let dpi = dpi.clamp(72, 768);
     let font = Font(paint::font(
         dpi,
-        13,
-        if kind == PopupKind::New { 600 } else { 500 },
+        if kind == PopupKind::Sort { 12 } else { 13 },
+        match kind {
+            PopupKind::New => 600,
+            PopupKind::Sort => 400,
+            _ => 500,
+        },
     ));
     let geometry = Geometry::make(
         kind,
@@ -860,7 +1131,11 @@ pub(super) unsafe fn pick(
         anchor,
         work_area(&anchor, owner)?,
         dpi,
-        width_for_rows(rows, &font, dpi, kind),
+        if kind == PopupKind::Sort {
+            0
+        } else {
+            width_for_rows(rows, &font, dpi, kind)
+        },
     )?;
     let mut layer = Layer::new(
         geometry.panel.w + geometry.shadow * 2,
@@ -873,16 +1148,22 @@ pub(super) unsafe fn pick(
     draw(
         &mut layer, &geometry, rows, &input, kind, dpi, palette, &font,
     );
-    let mut started = (!palette.high_contrast && !reduce_motion()).then(Instant::now);
-    let (dy, opacity) = frame(&geometry, started);
-    if !layer.present(surface, &geometry, dy, opacity) {
-        return None;
-    }
+    let animated = !palette.high_contrast && !reduce_motion();
+    let mut zoom = animated.then(|| Zoom::new(&layer)).flatten();
+    let now = Instant::now();
+    let mut started = animated.then_some(now);
+    let mut rendered = present_pose(
+        surface,
+        &geometry,
+        &layer,
+        zoom.as_mut(),
+        Pose::entering(&geometry, started, now),
+    )?;
     unsafe {
         ShowWindow(surface, SW_SHOWNOACTIVATE);
         SetCapture(surface);
         if GetCapture() != surface
-            || SetTimer(surface, TICK, if started.is_some() { 16 } else { 65 }, None) == 0
+            || SetTimer(surface, TICK, if animated { 16 } else { 65 }, None) == 0
         {
             return None;
         }
@@ -890,6 +1171,8 @@ pub(super) unsafe fn pick(
     let mut message = MSG::default();
     let mut postpone = None;
     let mut quit = None;
+    let mut closing: Option<Closing> = None;
+    let mut held_buttons = 0u32;
     let picked = loop {
         if signal.0.get() {
             break None;
@@ -912,18 +1195,67 @@ pub(super) unsafe fn pick(
             postpone = Some(message);
             break None;
         }
-        let hit = || local_hit(surface, message.pt, &geometry, input.offset);
+        let tick = message.hwnd == surface && m == WM_TIMER && message.wParam == TICK;
+        let button = mouse_button(m, message.wParam);
+
+        if let Some(exit) = &mut closing {
+            let now = Instant::now();
+            if let Some((down, button)) = button {
+                exit.button(down, button);
+            // No keyboard, pointer or command handling after the closing edge.
+            } else if tick {
+                if !still_owns_popup(owner, surface) {
+                    break None;
+                }
+                let pose = exit.from.exiting(&geometry, exit.started, now);
+                if pose.opacity != 0 || rendered.opacity != 0 {
+                    let Some(shown) = present_pose(surface, &geometry, &layer, zoom.as_mut(), pose)
+                    else {
+                        break None;
+                    };
+                    rendered = shown;
+                }
+                if rendered.opacity == 0 && exit.buttons != 0 {
+                    // Await the remaining complete captured click without
+                    // regularly recompositing a fully transparent bitmap.
+                    unsafe {
+                        SetTimer(surface, TICK, 65, None);
+                    }
+                }
+            } else if !matches!(
+                m,
+                WM_MOUSEMOVE
+                    | WM_MOUSEWHEEL
+                    | WM_MOUSEHWHEEL
+                    | WM_CONTEXTMENU
+                    | WM_CHAR
+                    | WM_SYSCHAR
+                    | WM_KEYUP
+                    | WM_SYSKEYUP
+                    | WM_KEYDOWN
+                    | WM_SYSKEYDOWN
+            ) {
+                unsafe {
+                    DispatchMessageW(&message);
+                }
+            }
+            if exit.finished(now) && still_owns_popup(owner, surface) {
+                break exit.picked;
+            }
+            continue;
+        }
+
+        let hit = || local_hit(surface, message.pt, &geometry, input.offset, rendered);
         let mut redraw = false;
-        if let Some((down, button)) = mouse_button(m) {
+        let mut outcome = Outcome::Keep;
+        if let Some((down, button)) = button {
             let at = hit();
             if down {
+                held_buttons |= 1 << button;
                 input.down(button, at);
             } else {
-                match input.up(button, at, rows) {
-                    Outcome::Pick(id) => break Some(id),
-                    Outcome::Cancel => break None,
-                    Outcome::Keep => {}
-                }
+                held_buttons &= !(1 << button);
+                outcome = input.up(button, at, rows);
             }
         } else if m == WM_MOUSEMOVE {
             let next = hit().filter(|&i| rows[i].enabled);
@@ -940,44 +1272,32 @@ pub(super) unsafe fn pick(
                 input.press = None;
             }
         } else if matches!(m, WM_KEYDOWN | WM_SYSKEYDOWN) {
-            let key = message.wParam as u16;
-            if matches!(key, VK_ESCAPE | VK_MENU | VK_F10) || (m == WM_SYSKEYDOWN && key == VK_F4) {
-                break None;
-            }
-            if matches!(key, VK_RETURN | VK_SPACE) {
-                let repeated = message.lParam as usize & (1usize << 30) != 0;
-                if !repeated && let Some(i) = input.hot.filter(|&i| rows[i].enabled) {
-                    break Some(rows[i].id);
-                }
-            } else if matches!(key, VK_UP | VK_DOWN | VK_HOME | VK_END | VK_TAB) {
-                let before = (input.hot, input.offset);
-                let backwards = matches!(key, VK_UP | VK_END)
-                    || (key == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0);
-                input.next(
-                    rows,
-                    &geometry,
-                    if backwards { -1 } else { 1 },
-                    matches!(key, VK_HOME | VK_END),
-                );
-                redraw = before != (input.hot, input.offset);
-            }
-        } else if message.hwnd == surface && m == WM_TIMER && message.wParam == TICK {
-            if unsafe {
-                GetForegroundWindow() != owner || IsWindow(owner) == 0 || GetCapture() != surface
-            } {
+            (outcome, redraw) = input.keyboard(
+                rows,
+                &geometry,
+                message.wParam as u16,
+                m == WM_SYSKEYDOWN,
+                message.lParam as usize & (1usize << 30) != 0,
+                unsafe { GetKeyState(VK_SHIFT as i32) } < 0,
+            );
+        } else if tick {
+            if !still_owns_popup(owner, surface) {
                 break None;
             }
             if let Some(start) = started {
-                if start.elapsed() >= ENTER {
+                let now = Instant::now();
+                if now.saturating_duration_since(start) >= ENTER {
                     started = None;
                     unsafe {
                         SetTimer(surface, TICK, 65, None);
                     }
                 }
-                let (dy, opacity) = frame(&geometry, started);
-                if !layer.present(surface, &geometry, dy, opacity) {
+                let pose = Pose::entering(&geometry, started, now);
+                let Some(shown) = present_pose(surface, &geometry, &layer, zoom.as_mut(), pose)
+                else {
                     break None;
-                }
+                };
+                rendered = shown;
             }
         } else if !matches!(
             m,
@@ -988,14 +1308,52 @@ pub(super) unsafe fn pick(
                 DispatchMessageW(&message);
             }
         }
+        if outcome != Outcome::Keep {
+            if !still_owns_popup(owner, surface) {
+                break None;
+            }
+            let picked = match outcome {
+                Outcome::Pick(id) => Some(id),
+                _ => None,
+            };
+            let now = Instant::now();
+            let from = if animated {
+                rendered
+            } else {
+                Pose {
+                    opacity: 0,
+                    ..rendered
+                }
+            };
+            let exit = Closing::begin(now, from, picked, held_buttons);
+            if exit.finished(now) {
+                break picked;
+            }
+            if !animated {
+                // Reduced-motion dismissal hides immediately, but a held
+                // click must still be swallowed before returning to Drive.
+                let Some(shown) = present_pose(surface, &geometry, &layer, None, from) else {
+                    break None;
+                };
+                rendered = shown;
+            }
+            closing = Some(exit);
+            unsafe {
+                if SetTimer(surface, TICK, 16, None) == 0 {
+                    break picked;
+                }
+            }
+            continue;
+        }
         if redraw {
             draw(
                 &mut layer, &geometry, rows, &input, kind, dpi, palette, &font,
             );
-            let (dy, opacity) = frame(&geometry, started);
-            if !layer.present(surface, &geometry, dy, opacity) {
+            let pose = Pose::entering(&geometry, started, Instant::now());
+            let Some(shown) = present_pose(surface, &geometry, &layer, zoom.as_mut(), pose) else {
                 break None;
-            }
+            };
+            rendered = shown;
         }
     };
     drop(popup);
@@ -1046,6 +1404,7 @@ mod tests {
                 (PopupKind::New, 224, 36, 22),
                 (PopupKind::File, 208, 32, 22),
                 (PopupKind::Filter, 160, 24, 17),
+                (PopupKind::Sort, 192, 32, 17),
             ] {
                 let anchor = RECT {
                     left: 80,
@@ -1061,7 +1420,7 @@ mod tests {
                 assert_eq!(g.placed.y, 57 + p(kind.metrics().gap));
                 assert_eq!(
                     g.placed.x,
-                    if kind == PopupKind::File {
+                    if matches!(kind, PopupKind::File | PopupKind::Sort) {
                         160 - p(w)
                     } else {
                         80
@@ -1111,6 +1470,146 @@ mod tests {
         assert_eq!(s.hot, Some(2));
         s.next(&rows, &g, -1, false);
         assert_eq!(s.hot, Some(0));
+    }
+
+    #[test]
+    fn sort_exact_trigger_edge_width_padding_and_selected_ink() {
+        let mut selected = row(2, true, false);
+        selected.selected = true;
+        selected.icon = None;
+        let rows = [selected, row(3, true, false)];
+        let anchor = RECT {
+            left: 312,
+            right: 463,
+            top: 180,
+            bottom: 212,
+        };
+        let g = Geometry::make(PopupKind::Sort, &rows, anchor, work(), 96, 999).unwrap();
+        assert_eq!(g.placed, BoxPx::new(271, 216, 192, 72));
+        assert_eq!(g.body, g.panel.inset(4));
+        assert_eq!(g.row(1, 0).y - g.row(0, 0).y, 32);
+        assert_eq!(g.origin, (g.panel.right(), g.panel.y));
+        let near_bottom = RECT {
+            top: 742,
+            bottom: 774,
+            ..anchor
+        };
+        let g = Geometry::make(PopupKind::Sort, &rows, near_bottom, work(), 96, 0).unwrap();
+        assert_eq!(g.placed.bottom(), near_bottom.top - 4);
+        assert_eq!(g.origin, (g.panel.right(), g.panel.bottom()));
+        assert!(g.slide > 0);
+        for dark in [false, true] {
+            let p = Palette::standard(dark);
+            let expected = theme::mix(
+                p.by_theme(0xffffff, 0x141518),
+                p.by_theme(0xc2e7ff, 0x004a77),
+                30,
+            );
+            assert_eq!(
+                palette_roles(p, PopupKind::Sort, &rows[0], false),
+                (
+                    Some(expected),
+                    p.by_theme(0x0b57d0, 0xa8c7fa),
+                    p.by_theme(0x0b57d0, 0xa8c7fa)
+                )
+            );
+            assert_ne!(
+                palette_roles(p, PopupKind::Filter, &rows[0], false).0,
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn popup_keyboard_skips_disabled_rows_and_exit_cannot_click_through() {
+        let rows = [
+            row(1, true, false),
+            row(2, false, false),
+            row(3, true, false),
+        ];
+        let g = Geometry::make(PopupKind::Sort, &rows, RECT::default(), work(), 96, 0).unwrap();
+        let mut input = Input::default();
+        assert_eq!(
+            input.keyboard(&rows, &g, VK_DOWN, false, false, false),
+            (Outcome::Keep, true)
+        );
+        assert_eq!(input.hot, Some(0));
+        assert_eq!(
+            input.keyboard(&rows, &g, VK_TAB, false, false, true),
+            (Outcome::Keep, true)
+        );
+        assert_eq!(input.hot, Some(2));
+        assert_eq!(
+            input.keyboard(&rows, &g, VK_RETURN, false, true, false),
+            (Outcome::Keep, false)
+        );
+        assert_eq!(
+            input.keyboard(&rows, &g, VK_RETURN, false, false, false),
+            (Outcome::Pick(3), false)
+        );
+        assert_eq!(
+            input.keyboard(&rows, &g, VK_ESCAPE, false, false, false),
+            (Outcome::Cancel, false)
+        );
+        let t = Instant::now();
+        let mut closing = Closing::begin(t, Pose::SHOWN, Some(3), 1 << 1);
+        closing.button(true, 2);
+        closing.button(false, 1);
+        assert!(!closing.finished(t + ENTER));
+        closing.button(false, 2);
+        assert!(closing.finished(t + ENTER));
+        assert_eq!(closing.picked, Some(3));
+    }
+
+    #[test]
+    fn intermediate_menu_pose_inverts_pointer_and_exit_never_slides() {
+        let rows = [
+            row(1, true, false),
+            row(2, true, false),
+            row(3, true, false),
+        ];
+        let rect = RECT {
+            left: 360,
+            right: 410,
+            top: 195,
+            bottom: 227,
+        };
+        let g = Geometry::make(PopupKind::Sort, &rows, rect, work(), 144, 0).unwrap();
+        let t = Instant::now();
+        let a = Pose::entering(&g, Some(t), t);
+        assert_eq!(a.scale, 0.95);
+        assert_eq!(a.opacity, 0);
+        assert_eq!(a.dy, -12);
+        assert_eq!(a.raster_point(&g, g.body.x, g.body.y), None);
+        let b = Pose::entering(&g, Some(t), t + Duration::from_millis(40));
+        assert!(b.scale > 0.95 && b.scale < 1.0);
+        assert!(b.opacity > 0 && b.opacity < 255);
+        assert!(b.dy > -12 && b.dy < 0);
+        let r = g.row(2, 0);
+        let forward = |n: i32, origin: i32| {
+            (origin as f32 + (n as f32 + 0.5 - origin as f32) * b.scale).floor() as i32
+        };
+        let (x, y) = b
+            .raster_point(
+                &g,
+                forward(r.x + r.w / 2, g.origin.0),
+                forward(r.y + 2, g.origin.1),
+            )
+            .unwrap();
+        assert_eq!(g.at(x, y, 0), Some(2));
+        assert_eq!(Pose::entering(&g, Some(t), t + ENTER), Pose::SHOWN);
+        let c = b.exiting(&g, t, t + Duration::from_millis(50));
+        assert!(c.opacity < b.opacity && c.opacity > 0);
+        assert!(c.scale < b.scale && c.scale > 0.95);
+        assert_eq!(c.dy, b.dy);
+        assert_eq!(
+            b.exiting(&g, t, t + ENTER),
+            Pose {
+                dy: b.dy,
+                opacity: 0,
+                scale: 0.95
+            }
+        );
     }
 
     #[cfg(windows)]
@@ -1173,6 +1672,97 @@ mod tests {
             unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner.0) },
             0
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn sort_intermediate_bgra_lands_on_a_real_layered_window_without_desktop_reads() {
+        let mut selected = row(12, true, false);
+        selected.icon = None;
+        selected.selected = true;
+        let rows = [selected, row(13, true, false), row(14, true, false)];
+        let anchor = RECT {
+            left: 260,
+            right: 390,
+            top: 180,
+            bottom: 212,
+        };
+        let g = Geometry::make(PopupKind::Sort, &rows, anchor, work(), 96, 0).unwrap();
+        let owner = unsafe {
+            CreateWindowExW(
+                0,
+                theme::wide("STATIC").as_ptr(),
+                [0u16].as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                200,
+                150,
+                480,
+                380,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!owner.is_null());
+        let owner = Popup(owner, PhantomData::<&Signal>);
+        let signal = Signal(Cell::new(false));
+        let mut source = Layer::new(g.panel.w + g.shadow * 2, g.panel.h + g.shadow * 2).unwrap();
+        let palette = Palette::standard(true);
+        let font = Font(paint::font(96, 12, 400));
+        draw(
+            &mut source,
+            &g,
+            &rows,
+            &Input::default(),
+            PopupKind::Sort,
+            96,
+            palette,
+            &font,
+        );
+        let popup = Popup::new(owner.0, &g, &source, &signal).unwrap();
+        let mut zoom = Zoom::new(&source).unwrap();
+        let t = Instant::now();
+        let mut pose = Pose::entering(&g, Some(t), t + Duration::from_millis(24));
+        assert!(pose.opacity > 0 && pose.opacity < 255 && pose.scale < 1.0);
+        pose = present_pose(popup.0, &g, &source, Some(&mut zoom), pose).unwrap();
+        assert!(pose.scale < 1.0);
+        let mut bounds = RECT::default();
+        assert_ne!(unsafe { GetWindowRect(popup.0, &mut bounds) }, 0);
+        assert_eq!(bounds.top, g.placed.y - g.shadow + pose.dy);
+        let focus = unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus() };
+        assert_ne!(focus, popup.0);
+        let from_bgra = |layer: &Layer, x: i32, y: i32| {
+            let px = unsafe {
+                std::slice::from_raw_parts(layer.pixels.add(((y * layer.w + x) * 4) as usize), 4)
+            };
+            [px[0], px[1], px[2], px[3]]
+        };
+        let plain = from_bgra(&source, g.panel.x + 1, g.panel.y + g.panel.h / 2);
+        let inset = from_bgra(&zoom.layer, g.panel.x + 1, g.panel.y + g.panel.h / 2);
+        assert_eq!(plain[3], 255);
+        assert!(inset[3] < 255); // shape has shrunk inward, not just moved/faded
+        assert!(inset[..3].iter().all(|c| *c <= inset[3]));
+        let selected_row = g.row(0, 0);
+        let tint = theme::mix(
+            palette.by_theme(0xffffff, 0x141518),
+            palette.by_theme(0xc2e7ff, 0x004a77),
+            30,
+        );
+        let right = from_bgra(
+            &source,
+            selected_row.right() - 22,
+            selected_row.y + selected_row.h / 2,
+        );
+        // The selected Sort row has its accent fill, not a duplicate right-side Check.
+        assert_eq!(
+            right,
+            [(tint >> 16) as u8, (tint >> 8) as u8, tint as u8, 255]
+        );
+        let exit = pose.exiting(&g, t, t + Duration::from_millis(55));
+        assert_eq!(exit.dy, pose.dy);
+        assert!(exit.opacity < pose.opacity);
+        assert!(present_pose(popup.0, &g, &source, Some(&mut zoom), exit).is_some());
     }
 
     #[cfg(windows)]
