@@ -569,14 +569,15 @@ impl App {
             }
             if !remote {
                 caps.extend(["load_file", "delete"]);
-            } else if self.native_write_allows("load_file")
-                && self.loaded
-                && self.snapshot.iter().all(|r| r.chunk.e2ee.is_none())
-            {
-                caps.push("load_file");
+            } else if self.can_native_upload() {
+                caps.push(if self.native_write_binding.is_some() {
+                    "upload"
+                } else {
+                    "load_file"
+                });
             }
         }
-        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if self.route_recovery_only(){"Telegram · connection unavailable"}else if remote&&self.writable{if self.native_write_allows("load_file"){"Telegram · writable preview"}else{"Telegram · folder creation only"}}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
+        json!({"auth":self.auth,"mode":if remote{"telegram"}else{"local"},"name":if self.route_recovery_only(){"Telegram · connection unavailable"}else if remote&&self.writable{if self.can_native_upload(){"Telegram · writable preview"}else{"Telegram · folder creation only"}}else if remote{"Telegram · read-only preview"}else{"Local catalog · offline"},"usageBytes":self.files.iter().map(|f|f.number("size")).fold(0u64,u64::saturating_add),"theme":self.prefs["theme"],"language":self.prefs["language"],"capabilities":caps})
     }
     pub(crate) async fn run(&mut self, q: &Value) -> Result<Value, E> {
         let a = strval(q, "action")?;
@@ -993,15 +994,10 @@ impl App {
     ) -> Result<Value, E> {
         use tokio::io::{AsyncReadExt, BufReader};
         self.check_ready()?;
-        if self.telegram.is_some() && !self.native_write_allows("load_file") {
-            return Err("remote catalog is read-only".into());
+        if self.live_requested && !self.can_native_upload() {
+            return Err("remote upload unavailable".into());
         }
         self.reload(false).await?;
-        if self.telegram.is_some()
-            && (!self.loaded || self.snapshot.iter().any(|r| r.chunk.e2ee.is_some()))
-        {
-            return Err("refusing to downgrade an encrypted or unknown remote catalog".into());
-        }
         let name = source
             .file_name()
             .and_then(|n| n.to_str())
@@ -1015,7 +1011,7 @@ impl App {
         {
             return Err("invalid source name".into());
         }
-        let dir = folder(&self.files, &json!({"folderId":folder_id}))?;
+        let dir = native_folder::ordinary_destination(&self.files, folder_id)?;
         if cat::under_backup(&dir)
             || self
                 .files
@@ -1049,43 +1045,91 @@ impl App {
         dst.sync_all().await?;
         drop(dst);
         let id = uuid::Uuid::new_v4().to_string();
-        let mime = mime_guess::from_path(name)
-            .first_or_octet_stream()
-            .to_string();
-        let (message_id, channel_id, local) = if let Some(t) = &self.telegram {
-            let channel = self.channel.as_ref().ok_or("no channel")?;
-            if !channel.is_creator() || !channel.is_private_broadcast() {
-                return Err("explicit owned private channel required".into());
+        let row = native_folder::file_record(&dir, name, &id, expected, now());
+        if self.live_requested {
+            if expected == 0 {
+                return Err(LocalFolderImportError::RemoteFileLimit.into());
             }
-            let mut caption = format!("teledrive_file:{}", json!({"folder":dir}));
-            if caption.encode_utf16().count() > 1024 {
-                caption = "teledrive_file:{\"folder\":\"/\"}".into()
-            }
-            let mid = t
-                .upload_file(channel, tmp.path(), name, &mime, &caption)
-                .await?;
-            (mid, channel.id.to_string(), false)
+            self.publish_upload(native_folder::UploadBatch {
+                records: vec![row],
+                payloads: vec![(id.clone(), tmp)],
+            })
+            .await?;
         } else {
             tmp.persist_noclobber(objects.join(&id))?;
-            (0, "local".into(), true)
-        };
-        let mut f: cat::TeleFile = serde_json::from_value(
-            json!({"id":id,"name":name,"folderPath":dir,"size":expected,"mime":mime,"uploadedAt":now(),"channelId":channel_id,"messageId":message_id,"starred":false,"archived":false,"trashed":false}),
-        )?;
-        if local {
-            f.set("nativeBlob", id.clone());
-        }
-        let mut files = self.files.clone();
-        files.push(f);
-        if let Err(e) = self.save(files).await {
-            // A manifest/catalog write can fail *after* its atomic publication
-            // or remote acceptance. Don't erase the staged payload on ambiguity.
-            return Err(
-                format!("catalog publication unverified; refresh before retrying: {e}").into(),
-            );
+            let mut files = self.files.clone();
+            files.push(row);
+            self.save(files).await?;
         }
         Ok(json!({"ok":true,"id":id,"size":expected}))
     }
+
+    fn can_native_upload(&self) -> bool {
+        self.auth == "ready"
+            && self.loaded
+            && self.telegram.is_some()
+            && self.native_write_allows("upload")
+            && (self.native_write_binding.is_some()
+                || self.snapshot.iter().all(|r| r.chunk.e2ee.is_none()))
+    }
+
+    pub(crate) async fn native_upload_folder(
+        &mut self,
+        tree: LocalFolderTree,
+        folder_id: Option<&str>,
+    ) -> Result<LocalFolderImportReport, E> {
+        if !self.can_native_upload() || !self.native_write_allows("create_folder") {
+            return Err("remote folder upload unavailable".into());
+        }
+        let plan = native_folder::plan(&self.files, folder_id, tree, now())?;
+        let (batch, report) = plan.stage_remote(&self.profile).await?;
+        self.publish_upload(batch).await?;
+        Ok(report)
+    }
+
+    async fn publish_upload(&mut self, mut batch: native_folder::UploadBatch) -> Result<(), E> {
+        let channel_id = self.channel.as_ref().ok_or("no channel")?.id;
+        let mut next = self.files.clone();
+        // Recheck account, owner, channel and encryption policy after staging.
+        self.reload(true).await?;
+        if !self.can_native_upload() || self.files != next {
+            return Err("catalog changed during staging".into());
+        }
+        let t = self.telegram.as_ref().ok_or("not connected")?;
+        let channel = self.channel.as_ref().ok_or("no channel")?;
+        if channel.id != channel_id || !channel.is_creator() || !channel.is_private_broadcast() {
+            return Err("owned private channel required".into());
+        }
+        batch.prepare(channel_id)?;
+        next.extend_from_slice(&batch.records);
+        cat::prepare_commit(&self.snapshot, &next, now())?;
+        next.truncate(self.files.len());
+
+        // Never publish a partial tree or delete a possibly accepted message.
+        // Recovery captions retain each parent path if publication fails.
+        self.loaded = false;
+        let added = batch
+            .send(async |row, path| {
+                let mut caption = format!("teledrive_file:{}", json!({"folder":row.folder_path()}));
+                if caption.encode_utf16().count() > 1024 {
+                    caption = "teledrive_file:{\"folder\":\"/\"}".into();
+                }
+                Ok(
+                    t.upload_file(channel, path, row.name(), row.mime(), &caption)
+                        .await?,
+                )
+            })
+            .await
+            .map_err(|_| LocalFolderImportError::RemoteUnverified)?;
+        next.extend(added);
+        self.snapshot = crate::commit::save(t, channel, &self.snapshot, &next)
+            .await
+            .map_err(|_| LocalFolderImportError::RemoteUnverified)?;
+        self.files = next;
+        self.loaded = true;
+        Ok(())
+    }
+
     pub(crate) async fn native_import_local_folder(
         &mut self,
         tree: LocalFolderTree,

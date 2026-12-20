@@ -463,6 +463,15 @@ impl Session {
         self.app.native_upload(local_read_path, folder_id).await
     }
 
+    /// Stage the whole selection before sending to a verified owned channel.
+    pub async fn upload_folder(
+        &mut self,
+        tree: LocalFolderTree,
+        folder_id: Option<&str>,
+    ) -> Result<LocalFolderImportReport, SessionError> {
+        self.app.native_upload_folder(tree, folder_id).await
+    }
+
     /// Atomically adds a complete tree and its empty folders to the local
     /// catalog. The selected sources are consumed open handles, never paths.
     /// Live (including recovery) rejects this before inspecting the tree.

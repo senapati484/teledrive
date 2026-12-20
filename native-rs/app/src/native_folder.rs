@@ -1,4 +1,4 @@
-//! Bounded migration of one already-authorized local directory into a private offline profile.
+//! Bounded import of a selected directory into the local or Telegram drive.
 //! Native callers supply capabilities (regular open handles) rather than ambient source paths.
 use crate::{E, storage};
 use re_teledrive_catalog as cat;
@@ -58,12 +58,17 @@ pub struct LocalFolderImportReport {
 pub enum LocalFolderImportError {
     /// The destination already has the selected name or descendants.
     DestinationConflict,
+    /// Telegram may have accepted files before the catalog was confirmed.
+    RemoteUnverified,
+    RemoteFileLimit,
     /// Catalog publication may have happened; reopen to check before retrying.
     PublicationUnverified,
 }
 impl std::fmt::Display for LocalFolderImportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::RemoteUnverified => "check the channel and refresh before retrying",
+            Self::RemoteFileLimit => "Telegram documents must be nonempty and at most 2 GiB",
             Self::DestinationConflict => "the destination already contains this name or subtree",
             Self::PublicationUnverified => {
                 "folder catalog publication unverified; reopen the profile before retrying"
@@ -108,7 +113,7 @@ fn reserved_backup_path(path: &str) -> bool {
     cat::within(&portable_path_key(path), "/TELEDRIVE BACKUPS")
 }
 
-fn ordinary_destination(files: &[cat::TeleFile], id: Option<&str>) -> Result<String, E> {
+pub(crate) fn ordinary_destination(files: &[cat::TeleFile], id: Option<&str>) -> Result<String, E> {
     let Some(id) = id else {
         return Ok("/".into());
     };
@@ -226,7 +231,13 @@ fn directory_record(parent: &str, name: &str, now: u64) -> cat::TeleFile {
     record
 }
 
-fn file_record(parent: &str, name: &str, id: &str, size: u64, now: u64) -> cat::TeleFile {
+pub(crate) fn file_record(
+    parent: &str,
+    name: &str,
+    id: &str,
+    size: u64,
+    now: u64,
+) -> cat::TeleFile {
     let mut record = cat::TeleFile(serde_json::Map::new());
     record.set("id", id);
     record.set("name", name);
@@ -425,7 +436,82 @@ async fn stage_payload(payload: Payload, dir: &Path) -> Result<(String, NamedTem
     destination.sync_all().await?;
     Ok((payload.id, staged))
 }
+/// Only newly generated rows travel with the staged bytes. The existing
+/// snapshot is never passed to the sender for modification.
+pub(crate) struct UploadBatch {
+    pub records: Vec<cat::TeleFile>,
+    pub payloads: Vec<(String, NamedTempFile)>,
+}
+
+impl UploadBatch {
+    pub(crate) fn prepare(&mut self, channel: i64) -> Result<(), E> {
+        let mut payloads = self.payloads.iter();
+        for row in &mut self.records {
+            row.set("channelId", channel.to_string());
+            if !row.is_dir() {
+                if payloads.next().map(|p| p.0.as_str()) != Some(row.id()) {
+                    return Err("missing or mismatched staged payload".into());
+                }
+                row.0.remove("nativeBlob");
+                // Dry-run catalog packing with a worst-case message ID before sending.
+                row.set("messageId", i32::MAX);
+            }
+        }
+        if payloads.next().is_some() {
+            return Err("unexpected staged payload".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn send(
+        mut self,
+        mut upload: impl AsyncFnMut(&cat::TeleFile, &Path) -> Result<i32, E>,
+    ) -> Result<Vec<cat::TeleFile>, E> {
+        for (row, (_, file)) in self
+            .records
+            .iter_mut()
+            .filter(|r| !r.is_dir())
+            .zip(self.payloads)
+        {
+            let id = upload(row, file.path()).await?;
+            if id <= 0 {
+                return Err("unconfirmed Telegram message".into());
+            }
+            row.set("messageId", id);
+        }
+        Ok(self.records)
+    }
+}
+
 impl Plan {
+    pub(crate) async fn stage_remote(
+        self,
+        profile: &Path,
+    ) -> Result<(UploadBatch, LocalFolderImportReport), E> {
+        if self
+            .payloads
+            .iter()
+            .any(|p| p.expected == 0 || p.expected > 2 * 1024 * 1024 * 1024)
+        {
+            return Err(LocalFolderImportError::RemoteFileLimit.into());
+        }
+        let dir = profile.join("objects");
+        ordinary_private_object_dir(profile)?;
+        storage::session_dir(&dir)?;
+        ordinary_private_object_dir(&dir)?;
+        let mut payloads = Vec::with_capacity(self.payloads.len());
+        for payload in self.payloads {
+            payloads.push(stage_payload(payload, &dir).await?);
+        }
+        Ok((
+            UploadBatch {
+                records: self.records,
+                payloads,
+            },
+            self.report,
+        ))
+    }
+
     pub(crate) async fn stage(self, profile: &Path) -> Result<StagedFolder, E> {
         ordinary_private_object_dir(profile)?;
         if !self.payloads.is_empty() {
@@ -498,6 +584,83 @@ mod tests {
             root: root.into(),
             entries,
         }
+    }
+
+    #[tokio::test]
+    async fn telegram_batch_sends_staged_bytes_and_preserves_paths_without_local_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        storage::session_dir(&profile).unwrap();
+        let src = tmp.path().join("payload.txt");
+        fs::write(&src, b"selected").unwrap();
+        let selection = tree(
+            "Фото",
+            vec![
+                file(&src, &["nested", "one.txt"], 8),
+                directory(&["empty"]),
+                directory(&["nested"]),
+            ],
+        );
+        let (mut batch, report) = plan(&[], None, selection, 123)
+            .unwrap()
+            .stage_remote(&profile)
+            .await
+            .unwrap();
+        fs::write(&src, b"modified").unwrap();
+        batch.prepare(-100123).unwrap();
+        let rows = batch
+            .send(async |row, path| {
+                assert_eq!(row.name(), "one.txt");
+                assert_eq!(row.folder_path(), "/Фото/nested");
+                assert_eq!(fs::read(path).unwrap(), b"selected");
+                Ok(42)
+            })
+            .await
+            .unwrap();
+        assert_eq!((report.folders, report.files, report.bytes), (3, 1, 8));
+        assert!(
+            rows.iter()
+                .all(|r| r.text("channelId") == "-100123" && !r.0.contains_key("nativeBlob"))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.is_dir() && r.full_path() == "/Фото/empty")
+        );
+        assert_eq!(rows.last().unwrap().number("messageId"), 42);
+        assert_eq!(fs::read_dir(profile.join("objects")).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn telegram_batch_stops_on_unconfirmed_message_and_discards_staging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        storage::session_dir(&profile).unwrap();
+        let src = tmp.path().join("payload");
+        fs::write(&src, b"content").unwrap();
+        let selection = tree(
+            "Test",
+            vec![
+                file(&src, &["a"], 7),
+                file(&src, &["b"], 7),
+                file(&src, &["c"], 7),
+            ],
+        );
+        let (mut batch, _) = plan(&[], None, selection, 123)
+            .unwrap()
+            .stage_remote(&profile)
+            .await
+            .unwrap();
+        batch.prepare(-100123).unwrap();
+        let mut sent = 0;
+        let result = batch
+            .send(async |_, _| {
+                sent += 1;
+                Ok(if sent == 1 { 42 } else { 0 })
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(sent, 2);
+        assert_eq!(fs::read_dir(profile.join("objects")).unwrap().count(), 0);
     }
 
     #[tokio::test]
