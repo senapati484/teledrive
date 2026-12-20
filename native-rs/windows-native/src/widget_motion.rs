@@ -291,7 +291,16 @@ pub struct ScrollEase {
     max: i32,
     began: Option<Instant>,
     duration: Duration,
+    // Initial slope in units of segment distance / duration, always 0..=3.
+    start_slope: f64,
 }
+
+#[derive(Clone, Copy)]
+struct ScrollSample {
+    position: f64,
+    velocity: f64,
+}
+
 impl ScrollEase {
     pub fn reset(&mut self, pixels: i32, max_px: i32) {
         let max = max_px.max(0);
@@ -302,6 +311,7 @@ impl ScrollEase {
             max,
             began: None,
             duration: Duration::ZERO,
+            start_slope: 0.0,
         };
     }
     /// Immediate bounds update when the owner does not have a frame time.
@@ -315,19 +325,20 @@ impl ScrollEase {
         self.from = self.from.min(f64::from(max));
         self.target = self.target.min(f64::from(max));
         if self.from == self.target {
-            self.began = None
+            self.settle();
         }
         true
     }
     /// Update visible bounds without restarting the full easing interval. If
     /// the destination moves, sample the currently visible point and retain
-    /// only the old time left. A smaller viewport's maximum is never exceeded.
+    /// no more than the old time left. A reduced maximum is never exceeded.
     pub fn resize(&mut self, max_px: i32, now: Instant, policy: Policy) -> bool {
         let max = max_px.max(0);
         if self.max == max {
             return false;
         }
-        let current = self.exact(now, policy).min(f64::from(max));
+        let sample = self.sample(now, policy);
+        let current = sample.position.min(f64::from(max));
         let remaining = self.began.map_or(Duration::ZERO, |began| {
             self.duration
                 .saturating_sub(now.saturating_duration_since(began))
@@ -338,15 +349,13 @@ impl ScrollEase {
             if remaining.is_zero() || policy == Policy::Reduced || current == self.target {
                 self.settle();
             } else {
-                self.from = current;
-                self.began = Some(now);
-                self.duration = remaining;
+                self.start_segment(current, Some(sample.velocity), remaining, now);
             }
         }
         true
     }
-    /// WHEEL_DELTA=120, positive is above the current view; keep sub-notch and
-    /// fractional-client-pixel input from high-resolution mouse/trackpad devices.
+    /// WHEEL_DELTA=120, positive is above the current view. Retain fractional
+    /// client pixels for partial legacy wheel deltas without inferring a device.
     pub fn wheel(
         &mut self,
         raw_delta: i32,
@@ -357,17 +366,23 @@ impl ScrollEase {
     ) -> bool {
         let changed = self.resize(max_px, now, policy);
         let add = -f64::from(raw_delta) * f64::from(pixels_per_notch.max(0)) / 120.0;
-        self.relative(add, now, policy) || changed
+        self.relative(add, now, policy, true) || changed
     }
     /// Physical-pixel PageUp/Down or arrow request, not a wheel notch.
     pub fn by(&mut self, delta_px: i32, max_px: i32, now: Instant, policy: Policy) -> bool {
         let changed = self.resize(max_px, now, policy);
-        self.relative(f64::from(delta_px), now, policy) || changed
+        self.relative(f64::from(delta_px), now, policy, false) || changed
     }
     /// Absolute Home/End or other navigational scroll command.
     pub fn to(&mut self, position_px: i32, max_px: i32, now: Instant, policy: Policy) -> bool {
         let changed = self.resize(max_px, now, policy);
-        self.retarget(f64::from(position_px), now, policy) || changed
+        self.retarget(
+            f64::from(position_px),
+            self.sample(now, policy),
+            false,
+            now,
+            policy,
+        ) || changed
     }
     /// Direct pointer/scrollbar travel never lags behind the actual thumb.
     pub fn drag_to(&mut self, position_px: i32, max_px: i32) -> bool {
@@ -380,6 +395,7 @@ impl ScrollEase {
         self.from = self.target;
         self.began = None;
         self.duration = Duration::ZERO;
+        self.start_slope = 0.0;
     }
     pub fn target(&self) -> i32 {
         self.target.round() as i32
@@ -394,22 +410,41 @@ impl ScrollEase {
                 .is_some_and(|start| now.saturating_duration_since(start) < self.duration)
             && self.position(now, policy) != self.target()
     }
-    fn relative(&mut self, delta: f64, now: Instant, policy: Policy) -> bool {
+    fn relative(&mut self, delta: f64, now: Instant, policy: Policy, wheel: bool) -> bool {
         if delta == 0.0 {
             return false;
         }
-        let current = self.exact(now, policy);
-        let remaining = self.target - current;
-        // Keep forward acceleration across wheel messages, but never coast
-        // farther in the old direction once the user has explicitly reversed.
-        let base = if remaining.abs() >= 0.5 && remaining.signum() != delta.signum() {
-            current
+        let current = self.sample(now, policy);
+        let remaining = self.target - current.position;
+        // A wheel reversal discards the undisplayed old target, even below
+        // one physical pixel. Keyboard repeat retains its original policy.
+        let reversing = remaining.signum() != delta.signum()
+            && if wheel {
+                remaining != 0.0
+            } else {
+                remaining.abs() >= 0.5
+            };
+        let base = if reversing {
+            current.position
         } else {
             self.target
         };
-        self.retarget(base + delta, now, policy)
+        self.retarget(
+            base + delta,
+            current,
+            wheel && !reversing && remaining != 0.0,
+            now,
+            policy,
+        )
     }
-    fn retarget(&mut self, target: f64, now: Instant, policy: Policy) -> bool {
+    fn retarget(
+        &mut self,
+        target: f64,
+        current: ScrollSample,
+        carry_velocity: bool,
+        now: Instant,
+        policy: Policy,
+    ) -> bool {
         let target = target.clamp(0.0, f64::from(self.max));
         if target == self.target {
             if policy == Policy::Reduced && self.began.is_some() {
@@ -418,28 +453,73 @@ impl ScrollEase {
             }
             return false;
         }
-        let current = self.exact(now, policy);
         self.target = target;
-        if policy == Policy::Reduced || current == target {
+        if policy == Policy::Reduced || current.position == target {
             self.settle();
         } else {
-            self.from = current;
-            self.began = Some(now);
-            self.duration = Duration::from_millis(SCROLL_EASE_MS);
+            self.start_segment(
+                current.position,
+                carry_velocity.then_some(current.velocity),
+                Duration::from_millis(SCROLL_EASE_MS),
+                now,
+            );
         }
         true
     }
-    fn exact(&self, now: Instant, policy: Policy) -> f64 {
-        let Some(start) = self.began.filter(|_| policy == Policy::Full) else {
-            return self.target;
+    fn start_segment(
+        &mut self,
+        from: f64,
+        velocity: Option<f64>,
+        mut duration: Duration,
+        now: Instant,
+    ) {
+        let travel = self.target - from;
+        let start_slope = match velocity {
+            // Slope 3 with a flat endpoint is exactly the old cubic-out.
+            None => 3.0,
+            Some(velocity) => {
+                let fractional_speed = (velocity / travel).max(0.0);
+                // With endpoint slope zero, a cubic Hermite segment is
+                // monotone for start slope 0..=3. Shorten only when needed
+                // to carry the old speed without exceeding this bound.
+                if fractional_speed * duration.as_secs_f64() > 3.0 {
+                    duration = Duration::from_secs_f64(3.0 / fractional_speed)
+                        .max(Duration::from_nanos(1));
+                }
+                (fractional_speed * duration.as_secs_f64()).min(3.0)
+            }
         };
-        if self.duration.is_zero() {
-            return self.target;
+        self.from = from;
+        self.began = Some(now);
+        self.duration = duration;
+        self.start_slope = start_slope;
+    }
+    fn exact(&self, now: Instant, policy: Policy) -> f64 {
+        self.sample(now, policy).position
+    }
+    fn sample(&self, now: Instant, policy: Policy) -> ScrollSample {
+        if let Some(start) = self.began.filter(|_| policy == Policy::Full) {
+            let elapsed = now.saturating_duration_since(start);
+            if elapsed < self.duration {
+                let seconds = self.duration.as_secs_f64();
+                let t = elapsed.as_secs_f64() / seconds;
+                let left = 1.0 - t;
+                let m = self.start_slope;
+                let travel = self.target - self.from;
+                let ease = t * (m * left * left + t * (3.0 - 2.0 * t));
+                // Factor the derivative so both terms are nonnegative for
+                // 0<=m<=3; the sign of velocity is the sign of travel.
+                let slope = left * (m * left + (6.0 - 2.0 * m) * t);
+                return ScrollSample {
+                    position: self.from + travel * ease.clamp(0.0, 1.0),
+                    velocity: travel * slope / seconds,
+                };
+            }
         }
-        let p = (now.saturating_duration_since(start).as_secs_f64() / self.duration.as_secs_f64())
-            .clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - p).powi(3);
-        (self.from + (self.target - self.from) * ease).clamp(0.0, f64::from(self.max))
+        ScrollSample {
+            position: self.target,
+            velocity: 0.0,
+        }
     }
 }
 
@@ -1770,6 +1850,105 @@ mod tests {
     }
 
     #[test]
+    fn wheel_keeps_initial_cubic_and_then_carries_position_and_speed_in_either_direction() {
+        let now = Instant::now();
+        let f = Policy::Full;
+        let dt = Duration::from_micros(10);
+        for (initial, delta) in [(0, -120), (1000, 120)] {
+            let mut s = ScrollEase::default();
+            s.reset(initial, 1000);
+            assert!(s.wheel(delta, 144, 1000, now, f));
+            let midpoint = now + ms(90);
+            assert_eq!(
+                s.exact(midpoint, f),
+                f64::from(initial) - f64::from(delta.signum()) * 144.0 * 0.875
+            );
+            let before = s.sample(midpoint, f);
+            let derivative_before =
+                (before.position - s.exact(midpoint - dt, f)) / dt.as_secs_f64();
+            assert!(s.wheel(delta / 2, 144, 1000, midpoint, f));
+            let after = s.sample(midpoint, f);
+            assert_eq!(after.position, before.position);
+            assert!((after.velocity - before.velocity).abs() < 1e-9);
+            let derivative_after = (s.exact(midpoint + dt, f) - after.position) / dt.as_secs_f64();
+            assert!((derivative_before - derivative_after).abs() < 0.25);
+            assert_eq!(s.duration, ms(SCROLL_EASE_MS));
+            assert_eq!(s.sample(midpoint + ms(SCROLL_EASE_MS), f).velocity, 0.0);
+        }
+    }
+
+    #[test]
+    fn wheel_reversal_discards_subpixel_momentum_and_keeps_new_fraction() {
+        let now = Instant::now();
+        let f = Policy::Full;
+        let mut s = ScrollEase::default();
+        s.reset(40, 200);
+        assert!(s.wheel(-1, 36, 200, now, f)); // 0.30 px, all still in the old destination.
+        let t = now + ms(1);
+        let old = s.sample(t, f);
+        assert!(old.velocity > 0.0 && s.target - old.position < 0.5);
+        assert!(s.wheel(1, 12, 200, t, f)); // Reverse by 0.10 px, not back toward 40.20.
+        assert_eq!(s.exact(t, f), old.position);
+        assert!((s.target - (old.position - 0.1)).abs() < 1e-12);
+        assert!(s.sample(t, f).velocity < 0.0);
+        assert!(s.exact(t + ms(20), f) < old.position);
+    }
+
+    #[test]
+    fn short_retarget_near_limit_does_not_overshoot_or_restart_on_further_clipped_input() {
+        let now = Instant::now();
+        let f = Policy::Full;
+        let mut s = ScrollEase::default();
+        s.reset(0, 101);
+        assert!(s.wheel(-120, 100, 101, now, f));
+        let t = now + ms(125);
+        let sample = s.sample(t, f);
+        assert!(s.wheel(-20, 100, 101, t, f));
+        assert_eq!(s.exact(t, f), sample.position);
+        assert!((s.sample(t, f).velocity - sample.velocity).abs() < 0.000_01);
+        assert!(s.duration < ms(SCROLL_EASE_MS));
+        assert!(!s.wheel(-120, 100, 101, t + ms(10), f));
+        assert_eq!(s.began, Some(t));
+        let mut previous = sample.position;
+        for i in 0..=SCROLL_EASE_MS {
+            let frame = s.sample(t + ms(i), f);
+            assert!(frame.position >= previous && frame.position <= 101.0);
+            assert!(frame.velocity >= 0.0);
+            previous = frame.position;
+        }
+        assert_eq!(previous, 101.0);
+    }
+
+    #[test]
+    fn dense_partial_wheel_retargets_keep_fractional_totals_and_never_jump() {
+        let now = Instant::now();
+        let f = Policy::Full;
+        for (initial, direction) in [(350, -1), (4900, 1)] {
+            let mut s = ScrollEase::default();
+            s.reset(initial, 5000);
+            let mut elapsed = 0;
+            let mut delivered = 0;
+            let mut previous = f64::from(initial);
+            for i in 0..160 {
+                elapsed += 5 + i % 10;
+                let t = now + ms(elapsed);
+                let delta = direction * [7, 3, 18, 11, 23, 8, 15][i as usize % 7];
+                let before = s.sample(t, f);
+                assert!((before.position - previous) * f64::from(direction) <= 0.0);
+                assert!(s.wheel(delta, 107, 5000, t, f));
+                delivered += delta;
+                assert_eq!(s.exact(t, f), before.position);
+                assert!((s.sample(t, f).velocity - before.velocity).abs() < 1e-9 || i == 0);
+                previous = before.position;
+            }
+            let end = now + ms(elapsed + SCROLL_EASE_MS);
+            let expected = f64::from(initial) - f64::from(delivered) * 107.0 / 120.0;
+            assert!((s.exact(end, f) - expected).abs() < 1e-9);
+            assert!(!s.is_active(end, f));
+        }
+    }
+
+    #[test]
     fn scroll_bounds_key_actions_direct_drag_and_reduced_motion() {
         let now = Instant::now();
         let f = Policy::Full;
@@ -1816,6 +1995,31 @@ mod tests {
         assert_eq!(s.target(), 600);
         assert_eq!(s.position(now + ms(SCROLL_EASE_MS), f), 600);
         assert!(!s.is_active(now + ms(SCROLL_EASE_MS), f));
+    }
+
+    #[test]
+    fn resize_carries_speed_when_possible_and_drops_travel_outside_new_geometry() {
+        let now = Instant::now();
+        let f = Policy::Full;
+        let mut s = ScrollEase::default();
+        s.reset(0, 1000);
+        assert!(s.wheel(-120, 120, 1000, now, f));
+        let t = now + ms(30);
+        let old = s.sample(t, f);
+        assert!(s.resize(100, t, f));
+        assert_eq!(s.exact(t, f), old.position);
+        assert!((s.sample(t, f).velocity - old.velocity).abs() < 0.000_01);
+        assert!(s.duration < ms(150));
+        let next = t + ms(25);
+        let prior = s.sample(next, f);
+        assert!(s.resize(250, next, f)); // More room, no visible change or stale target.
+        assert_eq!(s.exact(next, f), prior.position);
+        assert_eq!(s.sample(next, f).velocity, prior.velocity);
+        assert_eq!(s.target(), 100);
+        assert!(s.resize(15, next, f)); // Both sampled position and target were outside.
+        assert_eq!(s.exact(next, f), 15.0);
+        assert_eq!(s.sample(next, f).velocity, 0.0);
+        assert!(!s.is_active(next, f));
     }
 
     #[test]
