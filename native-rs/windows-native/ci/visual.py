@@ -6,7 +6,7 @@ import struct
 import zlib
 
 LIVE = ("drive-dark", "drive-light", "settings-appearance", "motion-early", "motion-late",
-        "tab-early", "tab-late")
+        "tab-early", "tab-late", "filter-before", "filter-pressed")
 SCALING = ("drive-light-96", "drive-dark-96", "drive-light-144", "drive-dark-144")
 ALLOWED = (*LIVE, *SCALING)
 LIMIT = 12 * 1024**2 + 54
@@ -77,6 +77,8 @@ def main():
           "the two rendered Drive entrance frames are identical")
     check(frames["tab-early"][2] != frames["tab-late"][2],
           "the two rendered Settings tab-content frames are identical")
+    check(frames["filter-before"][2] != frames["filter-pressed"][2],
+          "the real filter press did not change the painted pixels")
     for dpi in (96, 144):
         light, dark = frames[f"drive-light-{dpi}"], frames[f"drive-dark-{dpi}"]
         check(light[:2] == dark[:2] and light[2] != dark[2],

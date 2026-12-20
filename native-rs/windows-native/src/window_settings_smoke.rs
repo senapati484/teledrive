@@ -16,6 +16,10 @@ enum Stage {
     LeavingCompactSection,
     Returning,
     RapidDrive,
+    FilterHeld,
+    FilterReleased,
+    CategoryReflow,
+    CategoryRestore,
     Done,
 }
 
@@ -30,10 +34,16 @@ pub(super) struct SettingsSmoke {
     pub reduced_verified: bool,
     pub rapid_settings_paints: usize,
     pub rapid_drive_paints: usize,
+    pub filter_press_paints: usize,
+    pub filter_release_paints: usize,
+    pub filter_reflow_verified: bool,
     rapid_index: usize,
     fixed_chrome: Vec<u32>,
     seen_settings: Option<Section>,
     seen_drive: Option<Scope>,
+    chip_before: Vec<u32>,
+    chip_rect: Option<Rect>,
+    chip_row_before: Vec<Rect>,
     reduced_paint: bool,
     tab_early: Option<f32>,
     tab_late: bool,
@@ -74,6 +84,9 @@ fn evidence_dir() -> Result<PathBuf, String> {
 }
 
 unsafe fn click(h: HWND, r: Rect) -> Result<(), String> {
+    button_message(h, r, WM_LBUTTONUP)
+}
+unsafe fn button_message(h: HWND, r: Rect, message: u32) -> Result<(), String> {
     let x = r.x + r.w / 2;
     let y = r.y + r.h / 2;
     let position = i16::try_from(x)
@@ -81,7 +94,13 @@ unsafe fn click(h: HWND, r: Rect) -> Result<(), String> {
         .zip(i16::try_from(y).ok())
         .ok_or("The settings smoke target is outside native mouse coordinates.")?;
     let packed = (position.0 as u16 as isize) | ((position.1 as u16 as isize) << 16);
-    if PostMessageW(h, WM_LBUTTONUP, 0, packed) == 0 {
+    if PostMessageW(
+        h,
+        message,
+        if message == WM_LBUTTONDOWN { 1 } else { 0 },
+        packed,
+    ) == 0
+    {
         return Err("Could not send the settings smoke click.".into());
     }
     Ok(())
@@ -124,9 +143,75 @@ unsafe fn header_pixels(h: HWND, dpi: u32) -> Result<Vec<u32>, String> {
     }
     Ok(colors)
 }
+unsafe fn chip_pixels(h: HWND, rect: Rect) -> Result<Vec<u32>, String> {
+    GdiFlush();
+    let dc = GetDC(h);
+    if dc.is_null() {
+        return Err("Could not read the rendered filter button.".into());
+    }
+    let points = [
+        rect.y + rect.h / 4,
+        rect.y + rect.h / 2,
+        rect.y + rect.h * 3 / 4,
+    ];
+    let mut result = Vec::new();
+    for y in points {
+        for x in rect.x..rect.right() {
+            result.push(GetPixel(dc, x, y));
+        }
+    }
+    ReleaseDC(h, dc);
+    if result.is_empty() || result.contains(&u32::MAX) {
+        return Err("The actual filter pixels were unavailable.".into());
+    }
+    Ok(result)
+}
+
+unsafe fn copy_presented(h: HWND, s: &State, name: &str) -> Result<(), String> {
+    let r = s.layout(h).client;
+    crate::visual_evidence::capture(h, &evidence_dir()?.join(name), r.w, r.h, |dest| {
+        let dc = GetDC(h);
+        if dc.is_null() {
+            return false;
+        }
+        let ok = BitBlt(dest, 0, 0, r.w, r.h, dc, 0, 0, SRCCOPY) != 0;
+        ReleaseDC(h, dc);
+        ok
+    })
+}
 
 pub(super) unsafe fn record_presented(h: HWND, s: &mut State) -> Result<(), String> {
     match s.smoke_settings.stage {
+        Stage::FilterHeld | Stage::FilterReleased => {
+            let expected = s
+                .smoke_settings
+                .chip_rect
+                .ok_or("Missing stable filter rectangle.")?;
+            let layout = s.layout(h);
+            if layout.filter_press_rect(Hit::Category(0)) != Some(expected)
+                || layout.hit(
+                    expected.x + expected.w / 2,
+                    expected.y + expected.h / 2,
+                    s.ctl.snapshot(),
+                ) != Hit::Category(0)
+            {
+                return Err("Animating the chip changed its fixed hit rectangle.".into());
+            }
+            if let Some((Hit::Category(0), scale)) = s.filter_press_frame()
+                && (0.952..0.997).contains(&scale)
+                && chip_pixels(h, expected)? != s.smoke_settings.chip_before
+            {
+                if s.smoke_settings.stage == Stage::FilterHeld {
+                    if s.smoke_settings.filter_press_paints == 0 {
+                        copy_presented(h, s, "filter-pressed.bmp")?;
+                    }
+                    s.smoke_settings.filter_press_paints += 1;
+                } else {
+                    s.smoke_settings.filter_release_paints += 1;
+                }
+            }
+            return Ok(());
+        }
         Stage::RapidSettings | Stage::RapidDrive => {}
         _ => return Ok(()),
     }
@@ -156,6 +241,23 @@ unsafe fn drive_switch(h: HWND, s: &State, scope: Scope) -> Result<(), String> {
         .hover_rect(Hit::Nav(i))
         .ok_or("Rapid Drive smoke target had no rectangle.")?;
     click(h, rect)
+}
+
+fn chip_row(layout: Layout, snapshot: &Snapshot) -> Result<Vec<Rect>, String> {
+    paint::CATEGORIES
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            let hit = Hit::Category(i);
+            let r = layout
+                .filter_press_rect(hit)
+                .ok_or("File category did not fit at desktop size.")?;
+            if layout.hit(r.x + r.w / 2, r.y + r.h / 2, snapshot) != hit {
+                return Err("A reflowed button's painted center has the wrong hit target.".into());
+            }
+            Ok(r)
+        })
+        .collect()
 }
 
 // Called after both real resize and repaint evidence and outside the default
@@ -317,10 +419,65 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             if let Some(&next) = RAPID_DRIVE.get(s.smoke_settings.rapid_index) {
                 drive_switch(h, s, next)?;
             } else {
-                s.smoke_settings.exercised = true;
-                s.smoke_settings.stage = Stage::Done;
-                return Ok(true);
+                let rect = s
+                    .layout(h)
+                    .filter_press_rect(Hit::Category(0))
+                    .ok_or("Drive smoke needs the actual category button.")?;
+                s.smoke_settings.chip_rect = Some(rect);
+                s.smoke_settings.chip_row_before = chip_row(s.layout(h), s.ctl.snapshot())?;
+                s.smoke_settings.chip_before = chip_pixels(h, rect)?;
+                copy_presented(h, s, "filter-before.bmp")?;
+                button_message(h, rect, WM_LBUTTONDOWN)?;
+                s.smoke_settings.stage = Stage::FilterHeld;
             }
+        }
+        Stage::FilterHeld if s.smoke_settings.filter_press_paints > 0 => {
+            let rect = s
+                .smoke_settings
+                .chip_rect
+                .ok_or("Missing filter button for release.")?;
+            button_message(h, rect, WM_LBUTTONUP)?;
+            s.smoke_settings.stage = Stage::FilterReleased;
+        }
+        Stage::FilterReleased
+            if s.filter_press_frame().is_none() && s.smoke_settings.filter_release_paints > 0 =>
+        {
+            let rect = s
+                .smoke_settings
+                .chip_rect
+                .ok_or("Missing released filter button.")?;
+            if chip_pixels(h, rect)? != s.smoke_settings.chip_before {
+                return Ok(false); // final static present is still queued
+            }
+            let next = s
+                .layout(h)
+                .filter_press_rect(Hit::Category(1))
+                .ok_or("Missing alternate filter.")?;
+            button_message(h, next, WM_LBUTTONDOWN)?;
+            button_message(h, next, WM_LBUTTONUP)?;
+            s.smoke_settings.stage = Stage::CategoryReflow;
+        }
+        Stage::CategoryReflow if s.ctl.snapshot().category == paint::CATEGORIES[1] => {
+            let after = chip_row(s.layout(h), s.ctl.snapshot())?;
+            let before = &s.smoke_settings.chip_row_before;
+            if after[0].w >= before[0].w || after[1].w <= before[1].w || after[1].x >= before[1].x {
+                return Err(
+                    "Changing categories did not move the original check-width between buttons."
+                        .into(),
+                );
+            }
+            button_message(h, after[0], WM_LBUTTONDOWN)?;
+            button_message(h, after[0], WM_LBUTTONUP)?;
+            s.smoke_settings.stage = Stage::CategoryRestore;
+        }
+        Stage::CategoryRestore if s.ctl.snapshot().category == paint::CATEGORIES[0] => {
+            if chip_row(s.layout(h), s.ctl.snapshot())? != s.smoke_settings.chip_row_before {
+                return Err("Returning to All did not restore the original filter layout.".into());
+            }
+            s.smoke_settings.filter_reflow_verified = true;
+            s.smoke_settings.exercised = true;
+            s.smoke_settings.stage = Stage::Done;
+            return Ok(true);
         }
         Stage::Done => return Ok(true),
         _ => {}

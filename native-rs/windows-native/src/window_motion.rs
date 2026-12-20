@@ -3,7 +3,8 @@ use crate::{
     settings_model::Section,
     settings_panel::{SettingsHit, SettingsLayout},
     widget_motion::{
-        DeviceRect, PanelPlacement, ScrollEase, TabEntrance, TabHighlight, composite_settings,
+        DeviceRect, FilterPress, PanelPlacement, ScrollEase, TabEntrance, TabHighlight,
+        composite_settings,
     },
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
@@ -23,6 +24,7 @@ pub(super) struct ContentMotion {
     empty_tab: TabEntrance<()>,
     category: TabHighlight<usize>,
     category_visible: bool,
+    filter_press: FilterPress<Hit>,
     timer_running: bool,
     last_scope: Option<Scope>,
     last_path: String,
@@ -73,6 +75,7 @@ impl State {
             self.content_motion.last_scope != Some(scope) || self.content_motion.last_path != path;
         if changed {
             self.content_motion.last_scope = Some(scope);
+            self.content_motion.filter_press = FilterPress::default();
             self.content_motion.last_path = path.to_owned();
             self.scroll = 0;
             self.content_motion
@@ -91,6 +94,7 @@ impl State {
                 .set_selected(category, now, policy);
         }
         self.content_motion.category_visible = category_visible;
+        self.content_motion.filter_press.apply_policy(policy);
         let on_settings = scope == Scope::Settings;
         let page = on_settings
             .then(|| {
@@ -119,6 +123,61 @@ impl State {
         self.content_motion
             .category
             .percentages(Instant::now(), self.motion_policy())
+    }
+
+    /// True only for a real, currently visible filter, even with reduced
+    /// motion. The message handler owns capture and actual click semantics.
+    pub(super) unsafe fn begin_filter_press(&mut self, h: HWND, hit: Hit) -> bool {
+        let s = self.ctl.snapshot();
+        if !s.ready
+            || s.scope == Scope::Settings
+            || !matches!(
+                hit,
+                Hit::Category(_) | Hit::DateFilter | Hit::SizeFilter | Hit::Filters
+            )
+            || !self
+                .layout(h)
+                .hover_rect(hit)
+                .is_some_and(|rect| rect.w > 0 && rect.h > 0)
+        {
+            return false;
+        }
+        let now = Instant::now();
+        let policy = self.motion_policy();
+        if self.content_motion.filter_press.begin(hit, now, policy) {
+            self.sync_motion_timer(h, now);
+            self.invalidate(h);
+        }
+        true
+    }
+
+    /// All real release/capture-loss/cancel paths use the same return tween.
+    pub(super) unsafe fn end_filter_press(&mut self, h: HWND) -> bool {
+        let now = Instant::now();
+        let policy = self.motion_policy();
+        if !self.content_motion.filter_press.end(now, policy) {
+            return false;
+        }
+        self.sync_motion_timer(h, now);
+        self.invalidate(h);
+        true
+    }
+
+    /// Drop the pressed or released tween before a synchronous nested popup.
+    /// The caller will paint that chip in its normal state before entry.
+    pub(super) unsafe fn cancel_filter_press(&mut self, h: HWND) -> bool {
+        if !self.content_motion.filter_press.cancel() {
+            return false;
+        }
+        self.sync_motion_timer(h, Instant::now());
+        true
+    }
+
+    /// Visual-only input to the renderer; never consumed by hit testing.
+    pub(super) fn filter_press_frame(&self) -> Option<(Hit, f32)> {
+        self.content_motion
+            .filter_press
+            .frame(Instant::now(), self.motion_policy())
     }
 
     pub(super) fn settings_body_frame(&self) -> Option<crate::motion::Frame> {
@@ -188,6 +247,7 @@ impl State {
             || self.content_motion.settings_tab.is_active(now, p)
             || self.content_motion.empty_tab.is_active(now, p)
             || self.content_motion.category.is_active(now, p)
+            || self.content_motion.filter_press.is_active(now, p)
     }
 
     /// An unchanged backend poll or repeated paint must not restart Win32's

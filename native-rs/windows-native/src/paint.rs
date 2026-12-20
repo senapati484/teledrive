@@ -1,12 +1,12 @@
 //! GDI client chrome and bounded viewport painting. Geometry and hit tests share one layout.
 use crate::{
-    icons::{Icon, draw},
+    icons::{Icon, draw, draw_original_stroke},
     state::{DateRange, Language, Row, Scope, SizeRange, Snapshot, Theme},
     theme::{Palette, color, mix, wide},
 };
 use re_teledrive::native_session::Thumbnail;
 use re_teledrive_catalog::{FileCategory, ViewSort};
-use std::ptr::null_mut;
+use std::{cell::Cell, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::RECT,
     Graphics::Gdi::*,
@@ -77,6 +77,111 @@ pub const CATEGORIES: [Option<FileCategory>; 5] = [
     Some(FileCategory::Videos),
     Some(FileCategory::Audio),
 ];
+const CATEGORY_CAPTIONS: [(&str, &str); CATEGORIES.len()] = [
+    ("All", "Все"),
+    ("Documents", "Документы"),
+    ("Images", "Изображения"),
+    ("Videos", "Видео"),
+    ("Audio", "Аудио"),
+];
+const CHIP_COUNT: usize = CATEGORIES.len() + 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ChipCaption {
+    label: &'static str,
+    selected: bool,
+    icon: bool,
+    side_pad: i32,
+}
+fn chip_captions(s: &Snapshot) -> [ChipCaption; CHIP_COUNT] {
+    std::array::from_fn(|i| match i {
+        i if i < CATEGORIES.len() => {
+            let (en, ru) = CATEGORY_CAPTIONS[i];
+            let selected = s.category == CATEGORIES[i];
+            ChipCaption {
+                label: t(s.language, en, ru),
+                selected,
+                icon: selected,
+                side_pad: 14,
+            }
+        }
+        i if i == CATEGORIES.len() => ChipCaption {
+            label: date_filter_label(s.language, s.filters.date),
+            selected: !matches!(s.filters.date, DateRange::All),
+            icon: true,
+            side_pad: 12,
+        },
+        _ => ChipCaption {
+            label: size_filter_label(s.language, s.filters.size),
+            selected: !matches!(s.filters.size, SizeRange::All),
+            icon: true,
+            side_pad: 12,
+        },
+    })
+}
+fn chip_natural_width(dpi: u32, spec: ChipCaption, measured: i32) -> i32 {
+    // 1-DIP border each side, desktop 14/12-DIP padding, then the
+    // conditional 14-DIP glyph and its 6-DIP gap. The native hit slot is
+    // identical to this auto-width box: only the later press changes ink.
+    let p = |n| px(dpi, n);
+    measured + 2 * (p(1) + p(spec.side_pad)) + if spec.icon { p(14) + p(6) } else { 0 }
+}
+type ChipMetrics = (u32, [ChipCaption; CHIP_COUNT], [i32; CHIP_COUNT]);
+thread_local! {
+    static CHIP_METRICS: Cell<Option<ChipMetrics>> = const { Cell::new(None) };
+}
+fn measure_chip_widths(dpi: u32, s: &Snapshot) -> [i32; CHIP_COUNT] {
+    let captions = chip_captions(s);
+    CHIP_METRICS.with(|cache| {
+        if let Some((old_dpi, old_captions, widths)) = cache.get()
+            && old_dpi == dpi
+            && old_captions == captions
+        {
+            return widths;
+        }
+        unsafe {
+            // Same Segoe UI face, size, weight and mapping as the renderer.
+            // Two fonts for seven bounded labels, then cache the pixel
+            // advances so normal hover/animation never creates measure DCs.
+            let dc = CreateCompatibleDC(null_mut());
+            let quality = font_quality();
+            let regular = font_with_quality(dpi, 12, 500, quality);
+            let selected = font_with_quality(dpi, 12, 600, quality);
+            let mut exact = !dc.is_null() && !regular.is_null() && !selected.is_null();
+            let widths = captions.map(|spec| {
+                let font = if spec.selected { selected } else { regular };
+                let measured = if dc.is_null() || font.is_null() {
+                    0
+                } else {
+                    text_advance(dc, font, spec.label)
+                };
+                exact &= measured > 0;
+                // Conservative 1-em per scalar only if GDI measurement fails;
+                // never truncate pre-emptively just to stay on one row.
+                let width = if measured > 0 {
+                    measured + 1
+                } else {
+                    (spec.label.chars().count().min(64) as i32) * px(dpi, 12)
+                };
+                chip_natural_width(dpi, spec, width)
+            });
+            if !regular.is_null() {
+                DeleteObject(regular);
+            }
+            if !selected.is_null() {
+                DeleteObject(selected);
+            }
+            if !dc.is_null() {
+                DeleteDC(dc);
+            }
+            if exact {
+                cache.set(Some((dpi, captions, widths)));
+            }
+            widths
+        }
+    })
+}
+
 pub const SORTS: [ViewSort; 7] = [
     ViewSort::NameAsc,
     ViewSort::NameDesc,
@@ -195,83 +300,43 @@ struct DriveChips {
     extra: i32,
 }
 impl DriveChips {
-    fn new(x: i32, y: i32, width: i32, dpi: u32) -> Self {
+    fn new(x: i32, y: i32, width: i32, dpi: u32, natural: [i32; CHIP_COUNT]) -> Self {
         let p = |z| px(dpi, z);
         let gap = p(8);
         let height = p(30);
         let stride = height + gap;
-        // Reserve stable room for the longest selected labels, even when
-        // category or filter selection changes. Four gaps match desktop web.
-        let wanted = [56, 94, 110, 64, 61].map(p);
-        let category_width = wanted.iter().sum::<i32>() + 4 * gap;
-        let date_width = p(119);
-        let size_width = p(104);
-        let sort_width = if width >= p(543) { p(120) } else { p(40) };
-        let roomy = width >= category_width + date_width + size_width + sort_width + 3 * gap;
-        let two_category_rows = !roomy && width < p(338);
+        let sort_width = p(if width >= p(543) { 120 } else { 40 }).min(width);
+        let sort = Rect::new(x + width - sort_width, y, sort_width, height);
+        let lane = (width - sort_width - gap).max(0);
         let compact_group = width < p(214);
-        let mut categories = [Rect::new(x, y, 0, height); CATEGORIES.len()];
-        let groups = if two_category_rows {
-            [(0, 3), (3, CATEGORIES.len())]
-        } else {
-            [(0, CATEGORIES.len()), (0, 0)]
-        };
-        for (row, (first, end)) in groups.into_iter().enumerate() {
-            if first == end {
-                continue;
+        let empty = Rect::new(x, y, 0, height);
+        let mut used = 0;
+        let mut row = 0;
+        let mut place = |wanted: i32| {
+            let w = wanted.min(lane).max(0);
+            if w == 0 {
+                return empty;
             }
-            let total = wanted[first..end].iter().sum::<i32>();
-            let gaps = (end - first - 1) as i32 * gap;
-            let available = (width - gaps).clamp(0, total);
-            let mut offset = 0;
-            for i in first..end {
-                let left = available * offset / total;
-                offset += wanted[i];
-                let right = available * offset / total;
-                categories[i] = Rect::new(
-                    x + left + (i - first) as i32 * gap,
-                    y + row as i32 * stride,
-                    right - left,
-                    height,
-                );
+            let space = if used == 0 { 0 } else { gap };
+            if used + space + w > lane && used > 0 {
+                used = 0;
+                row += 1;
+            } else {
+                used += space;
             }
-        }
-        let extra = if roomy {
-            0
-        } else {
-            (1 + i32::from(two_category_rows)) * stride
+            let r = Rect::new(x + used, y + row * stride, w, height);
+            used += w;
+            r
         };
-        let filter_y = y + extra;
-        let sort = Rect::new(
-            x + (width - sort_width).max(0),
-            filter_y,
-            sort_width.min(width),
-            height,
-        );
-        let filter_x = if roomy {
-            categories[CATEGORIES.len() - 1].right() + gap
-        } else {
-            x
-        };
-        let empty = Rect::new(filter_x, filter_y, 0, height);
+        // Normal flex wrap, in the original DOM order. Widths stay natural;
+        // they do not get distributed across the whole row or width-tweened.
+        let categories = std::array::from_fn(|i| place(natural[i]));
         let (date, size, grouped) = if compact_group {
-            (
-                empty,
-                empty,
-                Rect::new(
-                    filter_x,
-                    filter_y,
-                    (sort.x - gap - filter_x).clamp(0, p(40)),
-                    height,
-                ),
-            )
+            (empty, empty, place(p(40)))
         } else {
-            let usable = sort.x - gap - filter_x;
-            let date_width = date_width.min((usable - gap) * 53 / 100);
-            let size_width = size_width.min(usable - gap - date_width);
             (
-                Rect::new(filter_x, filter_y, date_width, height),
-                Rect::new(filter_x + date_width + gap, filter_y, size_width, height),
+                place(natural[CATEGORIES.len()]),
+                place(natural[CATEGORIES.len() + 1]),
                 empty,
             )
         };
@@ -281,8 +346,31 @@ impl DriveChips {
             size,
             grouped,
             sort,
-            extra,
+            extra: row * stride,
         }
+    }
+}
+
+const FILTER_PRESS_MIN: f32 = 0.95;
+
+#[derive(Clone, Copy)]
+struct FilterFace {
+    cell: Rect,
+    scale: f32,
+}
+impl FilterFace {
+    fn scaled(self, px: i32) -> i32 {
+        (px as f32 * self.scale).round() as i32
+    }
+    fn visual(self) -> Rect {
+        let w = self.scaled(self.cell.w);
+        let h = self.scaled(self.cell.h);
+        Rect::new(
+            self.cell.x + (self.cell.w - w) / 2,
+            self.cell.y + (self.cell.h - h) / 2,
+            w,
+            h,
+        )
     }
 }
 
@@ -306,6 +394,7 @@ pub struct Layout {
     bands: [Option<GridBand>; 2],
     chips: DriveChips,
     category_blend: Option<[u8; CATEGORIES.len()]>,
+    filter_press: Option<(Hit, f32)>,
     new_visible: bool,
 }
 impl Layout {
@@ -321,7 +410,12 @@ impl Layout {
         );
         let list_x = sheet.x + p(26);
         let list_width = (sheet.w - p(52)).max(20);
-        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi);
+        let widths = if s.ready && s.scope != Scope::Settings {
+            measure_chip_widths(dpi, s)
+        } else {
+            [0; CHIP_COUNT]
+        };
+        let chips = DriveChips::new(list_x, sheet.y + p(88), list_width, dpi, widths);
         let toolbar = if s.selected.is_empty() { 0 } else { p(47) };
         let body_top = sheet.y
             + p(if s.grid || s.rows.is_empty() {
@@ -410,6 +504,7 @@ impl Layout {
             bands,
             chips,
             category_blend: None,
+            filter_press: None,
             new_visible: new_visible(s),
         }
     }
@@ -455,6 +550,34 @@ impl Layout {
     pub fn with_category_blend(mut self, strengths: [u8; CATEGORIES.len()]) -> Self {
         self.category_blend = Some(strengths);
         self
+    }
+    /// Source-element scale from the HWND's Tailwind-curve press tween.
+    /// Scale affects ink only; there is no resized target or moved popup.
+    /// On reduced motion, callers should pass 1.0 (or omit this hook).
+    pub fn with_filter_press(mut self, hit: Hit, scale: f32) -> Self {
+        self.filter_press = (scale.is_finite() && self.filter_press_rect(hit).is_some())
+            .then(|| (hit, scale.clamp(FILTER_PRESS_MIN, 1.0)))
+            .filter(|(_, scale)| *scale < 1.0);
+        self
+    }
+    pub fn filter_press_rect(self, hit: Hit) -> Option<Rect> {
+        if self.settings
+            || !matches!(
+                hit,
+                Hit::Category(_) | Hit::DateFilter | Hit::SizeFilter | Hit::Filters
+            )
+        {
+            return None;
+        }
+        self.hover_rect(hit).filter(|r| r.w > 0 && r.h > 0)
+    }
+    fn filter_face(self, hit: Hit, high_contrast: bool) -> Option<FilterFace> {
+        let cell = self.filter_press_rect(hit)?;
+        let scale = self
+            .filter_press
+            .filter(|(target, _)| !high_contrast && *target == hit)
+            .map_or(1.0, |(_, scale)| scale);
+        Some(FilterFace { cell, scale })
     }
     pub fn category_band(self) -> Rect {
         let first = self.chips.categories[0];
@@ -1165,6 +1288,7 @@ struct Fonts {
     title: HFONT,
     headline: HFONT,
     label: HFONT,
+    chip: HFONT,
     button: HFONT,
     row: HFONT,
 }
@@ -1177,6 +1301,7 @@ impl Fonts {
             title: font_with_quality(dpi, 24, 600, quality),
             headline: font_with_quality(dpi, 18, 600, quality),
             label: font_with_quality(dpi, 12, 600, quality),
+            chip: font_with_quality(dpi, 12, 500, quality),
             button: font_with_quality(dpi, 14, 600, quality),
             row: font_with_quality(dpi, 14, 500, quality),
         }
@@ -1191,6 +1316,7 @@ impl Drop for Fonts {
                 self.title,
                 self.headline,
                 self.label,
+                self.chip,
                 self.button,
                 self.row,
             ] {
@@ -1224,9 +1350,12 @@ pub fn font(dpi: u32, n: i32, weight: i32) -> HFONT {
     font_with_quality(dpi, n, weight, font_quality())
 }
 fn font_with_quality(dpi: u32, n: i32, weight: i32, quality: u32) -> HFONT {
+    font_px(px(dpi, n), weight, quality)
+}
+fn font_px(height: i32, weight: i32, quality: u32) -> HFONT {
     unsafe {
         CreateFontW(
-            -px(dpi, n),
+            -height,
             0,
             0,
             0,
@@ -2229,36 +2358,60 @@ unsafe fn text_advance(dc: HDC, f: HFONT, value: &str) -> i32 {
 unsafe fn chip(
     dc: HDC,
     l: Layout,
-    cell: Rect,
+    hit: Hit,
     label: &str,
     icon: Option<Icon>,
-    font: HFONT,
-    colors: (u32, u32, u32),
+    fonts: &Fonts,
+    selected: bool,
+    p: Palette,
+    hovered: bool,
+    strength: u8,
 ) {
-    if cell.w <= 0 {
+    let Some(face) = l.filter_face(hit, p.high_contrast) else {
         return;
-    }
+    };
+    let cell = face.visual();
+    let scaled = |dip| face.scaled(l.p(dip));
+    let glyph_dpi = ((l.dpi as f32) * face.scale).round() as u32;
     unsafe {
-        let (bg, edge, ink) = colors;
-        round(dc, cell, l.p(24), edge);
-        round(dc, cell.inset(1, 1), l.p(22), bg);
+        let (bg, edge, ink) = chip_colors(p, hovered, strength);
+        round(dc, cell, scaled(24), edge);
+        round(dc, cell.inset(1, 1), scaled(22), bg);
+        if let Some(icon) = icon
+            && (face.cell.w < l.p(38) || label.is_empty())
+        {
+            draw_original_stroke(dc, icon, cell.win(), 14, glyph_dpi, ink);
+            return;
+        }
+
+        // Re-rasterize only this chip’s text and glyph, never the entire window
+        // or filter row. At 96 DPI the font rounds to adjacent pixel sizes.
+        let height = scaled(12);
+        let temporary = if height < l.p(12) && height > 0 {
+            font_px(height, if selected { 600 } else { 500 }, font_quality())
+        } else {
+            null_mut()
+        };
+        let font = if !temporary.is_null() {
+            temporary
+        } else if selected {
+            fonts.label
+        } else {
+            fonts.chip
+        };
         if let Some(icon) = icon {
-            let g = l.p(14);
-            if cell.w < l.p(38) || label.is_empty() {
-                draw(dc, icon, cell.win(), 14, l.dpi, ink);
-                return;
-            }
-            let space = l.p(6);
-            let pad = l.p(5);
+            let g = scaled(14);
+            let space = scaled(6);
+            let pad = scaled(5);
             let caption =
                 (text_advance(dc, font, label) + 1).min((cell.w - 2 * pad - g - space).max(0));
             let start = cell.x + (cell.w - g - space - caption) / 2;
-            draw(
+            draw_original_stroke(
                 dc,
                 icon,
                 Rect::new(start, cell.y, g, cell.h).win(),
                 14,
-                l.dpi,
+                glyph_dpi,
                 ink,
             );
             text(
@@ -2270,7 +2423,10 @@ unsafe fn chip(
                 false,
             );
         } else {
-            text(dc, cell.inset(l.p(5), 0), label, font, ink, true);
+            text(dc, cell.inset(scaled(5), 0), label, font, ink, true);
+        }
+        if !temporary.is_null() {
+            DeleteObject(temporary);
         }
     }
 }
@@ -2729,16 +2885,7 @@ unsafe fn paint_body(
                     if active { p.active_text } else { p.text },
                 );
             }
-            for (i, (en, ru)) in [
-                ("All", "Все"),
-                ("Documents", "Документы"),
-                ("Images", "Изображения"),
-                ("Videos", "Видео"),
-                ("Audio", "Аудио"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
+            for (i, (en, ru)) in CATEGORY_CAPTIONS.into_iter().enumerate() {
                 let sel = s.category == CATEGORIES[i];
                 let strength = if p.high_contrast {
                     if sel { 100 } else { 0 }
@@ -2748,32 +2895,32 @@ unsafe fn paint_body(
                 chip(
                     dc,
                     l,
-                    l.category(i),
+                    Hit::Category(i),
                     t(lang, en, ru),
                     sel.then_some(Icon::Check),
-                    if sel { f.label } else { f.small },
-                    chip_colors(p, h == Hit::Category(i), strength),
+                    &f,
+                    sel,
+                    p,
+                    h == Hit::Category(i),
+                    strength,
                 );
             }
             let date_set = !matches!(s.filters.date, DateRange::All);
             let size_set = !matches!(s.filters.size, SizeRange::All);
-            for (r, hit, icon, label, selected) in [
+            for (hit, icon, label, selected) in [
                 (
-                    l.chips.date,
                     Hit::DateFilter,
                     Icon::Calendar,
                     date_filter_label(lang, s.filters.date),
                     date_set,
                 ),
                 (
-                    l.chips.size,
                     Hit::SizeFilter,
                     Icon::HardDrive,
                     size_filter_label(lang, s.filters.size),
                     size_set,
                 ),
                 (
-                    l.chips.grouped,
                     Hit::Filters,
                     Icon::SlidersHorizontal,
                     "",
@@ -2783,11 +2930,14 @@ unsafe fn paint_body(
                 chip(
                     dc,
                     l,
-                    r,
+                    hit,
                     label,
                     Some(icon),
-                    if selected { f.label } else { f.small },
-                    chip_colors(p, h == hit, if selected { 100 } else { 0 }),
+                    &f,
+                    selected,
+                    p,
+                    h == hit,
+                    if selected { 100 } else { 0 },
                 );
             }
             let sort = l.sort();
@@ -3128,22 +3278,169 @@ mod tests {
                 let size = l.hover_rect(Hit::SizeFilter).unwrap();
                 let sort = l.hover_rect(Hit::Sort).unwrap();
                 let last = l.category(CATEGORIES.len() - 1);
-                assert_eq!(size.x - date.right(), l.p(8));
                 assert_eq!(sort.right(), l.list.right());
+                assert_eq!(sort.y, l.category(0).y);
                 assert_eq!(l.hover_rect(Hit::Filters), None);
-                assert_eq!(date.y, sort.y);
+                let mut previous = l.category(0);
+                for next in (1..CATEGORIES.len())
+                    .map(|i| l.category(i))
+                    .chain([date, size])
+                {
+                    if next.y == previous.y {
+                        assert_eq!(next.x - previous.right(), l.p(8));
+                    } else {
+                        assert_eq!(next.y - previous.bottom(), l.p(8));
+                        assert_eq!(next.x, l.list.x);
+                    }
+                    assert!(next.right() + l.p(8) <= sort.x);
+                    previous = next;
+                }
                 if width >= 1200 {
                     assert_eq!(date.y, last.y);
-                    assert_eq!(date.x - last.right(), l.p(8));
-                } else {
-                    assert!(date.y > last.bottom());
-                    assert_eq!(date.x, l.list.x);
+                    assert_eq!(size.y, date.y);
                 }
                 assert!(l.selection(1).y >= size.bottom());
                 assert_eq!(
                     l.with_category_blend([26, 74, 0, 0, 0]).category_band(),
                     l.category_band()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn layout_reflows_immediately_when_the_check_or_range_caption_changes() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        for dpi in [96, 120, 144] {
+            let client = Rect::new(0, 0, px(dpi, 1340), px(dpi, 560));
+            for lang in Language::ALL {
+                s.category = None;
+                s.filters.date = DateRange::All;
+                s.filters.size = SizeRange::All;
+                s.language = lang;
+                let a = Layout::new(client, dpi, &s, 0);
+                s.category = Some(FileCategory::Images);
+                let b = Layout::new(client, dpi, &s, 0);
+                assert!(a.category(0).w >= b.category(0).w + px(dpi, 14));
+                assert!(b.category(2).w >= a.category(2).w + px(dpi, 14));
+                assert!(a.category(1).x > b.category(1).x);
+                assert_eq!(b.category(1).x, b.category(0).right() + px(dpi, 8));
+                s.category = None;
+                let back = Layout::new(client, dpi, &s, 0);
+                assert_eq!(a.chips.categories, back.chips.categories);
+                s.filters.date = DateRange::Month;
+                s.filters.size = SizeRange::Medium;
+                let c = Layout::new(client, dpi, &s, 0);
+                assert!(c.chips.date.w > a.chips.date.w);
+                assert!(c.chips.size.x > a.chips.size.x);
+                assert!(c.chips.size.w > a.chips.size.w);
+
+                let captions = chip_captions(&s);
+                assert_eq!(captions[5].label, "Last 30 days");
+                assert_eq!(captions[6].label, "1 – 100 MB");
+                let fonts = Fonts::new(dpi);
+                unsafe {
+                    let dc = CreateCompatibleDC(null_mut());
+                    assert!(!dc.is_null());
+                    for (i, (r, spec)) in c
+                        .chips
+                        .categories
+                        .into_iter()
+                        .chain([c.chips.date, c.chips.size])
+                        .zip(captions)
+                        .enumerate()
+                    {
+                        let size = text_advance(
+                            dc,
+                            if spec.selected {
+                                fonts.label
+                            } else {
+                                fonts.chip
+                            },
+                            spec.label,
+                        );
+                        assert!(size > 0, "missing GDI advance for {lang:?}/{i}");
+                        assert_eq!(r.w, chip_natural_width(dpi, spec, size + 1));
+                        let hit = if i < CATEGORIES.len() {
+                            Hit::Category(i)
+                        } else if i == CATEGORIES.len() {
+                            Hit::DateFilter
+                        } else {
+                            Hit::SizeFilter
+                        };
+                        assert_eq!(c.hit(r.x + r.w / 2, r.y + r.h / 2, &s), hit);
+                    }
+                    DeleteDC(dc);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn localized_filter_press_shrinks_around_center_without_moving_hits_or_anchors() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        for dpi in [96, 120, 144] {
+            for width in [752, 1200] {
+                let l = Layout::new(Rect::new(0, 0, px(dpi, width), px(dpi, 530)), dpi, &s, 0);
+                let hits = [
+                    Hit::Category(0),
+                    Hit::Category(2),
+                    Hit::DateFilter,
+                    Hit::SizeFilter,
+                ];
+                for h in hits {
+                    let rest = l.filter_press_rect(h).unwrap();
+                    let halfway = l.with_filter_press(h, 0.975);
+                    let down = l.with_filter_press(h, 0.95);
+                    let intermediate = halfway.filter_face(h, false).unwrap().visual();
+                    let visual = down.filter_face(h, false).unwrap().visual();
+                    assert_eq!(visual.w, (rest.w as f32 * 0.95).round() as i32);
+                    assert_eq!(visual.h, (rest.h as f32 * 0.95).round() as i32);
+                    assert!(visual.w < intermediate.w && intermediate.w < rest.w);
+                    assert!(visual.h <= intermediate.h && intermediate.h <= rest.h);
+                    assert!((visual.x + visual.right() - rest.x - rest.right()).abs() <= 1);
+                    assert!((visual.y + visual.bottom() - rest.y - rest.bottom()).abs() <= 1);
+                    assert_eq!(down.hover_rect(h), Some(rest));
+                    assert_eq!(down.filter_press_rect(h), Some(rest));
+                    // Pointer stays inside even at a pixel outside the smaller face.
+                    assert_eq!(down.hit(rest.right() - 1, rest.y + rest.h / 2, &s), h);
+                    assert_eq!(down.filter_face(h, true).unwrap().visual(), rest);
+                    for other in hits.into_iter().filter(|other| *other != h) {
+                        assert_eq!(
+                            down.filter_face(other, false).unwrap().visual(),
+                            l.hover_rect(other).unwrap()
+                        );
+                    }
+                    for invalid in [f32::NAN, f32::INFINITY, 1.5] {
+                        assert_eq!(
+                            l.with_filter_press(h, invalid)
+                                .filter_face(h, false)
+                                .unwrap()
+                                .visual(),
+                            rest
+                        );
+                    }
+                    assert_eq!(
+                        l.with_filter_press(Hit::Sort, 0.95)
+                            .filter_face(h, false)
+                            .unwrap()
+                            .visual(),
+                        rest
+                    );
+                    assert_eq!(
+                        l.with_filter_press(h, 0.2)
+                            .filter_face(h, false)
+                            .unwrap()
+                            .visual(),
+                        visual
+                    );
+                }
+                assert_eq!(l.filter_press_rect(Hit::Category(5)), None);
+                assert_eq!(l.filter_press_rect(Hit::Sort), None);
+                assert_eq!(l.filter_press_rect(Hit::New), None);
             }
         }
     }
@@ -3391,6 +3688,59 @@ mod tests {
                 sample(l, &s, p, Hit::Nothing, well.x + 12, well.y + 12),
                 p.preview_well()
             );
+        }
+    }
+
+    #[test]
+    fn native_filter_press_repaints_only_the_centered_chip_face() {
+        let mut s = Snapshot::starting(crate::state::Mode::Offline);
+        s.ready = true;
+        s.catalog_loaded = true;
+        s.filters.date = DateRange::Week;
+        s.filters.size = SizeRange::Medium;
+        let dpi = 144;
+        let l = Layout::new(Rect::new(0, 0, px(dpi, 1200), px(dpi, 560)), dpi, &s, 0);
+        let p = Palette::standard(true);
+        let probe = BgraDib::new(96, 96).expect("allocate a Windows GDI probe raster");
+        let sample = |layout: Layout, palette: Palette, x: i32, y: i32| unsafe {
+            assert_ne!(SetViewportOrgEx(probe.dc, 48 - x, 48 - y, null_mut()), 0);
+            let dirty = Rect::new(x - 48, y - 48, 96, 96);
+            assert!(
+                render(
+                    probe.dc,
+                    layout,
+                    dirty,
+                    &s,
+                    Hit::Nothing,
+                    palette,
+                    "",
+                    "",
+                    false,
+                    false
+                )
+                .drawn
+            );
+            assert_ne!(GdiFlush(), 0);
+            GetPixel(probe.dc, x, y)
+        };
+        let all = [Hit::Category(0), Hit::DateFilter, Hit::SizeFilter];
+        for hit in all {
+            let box0 = l.filter_press_rect(hit).unwrap();
+            let mid = l.with_filter_press(hit, 0.975);
+            let low = l.with_filter_press(hit, 0.95);
+            let y = box0.y + box0.h / 2;
+            let x = box0.right() - 1;
+            assert_ne!(sample(l, p, x, y), p.surface);
+            assert_eq!(sample(mid, p, x, y), p.surface);
+            assert_eq!(sample(low, p, x, y), p.surface);
+            let mut contrast = p;
+            contrast.high_contrast = true;
+            assert_eq!(sample(l, contrast, x, y), sample(low, contrast, x, y));
+            for other in all.into_iter().filter(|other| *other != hit) {
+                let r = l.filter_press_rect(other).unwrap();
+                let (ox, oy) = (r.right() - 2, r.y + r.h / 2);
+                assert_eq!(sample(l, p, ox, oy), sample(low, p, ox, oy));
+            }
         }
     }
 

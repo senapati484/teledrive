@@ -151,6 +151,12 @@ jobs:
                       count = report.get(check)
                       if type(count) is not int or count < 4:
                           raise ValueError(f"{check} did not verify all four rapid switches against the presented HWND")
+                  for check in ("filter_press_paints", "filter_release_paints"):
+                      count = report.get(check)
+                      if type(count) is not int or count < 1:
+                          raise ValueError(f"{check} did not prove visible intermediate filter pixels")
+                  if report.get("filter_reflow_verified") is not True:
+                      raise ValueError("Moving and restoring the checkmark did not reflow the real filter buttons")
               elif sys.argv[2] == "reopen-same-profile":
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")
@@ -267,6 +273,8 @@ jobs:
             ${{ runner.temp }}/re-teledrive-native-visual-check/motion-late.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/tab-early.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/tab-late.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/filter-before.png
+            ${{ runner.temp }}/re-teledrive-native-visual-check/filter-pressed.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-dark-96.png
             ${{ runner.temp }}/re-teledrive-native-visual-check/drive-light-144.png

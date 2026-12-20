@@ -42,10 +42,10 @@ use windows_sys::Win32::{
             SetProcessDpiAwarenessContext,
         },
         Input::KeyboardAndMouse::{
-            EnableWindow, GetFocus, GetKeyState, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
-            TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2,
-            VK_F5, VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-            VK_TAB, VK_UP,
+            EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+            TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
+            VK_END, VK_ESCAPE, VK_F2, VK_F5, VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR,
+            VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
         },
         WindowsAndMessaging::*,
     },
@@ -211,6 +211,7 @@ struct State {
     smoke_offline_ready: bool,
     smoke_settings: settings_smoke::SettingsSmoke,
     ignore_release: bool,
+    filter_grab: Option<Hit>,
     smoke: bool,
     start: Instant,
     confirmed_smoke: bool,
@@ -248,6 +249,7 @@ impl State {
             smoke_offline_ready: false,
             smoke_settings: settings_smoke::SettingsSmoke::default(),
             ignore_release: false,
+            filter_grab: None,
             smoke,
             start: Instant::now(),
             confirmed_smoke: false,
@@ -759,6 +761,33 @@ impl State {
             self.dispatch(h, Action::SetFilters(filters));
         }
     }
+    unsafe fn restore_filter_before_popup(&mut self, h: HWND, hit: Hit) {
+        // Our owned Win32 menu has its own modal pump. Present the released
+        // chip behind it before deferring owner paints to avoid leaving a
+        // thumbprint-size chip underneath an open menu.
+        self.cancel_filter_press(h);
+        let layout = self.layout(h);
+        let Some(chip) = layout.filter_press_rect(hit) else {
+            return;
+        };
+        let dc = GetDC(h);
+        if !dc.is_null() {
+            let frame = self.ctl.snapshot();
+            paint::render(
+                dc,
+                layout,
+                chip,
+                frame,
+                self.hover,
+                self.colors,
+                &self.error,
+                auth_label(frame),
+                frame.permits("login_qr"),
+                false,
+            );
+            ReleaseDC(h, dc);
+        }
+    }
     unsafe fn new_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
         let lang = f.language;
@@ -781,10 +810,7 @@ impl State {
             ),
             popup_row(
                 2,
-                lang.text(
-                    "Folder upload (not available)",
-                    "Загрузить папку (недоступно)",
-                ),
+                lang.text("Folder upload", "Загрузить папку"),
                 Icon::Folder,
                 false,
                 false,
@@ -1471,6 +1497,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 } else {
                     layout
                 };
+                let layout = if let Some((hit, scale)) = a.filter_press_frame() {
+                    layout.with_filter_press(hit, scale)
+                } else {
+                    layout
+                };
                 let wanted = layout
                     .thumbnail_candidates(a.ctl.snapshot())
                     .map(|row| row.id.clone())
@@ -1601,8 +1632,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if a.scrollbar_down(h, x, y) {
                 return 0;
             }
+            if a.ctl.snapshot().scope != Scope::Settings {
+                let hit = a.content_hit(h, x, y);
+                if a.begin_filter_press(h, hit) {
+                    a.filter_grab = Some(hit);
+                    if GetCapture().is_null() {
+                        SetCapture(h);
+                    }
+                    return 0;
+                }
+            }
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
+            if a.filter_grab.take().is_some() {
+                a.end_filter_press(h);
+                if msg == WM_CANCELMODE && GetCapture() == h {
+                    ReleaseCapture();
+                }
+                return 0;
+            }
             if a.scrollbar_cancel() {
                 return 0;
             }
@@ -1650,6 +1698,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             return 0;
         }
         WM_LBUTTONUP if a.ctl.snapshot().scope == Scope::Settings => {
+            if a.filter_grab.take().is_some() {
+                a.end_filter_press(h);
+                if GetCapture() == h {
+                    ReleaseCapture();
+                }
+                return 0;
+            }
             let (x, y) = coords(l);
             if let Some(hit) = a.settings_pointer(h, x, y) {
                 a.settings_action(h, hit);
@@ -1660,6 +1715,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
             if msg == WM_LBUTTONUP && a.ignore_release {
                 a.ignore_release = false;
+                if a.filter_grab.take().is_some() {
+                    a.end_filter_press(h);
+                    if GetCapture() == h {
+                        ReleaseCapture();
+                    }
+                }
                 return 0;
             }
             if msg == WM_LBUTTONDBLCLK {
@@ -1668,6 +1729,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 
             let (x, y) = coords(l);
             let hit = a.content_hit(h, x, y);
+            if msg == WM_LBUTTONUP {
+                if let Some(grab) = a.filter_grab.take() {
+                    a.end_filter_press(h);
+                    if GetCapture() == h {
+                        ReleaseCapture();
+                    }
+                    if grab != hit {
+                        return 0; // no click on a different control or outside
+                    }
+                    if matches!(grab, Hit::DateFilter | Hit::SizeFilter | Hit::Filters) {
+                        a.restore_filter_before_popup(h, grab);
+                    }
+                }
+            }
             let mut point = POINT { x, y };
             ClientToScreen(h, &mut point);
             // Dispatch selection on button-up. A double-click opens only actual entries.
@@ -2026,7 +2101,9 @@ fn report_resize_smoke(
     }
     let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
        "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
-       "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,"per_monitor_v2":true,"window_dpi":dpi});
+       "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
+       "filter_press_paints":settings.filter_press_paints,"filter_release_paints":settings.filter_release_paints,
+       "filter_reflow_verified":settings.filter_reflow_verified,"per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

@@ -192,6 +192,93 @@ impl TabHighlight<usize> {
     }
 }
 
+/// Pinned FileBrowser category/date/size trigger:
+/// `transition-all duration-150 active:scale-95`. The compositor scales
+/// the visual around its center; the original layout/hit box is unchanged.
+const FILTER_DOWN_SCALE: f32 = 0.95;
+
+#[derive(Clone, Copy, Debug)]
+pub struct FilterPress<K> {
+    target: Option<K>,
+    down: bool,
+    scale: Option<ScalarTransition>,
+}
+impl<K> Default for FilterPress<K> {
+    fn default() -> Self {
+        Self {
+            target: None,
+            down: false,
+            scale: None,
+        }
+    }
+}
+impl<K: Copy + Eq> FilterPress<K> {
+    pub fn begin(&mut self, target: K, now: Instant, policy: Policy) -> bool {
+        if self.target == Some(target) && self.down {
+            self.apply_policy(policy);
+            return false;
+        }
+        let from = if self.target == Some(target) {
+            self.sample(now, policy)
+        } else {
+            1.0 // Retire the other chip immediately, never deform two hit slots.
+        };
+        self.target = Some(target);
+        self.down = true;
+        self.scale = (policy == Policy::Full)
+            .then(|| ScalarTransition::new(from, FILTER_DOWN_SCALE, Property::Navigation, now));
+        true
+    }
+
+    pub fn end(&mut self, now: Instant, policy: Policy) -> bool {
+        if !self.down {
+            self.apply_policy(policy);
+            return false;
+        }
+        self.down = false;
+        let from = self.sample(now, policy);
+        self.scale = (policy == Policy::Full && from < 1.0)
+            .then(|| ScalarTransition::new(from, 1.0, Property::Navigation, now));
+        if self.scale.is_none() {
+            self.target = None;
+        }
+        true
+    }
+
+    pub fn frame(&self, now: Instant, policy: Policy) -> Option<(K, f32)> {
+        let scale = self.sample(now, policy);
+        (scale < 1.0).then_some((self.target?, scale))
+    }
+
+    pub fn is_active(&self, now: Instant, policy: Policy) -> bool {
+        policy == Policy::Full && self.scale.is_some_and(|t| t.is_active(now, policy))
+    }
+
+    /// Immediate settle for a synchronous popup that cannot service an
+    /// owner-window timer during its nested message loop.
+    pub fn cancel(&mut self) -> bool {
+        let tracked = self.target.is_some();
+        *self = Self::default();
+        tracked
+    }
+
+    pub fn apply_policy(&mut self, policy: Policy) {
+        if policy == Policy::Reduced {
+            self.scale = None;
+            if !self.down {
+                self.target = None;
+            }
+        }
+    }
+
+    fn sample(&self, now: Instant, policy: Policy) -> f32 {
+        if policy == Policy::Reduced {
+            return 1.0;
+        }
+        self.scale.map_or(1.0, |t| t.sample(now, policy))
+    }
+}
+
 pub const SCROLL_EASE_MS: u64 = 180;
 
 /// Native pixel scroll. Widgets use the *displayed* position for paint and
@@ -833,6 +920,93 @@ mod tests {
         assert_eq!(unrelated, 0);
         assert_eq!(x.percentages::<3>(t + ms(150), f), None);
         assert_eq!(x.percentages::<3>(t + ms(10), Policy::Reduced), None);
+    }
+
+    #[test]
+    fn filter_press_uses_pinned_center_scale_curve_and_latched_hold() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut chip = FilterPress::default();
+        assert!(chip.begin("category", t, f));
+        assert!(chip.is_active(t, f));
+        assert_eq!(chip.frame(t, f), None);
+        assert!(!chip.begin("category", t + ms(20), f)); // duplicate edge is not a restart
+        let (key, half) = chip.frame(t + ms(75), f).unwrap();
+        assert_eq!(key, "category");
+        assert!((half - 0.961_222).abs() < 0.000_01, "half: {half}");
+        assert_eq!(chip.frame(t + ms(150), f), Some(("category", 0.95)));
+        assert!(!chip.is_active(t + ms(150), f));
+        assert_eq!(chip.frame(t + ms(420), f), Some(("category", 0.95)));
+        assert!(chip.end(t + ms(420), f));
+        assert!(!chip.end(t + ms(430), f));
+        assert_eq!(chip.frame(t + ms(420), f), Some(("category", 0.95)));
+        let (_, half_back) = chip.frame(t + ms(495), f).unwrap();
+        assert!(
+            (half_back - 0.988_778).abs() < 0.000_01,
+            "half back: {half_back}"
+        );
+        assert!(!chip.is_active(t + ms(570), f));
+        assert_eq!(chip.frame(t + ms(570), f), None);
+    }
+
+    #[test]
+    fn filter_press_reverses_in_flight_and_retires_a_different_chip() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut chip = FilterPress::default();
+        assert!(chip.begin(1, t, f));
+        let release = t + ms(43);
+        let before = chip.frame(release, f);
+        assert!(chip.end(release, f));
+        assert_eq!(chip.frame(release, f), before);
+        let press_again = t + ms(64);
+        let during_release = chip.frame(press_again, f).unwrap().1;
+        assert!(during_release > before.unwrap().1);
+        assert!(chip.begin(1, press_again, f));
+        assert_eq!(chip.frame(press_again, f), Some((1, during_release)));
+        let replace = t + ms(85);
+        assert!(chip.begin(2, replace, f));
+        assert_eq!(chip.frame(replace, f), None); // old chip is normal, new one starts at 1
+        assert_eq!(chip.frame(replace + ms(150), f), Some((2, 0.95)));
+        assert!(chip.end(replace + ms(200), f)); // same edge for real release/capture lost
+        assert_eq!(chip.frame(replace + ms(350), f), None);
+    }
+
+    #[test]
+    fn synchronous_popup_can_settle_a_just_released_chip_without_another_frame() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let mut chip = FilterPress::default();
+        assert!(chip.begin(1, t, f));
+        assert!(chip.end(t + ms(100), f));
+        assert!(chip.is_active(t + ms(101), f));
+        assert!(chip.cancel());
+        assert!(!chip.cancel());
+        assert!(!chip.end(t + ms(102), f));
+        assert!(!chip.is_active(t + ms(103), f));
+        assert_eq!(chip.frame(t + ms(103), f), None);
+    }
+
+    #[test]
+    fn reduced_filter_press_never_emits_geometry_and_early_release_never_fakes_a_pulse() {
+        let t = Instant::now();
+        let f = Policy::Full;
+        let r = Policy::Reduced;
+        let mut chip = FilterPress::default();
+        assert!(chip.begin(1, t, r));
+        assert_eq!(chip.frame(t + ms(35), r), None);
+        assert!(!chip.is_active(t + ms(35), r));
+        assert!(chip.end(t + ms(35), r));
+        assert!(chip.begin(2, t + ms(50), f));
+        assert!(chip.end(t + ms(50), f));
+        assert_eq!(chip.frame(t + ms(65), f), None);
+        assert!(chip.begin(3, t + ms(70), f));
+        assert!(chip.frame(t + ms(110), f).is_some());
+        assert_eq!(chip.frame(t + ms(110), r), None);
+        chip.apply_policy(r);
+        assert_eq!(chip.frame(t + ms(111), f), None);
+        assert!(chip.end(t + ms(120), f));
+        assert!(!chip.is_active(t + ms(121), f));
     }
 
     #[test]
