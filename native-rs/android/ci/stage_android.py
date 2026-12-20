@@ -9,6 +9,9 @@ from xml.etree import ElementTree as ET
 
 ANDROID = "http://schemas.android.com/apk/res/android"
 NS = "{" + ANDROID + "}"
+TOOLS = "http://schemas.android.com/tools"
+TNS = "{" + TOOLS + "}"
+LAN_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 APP_ID = "com.reteledrive.app"
 RESOURCE = "retd_network_security_config.xml"
 NETWORK_POLICY = Path(__file__).with_name("network_security_config.xml")
@@ -77,6 +80,7 @@ def stage(project: Path) -> None:
         props.write_text("\n".join([*lines, checksum, ""]), encoding="utf-8")
 
     ET.register_namespace("android", ANDROID)
+    ET.register_namespace("tools", TOOLS)
     document = ET.parse(manifest_path)
     root = document.getroot()
     require(root.tag == "manifest", "expected manifest root")
@@ -88,10 +92,19 @@ def stage(project: Path) -> None:
     app.set(NS + "allowBackup", "false")
     app.set(NS + "usesCleartextTraffic", "false")
     app.set(NS + "networkSecurityConfig", "@xml/" + RESOURCE.removesuffix(".xml"))
-    internet = [x for x in root if x.tag.startswith("uses-permission")]
-    require(len(internet) == 1 and internet[0].tag == "uses-permission"
-            and internet[0].attrib == {NS + "name": "android.permission.INTERNET"},
+    permissions = [x for x in root if x.tag.startswith("uses-permission")]
+    internet = {NS + "name": "android.permission.INTERNET"}
+    remove_lan = {NS + "name": LAN_PERMISSION, TNS + "node": "remove"}
+    # Tauri 2.13.1's library debug source set (upstream #16651) requests LAN
+    # permission for reaching a development PC. This offline APK needs only its
+    # own 127.0.0.1. Remove the library declaration at app manifest merge time.
+    require(all(x.tag == "uses-permission" and not len(x)
+                and x.attrib in (internet, remove_lan) for x in permissions)
+            and sum(x.attrib == internet for x in permissions) == 1
+            and sum(x.attrib == remove_lan for x in permissions) <= 1,
             "unexpected permissions in source manifest")
+    if not any(x.attrib == remove_lan for x in permissions):
+        root.insert(list(root).index(app), ET.Element("uses-permission", remove_lan))
     resource.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(NETWORK_POLICY, resource)
     ET.indent(document, space="    ")
