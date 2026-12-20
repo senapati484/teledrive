@@ -581,13 +581,13 @@ impl Layout {
         };
         let field_caption_h = p(if compact { 20 } else { 22 });
         // The actual Google Sans GDI line and caret are taller than its em.
-        // A 58-DIP frame with safe side/vertical padding gives the intended
+        // A 60-DIP frame with safe side/vertical padding gives the intended
         // 18-DIP font room without removing compact secondary actions.
-        let field_h = p(58);
+        let field_h = p(60);
         let field_block_h = field_caption_h + field_h;
         let place_field = |x, y, w, kind| {
             let border = Rect::new(x, y + field_caption_h, w, field_h);
-            let mut viewport = border.inset(p(11), p(4));
+            let mut viewport = border.inset(p(11), p(5));
             let prefix = (kind == InputKind::Phone).then(|| {
                 let prefix = Rect::new(viewport.x, viewport.y, p(16), viewport.h);
                 let reserved = p(23);
