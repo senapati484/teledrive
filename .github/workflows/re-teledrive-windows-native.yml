@@ -157,6 +157,12 @@ jobs:
                       count = report.get(check)
                       if type(count) is not int or count < 4:
                           raise ValueError(f"{check} did not verify all four rapid switches against the presented HWND")
+                  for route in ("settings", "drive"):
+                      interruptions = report.get(f"rapid_{route}_interruptions")
+                      if type(interruptions) is not int or interruptions < 3:
+                          raise ValueError(f"{route}: successive destinations did not interrupt active entrance frames")
+                      if report.get(f"rapid_{route}_destination_moved") is not True:
+                          raise ValueError(f"{route}: the final destination did not present two different moving body frames")
                   for check in ("filter_press_paints", "filter_release_paints"):
                       count = report.get(check)
                       if type(count) is not int or count < 1:

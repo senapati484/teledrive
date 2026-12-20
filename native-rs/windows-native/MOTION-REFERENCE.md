@@ -68,7 +68,14 @@ The platform owner queues dirty regions only while visible and at least one effe
 
 **What actually switches upstream.** `src/App.tsx:258–289` nests My Drive, Recent, Starred, Archive, Trash, Search and folders under one stable `DriveLayout` route and has a separate top-level Settings route. The `animate-slide-up-fade` wrapper is around an **unkeyed** Outlet (`src/components/layout/DriveLayout.tsx:1018–1020`): mounted Drive enters, but changing the already mounted route doesn't retrigger the wrapper. `src/pages/{DriveBrowserPage,RecentPage,StarredPage,ArchivedPage,TrashPage,SearchPage}.tsx` do not add transition wrappers to their FileBrowser. A conditional EmptyState, when actually mounted, has the independent 350 ms / +8-DIP animation. The desktop sidebar's old and new links apply `transition-colors` independently (`src/components/layout/DriveSidebar.tsx:58–103`), default 150 ms Tailwind ease-in-out; there is no undertab underline, shared sliding pill, outgoing crossfade or route-scale animation. The Settings links have the same 150 ms fixed-position color transition, **and** Settings explicitly keys its inner `animate-fade-in` body on `activeSection` (`src/pages/SettingsPage.tsx:185–200,230–235`). Compact Settings shows/hides the section list; the original mobile Drive nav styles its own pills at 200 ms (`DriveLayout.tsx:1025–1046`), not applicable to desktop.
 
-`TabEntrance::set_content` represents those different lifecycles: `SettingsSection` animated body, `DriveEmpty` actual empty mount, or `Static` populated Drive tab. `TabHighlight` handles the two fixed rows' color strengths. Initialize with `reset`, retarget only on an actual selected key, and keep current/previous row IDs for invalidation; the logical selected tab and keyboard focus switch without delay. A third quick tab input drops the oldest outgoing track rather than accumulating render work. Reduced motion uses at most 120 ms color interpolation and settles geographic transitions immediately.
+The host tracks the currently mounted Settings section and the actual Drive
+page family containing an empty state. Every accepted new mounted key starts
+its own entrance; neither an earlier transition's timer nor a suppression
+interval can stop the latest one. Repaints or changing a search query within
+one populated page do not fake a new mount. `TabHighlight` handles fixed rail
+colors, separate from body animation. Reduced motion settles positional
+transitions immediately. The live Windows smoke exercises successive
+interruptions and compares header and moving destination body pixels separately.
 
 **What actually scrolls upstream.** Drive and Settings use ordinary overflow containers for mouse/touch wheel scroll (`DriveLayout.tsx:998`, `SettingsPage.tsx:232`); FileBrowser saves scroll and restores `scrollTop` via RAF, not a position tween (`src/components/files/FileBrowser.tsx:902–944,1009–1011`). Explicit non-wheel smooth scrolling is used for keyboard top/bottom (`src/hooks/useKeyboardShortcuts.ts:166–186`), PDF page/Home/End jumps, backup-settings reveal, and the compact horizontal filter area. The web source leaves exact smooth timing to the browser.
 

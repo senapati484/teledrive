@@ -22,9 +22,17 @@ hitboxes are shared with the native vector drawing. The original outline
 paths and their licenses are listed in `ICON-SOURCES.md`. Folders and files
 have distinct grouped grid/table layouts. Visible local PNG/JPEG files can display real bounded 128-pixel thumbnails; unsupported, encrypted, missing, remote and oversized files retain their type icons. No remote thumbnail prefetch is performed.
 
+Search has the original separate focused quick-results panel (up to five matching
+non-trash items from the open profile). Typing does not run a transfer or change
+the view. A current result opens its folder or the existing native file preview;
+Enter submits the full search. The 450 ms entrance and 150 ms stale opacity
+transition use native compositing. During the asynchronous debounce, a stale
+row is visible but not clickable. Native relevance is shared with full Search;
+raw-name ties are not claimed to match the browser's locale-dependent sort.
+
 Window motion uses the original 350 ms Drive entry, a fade plus 8-DIP rise,
 in a native GDI composition below the fixed header. It honors the Windows
-client-animation setting in normal use. Settings separately animates the keyed tab body with the original 450 ms curve, opacity, 12-DIP lift and .99→1 scale. Its sidebar and header stay fixed. Main Drive ordinary routes do not gain a fabricated full-page animation; a re-mounted empty state may appear with its original effect. See `MOTION-REFERENCE.md` for still-unwired menu, toast and drag effects.
+client-animation setting in normal use. Settings separately animates each mounted tab body with the original 450 ms curve, opacity, 12-DIP lift and .99→1 scale. Its sidebar and header stay fixed. Main Drive ordinary routes do not gain a fabricated full-page animation; a re-mounted empty state gets its original 350 ms effect. A newly mounted section or empty route owns its own transition even if the previous one was interrupted. See `MOTION-REFERENCE.md` for still-unwired effects.
 
 The Windows CI suite uses a disposable offline profile. It does not connect
 Telegram, change registry startup entries, display test desktop

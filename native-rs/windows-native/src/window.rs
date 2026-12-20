@@ -211,6 +211,7 @@ unsafe fn apply_geometry(h: HWND, data: &WindowData) {
     s.scroll = l.scroll;
     if l.client.w > 0 && l.client.h > 0 && IsIconic(h) == 0 {
         s.edit_layout(h, font_changed);
+        s.update_content_motion(h);
         s.geometry_seq = s.geometry_seq.saturating_add(1);
         s.invalidate(h);
     }
@@ -1605,6 +1606,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_SETTINGCHANGE => {
             a.refresh_colors(h);
+            a.update_content_motion(h);
+            a.advance_suggestions(h, Instant::now());
             return 0;
         }
         WM_NCACTIVATE => {
@@ -1615,6 +1618,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
             let mut suggestions_drawn = None;
+            let mut empty_drawn = None;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
                 let mut composited = false;
@@ -1635,7 +1639,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 EndPaint(h, &ps);
                 if a.smoke
-                    && let Err(error) = settings_smoke::record_presented(h, &mut a)
+                    && let Err(error) = settings_smoke::record_presented(h, &mut a, None)
                 {
                     a.smoke_error = Some(error);
                     PostMessageW(h, WM_CLOSE, 0, 0);
@@ -1664,7 +1668,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let frame = a.ctl.snapshot();
                 let dirty = Rect::from_win(ps.rcPaint);
                 let motion_sample = a.motion_frame();
-                let render_base = |target, damage| {
+                let mut render_base = |target, damage| {
+                    empty_drawn = None;
                     let render = |surface, region, smoke_check| {
                         paint::render(
                             surface,
@@ -1700,11 +1705,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     }
                     if a.has_empty_transition() {
                         let mut observed = paint::PaintResult::default();
+                        let mut sampled = None;
                         if crate::motion_surface::buffered_frame(target, layout.client, |surface| {
                             observed = render(surface, layout.client, false);
-                            a.animate_empty(surface, layout);
+                            sampled = a.animate_empty(surface, layout);
                             observed.drawn
                         }) {
+                            empty_drawn = sampled;
                             return (observed, false);
                         }
                     }
@@ -1770,7 +1777,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 PostMessageW(h, WM_CLOSE, 0, 0);
             }
             if a.smoke
-                && let Err(error) = settings_smoke::record_presented(h, &mut a)
+                && let Err(error) = settings_smoke::record_presented(h, &mut a, empty_drawn)
             {
                 a.smoke_error = Some(error);
                 PostMessageW(h, WM_CLOSE, 0, 0);
@@ -2374,6 +2381,8 @@ fn report_resize_smoke(
     let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
        "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
        "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
+       "rapid_settings_interruptions":settings.rapid_settings_interruptions,"rapid_drive_interruptions":settings.rapid_drive_interruptions,
+       "rapid_settings_destination_moved":settings.rapid_settings_destination_moved,"rapid_drive_destination_moved":settings.rapid_drive_destination_moved,
        "filter_press_paints":settings.filter_press_paints,"filter_release_paints":settings.filter_release_paints,
        "filter_reflow_verified":settings.filter_reflow_verified,"search_dark_verified":search.verified_dark,
        "search_light_verified":search.verified_light,"search_suggestions_dark":search.suggestions_dark_verified,
