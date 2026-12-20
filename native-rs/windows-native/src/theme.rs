@@ -1,0 +1,155 @@
+//! Current TeleDrive palette on the Folio-style native GDI and DWM pipeline.
+use crate::state::Theme;
+use windows_sys::Win32::{
+    Foundation::HWND,
+    Graphics::{
+        Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+        Gdi::*,
+    },
+    System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+    UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW},
+    },
+};
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Win32 RGB is a COLORREF with byte order R,G,B,0.
+pub const fn color(rgb: u32) -> u32 {
+    ((rgb >> 16) & 0xff) | (rgb & 0xff00) | ((rgb & 0xff) << 16)
+}
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub background: u32,
+    pub surface: u32,
+    pub text: u32,
+    pub secondary_text: u32,
+    pub secondary: u32,
+    pub muted: u32,
+    pub active: u32,
+    pub active_text: u32,
+    pub primary: u32,
+    pub primary_text: u32,
+    pub border: u32,
+    pub danger: u32,
+    pub dark: bool,
+}
+
+impl Palette {
+    pub const fn standard(dark: bool) -> Self {
+        if dark {
+            Self {
+                background: color(0x000000),
+                surface: color(0x0a0a0a),
+                text: color(0xe3e3e3),
+                secondary_text: color(0xc4c7c5),
+                secondary: color(0x141414),
+                muted: color(0x161719),
+                active: color(0x004a77),
+                active_text: color(0xc2e7ff),
+                primary: color(0xa8c7fa),
+                primary_text: color(0x003258),
+                border: color(0x232323),
+                danger: color(0xf2b8b5),
+                dark,
+            }
+        } else {
+            Self {
+                background: color(0xf8fafd),
+                surface: color(0xffffff),
+                text: color(0x1f1f1f),
+                secondary_text: color(0x444746),
+                secondary: color(0xedf2fc),
+                muted: color(0xf0f4f9),
+                active: color(0xc2e7ff),
+                active_text: color(0x001d35),
+                primary: color(0x0b57d0),
+                primary_text: color(0xffffff),
+                border: color(0xe0e3e7),
+                danger: color(0xb3261e),
+                dark,
+            }
+        }
+    }
+    pub fn for_theme(pref: Theme) -> Self {
+        let dark = match pref {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => system_dark(),
+        };
+        // Explicit OS high-contrast overrides app colors, not the saved preference.
+        if high_contrast() {
+            let c = |role| unsafe { GetSysColor(role) };
+            Self {
+                background: c(COLOR_WINDOW),
+                surface: c(COLOR_WINDOW),
+                text: c(COLOR_WINDOWTEXT),
+                secondary_text: c(COLOR_WINDOWTEXT),
+                secondary: c(COLOR_BTNFACE),
+                muted: c(COLOR_BTNFACE),
+                active: c(COLOR_HIGHLIGHT),
+                active_text: c(COLOR_HIGHLIGHTTEXT),
+                primary: c(COLOR_HIGHLIGHT),
+                primary_text: c(COLOR_HIGHLIGHTTEXT),
+                border: c(COLOR_WINDOWTEXT),
+                danger: c(COLOR_WINDOWTEXT),
+                dark,
+            }
+        } else {
+            Self::standard(dark)
+        }
+    }
+}
+
+fn high_contrast() -> bool {
+    let mut info = HIGHCONTRASTW {
+        cbSize: core::mem::size_of::<HIGHCONTRASTW>() as u32,
+        dwFlags: 0,
+        lpszDefaultScheme: core::ptr::null_mut(),
+    };
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            info.cbSize,
+            (&mut info as *mut HIGHCONTRASTW).cast(),
+            0,
+        ) != 0
+            && info.dwFlags & HCF_HIGHCONTRASTON != 0
+    }
+}
+
+fn system_dark() -> bool {
+    let mut light = 1u32;
+    let mut size = core::mem::size_of::<u32>() as u32;
+    let sub = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let key = wide("AppsUseLightTheme");
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sub.as_ptr(),
+            key.as_ptr(),
+            RRF_RT_REG_DWORD,
+            core::ptr::null_mut(),
+            (&mut light as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    result == 0 && light == 0
+}
+
+pub fn native_frame(hwnd: HWND, dark: bool) {
+    let value = i32::from(dark && !high_contrast());
+    // Documented DWM setting; ignores the attribute on unsupported Windows builds.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&value as *const i32).cast(),
+            core::mem::size_of::<i32>() as u32,
+        );
+    }
+}
