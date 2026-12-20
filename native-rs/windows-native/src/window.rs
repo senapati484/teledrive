@@ -2,6 +2,8 @@
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
 #[path = "window_desktop.rs"]
 mod desktop_host;
+#[path = "window_proxy_dialog.rs"]
+mod proxy_dialog;
 #[path = "window_motion.rs"]
 mod scroll_host;
 #[path = "window_settings.rs"]
@@ -980,6 +982,10 @@ impl State {
         let cmd = down(VK_CONTROL);
         let shift = down(VK_SHIFT);
         let a = self.ctl.snapshot();
+        if cmd && k == 0xbc && (a.ready || a.can_open_login_network_settings()) {
+            self.open_settings(h);
+            return true;
+        }
         if !a.ready {
             return false;
         }

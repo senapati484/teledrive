@@ -1925,6 +1925,7 @@ dependencies = [
  "cap-primitives",
  "cap-std",
  "fs2",
+ "grammers-session",
  "libc",
  "re-teledrive",
  "re-teledrive-catalog",
@@ -1933,6 +1934,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-socks",
  "windows-sys 0.61.2",
 ]
 

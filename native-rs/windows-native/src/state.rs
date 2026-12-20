@@ -1,6 +1,7 @@
 //! UI-facing state. No paths to account files, session credentials, telegram
 //! calls, window handles, or catalog mutations belong in this projection.
 pub use crate::backup_runtime::{BackupRequest, BackupSnapshot};
+use crate::proxy_config::{ProxyEndpoint, ProxyRoute};
 use crate::thumbnail_cache::ThumbnailCatalog;
 pub use re_teledrive::native_session::SyncInterval;
 use re_teledrive::native_session::Thumbnail;
@@ -405,6 +406,31 @@ pub enum TransferNotice {
     Downloaded,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProxyFeedback {
+    Unreadable,
+    NoConnection,
+    BadRoute,
+    ProbeFailed,
+    SaveFailed,
+    SavedForRestart,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProxySnapshot {
+    /// Only set when the current process opened an SDK session successfully.
+    pub running: Option<ProxyRoute>,
+    /// An explicit Direct or SOCKS5 choice is saved for the *next* launch.
+    pub saved: Option<ProxyRoute>,
+    pub editable: bool,
+    pub feedback: Option<ProxyFeedback>,
+}
+
+pub enum ProxyChange {
+    TestAndSave(ProxyEndpoint),
+    Direct,
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub scope: Scope,
@@ -426,6 +452,7 @@ pub struct Snapshot {
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
     pub backup: BackupSnapshot,
+    pub proxy: ProxySnapshot,
     pub(crate) thumbnails: ThumbnailCatalog,
     pub desktop: DesktopPrefs,
     pub transfer_notice: Option<(u64, TransferNotice)>,
@@ -461,6 +488,7 @@ impl Snapshot {
             sync_interval: SyncInterval::default(),
             storage_summary: None,
             backup: BackupSnapshot::default(),
+            proxy: ProxySnapshot::default(),
             thumbnails: ThumbnailCatalog::default(),
             desktop: DesktopPrefs::default(),
             transfer_notice: None,
@@ -512,6 +540,12 @@ impl Snapshot {
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.iter().find(|f| f.id == id)
     }
+    pub fn can_open_login_network_settings(&self) -> bool {
+        self.mode.is_telegram()
+            && !self.ready
+            && !self.busy
+            && (self.proxy.editable || self.proxy.feedback.is_some())
+    }
     pub fn thumbnail(&self, id: &str) -> Option<&Thumbnail> {
         self.thumbnails.get(id)
     }
@@ -525,6 +559,7 @@ impl Snapshot {
 // Intentionally not Debug: login actions contain sensitive input.
 pub enum Action {
     Backup(BackupRequest),
+    SetProxy(ProxyChange),
     RequestThumbnails {
         serial: u64,
         ids: Vec<String>,
@@ -587,6 +622,7 @@ impl Action {
         matches!(
             self,
             Self::Refresh
+                | Self::SetProxy(_)
                 | Self::CreateFolder(_)
                 | Self::Rename { .. }
                 | Self::Move { .. }

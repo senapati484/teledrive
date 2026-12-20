@@ -46,6 +46,8 @@ pub enum SettingsHit {
     BackupRunNow,
     BackupCancel,
     BackupOpenFolder,
+    EditProxy,
+    UseDirectProxy,
 }
 
 /// Features are enabled only by the owning host when it can perform the indicated action.
@@ -141,6 +143,34 @@ pub struct BackupCompletedRun {
     pub completed_unix_ms: u64,
     pub warning: Option<String>,
 }
+/// Display projection supplied by the native transport owner. No I/O or
+/// validation is performed by the painter and no credentials enter the panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProxyRouteStatus {
+    Direct,
+    /// Inherited launch environment, with no local override. Never show
+    /// environment variable values in the Settings view.
+    Environment,
+    Socks5 {
+        host: String,
+        port: u16,
+    },
+}
+#[derive(Clone, Debug, Default)]
+pub struct ProxyPanelStatus {
+    /// Actual runtime route, or None when it has not been established.
+    pub active: Option<ProxyRouteStatus>,
+    /// Authoritative saved route, or None when loading/reading failed.
+    pub saved: Option<ProxyRouteStatus>,
+    /// Explicit host capability; deliberately independent of login success.
+    pub can_edit: bool,
+    /// The host is performing network settings work; neither action is enabled.
+    pub busy: bool,
+    /// Localized, sanitized outcome supplied by the host. No raw transport
+    /// errors, credentials, or connection strings belong here.
+    pub feedback: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SettingsTarget {
     pub hit: SettingsHit,
@@ -368,6 +398,20 @@ impl SettingsLayout {
         c: PanelCaps,
         backup: Option<&BackupPanelStatus>,
     ) -> Self {
+        Self::new_with_status(client, dpi, section, scroll, s, c, backup, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_status(
+        client: Rect,
+        dpi: u32,
+        section: Section,
+        scroll: i32,
+        s: &Snapshot,
+        c: PanelCaps,
+        backup: Option<&BackupPanelStatus>,
+        proxy: Option<&ProxyPanelStatus>,
+    ) -> Self {
         let dpi = dpi.clamp(48, 768);
         let p = |v| px(dpi, v);
         let compact = client.w < p(650);
@@ -524,7 +568,7 @@ impl SettingsLayout {
                 s,
                 c,
             };
-            flow.section(section, backup);
+            flow.section(section, backup, proxy);
             full_height = (flow.y + pad - viewport.y).max(0);
         }
         let max_scroll = (full_height - viewport.h).max(0);
@@ -724,7 +768,12 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     fn r(&self, x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rect::new(self.x + x, self.y + y, w.max(0), h.max(0))
     }
-    fn section(&mut self, section: Section, backup: Option<&BackupPanelStatus>) {
+    fn section(
+        &mut self,
+        section: Section,
+        backup: Option<&BackupPanelStatus>,
+        proxy: Option<&ProxyPanelStatus>,
+    ) {
         let p = self.p;
         let lang = self.s.language;
         let title = section_label(section, lang);
@@ -741,6 +790,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             Section::Appearance => self.themes(),
             Section::Language => self.languages(),
             Section::Backup => self.backup_view(backup),
+            Section::Network => self.proxy_view(proxy),
             _ => {
                 if section == Section::Account {
                     self.account_status();
@@ -775,12 +825,150 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 }
                 match section {
                     Section::Security=>self.notice(lang.text("This screen does not enable an app lock or shield the window unless the operating-system integration is available.","Этот экран не включает блокировку и не скрывает содержимое окна без работающей интеграции с Windows.")),
-                    Section::Network=>self.notice(lang.text("The native Telegram connection does not use these proxy controls yet. No network settings are changed here.","Нативное подключение Telegram пока не использует эти настройки прокси. Сетевые параметры здесь не изменяются.")),
                     _=>{}
                 }
             }
         }
     }
+    fn proxy_view(&mut self, proxy: Option<&ProxyPanelStatus>) {
+        let p = self.p;
+        let lang = self.s.language;
+        let live = self.s.mode.is_telegram();
+        let active = proxy.and_then(|state| if live { state.active.as_ref() } else { None });
+        let saved = proxy.and_then(|state| state.saved.as_ref());
+        let busy = live && proxy.is_some_and(|state| state.busy);
+        let editable = live && proxy.is_some_and(|state| state.can_edit && !state.busy);
+        let stacked = self.w < p(435);
+        let h = p(if stacked { 295 } else { 248 });
+        let setup = rows(Section::Network);
+        let label_for = |key, fallback| {
+            setup
+                .iter()
+                .find(|row| row.key == key)
+                .map(|row| row.title.get(lang))
+                .unwrap_or(fallback)
+        };
+        self.begin_card(label_for("network_mode", "Telegram"), "", h);
+        let current = match active {
+            Some(route) => proxy_route_label(route, lang),
+            None if live => lang
+                .text("No route reported", "Маршрут не указан")
+                .to_owned(),
+            None => lang.text("Offline mode", "Режим без сети").to_owned(),
+        };
+        let (saved_heading, saved_label) = match saved {
+            Some(route)
+                if live && *route != ProxyRouteStatus::Environment && active != Some(route) =>
+            {
+                (
+                    lang.text("Saved for next launch", "Сохранено для следующего запуска"),
+                    proxy_route_label(route, lang),
+                )
+            }
+            Some(route) => (
+                lang.text("Saved Telegram route", "Сохранённый маршрут Telegram"),
+                proxy_route_label(route, lang),
+            ),
+            None => (
+                lang.text("Saved Telegram route", "Сохранённый маршрут Telegram"),
+                lang.text("Not available", "Недоступен").to_owned(),
+            ),
+        };
+        self.proxy_status_line(
+            p(46),
+            lang.text("Current session route", "Маршрут текущего сеанса"),
+            current,
+        );
+        self.proxy_status_line(p(102), saved_heading, saved_label);
+        if let Some(link) = setup.iter().find(|row| row.key == "proxy_link") {
+            self.items.wrap(
+                self.r(p(24), p(153), self.w - p(48), p(40)),
+                link.description.get(lang),
+                Type::Small,
+                Tone::Secondary,
+            );
+        }
+
+        let gap = p(10);
+        let pad = p(24);
+        let width = (self.w - 2 * pad).max(0);
+        let button_w = if stacked {
+            width
+        } else {
+            (width - gap).max(0) / 2
+        };
+        let first = self.r(pad, p(197), button_w, p(36));
+        let second = if stacked {
+            self.r(pad, p(244), button_w, p(36))
+        } else {
+            self.r(pad + button_w + gap, p(197), button_w, p(36))
+        };
+        self.action_button(
+            first,
+            label_for("proxy_manual", "SOCKS5"),
+            editable.then_some(SettingsHit::EditProxy),
+            true,
+        );
+        self.action_button(
+            second,
+            label_for("proxy_use_direct", lang.text("Use Direct", "Напрямую")),
+            (editable && saved != Some(&ProxyRouteStatus::Direct))
+                .then_some(SettingsHit::UseDirectProxy),
+            false,
+        );
+        self.y += h + p(20);
+        if let Some(feedback) = proxy.and_then(|state| state.feedback.as_deref()) {
+            let feedback: String = feedback
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(230)
+                .collect();
+            if !feedback.trim().is_empty() {
+                self.notice(feedback.trim());
+            }
+        }
+        self.notice(if busy {
+            lang.text("A proxy change or test is in progress.", "Выполняется проверка или изменение прокси.")
+        } else if !live {
+            lang.text(
+                "Proxy changes are available only in Telegram mode. Offline mode runs no proxy tests.",
+                "Прокси можно изменить только в режиме Telegram. В режиме без сети проверка не запускается.",
+            )
+        } else if !editable {
+            lang.text(
+                "The native transport has not enabled changes for this session.",
+                "Изменение маршрута недоступно для этого сеанса.",
+            )
+        } else {
+            lang.text(
+                "A proxy must pass the test before it is saved for the next launch. The app never bypasses a configured proxy.",
+                "Прокси сохраняется для следующего запуска только после проверки. Приложение не обходит настроенный прокси.",
+            )
+        });
+        let unsupported: Vec<_> = rows(Section::Network)
+            .iter()
+            .filter(|row| row.group == "proxy_unavailable")
+            .collect();
+        self.group(Section::Network, "proxy_unavailable", &unsupported);
+    }
+
+    fn proxy_status_line(&mut self, y: i32, heading: &str, value: String) {
+        let p = self.p;
+        let w = self.w - p(48);
+        self.items.text(
+            self.r(p(24), y, w, p(20)),
+            heading,
+            Type::Small,
+            Tone::Secondary,
+        );
+        self.items.text(
+            self.r(p(24), y + p(21), w, p(24)),
+            value,
+            Type::Label,
+            Tone::Text,
+        );
+    }
+
     fn backup_view(&mut self, backup: Option<&BackupPanelStatus>) {
         let lang = self.s.language;
         if let Some(backup) = backup {
@@ -806,7 +994,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         }
     }
 
-    fn backup_button(
+    fn action_button(
         &mut self,
         r: Rect,
         label: &'static str,
@@ -894,11 +1082,11 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     format!("{remove}: {}", text.chars().take(160).collect::<String>()),
                 );
             } else {
-                self.backup_button(r, remove, None, false);
+                self.action_button(r, remove, None, false);
             }
         }
         let at_limit = backup.sources.len() >= MAX_VISIBLE_BACKUP_SOURCES;
-        self.backup_button(
+        self.action_button(
             self.r(
                 p(24),
                 body + rows_h + p(14),
@@ -956,7 +1144,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             && backup.can_open_folder
             && backup.output_exists
             && !backup.output.as_os_str().is_empty();
-        self.backup_button(
+        self.action_button(
             self.r(self.w - width - p(24), p(87), width, p(29)),
             lang.text("Open folder", "Открыть папку"),
             open.then_some(SettingsHit::BackupOpenFolder),
@@ -1179,14 +1367,14 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             }
         }
         let w = p(144).min((self.w - p(60)) / 2);
-        self.backup_button(
+        self.action_button(
             self.r(p(24), h - p(56), w, p(34)),
             settings_text(lang, "backup.runNow", "Run now", "Запустить сейчас"),
             run.then_some(SettingsHit::BackupRunNow),
             true,
         );
         if active {
-            self.backup_button(
+            self.action_button(
                 self.r(p(35) + w, h - p(56), w, p(34)),
                 settings_text(lang, "backup.cancel", "Cancel", "Отменить"),
                 cancel.then_some(SettingsHit::BackupCancel),
@@ -1894,6 +2082,26 @@ impl RectHeight for Rect {
 fn grid_columns(width: i32, n: usize, gap: i32) -> i32 {
     (width - gap * (n.saturating_sub(1) as i32)).max(0) / (n.max(1) as i32)
 }
+fn proxy_route_label(route: &ProxyRouteStatus, l: Language) -> String {
+    match route {
+        ProxyRouteStatus::Direct => l.text("Direct", "Напрямую").to_owned(),
+        ProxyRouteStatus::Environment => l
+            .text("From the app environment", "Из окружения приложения")
+            .to_owned(),
+        ProxyRouteStatus::Socks5 { host, port } => {
+            // Host only passes a validated host name or address, not a URL,
+            // and the UI bounds/strips controls just like other status text.
+            let host: String = host.chars().filter(|c| !c.is_control()).take(253).collect();
+            let host = host.trim_matches(['[', ']']);
+            if host.contains(':') {
+                format!("SOCKS5 · [{host}]:{port}")
+            } else {
+                format!("SOCKS5 · {host}:{port}")
+            }
+        }
+    }
+}
+
 fn action_tones(enabled: bool, primary: bool) -> (Tone, Tone) {
     match (enabled, primary) {
         (true, true) => (Tone::Primary, Tone::OnPrimary),
@@ -1946,6 +2154,14 @@ fn description(s: Section, l: Language) -> &'static str {
         return l.text("Copy selected folders to this device’s local backup folder. No backup data is sent to Telegram.",
                       "Копируйте выбранные папки в локальное хранилище этого устройства. Копии не отправляются в Telegram.");
     }
+    if s == Section::Network {
+        // Upstream's translated descriptions advertise MTProto, HTTP and
+        // automatic fallback; the native client must not promise those.
+        return l.text(
+            "Choose a direct Telegram connection or an anonymous SOCKS5 proxy.",
+            "Выберите прямое подключение к Telegram или прокси SOCKS5 без авторизации.",
+        );
+    }
     if let Some(t) = l.settings_key(&format!("{}.description", s.key())) {
         if !t.contains('<') && !t.contains("{{") {
             return t;
@@ -1965,10 +2181,7 @@ fn description(s: Section, l: Language) -> &'static str {
             "Manage how TeleDrive starts and when Windows sends notifications.",
             "Настройки запуска и уведомлений TeleDrive в Windows.",
         ),
-        Section::Network => l.text(
-            "Manage network connections and proxy settings for Telegram.",
-            "Настройки подключения и прокси для Telegram.",
-        ),
+        Section::Network => unreachable!("native proxy description handled above"),
         Section::Appearance => l.text(
             "Customize the appearance of TeleDrive on this device.",
             "Измените внешний вид TeleDrive на этом устройстве.",
@@ -2011,7 +2224,11 @@ fn group_heading(s: Section, key: &str, l: Language) -> &'static str {
             l.text("System Notifications", "Системные уведомления")
         }
         (Section::Network, "transport") => l.text("Connection", "Подключение"),
-        (Section::Network, "proxy") => l.text("Proxy profiles", "Профили прокси"),
+        (Section::Network, "proxy") => l.text("Proxy settings", "Настройки прокси"),
+        (Section::Network, "proxy_unavailable") => l.text(
+            "Unavailable in this build",
+            "Не поддерживается в этой сборке",
+        ),
         (Section::Storage, "usage") => l.text("Storage overview", "Обзор хранилища"),
         (Section::Storage, "sync") => {
             l.text("Multi-Device Sync Frequency", "Частота синхронизации")
@@ -2379,6 +2596,162 @@ mod tests {
             assert_eq!(Tone::SelectionOutline.get(hc), hc.active_text);
             assert_eq!(Tone::AccentInk.get(hc), hc.text);
         }
+    }
+
+    fn proxy_texts(layout: &SettingsLayout) -> Vec<&str> {
+        layout
+            .body_items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(_, text, ..) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn proxy_actions_in_failed_telegram_session_work_at_normal_and_high_dpi() {
+        let proxy = ProxyPanelStatus {
+            active: None,
+            saved: Some(ProxyRouteStatus::Socks5 {
+                host: "2001:db8::42".into(),
+                port: 1080,
+            }),
+            can_edit: true,
+            feedback: Some("Telegram connection has not started.".into()),
+            ..Default::default()
+        };
+        for (theme, dpi, client) in [
+            (Theme::Light, 96, Rect::new(0, 0, 1090, 720)),
+            (Theme::Dark, 144, Rect::new(5, 9, 560, 870)),
+        ] {
+            let mut s = Snapshot::starting(Mode::TelegramReadOnly);
+            s.theme = theme;
+            s.language = Language::English;
+            assert!(!s.ready);
+            let l = SettingsLayout::new_with_status(
+                client,
+                dpi,
+                Section::Network,
+                0,
+                &s,
+                PanelCaps::default(),
+                None,
+                Some(&proxy),
+            );
+            let words = proxy_texts(&l);
+            for expected in [
+                "No route reported",
+                "Saved for next launch",
+                "SOCKS5 · [2001:db8::42]:1080",
+                "Telegram connection has not started.",
+                "Enter host and port or paste an anonymous SOCKS5 link.",
+            ] {
+                assert!(words.contains(&expected), "missing {expected}");
+            }
+            let mut actions = Vec::new();
+            for hit in [SettingsHit::EditProxy, SettingsHit::UseDirectProxy] {
+                let target = l.targets().iter().find(|target| target.hit == hit).unwrap();
+                assert_eq!(intersection(target.rect, l.viewport), Some(target.rect));
+                assert_eq!(
+                    l.hit(
+                        target.rect.x + target.rect.w / 2,
+                        target.rect.y + target.rect.h / 2
+                    ),
+                    Some(hit)
+                );
+                actions.push(target.rect);
+            }
+            assert_eq!(intersection(actions[0], actions[1]), None);
+            assert_eq!(actions[0].y != actions[1].y, dpi == 144);
+        }
+    }
+
+    #[test]
+    fn unavailable_proxy_routes_never_get_hit_targets_in_offline_busy_or_absent_state() {
+        let mut s = snapshot();
+        s.language = Language::English;
+        let client = Rect::new(0, 0, 1110, 1300);
+        let editable = ProxyPanelStatus {
+            active: Some(ProxyRouteStatus::Direct),
+            saved: Some(ProxyRouteStatus::Environment),
+            can_edit: true,
+            ..Default::default()
+        };
+        let layout = |s: &Snapshot, v: Option<&ProxyPanelStatus>| {
+            SettingsLayout::new_with_status(
+                client,
+                96,
+                Section::Network,
+                0,
+                s,
+                PanelCaps::default(),
+                None,
+                v,
+            )
+        };
+        let assert_no_actions = |l: &SettingsLayout| {
+            assert!(
+                !l.targets()
+                    .iter()
+                    .any(|t| matches!(t.hit, SettingsHit::EditProxy | SettingsHit::UseDirectProxy))
+            )
+        };
+        let offline = layout(&s, Some(&editable));
+        assert_no_actions(&offline);
+        let texts = proxy_texts(&offline);
+        for expected in [
+            "Offline mode",
+            "From the app environment",
+            "MTProto proxy",
+            "HTTP proxy",
+            "SOCKS5 with authentication",
+            "A failed test does not change the saved route.",
+        ] {
+            assert!(texts.contains(&expected), "missing {expected}");
+        }
+        s.mode = Mode::TelegramWritable;
+        assert_no_actions(&layout(&s, None));
+        let busy = ProxyPanelStatus {
+            busy: true,
+            ..editable
+        };
+        let l = layout(&s, Some(&busy));
+        assert_no_actions(&l);
+        assert!(proxy_texts(&l).contains(&"A proxy change or test is in progress."));
+    }
+
+    #[test]
+    fn configured_direct_is_not_an_action_and_inherited_route_does_not_reveal_its_value() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramReadOnly;
+        s.language = Language::English;
+        let proxy = ProxyPanelStatus {
+            active: Some(ProxyRouteStatus::Environment),
+            saved: Some(ProxyRouteStatus::Direct),
+            can_edit: true,
+            ..Default::default()
+        };
+        let l = SettingsLayout::new_with_status(
+            Rect::new(0, 0, 1110, 800),
+            96,
+            Section::Network,
+            0,
+            &s,
+            PanelCaps::default(),
+            None,
+            Some(&proxy),
+        );
+        assert!(l.targets().iter().any(|t| t.hit == SettingsHit::EditProxy));
+        assert!(
+            !l.targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::UseDirectProxy)
+        );
+        let texts = proxy_texts(&l);
+        assert!(texts.contains(&"From the app environment"));
+        assert!(texts.contains(&"Saved for next launch"));
+        assert!(texts.contains(&"Direct"));
     }
 
     #[test]

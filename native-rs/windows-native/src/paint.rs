@@ -673,6 +673,13 @@ impl Layout {
     }
     pub fn hit(self, x: i32, y: i32, s: &Snapshot) -> Hit {
         if !s.ready {
+            if s.can_open_login_network_settings()
+                && self
+                    .hover_rect(Hit::Settings)
+                    .is_some_and(|r| r.contains(x, y))
+            {
+                return Hit::Settings;
+            }
             if !s.busy
                 && matches!(
                     s.auth,
@@ -2003,6 +2010,18 @@ unsafe fn paint_body(
         let lang = s.language;
         fill(dc, dirty, p.background);
         if !s.ready {
+            if s.can_open_login_network_settings() {
+                icon_button(
+                    dc,
+                    l,
+                    Rect::new(l.client.w - l.p(47), l.p(12), l.p(35), l.p(40)),
+                    Icon::Settings,
+                    20,
+                    p,
+                    false,
+                    h == Hit::Settings,
+                );
+            }
             let matrix =
                 s.qr.as_ref().map(|q| &q.matrix).filter(|q| {
                     (21..=177).contains(&q.len()) && q.iter().all(|v| v.len() == q.len())

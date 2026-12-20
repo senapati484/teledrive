@@ -1,10 +1,14 @@
 //! Connect actual Win32 pointer/keyboard events to the original Settings page.
 use super::*;
 use crate::{
-    settings_panel::{BackupCompletedRun, BackupCompletion, BackupPanelStatus, BackupSourceStatus},
-    state::BackupRequest,
+    settings_panel::{
+        BackupCompletedRun, BackupCompletion, BackupPanelStatus, BackupSourceStatus,
+        ProxyPanelStatus, ProxyRouteStatus,
+    },
+    state::{BackupRequest, ProxyChange, ProxyFeedback},
 };
 use re_teledrive_native::backup_engine::{BackupStatus, Schedule};
+use re_teledrive_native::proxy_config::ProxyRoute;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::{
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
@@ -50,9 +54,53 @@ impl Default for SettingsUi {
     }
 }
 
+fn proxy_route_display(route: &ProxyRoute) -> ProxyRouteStatus {
+    match route {
+        ProxyRoute::Environment => ProxyRouteStatus::Environment,
+        ProxyRoute::Direct => ProxyRouteStatus::Direct,
+        ProxyRoute::Socks5(endpoint) => ProxyRouteStatus::Socks5 {
+            host: endpoint.host().to_owned(),
+            port: endpoint.port(),
+        },
+    }
+}
+
+fn proxy_feedback(lang: Language, feedback: ProxyFeedback) -> &'static str {
+    match feedback {
+        ProxyFeedback::Unreadable => lang.text(
+            "The stored route could not be read safely. It was not changed or bypassed.",
+            "Не удалось безопасно прочитать сохранённый маршрут. Он не изменён и не обойдён.",
+        ),
+        ProxyFeedback::NoConnection => lang.text(
+            "Telegram could not start. Check the selected route and your local Telegram application setup.",
+            "Не удалось подключиться к Telegram. Проверьте маршрут и локальную настройку Telegram API.",
+        ),
+        ProxyFeedback::BadRoute => lang.text(
+            "The route cannot be changed in this profile.",
+            "В этом профиле нельзя изменить маршрут.",
+        ),
+        ProxyFeedback::ProbeFailed => lang.text(
+            "SOCKS5 did not open a tunnel to Telegram. The saved route is unchanged.",
+            "SOCKS5 не открыл туннель к Telegram. Сохранённый маршрут не изменён.",
+        ),
+        ProxyFeedback::SaveFailed => lang.text(
+            "The new route was not saved. The existing setting was not reset.",
+            "Не удалось сохранить новый маршрут. Существующая настройка не сброшена.",
+        ),
+        ProxyFeedback::SavedForRestart => lang.text(
+            "Saved. Close and reopen this Telegram profile to use the new route.",
+            "Сохранено. Закройте и снова откройте этот профиль Telegram, чтобы применить маршрут.",
+        ),
+    }
+}
+
 impl State {
     pub(super) unsafe fn open_settings(&mut self, h: HWND) {
         self.settings = SettingsUi::default();
+        if self.ctl.snapshot().can_open_login_network_settings() {
+            self.settings.active = Section::Network;
+            self.settings.menu = false;
+        }
         if !self.smoke {
             self.inspect_settings();
         }
@@ -93,8 +141,7 @@ impl State {
             change_sync: live && s.permits("refresh"),
             sync_interval_ms: live.then_some(s.sync_interval.as_millis() as u32),
             show_backups: s.ready && s.catalog_loaded,
-            // Original Windows has the Network section; route changes remain
-            // explicitly unavailable until an equivalent verified client exists.
+            // Proxy capabilities are distinct from authenticated catalog capabilities.
             network: true,
             visit_source: true,
             compact_menu: self.settings.menu,
@@ -154,7 +201,17 @@ impl State {
                 can_open_folder: view.output_ready,
             }
         });
-        SettingsLayout::new_with_backup(
+        let proxy = ProxyPanelStatus {
+            active: s.proxy.running.as_ref().map(proxy_route_display),
+            saved: s.proxy.saved.as_ref().map(proxy_route_display),
+            can_edit: s.proxy.editable && !self.smoke,
+            busy: s.busy,
+            feedback: s
+                .proxy
+                .feedback
+                .map(|v| proxy_feedback(s.language, v).into()),
+        };
+        SettingsLayout::new_with_status(
             client,
             dpi,
             section,
@@ -162,6 +219,7 @@ impl State {
             s,
             caps,
             backup.as_ref(),
+            Some(&proxy),
         )
     }
 
@@ -227,6 +285,43 @@ impl State {
                 self.settings.menu = true;
                 self.reset_settings_scroll();
                 self.settings.focus = None;
+            }
+            SettingsHit::EditProxy
+                if frame.mode.is_telegram()
+                    && frame.proxy.editable
+                    && !frame.busy
+                    && !self.smoke =>
+            {
+                let suggestion = match &frame.proxy.saved {
+                    Some(ProxyRoute::Socks5(endpoint)) => Some(endpoint.clone()),
+                    _ => None,
+                };
+                let dpi = self.layout(h).dpi;
+                if let Some(endpoint) =
+                    super::proxy_dialog::prompt(h, lang, suggestion.as_ref(), dpi)
+                {
+                    self.dispatch(h, Action::SetProxy(ProxyChange::TestAndSave(endpoint)));
+                }
+            }
+            SettingsHit::UseDirectProxy
+                if frame.mode.is_telegram()
+                    && frame.proxy.editable
+                    && !frame.busy
+                    && !self.smoke =>
+            {
+                let text = lang.text(
+                    "After you close and reopen this Telegram profile, it will connect without a proxy. Use direct connection?",
+                    "После закрытия и повторного запуска этот профиль Telegram будет подключаться без прокси. Использовать прямое подключение?",
+                );
+                if MessageBoxW(
+                    h,
+                    wide(text).as_ptr(),
+                    wide(lang.text("Network & Proxy", "Сеть и прокси")).as_ptr(),
+                    MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                ) == IDYES
+                {
+                    self.dispatch(h, Action::SetProxy(ProxyChange::Direct));
+                }
             }
             SettingsHit::Navigate(section) => {
                 self.settings.active = section;

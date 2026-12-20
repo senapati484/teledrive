@@ -362,13 +362,6 @@ const LOCK_INTERVALS: &[Choice] = &[
     opt!("60", "1 hour idle", "1 час бездействия", false),
     opt!("-1", "Manual only", "Только вручную", false),
 ];
-const PROXY_TYPES: &[Choice] = &[
-    opt!("direct", "Direct", "Прямое соединение", true),
-    opt!("mtproxy", "MTProto proxy", "Прокси MTProto", false),
-    opt!("socks5", "SOCKS5", "SOCKS5", false),
-    opt!("http", "HTTP", "HTTP", false),
-];
-
 const ACCOUNT: &[SettingRow] = &[
     row!(
         "account_status",
@@ -790,85 +783,97 @@ const NETWORK: &[SettingRow] = &[
         "network_mode",
         "transport",
         Information,
-        Ready,
-        Some("direct"),
-        "network.status.direct",
-        "Direct Telegram transport",
-        "Прямое подключение Telegram",
-        "Custom proxy settings are not applied by this native client.",
-        "Эта нативная версия не применяет пользовательские настройки прокси."
-    ),
-    row!(
-        "proxy_type",
-        "proxy",
-        SettingKind::Choice(PROXY_TYPES),
-        Unavailable,
-        Some("direct"),
-        "network.manual.protocol",
-        "Proxy protocol",
-        "Протокол прокси",
-        "MTProto, SOCKS5 and HTTP proxy configuration require a consumer in the native transport.",
-        "Для настройки MTProto, SOCKS5 и HTTP требуется интеграция с нативным транспортом."
-    ),
-    row!(
-        "proxy_link",
-        "proxy",
-        Action,
-        Unavailable,
+        Conditional,
         None,
-        "network.linkInput.label",
-        "Import / paste a proxy link",
-        "Импортировать ссылку прокси",
-        "No proxy credential input is collected here.",
-        "Этот экран не собирает данные доступа к прокси."
+        "",
+        "Telegram connection",
+        "Подключение Telegram",
+        "Current and saved routes are supplied by the native transport.",
+        "Текущий и сохранённый маршруты сообщает нативный транспорт."
     ),
     row!(
         "proxy_manual",
         "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
-        "network.manual.toggle",
-        "Manual server and credentials",
-        "Ввести сервер и данные доступа",
-        "The original host, port and authentication fields are not an active native route.",
-        "Поля сервера, порта и авторизации из оригинала не настраивают маршрут в этой версии."
+        "",
+        "Configure SOCKS5",
+        "Настроить SOCKS5",
+        "Enter a server and port. The native transport tests the anonymous proxy before saving.",
+        "Укажите сервер и порт. Нативный транспорт проверит прокси без авторизации перед сохранением."
     ),
     row!(
-        "proxy_apply_test",
+        "proxy_link",
         "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
-        "network.actions.testAndSave",
-        "Test and apply proxy",
-        "Проверить и применить прокси",
-        "This native window does not test or apply alternate routes.",
-        "Это окно не проверяет и не применяет другие маршруты."
-    ),
-    row!(
-        "proxy_failed_override",
-        "proxy",
-        Action,
-        Unavailable,
-        None,
-        "network.actions.saveAnyway",
-        "Save an unreachable proxy anyway",
-        "Сохранить недоступный прокси",
-        "No unverified route can be activated from these settings.",
-        "Эти настройки не активируют непроверенный маршрут."
+        "",
+        "Anonymous SOCKS5 link",
+        "Ссылка на SOCKS5 без авторизации",
+        "Enter host and port or paste an anonymous SOCKS5 link.",
+        "Укажите сервер и порт или вставьте ссылку на SOCKS5 без авторизации."
     ),
     row!(
         "proxy_use_direct",
         "proxy",
         Action,
-        Unavailable,
-        Some("direct"),
+        Conditional,
+        None,
         "network.actions.useDirect",
-        "Clear proxy / use direct",
-        "Удалить прокси / подключаться напрямую",
-        "The native client has no custom proxy settings to clear.",
-        "В этой нативной версии нет пользовательских настроек прокси, которые можно удалить."
+        "Use Direct",
+        "Подключаться напрямую",
+        "Use a direct Telegram connection when Telegram mode next starts.",
+        "Подключаться напрямую при следующем запуске режима Telegram."
+    ),
+    row!(
+        "proxy_mtproto",
+        "proxy_unavailable",
+        Action,
+        Unavailable,
+        None,
+        "",
+        "MTProto proxy",
+        "Прокси MTProto",
+        "This native transport supports anonymous SOCKS5, not MTProto proxy servers.",
+        "Нативный транспорт поддерживает SOCKS5 без авторизации, но не прокси-серверы MTProto."
+    ),
+    row!(
+        "proxy_http",
+        "proxy_unavailable",
+        Action,
+        Unavailable,
+        None,
+        "",
+        "HTTP proxy",
+        "Прокси HTTP",
+        "HTTP proxy tunneling is not implemented by this native transport.",
+        "Нативный транспорт не поддерживает туннели через HTTP-прокси."
+    ),
+    row!(
+        "proxy_auth",
+        "proxy_unavailable",
+        Action,
+        Unavailable,
+        None,
+        "",
+        "SOCKS5 with authentication",
+        "SOCKS5 с авторизацией",
+        "Proxy usernames and passwords are not accepted or saved.",
+        "Имена пользователей и пароли прокси не вводятся и не сохраняются."
+    ),
+    row!(
+        "proxy_failed_override",
+        "proxy_unavailable",
+        Action,
+        Unavailable,
+        None,
+        "network.actions.saveAnyway",
+        "Save a proxy after a failed test",
+        "Сохранить прокси после неудачной проверки",
+        "A failed test does not change the saved route.",
+        "Неудачная проверка не меняет сохранённый маршрут."
     ),
 ];
 const APPEARANCE: &[SettingRow] = &[row!(

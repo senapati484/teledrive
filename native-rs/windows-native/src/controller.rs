@@ -2,10 +2,16 @@
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
 use crate::backup_runtime::{BackupRuntime, wait_tick};
-use crate::state::{Action, Auth, Language, Mode, Model, Preview, QrCode, Scope, Snapshot};
+use crate::proxy_config::ProxyRoute;
+use crate::state::{
+    Action, Auth, Language, Mode, Model, Preview, ProxyChange, ProxyFeedback, QrCode, Scope,
+    Snapshot,
+};
 use crate::state::{DesktopPrefs, StorageSummary, SyncInterval, TransferNotice};
 use crate::thumbnail_cache::ThumbnailQueue;
-use re_teledrive::native_session::{ProfileOpenIssue, Session, classify_profile_open};
+use re_teledrive::native_session::{
+    OwnedConnectionRoute, ProfileOpenIssue, Session, classify_profile_open,
+};
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
 use std::{
@@ -146,6 +152,7 @@ impl Controller {
             action
         };
         let io = action.is_io();
+        let proxy_change = matches!(&action, Action::SetProxy(_));
         if io && self.pending_io {
             return Err("Another storage operation is still running".into());
         }
@@ -167,6 +174,9 @@ impl Controller {
                 .language
                 .text("Working…", "Выполняется…")
                 .into();
+            if proxy_change {
+                self.snapshot.proxy.feedback = None;
+            }
         } else {
             self.pending_views = self.pending_views.saturating_add(1);
         }
@@ -301,6 +311,11 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
         .await
         .map_err(|_| "Could not read the private profile".to_owned())?;
     m.refresh_state(&v);
+    if m.frame.auth == Auth::Unavailable {
+        // The native recovery view holds the exclusive profile but exposes
+        // no catalog/read/write commands to the client.
+        return Ok(());
+    }
     let prefs = session
         .command(json!({"action":"windows_settings"}))
         .await
@@ -398,25 +413,36 @@ fn startup_failure(l: Language, issue: ProfileOpenIssue) -> &'static str {
 }
 
 async fn open_profile(
-    profile: PathBuf,
+    profile: &std::path::Path,
     mode: Mode,
     stop: &mut watch::Receiver<bool>,
     out: &Shared,
     language: Language,
-) -> Option<Result<Session, ProfileOpenIssue>> {
+) -> Option<Result<(Session, Option<ProxyRoute>), ProfileOpenIssue>> {
     let mut wait_until = None;
     loop {
         if *stop.borrow() {
             return None;
         }
-        let attempt = Session::open(
-            profile.clone(),
+        let mut loaded = None;
+        let attempt = Session::open_native_configured(
+            profile.to_path_buf(),
             mode.is_telegram(),
             mode == Mode::TelegramWritable,
+            |locked_profile| {
+                let route = ProxyRoute::load(locked_profile)?;
+                let selected = match &route {
+                    ProxyRoute::Environment => OwnedConnectionRoute::Environment,
+                    ProxyRoute::Direct => OwnedConnectionRoute::Direct,
+                    ProxyRoute::Socks5(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
+                };
+                loaded = Some(route);
+                Ok(selected)
+            },
         );
         let result = tokio::select! {biased;_=stop.changed()=>return None,r=attempt=>r};
         match result {
-            Ok(session) => return Some(Ok(session)),
+            Ok(session) => return Some(Ok((session, loaded))),
             Err(e) => {
                 let issue = classify_profile_open(e.as_ref());
                 if issue != ProfileOpenIssue::InUse {
@@ -443,6 +469,32 @@ async fn open_profile(
         }
     }
 }
+async fn change_proxy(
+    profile: &std::path::Path,
+    m: &mut Model,
+    change: ProxyChange,
+) -> Result<(), ProxyFeedback> {
+    if !m.frame.mode.is_telegram() || !m.frame.proxy.editable {
+        return Err(ProxyFeedback::BadRoute);
+    }
+    let route = match change {
+        ProxyChange::Direct => ProxyRoute::Direct,
+        ProxyChange::TestAndSave(endpoint) => {
+            crate::proxy_probe::probe_socks5(&endpoint)
+                .await
+                .map_err(|_| ProxyFeedback::ProbeFailed)?;
+            ProxyRoute::Socks5(endpoint)
+        }
+    };
+    let saved = route.clone();
+    let target = profile.to_path_buf();
+    tokio::task::spawn_blocking(move || saved.save(&target))
+        .await
+        .map_err(|_| ProxyFeedback::SaveFailed)?
+        .map_err(|_| ProxyFeedback::SaveFailed)?;
+    m.frame.proxy.saved = Some(route);
+    Ok(())
+}
 async fn run_actor(
     profile: PathBuf,
     mode: Mode,
@@ -452,19 +504,23 @@ async fn run_actor(
 ) {
     let mut m = Model::new(mode);
     let language = startup_language();
-    let backup_profile = profile.clone();
-    let mut session = match open_profile(profile, mode, &mut stop, out, language).await {
-        Some(Ok(s)) => s,
-        None => return,
-        Some(Err(issue)) => {
-            m.frame.language = language;
-            m.frame.status = startup_failure(language, issue).into();
-            m.frame.auth = Auth::Unavailable;
-            m.frame.busy = false;
-            publish(out, m.frame, true, 0);
-            return;
-        }
-    };
+    let (mut session, loaded_route) =
+        match open_profile(&profile, mode, &mut stop, out, language).await {
+            Some(Ok(opened)) => opened,
+            None => return,
+            Some(Err(issue)) => {
+                m.frame.language = language;
+                m.frame.status = startup_failure(language, issue).into();
+                m.frame.auth = Auth::Unavailable;
+                m.frame.busy = false;
+                publish(out, m.frame, true, 0);
+                return;
+            }
+        };
+    if mode.is_telegram() {
+        m.frame.proxy.editable = loaded_route.is_some();
+        m.frame.proxy.saved = loaded_route;
+    }
     let boot = async {
         state(&mut session, &mut m).await?;
         if m.frame.ready {
@@ -477,7 +533,18 @@ async fn run_actor(
         Ok::<_, String>(())
     };
     let result = tokio::select! {biased;_=stop.changed()=>return,r=boot=>r};
-    let mut backup = BackupRuntime::open(backup_profile, !mode.is_telegram()).await;
+    if mode.is_telegram() {
+        if m.frame.auth == Auth::Unavailable {
+            m.frame.proxy.feedback = Some(if m.frame.proxy.editable {
+                ProxyFeedback::NoConnection
+            } else {
+                ProxyFeedback::Unreadable
+            });
+        } else if matches!(m.frame.auth, Auth::Ready | Auth::Phone) {
+            m.frame.proxy.running = m.frame.proxy.saved.clone();
+        }
+    }
+    let mut backup = BackupRuntime::open(profile.clone(), !mode.is_telegram()).await;
     m.frame.backup = backup.snapshot.clone();
     m.frame.busy = false;
     m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));
@@ -558,6 +625,16 @@ async fn run_actor(
             break;
         }
         action = match action {
+            Action::SetProxy(change) => {
+                // Testing does not replace or close the current SDK session.
+                // A proxy rejection must leave the previous choice unchanged.
+                let result = change_proxy(&profile, &mut m, change).await;
+                let feedback = result.err().unwrap_or(ProxyFeedback::SavedForRestart);
+                m.frame.proxy.feedback = Some(feedback);
+                m.frame.busy = false;
+                publish(out, m.frame.clone(), true, 0);
+                continue;
+            }
             Action::Backup(request) => {
                 backup.request(request).await;
                 m.frame.backup = backup.snapshot.clone();
@@ -668,6 +745,11 @@ fn ready_text(m: &Model) -> String {
             l.text("Telegram · read only", "Telegram · только чтение")
         }
         Auth::Ready => l.text("Telegram · write enabled", "Telegram · запись разрешена"),
+        Auth::Unavailable if m.frame.mode.is_telegram() && m.frame.proxy.feedback.is_some() => l
+            .text(
+                "Telegram unavailable. See Network settings.",
+                "Telegram недоступен. Проверьте настройки сети.",
+            ),
         _ => l.text("Private profile unavailable", "Профиль недоступен"),
     }
     .into()
@@ -1129,6 +1211,113 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
+    }
+    #[test]
+    fn corrupt_proxy_leaves_live_settings_available_but_preserves_the_file() {
+        let work = tempfile::tempdir().unwrap();
+        let profile = work.path().join("recovery");
+        std::fs::create_dir(&profile).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let sidecar = profile.join("telegram-proxy.json");
+        let bad = b"invalid synthetic configuration";
+        std::fs::write(&sidecar, bad).unwrap();
+        let mut c = Controller::start(profile.clone(), true, false).unwrap();
+        wait_for(&mut c, |s| s.auth == Auth::Unavailable && !s.busy);
+        assert_eq!(c.snapshot().proxy.feedback, Some(ProxyFeedback::Unreadable));
+        assert!(c.snapshot().can_open_login_network_settings());
+        assert!(!c.snapshot().proxy.editable);
+        c.dispatch(Action::Navigate(Scope::Settings)).unwrap();
+        wait_for(&mut c, |s| s.scope == Scope::Settings);
+        c.dispatch(Action::SetProxy(ProxyChange::Direct)).unwrap();
+        wait_for(&mut c, |s| {
+            s.proxy.feedback == Some(ProxyFeedback::BadRoute)
+        });
+        assert_eq!(std::fs::read(&sidecar).unwrap(), bad);
+        assert!(!profile.join("account").exists());
+    }
+
+    #[test]
+    fn proxy_probe_saves_only_on_success_and_changes_route_only_after_restart() {
+        use crate::proxy_config::ProxyEndpoint;
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let work = tempfile::tempdir().unwrap();
+            let profile = work.path();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut model = Model::new(Mode::TelegramReadOnly);
+            let sentinel =
+                ProxyRoute::Socks5(ProxyEndpoint::parse("socks5://127.0.0.1:1080").unwrap());
+            sentinel.save(profile).unwrap();
+            model.frame.proxy.running = Some(sentinel.clone());
+            model.frame.proxy.saved = Some(sentinel.clone());
+            model.frame.proxy.editable = true;
+            for outcome in [5, 0] {
+                // A loopback-only canned SOCKS response. This fixture never
+                // opens a connection to the requested target or reads an account.
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint =
+                    ProxyEndpoint::parse(&format!("socks5://{}", listener.local_addr().unwrap()))
+                        .unwrap();
+                let fixture = tokio::spawn(async move {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let mut greeting = [0; 3];
+                    socket.read_exact(&mut greeting).await.unwrap();
+                    assert_eq!(greeting, [5, 1, 0]);
+                    socket.write_all(&[5, 0]).await.unwrap();
+                    let mut request = [0; 10];
+                    socket.read_exact(&mut request).await.unwrap();
+                    assert_eq!(&request[..4], &[5, 1, 0, 1]);
+                    socket
+                        .write_all(&[5, outcome, 0, 1, 127, 0, 0, 1, 0, 0])
+                        .await
+                        .unwrap();
+                });
+                let expected = ProxyRoute::Socks5(endpoint.clone());
+                let got =
+                    change_proxy(profile, &mut model, ProxyChange::TestAndSave(endpoint)).await;
+                tokio::time::timeout(Duration::from_secs(3), fixture)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if outcome == 0 {
+                    assert_eq!(got, Ok(()));
+                    assert_eq!(model.frame.proxy.saved.as_ref(), Some(&expected));
+                    assert_eq!(ProxyRoute::load(profile).unwrap(), expected);
+                } else {
+                    assert_eq!(got, Err(ProxyFeedback::ProbeFailed));
+                    assert_eq!(model.frame.proxy.saved.as_ref(), Some(&sentinel));
+                    assert_eq!(ProxyRoute::load(profile).unwrap(), sentinel);
+                }
+                assert_eq!(model.frame.proxy.running.as_ref(), Some(&sentinel));
+            }
+            change_proxy(profile, &mut model, ProxyChange::Direct)
+                .await
+                .unwrap();
+            assert_eq!(ProxyRoute::load(profile).unwrap(), ProxyRoute::Direct);
+            assert_eq!(model.frame.proxy.running.as_ref(), Some(&sentinel));
+            let mut offline = Model::new(Mode::Offline);
+            offline.frame.proxy.editable = true; // defense in depth against a bad UI capability
+            assert_eq!(
+                change_proxy(profile, &mut offline, ProxyChange::Direct).await,
+                Err(ProxyFeedback::BadRoute)
+            );
+            assert!(!profile.join("account").exists());
+        });
     }
     #[test]
     fn real_offline_actor_uploads_lists_previews_downloads_and_closes_safely() {

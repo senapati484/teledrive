@@ -3,5 +3,7 @@ pub mod backup_engine;
 mod backup_runtime;
 pub mod controller;
 mod localization;
+pub mod proxy_config;
+mod proxy_probe;
 pub mod state;
 mod thumbnail_cache;
