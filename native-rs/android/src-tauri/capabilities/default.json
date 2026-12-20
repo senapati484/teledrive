@@ -1,0 +1,8 @@
+{
+  "identifier": "offline-shell",
+  "description": "No IPC or plug-in capabilities; UI uses the authenticated loopback HTTP host.",
+  "local": false,
+  "windows": [],
+  "webviews": [],
+  "permissions": []
+}

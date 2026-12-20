@@ -1,9 +1,5 @@
-mod commit;
-mod host;
-mod qr;
-mod remote;
-mod storage;
 use clap::{Parser, Subcommand};
+use re_teledrive::cli;
 use re_teledrive_catalog::{IndexMessage, decode_chunk, decode_chunk_strict, select_snapshot};
 use serde_json::json;
 use std::path::PathBuf;
@@ -71,7 +67,7 @@ enum Cmd {
 async fn main() -> Result<(), E> {
     match Args::parse().command {
         Cmd::Inspect { message } => {
-            let c = decode_chunk(&storage::read_message(&message)?)?;
+            let c = decode_chunk(&cli::read_message(&message)?)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(
@@ -79,7 +75,7 @@ async fn main() -> Result<(), E> {
                 )?
             );
         }
-        Cmd::Init { profile } => storage::create(&profile, Vec::new())?,
+        Cmd::Init { profile } => cli::create(&profile, Vec::new())?,
         Cmd::Import { profile, messages } => {
             let mut rows = Vec::new();
             for p in messages {
@@ -89,7 +85,7 @@ async fn main() -> Result<(), E> {
                     .and_then(|s| s.parse::<i64>().ok())
                     .filter(|v| *v > 0)
                     .ok_or("message names must be their positive Telegram message IDs")?;
-                let c = decode_chunk_strict(&storage::read_message(&p)?)?;
+                let c = decode_chunk_strict(&cli::read_message(&p)?)?;
                 rows.push(IndexMessage {
                     msg_id: id,
                     edited_at: 0,
@@ -101,7 +97,7 @@ async fn main() -> Result<(), E> {
             if rows.len() != snapshot.len() {
                 return Err("provide only the messages from exactly one complete snapshot".into());
             }
-            storage::create(&profile, snapshot)?;
+            cli::create(&profile, snapshot)?;
         }
         Cmd::Serve {
             profile,
@@ -111,7 +107,7 @@ async fn main() -> Result<(), E> {
             allow_remote_write,
             stop_on_stdin_eof,
         } => {
-            host::serve(
+            cli::serve(
                 profile,
                 assets,
                 port,
@@ -125,14 +121,14 @@ async fn main() -> Result<(), E> {
             profile,
             id,
             output,
-        } => host::fetch(profile, &id, &output).await?,
+        } => cli::fetch(profile, &id, &output).await?,
         Cmd::ExportLocal {
             profile,
             id,
             output,
             stage,
-        } => host::export_local(&profile, &id, &output, &stage).await?,
-        Cmd::Preview { path } => host::print_preview(&path)?,
+        } => cli::export_local(&profile, &id, &output, &stage).await?,
+        Cmd::Preview { path } => cli::print_preview(&path)?,
     }
     Ok(())
 }

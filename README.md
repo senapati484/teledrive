@@ -12,7 +12,7 @@ A work-in-progress Rust rewrite of [TeleDrive](https://github.com/senapati484/te
 
 ## Builds and limits
 
-[GitHub Actions](https://github.com/saymonpolicity/RE-TeleDrive/actions) shows actual job status and downloadable artifacts from successful jobs. Desktop jobs on Windows x64, Linux x64 and macOS Intel/Apple Silicon prepare portable, unsigned development previews. The Android and iOS jobs compile reusable Rust core crates only; they do not produce an APK/IPA or an installable phone app. Upstream installers are not RE-TeleDrive.
+[GitHub Actions](https://github.com/saymonpolicity/RE-TeleDrive/actions) shows actual job status and downloadable artifacts from successful jobs. Desktop jobs on Windows x64, Linux x64 and macOS Intel/Apple Silicon prepare portable, unsigned development previews. The base Android and iOS jobs compile reusable core crates only. A separate [Android debug APK workflow](https://github.com/saymonpolicity/RE-TeleDrive/actions/workflows/re-teledrive-android.yml) packages the experimental offline Rust preview for Android ARM64; use an APK artifact only from a successful run. There is no iOS IPA. Upstream installers are not RE-TeleDrive.
 
 Feature and visual parity are not complete. Keep the upstream client for production vaults and remote automatic backup. [Validation](https://github.com/saymonpolicity/RE-TeleDrive/blob/rust-port/native-rs/VALIDATION.md) distinguishes verified features and synthetic transfer benchmarks from unmeasured real Telegram throughput and whole-app memory.
 

@@ -3,12 +3,15 @@ on:
   workflow_dispatch:
   push:
     branches: [rust-port]
-    paths: [native-rs/**, .github/workflows/re-teledrive-native.yml]
+    paths:
+      - native-rs/**
+      - '!native-rs/android/**'
+      - .github/workflows/re-teledrive-native.yml
 permissions:
   contents: read
 concurrency:
   group: re-teledrive-native-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   assets:
     if: github.repository == 'saymonpolicity/RE-TeleDrive'

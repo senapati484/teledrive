@@ -1,0 +1,26 @@
+[package]
+name = "re-teledrive-android"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Offline Android shell for RE-TeleDrive's native Rust host and WASM interface"
+
+[lib]
+name = "re_teledrive_android"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# The shell is a separately locked mobile package. The non-GUI native workspace stays portable.
+[workspace]
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+re-teledrive = { path = "../../app" }
+tauri = { version = "=2.13.1", default-features = false, features = ["wry"] }
+tempfile = "3"
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RE-TeleDrive",
+  "version": "0.1.0",
+  "identifier": "com.reteledrive.app",
+  "build": {
+    "frontendDist": "../../ui/dist"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false,
+    "security": {
+      "capabilities": [],
+      "assetProtocol": {
+        "enable": false,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["../../../src-tauri/icons/icon.png"],
+    "android": {
+      "minSdkVersion": 24
+    }
+  }
+}

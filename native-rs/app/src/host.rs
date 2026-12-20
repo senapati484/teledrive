@@ -427,15 +427,82 @@ async fn api(
         )
     })
 }
+const MOBILE_LAUNCH: &str = "/__retd_launch";
+
+pub(crate) struct MobileAccess {
+    launch_key: String,
+    cookie_name: String,
+    session_key: String,
+    claimed: std::sync::atomic::AtomicBool,
+}
+impl MobileAccess {
+    pub(crate) fn new() -> Arc<Self> {
+        let key = || uuid::Uuid::new_v4().simple().to_string();
+        Arc::new(Self {
+            launch_key: key(),
+            cookie_name: format!("retd_{}", key()),
+            session_key: key(),
+            claimed: std::sync::atomic::AtomicBool::new(false),
+        })
+    }
+    pub(crate) fn launch_url(&self, origin: &str) -> String {
+        format!("{origin}{MOBILE_LAUNCH}?key={}", self.launch_key)
+    }
+    fn has_cookie(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(';'))
+            .filter_map(|cookie| cookie.trim().split_once('='))
+            .any(|(name, key)| name == self.cookie_name && key == self.session_key)
+    }
+    fn claim(&self, req: &axum::http::Request<Body>) -> Result<Response, StatusCode> {
+        use std::sync::atomic::Ordering;
+        if req.method() != axum::http::Method::GET
+            || req.uri().query().and_then(|q| q.strip_prefix("key=")) != Some(&self.launch_key)
+            || self.claimed.swap(true, Ordering::AcqRel)
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let mut r = Response::builder()
+            .status(StatusCode::SEE_OTHER)
+            .header(header::LOCATION, "/")
+            .header(
+                header::SET_COOKIE,
+                format!(
+                    "{}={}; Path=/; HttpOnly; SameSite=Strict",
+                    self.cookie_name, self.session_key
+                ),
+            )
+            .body(Body::empty())
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        protection(r.headers_mut());
+        Ok(r)
+    }
+}
+
+struct HostGuard {
+    authority: String,
+    mobile: Option<Arc<MobileAccess>>,
+}
 async fn guard(
-    State(authority): State<Arc<String>>,
+    State(state): State<Arc<HostGuard>>,
     req: axum::http::Request<Body>,
     next: Next,
 ) -> Result<Response, StatusCode> {
     let h = req.headers();
-    let auth = authority.as_str();
+    let auth = &state.authority;
     if h.get(header::HOST).and_then(|x| x.to_str().ok()) != Some(auth) {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(mobile) = &state.mobile {
+        if req.uri().path() == MOBILE_LAUNCH {
+            return mobile.claim(&req);
+        }
+        if !mobile.has_cookie(h) {
+            return Err(StatusCode::FORBIDDEN);
+        }
     }
     if matches!(req.uri().path(), "/api" | "/upload") {
         if !valid_origin(h, auth) {
@@ -449,7 +516,10 @@ async fn guard(
         return Err(StatusCode::NOT_FOUND);
     }
     let mut r = next.run(req).await;
-    let h = r.headers_mut();
+    protection(r.headers_mut());
+    Ok(r)
+}
+fn protection(h: &mut HeaderMap) {
     for (k, v) in [
         ("x-content-type-options", "nosniff"),
         ("cache-control", "no-store"),
@@ -466,7 +536,6 @@ async fn guard(
             axum::http::HeaderValue::from_static(v),
         );
     }
-    Ok(r)
 }
 fn valid_origin(h: &HeaderMap, authority: &str) -> bool {
     h.get("x-re-teledrive").is_some_and(|x| x == "1")
@@ -490,14 +559,19 @@ fn allowed_asset(p: &str) -> bool {
             .iter()
             .any(|e| n.ends_with(e))
 }
-pub async fn serve(
+pub(crate) async fn prepare(
     profile: PathBuf,
     assets: PathBuf,
     port: u16,
     live: bool,
     writable: bool,
-    stop_stdin: bool,
-) -> Result<(), E> {
+    mobile: Option<Arc<MobileAccess>>,
+) -> Result<(tokio::net::TcpListener, Router), E> {
+    if mobile.is_some() && (live || writable || port != 0) {
+        return Err(
+            "the in-process host requires a private offline profile and ephemeral port".into(),
+        );
+    }
     let assets = assets.canonicalize()?;
     if !assets.join("index.html").is_file() {
         return Err("build the Rust/WASM UI (Trunk) and specify its dist directory".into());
@@ -548,9 +622,24 @@ pub async fn serve(
         .with_state(shared)
         .layer(DefaultBodyLimit::max(16 * 1024))
         .layer(middleware::from_fn_with_state(
-            Arc::new(address.clone()),
+            Arc::new(HostGuard {
+                authority: address,
+                mobile,
+            }),
             guard,
         ));
+    Ok((listener, r))
+}
+pub async fn serve(
+    profile: PathBuf,
+    assets: PathBuf,
+    port: u16,
+    live: bool,
+    writable: bool,
+    stop_stdin: bool,
+) -> Result<(), E> {
+    let (listener, r) = prepare(profile, assets, port, live, writable, None).await?;
+    let address = listener.local_addr()?;
     println!("Open http://{address}/ in a local browser. Press Ctrl-C to stop.");
     axum::serve(listener, r)
         .with_graceful_shutdown(async move {

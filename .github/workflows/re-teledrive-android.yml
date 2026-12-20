@@ -1,0 +1,154 @@
+name: RE-TeleDrive Android debug APK
+on:
+  push:
+    branches: [rust-port]
+    paths:
+      - "native-rs/**"
+      - ".github/workflows/re-teledrive-android.yml"
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: "ABI profile: ARM64 phone APK or four-ABI universal APK"
+        type: choice
+        options: [arm64, universal]
+        default: arm64
+permissions:
+  contents: read
+concurrency:
+  group: re-teledrive-android-${{ github.ref }}-${{ inputs.abis || 'arm64' }}
+  cancel-in-progress: true
+
+jobs:
+  host-security:
+    if: github.repository == 'saymonpolicity/RE-TeleDrive' && github.ref == 'refs/heads/rust-port'
+    name: Android embedded-host security tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --test mobile_host
+
+  debug-apk:
+    if: github.repository == 'saymonpolicity/RE-TeleDrive' && github.ref == 'refs/heads/rust-port'
+    name: Android debug (${{ inputs.abis || 'arm64' }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      ABI_PROFILE: "${{ inputs.abis || 'arm64' }}"
+      ANDROID_PLATFORM: "37"
+      BUILD_TOOLS: "36.0.0"
+      NDK_VERSION: "28.2.13676358"
+      TAURI_CLI_VERSION: "2.13.1"
+
+    steps:
+      - name: Checkout the port without write credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare runner JDK and official Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          java_home="${JAVA_HOME_21_X64:?Runner does not provide the pinned JDK major}"
+          test -x "$java_home/bin/java"
+          export JAVA_HOME="$java_home"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk"
+          ndk="$sdk/ndk/$NDK_VERSION"
+          tools="$sdk/build-tools/$BUILD_TOOLS"
+
+          if [[ ! -f "$sdk/platforms/android-$ANDROID_PLATFORM/android.jar" ||
+                ! -x "$tools/aapt" || ! -x "$tools/apksigner" ||
+                ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" ]]; then
+            manager=""
+            for candidate in "$sdk/cmdline-tools/latest/bin/sdkmanager" "$sdk"/cmdline-tools/*/bin/sdkmanager; do
+              if [[ -x "$candidate" ]]; then manager="$candidate"; break; fi
+            done
+            if [[ -z "$manager" ]]; then manager="$(command -v sdkmanager || true)"; fi
+            test -n "$manager" || { echo "::error::No Android SDK manager found in the runner SDK"; exit 1; }
+            "$manager" --sdk_root="$sdk" --install "platforms;android-$ANDROID_PLATFORM" \
+              "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          fi
+          test -f "$sdk/platforms/android-$ANDROID_PLATFORM/android.jar"
+          test -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          test -x "$tools/apksigner"
+          test -x "$tools/aapt"
+          {
+            printf '%s\n' "JAVA_HOME=$JAVA_HOME" "ANDROID_HOME=$sdk" "ANDROID_SDK_ROOT=$sdk"
+            printf '%s\n' "NDK_HOME=$ndk" "ANDROID_NDK_HOME=$ndk" "ANDROID_NDK_ROOT=$ndk"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$JAVA_HOME/bin" "$tools" >> "$GITHUB_PATH"
+
+      - name: Prepare Rust targets and build WASM assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$ABI_PROFILE" in
+            arm64) rustup target add wasm32-unknown-unknown aarch64-linux-android ;;
+            universal) rustup target add wasm32-unknown-unknown aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android ;;
+            *) exit 2 ;;
+          esac
+          cargo install --locked trunk --version 0.22.2
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+          cd native-rs/ui
+          trunk build --release --locked
+          test -s dist/index.html
+          find dist -type f -name '*.wasm' -size +0c -print -quit | grep -q .
+
+      - name: Generate the native Android project with pinned official Tauri tooling
+        working-directory: native-rs/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          test "$(npm exec --offline -- tauri --version)" = "tauri-cli $TAURI_CLI_VERSION"
+          npm exec --offline -- tauri android init --ci --skip-targets-install
+          python3 ci/stage_android.py src-tauri/gen/android
+
+      - name: Build a signed debug APK, not a Play release
+        working-directory: native-rs/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$ABI_PROFILE" in
+            arm64) targets=(--target aarch64) ;;
+            universal) targets=(--target aarch64 --target armv7 --target i686 --target x86_64) ;;
+            *) exit 2 ;;
+          esac
+          npm exec --offline -- tauri android build --apk --ci --debug "${targets[@]}" -- --locked
+          git diff --exit-code -- ../Cargo.lock src-tauri/Cargo.lock
+
+      - name: Verify the final manifest, signature, app identity and native libraries
+        working-directory: native-rs/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=src-tauri/gen/android/app/build/outputs/apk
+          mapfile -t files < <(find "$output" -type f -name '*.apk' -print | sort)
+          if [[ "${#files[@]}" != 1 ]]; then
+            printf '%s\n' "${files[@]}"
+            echo "::error::Expected one universal-for-selected-ABIs signed debug APK"
+            exit 1
+          fi
+          apk="${files[0]}"
+          if [[ "$ABI_PROFILE" == arm64 ]]; then abis=(arm64-v8a); else abis=(arm64-v8a armeabi-v7a x86 x86_64); fi
+          python3 ci/verify_apk.py "$apk" --abis "${abis[@]}" --debug-keystore "$HOME/.android/debug.keystore"
+          mkdir -p "${RUNNER_TEMP:?}/retd-android-artifact"
+          target="RE-TeleDrive-$ABI_PROFILE-debug.apk"
+          cp -- "$apk" "$RUNNER_TEMP/retd-android-artifact/$target"
+          cd "$RUNNER_TEMP/retd-android-artifact"
+          sha256sum "$target" > "$target.sha256"
+
+      - name: Upload only the verified debug APK and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: "RE-TeleDrive-${{ inputs.abis || 'arm64' }}-debug-apk"
+          path: "${{ runner.temp }}/retd-android-artifact/"
+          if-no-files-found: error
+          retention-days: 14
