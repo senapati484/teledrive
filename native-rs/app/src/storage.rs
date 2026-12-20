@@ -9,6 +9,7 @@ use std::{
     path::Path,
 };
 const LIMIT: u64 = 128 * 1024 * 1024;
+const PREFERENCES_LIMIT: u64 = 4096;
 pub fn private_dir(p: &Path) -> Result<(), E> {
     let meta = fs::symlink_metadata(p)?;
     if !meta.is_dir() || meta.file_type().is_symlink() {
@@ -150,5 +151,180 @@ pub fn preferences(p: &Path) -> Result<Value, E> {
     if !f.try_exists()? {
         return Ok(json!({"theme":"system","language":"en"}));
     }
-    Ok(serde_json::from_slice(&read_limited(&f, 4096)?)?)
+    Ok(serde_json::from_slice(&read_limited(
+        &f,
+        PREFERENCES_LIMIT,
+    )?)?)
+}
+
+// Native desktop preferences are additive; the legacy WebView/Android
+// settings protocol continues using its own validation and defaults.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SyncInterval {
+    Manual,
+    Seconds15,
+    #[default]
+    Seconds30,
+    Minute,
+    Minutes5,
+}
+impl SyncInterval {
+    pub const fn from_millis(value: u64) -> Option<Self> {
+        match value {
+            0 => Some(Self::Manual),
+            15_000 => Some(Self::Seconds15),
+            30_000 => Some(Self::Seconds30),
+            60_000 => Some(Self::Minute),
+            300_000 => Some(Self::Minutes5),
+            _ => None,
+        }
+    }
+    pub const fn as_millis(self) -> u64 {
+        match self {
+            Self::Manual => 0,
+            Self::Seconds15 => 15_000,
+            Self::Seconds30 => 30_000,
+            Self::Minute => 60_000,
+            Self::Minutes5 => 300_000,
+        }
+    }
+    pub const fn delay(self) -> Option<std::time::Duration> {
+        match self {
+            Self::Manual => None,
+            other => Some(std::time::Duration::from_millis(other.as_millis())),
+        }
+    }
+}
+const WINDOWS_THEMES: &[&str] = &["system", "light", "dark"];
+const WINDOWS_LANGUAGES: &[&str] = &[
+    "en", "pt-BR", "es", "zh-TW", "zh-CN", "hi", "fr", "id", "ja", "de", "ru",
+];
+
+const WINDOWS_BOOLEAN_DEFAULTS: &[(&str, bool)] = &[
+    ("startMinimizedToTray", false),
+    ("notificationsEnabled", true),
+    ("notificationsBackgroundOnly", true),
+];
+
+pub(crate) fn windows_preferences(prefs: &Value) -> Result<Value, E> {
+    let map = prefs.as_object().ok_or("preferences are not an object")?;
+    let theme = map
+        .get("theme")
+        .and_then(Value::as_str)
+        .filter(|value| WINDOWS_THEMES.contains(value))
+        .unwrap_or("system");
+    let language = map
+        .get("language")
+        .and_then(Value::as_str)
+        .filter(|value| WINDOWS_LANGUAGES.contains(value))
+        .unwrap_or("en");
+    let sync = map
+        .get("syncIntervalMs")
+        .and_then(Value::as_u64)
+        .and_then(SyncInterval::from_millis)
+        .unwrap_or_default()
+        .as_millis();
+    let mut value = json!({"theme":theme,"language":language,"syncIntervalMs":sync});
+    for &(key, default) in WINDOWS_BOOLEAN_DEFAULTS {
+        value[key] = Value::Bool(map.get(key).and_then(Value::as_bool).unwrap_or(default));
+    }
+    Ok(value)
+}
+
+/// Merge a single validated namespace member without exposing or overwriting
+/// unrelated values, then publish through the existing atomic file writer.
+pub(crate) fn set_windows_preference(
+    profile: &Path,
+    current: &Value,
+    key: &str,
+    value: &Value,
+) -> Result<Value, E> {
+    let valid = match key {
+        "theme" => value.as_str().is_some_and(|v| WINDOWS_THEMES.contains(&v)),
+        "language" => value
+            .as_str()
+            .is_some_and(|v| WINDOWS_LANGUAGES.contains(&v)),
+        "syncIntervalMs" => value.as_u64().and_then(SyncInterval::from_millis).is_some(),
+        key => {
+            WINDOWS_BOOLEAN_DEFAULTS
+                .iter()
+                .any(|(name, _)| *name == key)
+                && value.is_boolean()
+        }
+    };
+    if !valid {
+        return Err("invalid or unsupported Windows preference".into());
+    }
+    let mut next = current.clone();
+    let map = next
+        .as_object_mut()
+        .ok_or("preferences are not an object")?;
+    if map.get(key) == Some(value) {
+        return Ok(next);
+    }
+    map.insert(key.to_owned(), value.clone());
+    // Keep the committed document inside the existing loader's bound as well
+    // as the writer's overall catalog bound. Preserve the old bytes on failure.
+    if serde_json::to_vec(&next)?.len() as u64 > PREFERENCES_LIMIT {
+        return Err("updated preferences exceed the profile limit".into());
+    }
+    file_json(profile, "settings.json", &next)?;
+    Ok(next)
+}
+
+#[cfg(test)]
+mod windows_preferences_tests {
+    use super::*;
+    #[test]
+    fn sync_cadence_has_exact_upstream_presets_and_manual_is_disabled() {
+        for ms in [0, 15_000, 30_000, 60_000, 300_000] {
+            let interval = SyncInterval::from_millis(ms).unwrap();
+            assert_eq!(interval.as_millis(), ms);
+            assert_eq!(
+                interval.delay().map(|d| d.as_millis()),
+                (ms > 0).then_some(ms as u128)
+            );
+        }
+        assert!(SyncInterval::from_millis(30_001).is_none());
+        assert_eq!(SyncInterval::default(), SyncInterval::Seconds30);
+    }
+    #[test]
+    fn opaque_fields_survive_native_setting_write() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("profile");
+        create(&p, vec![]).unwrap();
+        let base = json!({"future":{"x":[1,2,3]},"theme":"system","language":"en"});
+        file_json(&p, "settings.json", &base).unwrap();
+        let next = set_windows_preference(&p, &base, "syncIntervalMs", &json!(0)).unwrap();
+        assert_eq!(windows_preferences(&next).unwrap()["syncIntervalMs"], 0);
+        let raw = preferences(&p).unwrap();
+        assert_eq!(raw["future"], base["future"]);
+        assert_eq!(raw["theme"], "system");
+        assert!(set_windows_preference(&p, &next, "syncIntervalMs", &json!("30")).is_err());
+        assert!(set_windows_preference(&p, &next, "syncIntervalMs", &json!(100)).is_err());
+        assert_eq!(preferences(&p).unwrap(), raw);
+    }
+    #[test]
+    fn preference_write_will_not_make_a_profile_unreadable() {
+        let root = tempfile::tempdir().unwrap();
+        let p = root.path().join("profile");
+        create(&p, vec![]).unwrap();
+        let baseline = json!({"future":"a".repeat(4070)});
+        file_json(&p, "settings.json", &baseline).unwrap();
+        let before = std::fs::read(p.join("settings.json")).unwrap();
+        assert!(before.len() as u64 <= PREFERENCES_LIMIT);
+        assert!(set_windows_preference(&p, &baseline, "syncIntervalMs", &json!(300000)).is_err());
+        assert_eq!(std::fs::read(p.join("settings.json")).unwrap(), before);
+        assert_eq!(preferences(&p).unwrap(), baseline);
+    }
+    #[test]
+    fn old_or_bad_boolean_types_get_defaults_without_writing_anything() {
+        let base = json!({"startMinimizedToTray":"true","notificationsEnabled":1,"notificationsBackgroundOnly":null,"launchAtLogin":true});
+        let view = windows_preferences(&base).unwrap();
+        assert_eq!(view["startMinimizedToTray"], false);
+        assert_eq!(view["notificationsEnabled"], true);
+        assert_eq!(view["notificationsBackgroundOnly"], true);
+        assert!(view.get("launchAtLogin").is_none());
+        assert_eq!(base["startMinimizedToTray"], "true");
+    }
 }

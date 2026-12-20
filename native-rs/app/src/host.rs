@@ -447,6 +447,47 @@ impl App {
         }
         Ok(())
     }
+    pub(crate) fn native_windows_settings(&self) -> Result<Value, E> {
+        storage::windows_preferences(&self.prefs)
+    }
+
+    pub(crate) fn native_set_windows_setting(&mut self, q: &Value) -> Result<Value, E> {
+        if self.auth != "ready" {
+            return Err("sign in first".into());
+        }
+        let key = strval(q, "key")?;
+        if key == "syncIntervalMs" && self.telegram.is_none() {
+            return Err("remote sync is unavailable in the offline profile".into());
+        }
+        let value = q.get("value").ok_or("missing preference value")?;
+        self.prefs = storage::set_windows_preference(&self.profile, &self.prefs, key, value)?;
+        self.native_windows_settings()
+    }
+
+    pub(crate) fn native_windows_storage_summary(&self) -> Value {
+        if self.auth != "ready" || !self.loaded {
+            // A failed/network-pending catalog is not an empty storage profile.
+            return json!({"ready":false});
+        }
+        let (mut files, mut folders, mut trashed, mut bytes) = (0u64, 0u64, 0u64, 0u64);
+        for f in &self.files {
+            if f.flag("trashed") {
+                trashed = trashed.saturating_add(1);
+            } else if f.is_dir() {
+                folders = folders.saturating_add(1);
+            } else {
+                files = files.saturating_add(1);
+                let size =
+                    f.0.get("enc")
+                        .and_then(|e| e.get("plainSize"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or_else(|| f.number("size"));
+                bytes = bytes.saturating_add(size);
+            }
+        }
+        json!({"ready":true,"fileCount":files,"folderCount":folders,"trashedCount":trashed,"totalBytes":bytes,"channelId":self.channel.as_ref().map(|c|c.id.to_string())})
+    }
+
     pub(crate) fn native_files(&self) -> &[cat::TeleFile] {
         &self.files
     }

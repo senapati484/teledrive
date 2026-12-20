@@ -1,4 +1,5 @@
 //! Direct desktop session. No listener, URL, WebView, or runtime asset bundle.
+pub use crate::storage::SyncInterval;
 use crate::{host::App, storage};
 use re_teledrive_catalog::TeleFile;
 use re_teledrive_content::preview::{self, Preview};
@@ -72,6 +73,9 @@ impl Session {
     /// No web tickets are created and no browser URLs are returned.
     pub async fn command(&mut self, request: Value) -> Result<Value, SessionError> {
         match request["action"].as_str() {
+            Some("windows_settings") => return self.0.native_windows_settings(),
+            Some("set_windows_setting") => return self.0.native_set_windows_setting(&request),
+            Some("windows_storage_summary") => return Ok(self.0.native_windows_storage_summary()),
             Some("preview") => {
                 let id = request["id"]
                     .as_str()
