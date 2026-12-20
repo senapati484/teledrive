@@ -286,7 +286,7 @@ unsafe fn backdrop_pixels(h: HWND, l: Layout, face: Rect, p: Palette) -> Result<
 pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     if !s.smoke
         || s.ctl.snapshot().mode != Mode::Offline
-        || !std::env::var_os("RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC").is_some_and(|v| v == "1")
+        || !std::env::var_os("RE_TELEDRIVE_CREATE_SYNTHETIC").is_some_and(|v| v == "1")
     {
         return Err("Create smoke was called outside the disposable offline run.".into());
     }

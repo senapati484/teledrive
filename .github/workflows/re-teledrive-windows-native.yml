@@ -137,8 +137,12 @@ jobs:
               report = json.loads(raw.decode("utf-8"))
               if not isinstance(report, dict) or type(report.get("schema")) is not int or report["schema"] != 1:
                   raise ValueError("expected resize smoke report schema 1")
-              if report.get("status") != "passed" or report.get("steps") != stages:
-                  raise ValueError("grow, shrink, maximize and restore must all pass in order")
+              initial = sys.argv[2] == "initial-launch"
+              drive_only = sys.argv[2] == "long-drive-scroll"
+              if type(report.get("drive_only")) is not bool or report["drive_only"] != drive_only:
+                  raise ValueError("incorrect native smoke route")
+              if report.get("status") != "passed" or report.get("steps") != ([] if drive_only else stages):
+                  raise ValueError("grow, shrink, maximize and restore must all pass in order on the ordinary profile")
               if report.get("offline_ready") is not True:
                   raise ValueError("normal offline library readiness was not confirmed")
               dpi = report.get("window_dpi")
@@ -146,11 +150,10 @@ jobs:
                   raise ValueError("the actual HWND must report a Per-Monitor V2 DPI context")
               panes = report.get("settings_panes", {})
               expected_panes = {"account", "backup", "security", "general", "network", "appearance", "language", "storage", "about"}
-              if set(panes.get("stopped_sections", [])) != expected_panes:
+              if not drive_only and set(panes.get("stopped_sections", [])) != expected_panes:
                   raise ValueError("the nine Settings sections did not each stop at a verified static repaint")
-              initial = sys.argv[2] == "initial-launch"
               modes = {"output_vblank", "high_resolution_waitable", "window_timer_fallback"}
-              if not initial:
+              if not initial and not drive_only:
                   modes.add("not_sampled")  # Reduced Motion may not wake an animation clock.
               if report.get("motion_clock") not in modes:
                   raise ValueError("the native frame scheduler was not identified")
@@ -179,23 +182,6 @@ jobs:
                                                                "drive_catalog_unchanged", "drive_hit_restored"))
                       or create.get("pixel_checks", 0) < 6 or create.get("popup_observation_ticks", 0) < 2):
                       raise ValueError("live Backups Create visibility/disabled click or ordinary Drive hit could not be verified")
-                  scroll = report.get("drive_scroll", {})
-                  if scroll.get("verified") is not True or scroll.get("fixture_rows") != 128:
-                      raise ValueError("normal native scrollbar motion on a 128-row Drive catalog was not verified")
-                  for stats, minimum in ((scroll.get("end_paint_intervals", {}), 26),
-                                         (scroll.get("active_wm_paint_to_end_paint", {}), 28)):
-                      if stats.get("sample_count", 0) < minimum or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
-                          raise ValueError("insufficient native long-list cadence samples without pixel probes")
-                  dirs = scroll.get("directions", [])
-                  if (len(dirs) != 2 or {d.get("direction") for d in dirs} != {"forward", "reverse"}
-                      or any(d.get("wheel_messages") != 12 or d.get("distinct_scroll_paints", 0) < 14
-                             or d.get("viewport_boundaries_crossed", 0) < 3
-                             or d.get("changes_without_a_new_wheel_message", 0) < 2
-                             or d.get("settled_by_production_clock") is not True for d in dirs)):
-                      raise ValueError("sustained native scrolling did not pass both directions and settle")
-                  scroll_wakes = report.get("drive_scroll_vblank_wakes")
-                  if type(scroll_wakes) is not int or not 0 <= scroll_wakes <= native:
-                      raise ValueError("the scroll trial did not identify its native vblank evidence")
                   if report.get("search_hover_dark") is not True or report.get("search_hover_light") is not True or report.get("search_hover_outside_checks", 0) < 4:
                       raise ValueError("physical Search hover did not preserve the outside pixels in both palettes")
                   if report.get("settings_exercised") is not True:
@@ -233,6 +219,24 @@ jobs:
                   suggest_frames = report.get("search_suggestions_motion_frames")
                   if type(suggest_frames) is not int or suggest_frames < 2:
                       raise ValueError("Live Search lacked a genuinely presented animated frame in each theme")
+              elif drive_only:
+                  scroll = report.get("drive_scroll", {})
+                  if scroll.get("verified") is not True or scroll.get("fixture_rows") != 128:
+                      raise ValueError("normal native scrollbar motion on a 128-row Drive catalog was not verified")
+                  for stats, minimum in ((scroll.get("end_paint_intervals", {}), 26),
+                                         (scroll.get("active_wm_paint_to_end_paint", {}), 28)):
+                      if stats.get("sample_count", 0) < minimum or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
+                          raise ValueError("insufficient native long-list cadence samples without pixel probes")
+                  dirs = scroll.get("directions", [])
+                  if (len(dirs) != 2 or {d.get("direction") for d in dirs} != {"forward", "reverse"}
+                      or any(d.get("wheel_messages") != 12 or d.get("distinct_scroll_paints", 0) < 14
+                             or d.get("viewport_boundaries_crossed", 0) < 3
+                             or d.get("changes_without_a_new_wheel_message", 0) < 2
+                             or d.get("settled_by_production_clock") is not True for d in dirs)):
+                      raise ValueError("sustained native scrolling did not pass both directions and settle")
+                  scroll_wakes = report.get("drive_scroll_vblank_wakes")
+                  if type(scroll_wakes) is not int or not 0 <= scroll_wakes <= native:
+                      raise ValueError("the scroll trial did not identify its native vblank evidence")
               elif sys.argv[2] == "reopen-same-profile":
                   if set(panes.get("reduced_sections", [])) != expected_panes:
                       raise ValueError("not all nine Settings sections settled immediately with reduced motion")
@@ -244,14 +248,14 @@ jobs:
                   raise ValueError("unexpected Windows smoke launch")
               for check in checks:
                   count = report.get(check)
-                  if type(count) is not int or count < len(stages):
-                      raise ValueError(f"{check} did not cover all four window transitions")
+                  if type(count) is not int or (count != 0 if drive_only else count < len(stages)):
+                      raise ValueError(f"{check} did not cover the expected window transitions")
           except (OSError, ValueError) as e:
               print(f"Windows GUI resize evidence failed: {e}", file=sys.stderr)
               detail = str(e).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error title=Native Windows GUI evidence::{detail}")
               raise SystemExit(1) from None
-          print("Native Windows offline library ready; resize passed: " + ", ".join(stages) + "; " +
+          print("Native Windows offline library ready; resize passed: " + (", ".join(stages) if not drive_only else "separate run") + "; " +
                 ", ".join(f"{name}={report[name]}" for name in checks))
           print("Native Search quick results: " + ", ".join(f"{name}={report[name]}" for name in
                 ("search_suggestions_dark", "search_suggestions_light", "search_suggestions_open", "search_suggestions_motion_frames")))
@@ -259,8 +263,9 @@ jobs:
                 ("search_hover_dark", "search_hover_light", "search_hover_outside_checks")))
           print("Native window refresh and vblank: " + json.dumps({k: report[k] for k in (
                 "motion_clock", "motion_clock_reported_hz", "output_vblank_wakes", "drive_scroll_vblank_wakes")}, sort_keys=True))
-          if sys.argv[2] == "initial-launch":
+          if initial:
               print("Native Backups Create evidence: " + json.dumps(report["backups_create"], sort_keys=True))
+          if drive_only:
               print("Native Drive scrolling and frame pacing: " + json.dumps(report["drive_scroll"], sort_keys=True))
           print("Native Settings panes and frame pacing (clock=" + report["motion_clock"] + "): " +
                 json.dumps(report["settings_panes"], sort_keys=True))
@@ -298,16 +303,19 @@ jobs:
             $start.Environment.Remove('RE_TELEDRIVE_EXPECT_DARK_REOPEN') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_SEARCH_SYNTHETIC') | Out-Null
             $start.Environment.Remove('RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC') | Out-Null
+            $start.Environment.Remove('RE_TELEDRIVE_CREATE_SYNTHETIC') | Out-Null
             if ($launchName -eq 'initial-launch') {
               $start.Environment['RE_TELEDRIVE_VISUAL_SMOKE_DIR'] = $visualFrames
               $start.Environment['RE_TELEDRIVE_SEARCH_SYNTHETIC'] = '1'
+              $start.Environment['RE_TELEDRIVE_CREATE_SYNTHETIC'] = '1'
+            } elseif ($launchName -eq 'long-drive-scroll') {
               $start.Environment['RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC'] = '1'
             } else {
               $start.Environment['RE_TELEDRIVE_EXPECT_DARK_REOPEN'] = '1'
             }
             $start.ArgumentList.Add('--smoke-test')
             $start.ArgumentList.Add('--profile')
-            $start.ArgumentList.Add($profile)
+            $start.ArgumentList.Add($(if ($launchName -eq 'long-drive-scroll') { $scrollProfile } else { $profile }))
             # This run must use neither a connected Telegram account nor application
             # credentials. The in-process smoke test must verify all four resize
             # transitions and publish positive evidence; zero exit alone is not enough.
@@ -370,6 +378,23 @@ jobs:
           # Run a separate process after the previous instance exited. Use the
           # original application profile, not a new/clean profile for this check.
           Invoke-OfflineSmoke 'reopen-same-profile'
+
+          # This trial measures rendering, not disk fsync/import throughput.
+          # Provision only made-up metadata before the EXE opens its ordinary
+          # offline catalog, and never modify the first two launches' profile.
+          $scrollProfile = Join-Path $profileDir 'synthetic-long-drive-profile'
+          New-Item -ItemType Directory -Path $scrollProfile -ErrorAction Stop | Out-Null
+          $synthetic = @(
+            @{ id = 'scroll-folder'; name = 'retd-native-scroll-fixture'; mime = 'inode/directory'; folderPath = '/'; size = 0 }
+            foreach ($i in 0..127) {
+              $id = 'scroll-row-{0:D3}' -f $i
+              @{ id = $id; name = ($id + '.txt'); mime = 'text/plain'; folderPath = '/retd-native-scroll-fixture'; size = 24 }
+            }
+          )
+          ConvertTo-Json -InputObject $synthetic -Depth 3 -Compress |
+            Set-Content -LiteralPath (Join-Path $scrollProfile 'catalog.json') -Encoding utf8NoBOM -ErrorAction Stop
+          Invoke-OfflineSmoke 'long-drive-scroll'
+
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
           python native-rs/windows-native/ci/visual.py "$visualFrames" "$visualOutput" --modal-dir "$dialogEvidence"

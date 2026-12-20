@@ -267,7 +267,8 @@ struct State {
     smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke,
     smoke_scroll_vblank_start: Option<u64>,
     smoke_visual_done: bool,
-    smoke_extended: bool,
+    smoke_drive_only: bool,
+    smoke_create_enabled: bool,
     ignore_release: bool,
     filter_grab: Option<Hit>,
     smoke: bool,
@@ -322,9 +323,11 @@ impl State {
             smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke::default(),
             smoke_scroll_vblank_start: None,
             smoke_visual_done: false,
-            smoke_extended: smoke
+            smoke_drive_only: smoke
                 && std::env::var_os("RE_TELEDRIVE_DRIVE_SCROLL_SYNTHETIC")
                     .is_some_and(|v| v == "1"),
+            smoke_create_enabled: smoke
+                && std::env::var_os("RE_TELEDRIVE_CREATE_SYNTHETIC").is_some_and(|v| v == "1"),
             ignore_release: false,
             filter_grab: None,
             smoke,
@@ -476,8 +479,8 @@ impl State {
                 self.shown_preview = false;
             }
         }
-        let smoke_limit = if self.smoke_extended {
-            46
+        let smoke_limit = if self.smoke_drive_only {
+            24
         } else if search_host::synthetic_suggestions_enabled() {
             33
         } else {
@@ -528,6 +531,10 @@ impl State {
     }
 
     fn motion_policy(&self) -> crate::motion::Policy {
+        // Only this disposable, preseeded trial opts into Full Motion.
+        if self.smoke_drive_only {
+            return crate::motion::Policy::Full;
+        }
         if self.smoke
             && let Some(policy) = settings_smoke::forced_policy()
         {
@@ -2357,6 +2364,22 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
         if !offline_ready || s.ctl.has_pending() {
             return;
         }
+        if s.smoke_drive_only {
+            let outcome = drive_scroll_smoke::advance(h, &mut s);
+            if s.smoke_scroll_vblank_start.is_none() && s.smoke_drive_scroll.measuring() {
+                s.smoke_scroll_vblank_start = Some(s.frame_clock.vblank_frames());
+            }
+            match outcome {
+                Ok(false) => return,
+                Ok(true) => {
+                    s.confirmed_smoke = true;
+                    s.smoke_offline_ready = offline_ready;
+                }
+                Err(error) => s.smoke_error = Some(error),
+            }
+            PostMessageW(h, WM_CLOSE, 0, 0);
+            return;
+        }
         if s.smoke_results.len() == SMOKE_STEPS.len()
             && s.ready_at
                 .is_some_and(|time| time.elapsed() >= Duration::from_millis(2250))
@@ -2385,17 +2408,8 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
                             visual_smoke(h, &s, s.layout(h))?;
                             s.smoke_visual_done = true;
                         }
-                        if s.smoke_extended {
-                            if !create_smoke::advance(h, &mut s)? {
-                                return Ok(false);
-                            }
-                            let done = drive_scroll_smoke::advance(h, &mut s)?;
-                            if s.smoke_scroll_vblank_start.is_none()
-                                && s.smoke_drive_scroll.measuring()
-                            {
-                                s.smoke_scroll_vblank_start = Some(s.frame_clock.vblank_frames());
-                            }
-                            return Ok(done);
+                        if s.smoke_create_enabled {
+                            return create_smoke::advance(h, &mut s);
                         }
                         Ok(true)
                     })();
@@ -2554,10 +2568,13 @@ fn report_resize_smoke(
         return Err("Resize smoke report path must be absolute.".into());
     }
     let expected = SMOKE_STEPS.as_slice();
-    if steps != expected || !offline_ready {
-        return Err("The resize smoke did not complete all four transitions.".into());
+    if !offline_ready
+        || (state.smoke_drive_only && !steps.is_empty())
+        || (!state.smoke_drive_only && steps != expected)
+    {
+        return Err("Native offline smoke did not complete its expected stage sequence.".into());
     }
-    let report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
+    let mut report = serde_json::json!({"schema":1,"status":"passed","steps":steps.iter().map(|s|s.label()).collect::<Vec<_>>(),
        "paint_checks":steps.len(),"hit_checks":steps.len(),"pixel_checks":steps.len(),"edit_checks":steps.len(),"offline_ready":offline_ready,"settings_exercised":settings.exercised,"settings_reopened":settings.verified_reopen,"motion_paints":settings.motion_paints,"settings_tab_paints":settings.tab_paints,"scroll_intermediates":settings.scroll_intermediates,"reduced_tab_verified":settings.reduced_verified,
        "rapid_settings_paints":settings.rapid_settings_paints,"rapid_drive_paints":settings.rapid_drive_paints,
        "rapid_settings_interruptions":settings.rapid_settings_interruptions,"rapid_drive_interruptions":settings.rapid_drive_interruptions,
@@ -2576,6 +2593,7 @@ fn report_resize_smoke(
        "drive_scroll":state.smoke_drive_scroll.report(state.frame_clock.evidence_refresh_hz()),
        "backups_create":state.smoke_create.report(),
        "per_monitor_v2":true,"window_dpi":dpi});
+    report["drive_only"] = state.smoke_drive_only.into();
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
