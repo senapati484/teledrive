@@ -1643,8 +1643,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
                 let mut composited = false;
-                let dirty = Rect::from_win(ps.rcPaint);
-                if !crate::motion_surface::buffered_frame(dc, dirty, |buffer| {
+                // Stationary sheet AA uses a complete private backdrop even
+                // for a small damage rect. BeginPaint still clips the final
+                // publish to damage; only the moving content is cropped in
+                // the inner compositor. A sliced/uninitialized canvas at an
+                // outer edge must not produce a different native fallback.
+                let client = a.layout(h).client;
+                if !crate::motion_surface::buffered_frame(dc, client, |buffer| {
                     composited = a.paint_settings_frame(h, buffer, sample);
                     true
                 }) {
