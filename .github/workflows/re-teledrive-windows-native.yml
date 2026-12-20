@@ -223,6 +223,10 @@ jobs:
                   scroll = report.get("drive_scroll", {})
                   if scroll.get("verified") is not True or scroll.get("fixture_rows") != 128:
                       raise ValueError("normal native scrollbar motion on a 128-row Drive catalog was not verified")
+                  visible = scroll.get("viewport_px")
+                  row_height = scroll.get("row_height_px")
+                  if type(visible) is not int or type(row_height) is not int or row_height <= 0 or visible < 4 * row_height:
+                      raise ValueError(f"maximized scroll viewport must fit at least four full rows ({visible}px, row {row_height}px)")
                   for stats, minimum in ((scroll.get("end_paint_intervals", {}), 26),
                                          (scroll.get("active_wm_paint_to_end_paint", {}), 28)):
                       if stats.get("sample_count", 0) < minimum or any(stats.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
@@ -262,7 +266,8 @@ jobs:
           print("Native EDIT hover proof: " + ", ".join(f"{name}={report[name]}" for name in
                 ("search_hover_dark", "search_hover_light", "search_hover_outside_checks")))
           print("Native window refresh and vblank: " + json.dumps({k: report[k] for k in (
-                "motion_clock", "motion_clock_reported_hz", "output_vblank_wakes", "drive_scroll_vblank_wakes")}, sort_keys=True))
+                "motion_clock", "motion_clock_reported_hz", "output_vblank_wakes", "drive_scroll_vblank_wakes",
+                "native_clock_diagnostic")}, sort_keys=True))
           if initial:
               print("Native Backups Create evidence: " + json.dumps(report["backups_create"], sort_keys=True))
           if drive_only:

@@ -2375,6 +2375,11 @@ unsafe fn advance_resize_smoke(h: HWND, data: &WindowData) {
             return;
         }
         if s.smoke_drive_only {
+            if IsZoomed(h) == 0 {
+                s.smoke_error = Some("The dedicated long-Drive test was not maximized.".into());
+                PostMessageW(h, WM_CLOSE, 0, 0);
+                return;
+            }
             let outcome = drive_scroll_smoke::advance(h, &mut s);
             if s.smoke_scroll_vblank_start.is_none() && s.smoke_drive_scroll.measuring() {
                 s.smoke_scroll_vblank_start = Some(s.frame_clock.vblank_frames());
@@ -2604,6 +2609,7 @@ fn report_resize_smoke(
        "backups_create":state.smoke_create.report(),
        "per_monitor_v2":true,"window_dpi":dpi});
     report["drive_only"] = state.smoke_drive_only.into();
+    report["native_clock_diagnostic"] = serde_json::json!(state.frame_clock.native_diagnostic());
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2692,7 +2698,15 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
             return Err("The desktop work area could not host the native resize smoke.".into());
         }
         if smoke_test {
-            ShowWindow(win, SW_SHOWNOACTIVATE);
+            let scroll_workload = data.state.borrow().smoke_drive_only;
+            ShowWindow(
+                win,
+                if scroll_workload {
+                    SW_MAXIMIZE
+                } else {
+                    SW_SHOWNOACTIVATE
+                },
+            );
             UpdateWindow(win);
         } else {
             {
