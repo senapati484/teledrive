@@ -69,6 +69,8 @@ jobs:
           $env:RE_TELEDRIVE_CI_CREDENTIAL_BOUNDARY = '1'
           $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'
           New-Item -ItemType Directory -Path $env:RE_TELEDRIVE_FOLDER_MODAL_EVIDENCE_DIR -ErrorAction Stop | Out-Null
+          cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_download::tests
+          if ($LASTEXITCODE -ne 0) { throw 'Native selection ZIP tests failed on Windows.' }
           cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_folder::tests
           if ($LASTEXITCODE -ne 0) { throw 'Native folder storage transaction tests failed on Windows.' }
           cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_session::route_tests

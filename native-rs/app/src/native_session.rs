@@ -1,5 +1,7 @@
 //! Direct desktop session. No listener, URL, WebView, or runtime asset bundle.
 pub use crate::storage::SyncInterval;
+#[path = "native_download.rs"]
+mod native_download;
 #[path = "native_folder.rs"]
 pub(crate) mod native_folder;
 pub use native_folder::{
@@ -483,13 +485,7 @@ impl Session {
         self.app.native_import_local_folder(tree, folder_id).await
     }
 
-    /// Streams to a disposable file in the chosen directory then publishes
-    /// it only once complete. A symlink or existing destination is never replaced.
-    pub async fn download_path(
-        &mut self,
-        id: &str,
-        new_destination: &Path,
-    ) -> Result<(), SessionError> {
+    fn download_target(&self, new_destination: &Path) -> Result<(PathBuf, PathBuf), SessionError> {
         if self.app.route_recovery_only() {
             return Err("Telegram connection is unavailable; check the selected route".into());
         }
@@ -510,6 +506,17 @@ impl Session {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
+        Ok((dir, destination))
+    }
+
+    /// Streams to a disposable file in the chosen directory then publishes
+    /// it only once complete. A symlink or existing destination is never replaced.
+    pub async fn download_path(
+        &mut self,
+        id: &str,
+        new_destination: &Path,
+    ) -> Result<(), SessionError> {
+        let (dir, destination) = self.download_target(new_destination)?;
         let item = self.app.native_file(id).await?;
         let tmp = tempfile::NamedTempFile::new_in(&dir)?;
         let mut output = tokio::fs::File::from_std(tmp.reopen()?);

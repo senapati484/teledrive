@@ -737,6 +737,10 @@ pub enum Action {
     Delete(Vec<String>),
     Upload(Vec<PathBuf>),
     UploadFolder(PathBuf),
+    DownloadSelection {
+        ids: Vec<String>,
+        path: PathBuf,
+    },
     Download {
         id: String,
         path: PathBuf,
@@ -787,6 +791,7 @@ impl Action {
                 | Self::Delete(_)
                 | Self::Upload(_)
                 | Self::UploadFolder(_)
+                | Self::DownloadSelection { .. }
                 | Self::Download { .. }
                 | Self::Preview(_)
                 | Self::SetTheme(_)

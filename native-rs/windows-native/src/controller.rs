@@ -1382,7 +1382,9 @@ async fn run_actor(
         let refresh = matches!(action, Action::Refresh);
         let transfer = match &action {
             Action::Upload(_) | Action::UploadFolder(_) => Some(TransferNotice::Uploaded),
-            Action::Download { .. } => Some(TransferNotice::Downloaded),
+            Action::Download { .. } | Action::DownloadSelection { .. } => {
+                Some(TransferNotice::Downloaded)
+            }
             _ => None,
         };
         let opens_settings = matches!(action, Action::Navigate(Scope::Settings));
@@ -2221,6 +2223,25 @@ async fn io_action(
                 Language::Russian => format!("Папок: {}, файлов: {}", report.folders, report.files),
                 _ => format!("Folders: {}, files: {}", report.folders, report.files),
             })
+        }
+        Action::DownloadSelection { ids, path } => {
+            permits(m, "download")?;
+            selected(m, &ids)?;
+            if m.frame.selected != ids {
+                return Err(l.text("Selection changed", "Выделение изменилось").into());
+            }
+            let result = match ids.as_slice() {
+                [id] if m.frame.row(id).is_some_and(|row| !row.is_dir) => {
+                    session.download_path(id, &path).await
+                }
+                _ => session.download_zip(&ids, &path).await,
+            };
+            result.map_err(|_| l.text(
+                "Could not download the selection. No file was overwritten.",
+                "Не удалось скачать выбранное. Существующие файлы не изменены.",
+            ))?;
+            m.clear_selection();
+            Ok(l.text("Download finished", "Скачивание завершено").into())
         }
         Action::Download { id, path } => {
             permits(m, "download")?;
