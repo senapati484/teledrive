@@ -10,9 +10,19 @@ use crate::{
     state::TransferNotice,
 };
 
+/// Provenance comes from the explicit launcher/CLI contract, not from the
+/// mere existence of a Run registry entry or from the user's current prefs.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum StartupIntent {
+    #[default]
+    Manual,
+    Autostart,
+}
+
 #[derive(Default)]
 pub(super) struct DesktopState {
     pub tray: Option<TrayIcon>,
+    startup_intent: StartupIntent,
     startup_decided: bool,
     pub taskbar_created: Option<u32>,
     last_notice: u64,
@@ -21,6 +31,15 @@ pub(super) struct DesktopState {
 }
 
 impl DesktopState {
+    /// Set once on the ordinary entry point, before creating the main HWND.
+    pub(super) fn set_startup_intent(&mut self, intent: StartupIntent) {
+        self.startup_intent = intent;
+    }
+
+    pub(super) fn startup_decided(&self) -> bool {
+        self.startup_decided
+    }
+
     pub(super) unsafe fn set_app_icon(&mut self, h: HWND, dpi: u32) {
         if self.icon_dpi == dpi {
             return;
@@ -72,6 +91,46 @@ impl State {
     }
 }
 
+/// None means only an explicit background-capable launch is still waiting
+/// briefly for the profile to confirm whether hiding is safe.
+pub(super) fn choose_startup_visibility(
+    intent: StartupIntent,
+    tray_ready: bool,
+    auth: Auth,
+    profile_ready: bool,
+    start_minimized: bool,
+    elapsed: Duration,
+) -> Option<InitialVisibility> {
+    if intent == StartupIntent::Manual || !tray_ready {
+        return Some(InitialVisibility::Window);
+    }
+    if auth == Auth::Starting && elapsed < Duration::from_millis(900) {
+        return None;
+    }
+    // A tray icon must not hide a missing account, unavailable profile or
+    // unfinished startup. On any such failure show the native recovery UI.
+    Some(desktop_platform::startup_visibility(
+        start_minimized,
+        tray_ready,
+        auth != Auth::Ready || !profile_ready,
+    ))
+}
+
+pub(super) unsafe fn show_startup_window(h: HWND) {
+    unsafe {
+        ShowWindow(h, SW_SHOWNORMAL);
+        // Shell/STARTUPINFO may override the first ShowWindow in a process.
+        // Correct only that initial decision; never fight a later user
+        // minimize or the ordinary tray menu.
+        if IsWindow(h) != 0 && (IsIconic(h) != 0 || IsWindowVisible(h) == 0) {
+            ShowWindow(h, SW_RESTORE);
+        }
+        if IsWindow(h) != 0 && IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
+            UpdateWindow(h);
+        }
+    }
+}
+
 pub(super) unsafe fn initial_visibility(h: HWND, data: &WindowData) {
     let mode = {
         let Ok(mut state) = data.state.try_borrow_mut() else {
@@ -79,24 +138,32 @@ pub(super) unsafe fn initial_visibility(h: HWND, data: &WindowData) {
         };
         let dpi = state.depth;
         state.desktop.set_app_icon(h, dpi);
-        if state.smoke || state.desktop.startup_decided || state.closing {
+        if state.smoke || state.desktop.startup_decided() || state.closing {
             return;
         }
         let s = state.ctl.snapshot();
-        if s.auth == Auth::Starting && state.start.elapsed() < Duration::from_millis(900) {
+        let tray_ready = state
+            .desktop
+            .tray
+            .as_ref()
+            .is_some_and(TrayIcon::is_installed);
+        let Some(visibility) = choose_startup_visibility(
+            state.desktop.startup_intent,
+            tray_ready,
+            s.auth,
+            s.ready && s.catalog_loaded,
+            s.desktop.start_minimized,
+            state.start.elapsed(),
+        ) else {
             return;
-        }
-        let visibility = desktop_platform::startup_visibility(
-            s.ready && s.desktop.start_minimized,
-            state.desktop.tray.is_some(),
-            !s.ready,
-        );
+        };
+        // Drop the State borrow before ShowWindow can synchronously
+        // reenter WM_SHOWWINDOW/WM_SIZE. Decide only once per process.
         state.desktop.startup_decided = true;
         visibility
     };
     if mode == InitialVisibility::Window {
-        ShowWindow(h, SW_SHOW);
-        UpdateWindow(h);
+        unsafe { show_startup_window(h) };
     }
 }
 
