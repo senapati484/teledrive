@@ -1,5 +1,6 @@
 //! UI-facing state. No paths to account files, session credentials, telegram
 //! calls, window handles, or catalog mutations belong in this projection.
+pub use re_teledrive::native_session::SyncInterval;
 use re_teledrive_catalog::{self as cat, TeleFile, ViewOptions, ViewScope};
 pub use re_teledrive_catalog::{DateRange, FileCategory, SearchFilters, SizeRange, ViewSort};
 use serde_json::Value;
@@ -340,6 +341,29 @@ pub struct Preview {
     pub name: String,
     pub content: Value,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StorageSummary {
+    pub total_bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    pub trashed_count: u64,
+    pub channel_id: Option<i64>,
+}
+impl StorageSummary {
+    pub(crate) fn from_native(v: &Value) -> Option<Self> {
+        if v["ready"].as_bool() != Some(true) {
+            return None;
+        }
+        Some(Self {
+            total_bytes: v["totalBytes"].as_u64()?,
+            file_count: v["fileCount"].as_u64()?,
+            folder_count: v["folderCount"].as_u64()?,
+            trashed_count: v["trashedCount"].as_u64()?,
+            channel_id: v["channelId"].as_i64(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub scope: Scope,
@@ -358,6 +382,8 @@ pub struct Snapshot {
     pub theme: Theme,
     pub language: Language,
     pub usage_bytes: u64,
+    pub sync_interval: SyncInterval,
+    pub storage_summary: Option<StorageSummary>,
     pub auth: Auth,
     pub category: Option<FileCategory>,
     pub filters: SearchFilters,
@@ -387,6 +413,8 @@ impl Snapshot {
             theme: Theme::System,
             language: Language::English,
             usage_bytes: 0,
+            sync_interval: SyncInterval::default(),
+            storage_summary: None,
             auth: Auth::Starting,
             category: None,
             filters: SearchFilters::default(),
@@ -489,6 +517,7 @@ pub enum Action {
     DismissPreview,
     SetTheme(Theme),
     SetLanguage(Language),
+    SetSyncInterval(SyncInterval),
     LoginPhone(String),
     LoginCode(String),
     LoginPassword(String),
@@ -513,6 +542,7 @@ impl Action {
                 | Self::Preview(_)
                 | Self::SetTheme(_)
                 | Self::SetLanguage(_)
+                | Self::SetSyncInterval(_)
                 | Self::LoginPhone(_)
                 | Self::LoginCode(_)
                 | Self::LoginPassword(_)

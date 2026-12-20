@@ -2,6 +2,7 @@
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
 use crate::state::{Action, Auth, Language, Mode, Model, Preview, QrCode, Scope, Snapshot};
+use crate::state::{StorageSummary, SyncInterval};
 use re_teledrive::native_session::{ProfileOpenIssue, Session, classify_profile_open};
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
@@ -260,8 +261,68 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
         .await
         .map_err(|_| "Could not read the private profile".to_owned())?;
     m.refresh_state(&v);
+    let prefs = session
+        .command(json!({"action":"windows_settings"}))
+        .await
+        .map_err(|_| "Could not read native preferences".to_owned())?;
+    m.frame.sync_interval = prefs["syncIntervalMs"]
+        .as_u64()
+        .and_then(SyncInterval::from_millis)
+        .unwrap_or_default();
+    if m.frame.scope == Scope::Settings {
+        storage_summary(session, m).await;
+    }
     Ok(())
 }
+async fn storage_summary(session: &mut Session, m: &mut Model) {
+    m.frame.storage_summary = if m.frame.ready {
+        session
+            .command(json!({"action":"windows_storage_summary"}))
+            .await
+            .ok()
+            .and_then(|value| StorageSummary::from_native(&value))
+    } else {
+        None
+    };
+}
+
+#[derive(Default)]
+struct SyncClock {
+    interval: Option<Duration>,
+    next: Option<tokio::time::Instant>,
+}
+impl SyncClock {
+    fn configure(&mut self, frame: &Snapshot, now: tokio::time::Instant) {
+        let interval = if frame.mode.is_telegram() && frame.auth == Auth::Ready && frame.ready {
+            frame.sync_interval.delay()
+        } else {
+            None
+        };
+        if self.interval != interval {
+            self.interval = interval;
+            self.next = interval.map(|delay| now + delay);
+        }
+    }
+
+    fn ran(&mut self, now: tokio::time::Instant, successful: bool) {
+        self.next = self.interval.map(|delay| {
+            // A transient service failure must not become a rapid retry loop.
+            now + if successful {
+                delay
+            } else {
+                delay.max(Duration::from_secs(90))
+            }
+        });
+    }
+}
+async fn wait_for_sync(next: Option<tokio::time::Instant>) {
+    if let Some(next) = next {
+        tokio::time::sleep_until(next).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
 fn startup_language() -> Language {
     #[cfg(windows)]
     {
@@ -374,11 +435,38 @@ async fn run_actor(
     m.project_folders(session.files());
     publish(out, m.frame.clone(), true, 0);
     let mut deferred = None;
+    let mut sync = SyncClock::default();
     while !*stop.borrow() {
+        sync.configure(&m.frame, tokio::time::Instant::now());
         let next = if let Some(a) = deferred.take() {
             Some(a)
         } else {
-            tokio::select! {biased;_=stop.changed()=>break,a=rx.recv()=>a}
+            tokio::select! {
+                biased;
+                _=stop.changed()=>break,
+                a=rx.recv()=>a,
+                _=wait_for_sync(sync.next)=>{
+                    let previous_catalog = m.frame.catalog_loaded;
+                    let result = tokio::select! {
+                        biased;
+                        _=stop.changed()=>break,
+                        r=sync_catalog(&mut session, &mut m)=>r,
+                    };
+                    sync.ran(tokio::time::Instant::now(), result.is_ok());
+                    if result.is_err() {
+                        m.frame.catalog_loaded = previous_catalog;
+                    }
+                    let _ = state(&mut session, &mut m).await;
+                    m.frame.status = result.err().unwrap_or_else(|| ready_text(&m));
+                    m.project_folders(session.files());
+                    if m.project(session.files(), now()).is_err() {
+                        m.frame.rows.clear();
+                        m.clear_selection();
+                    }
+                    publish(out, m.frame.clone(), false, 0);
+                    continue;
+                }
+            }
         };
         let Some(mut action) = next else {
             break;
@@ -401,6 +489,8 @@ async fn run_actor(
             }
         }
         let io = action.is_io();
+        let refresh = matches!(action, Action::Refresh);
+        let opens_settings = matches!(action, Action::Navigate(Scope::Settings));
         if io {
             progress(
                 out,
@@ -410,6 +500,9 @@ async fn run_actor(
         let rebuild = match action {
             action if action.is_io() => {
                 let result = io_action(action, &mut session, &mut m, out).await;
+                if refresh {
+                    sync.ran(tokio::time::Instant::now(), result.is_ok());
+                }
                 if let Err(e) = state(&mut session, &mut m).await {
                     m.frame.status = e;
                 } else {
@@ -426,6 +519,9 @@ async fn run_actor(
                 }
             },
         };
+        if opens_settings {
+            storage_summary(&mut session, &mut m).await;
+        }
         if rebuild {
             if let Err(e) = m.project(session.files(), now()) {
                 m.frame.rows.clear();
@@ -799,7 +895,7 @@ async fn io_action(
             permits(m, "settings")?;
             command(
                 session,
-                json!({"action":"set_setting","key":"theme","value":theme.as_str()}),
+                json!({"action":"set_windows_setting","key":"theme","value":theme.as_str()}),
             )
             .await?;
             Ok(l.text("Appearance saved", "Оформление сохранено").into())
@@ -808,10 +904,25 @@ async fn io_action(
             permits(m, "settings")?;
             command(
                 session,
-                json!({"action":"set_setting","key":"language","value":lang.as_str()}),
+                json!({"action":"set_windows_setting","key":"language","value":lang.as_str()}),
             )
             .await?;
             Ok(lang.text("Language saved", "Язык сохранён").into())
+        }
+        Action::SetSyncInterval(interval) => {
+            if !m.frame.mode.is_telegram() || m.frame.auth != Auth::Ready {
+                return Err(l
+                    .text(
+                        "Automatic sync requires a connected Telegram profile",
+                        "Для автосинхронизации нужен подключённый профиль Telegram",
+                    )
+                    .into());
+            }
+            command(session, json!({"action":"set_windows_setting","key":"syncIntervalMs","value":interval.as_millis()})).await?;
+            Ok(
+                l.text("Sync interval saved", "Интервал синхронизации сохранён")
+                    .into(),
+            )
         }
         Action::LoginPhone(phone) if m.frame.auth == Auth::Phone => {
             auth(
@@ -1018,6 +1129,32 @@ mod tests {
         );
         close(&mut c);
     }
+    #[test]
+    fn sync_clock_is_live_only_reschedulable_and_backs_off() {
+        let begin = tokio::time::Instant::now();
+        let mut frame = Snapshot::starting(Mode::Offline);
+        frame.ready = true;
+        frame.auth = Auth::Ready;
+        let mut clock = SyncClock::default();
+        clock.configure(&frame, begin);
+        assert!(clock.next.is_none());
+        frame.mode = Mode::TelegramReadOnly;
+        clock.configure(&frame, begin);
+        assert_eq!(clock.next, Some(begin + Duration::from_secs(30)));
+        clock.ran(begin, false);
+        assert_eq!(clock.next, Some(begin + Duration::from_secs(90)));
+        frame.sync_interval = SyncInterval::Seconds15;
+        clock.configure(&frame, begin);
+        assert_eq!(clock.next, Some(begin + Duration::from_secs(15)));
+        frame.sync_interval = SyncInterval::Manual;
+        clock.configure(&frame, begin);
+        assert!(clock.next.is_none());
+        frame.sync_interval = SyncInterval::Seconds30;
+        frame.auth = Auth::Phone;
+        clock.configure(&frame, begin);
+        assert!(clock.next.is_none());
+    }
+
     #[test]
     fn invalid_catalog_is_not_misdiagnosed_or_replaced() {
         let root = tempfile::tempdir().unwrap();
