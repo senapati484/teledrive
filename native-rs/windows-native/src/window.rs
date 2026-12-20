@@ -388,6 +388,7 @@ struct State {
     smoke_create_enabled: bool,
     ignore_release: bool,
     filter_grab: Option<Hit>,
+    bulk_press: Option<(Hit, Vec<String>)>,
     smoke: bool,
     start: Instant,
     confirmed_smoke: bool,
@@ -483,6 +484,7 @@ impl State {
                 && std::env::var_os("RE_TELEDRIVE_CREATE_SYNTHETIC").is_some_and(|v| v == "1"),
             ignore_release: false,
             filter_grab: None,
+            bulk_press: None,
             smoke,
             start: Instant::now(),
             confirmed_smoke: false,
@@ -911,6 +913,25 @@ impl State {
             Hit::Nothing => {
                 if ready && !frame.selected.is_empty() {
                     self.dispatch(h, Action::ClearSelection);
+                }
+            }
+            Hit::SelectionBar => {}
+            Hit::Bulk(action) => {
+                use file_actions::Command;
+                use paint::Bulk;
+                if !action.enabled(frame) || frame.selected.is_empty() {
+                    return;
+                }
+                let command = match action {
+                    Bulk::Download => return self.download_selection(h),
+                    Bulk::Move => Command::Move,
+                    Bulk::Trash => Command::Trash,
+                    Bulk::Restore => Command::Restore,
+                    Bulk::Delete => Command::Delete,
+                    Bulk::Clear => Command::ClearSelection,
+                };
+                if file_actions::selection(frame).contains(command) {
+                    self.file_action(h, frame.selected.clone(), command);
                 }
             }
             Hit::Nav(i) => {
@@ -1595,6 +1616,24 @@ impl State {
             );
         }
     }
+    unsafe fn download_selection(&mut self, h: HWND) {
+        let frame = self.ctl.snapshot();
+        if frame.selected.is_empty() || !paint::Bulk::Download.enabled(frame) {
+            return;
+        }
+        let ids = frame.selected.clone();
+        let single = match ids.as_slice() {
+            [id] => frame.row(id).filter(|row| !row.is_dir),
+            _ => None,
+        };
+        let name = single.map_or_else(
+            || frame.language.text("Selection.zip", "Выбранное.zip"),
+            |row| row.name.as_str(),
+        );
+        if let Some(path) = file_dialog(h, true, Some(name)).into_iter().next() {
+            self.dispatch(h, Action::DownloadSelection { ids, path });
+        }
+    }
     unsafe fn download(&mut self, h: HWND, id: &str, name: &str) {
         if let Some(path) = file_dialog(h, true, Some(name)).into_iter().next() {
             self.dispatch(
@@ -1650,11 +1689,7 @@ impl State {
                     self.rename(h, &r.id, &r.name)
                 }
             }
-            0x44 if cmd && a.permits("download") => {
-                if let Some(r) = one.filter(|v| !v.is_dir) {
-                    self.download(h, &r.id, &r.name)
-                }
-            }
+            0x44 if cmd && a.permits("download") => self.download_selection(h),
             VK_DELETE | VK_BACK if a.scope == Scope::Trash || a.permits("trash") => {
                 self.delete(h, a.selected.clone(), a.scope == Scope::Trash)
             }
@@ -2696,6 +2731,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 return 0;
             }
+            a.bulk_press = None;
+            if a.ctl.snapshot().scope != Scope::Settings && !a.ctl.snapshot().selected.is_empty() {
+                let hit = a.content_hit(h, x, y);
+                if matches!(hit, Hit::Bulk(_) | Hit::SelectionBar) {
+                    a.bulk_press = Some((hit, a.ctl.snapshot().selected.clone()));
+                    if GetCapture().is_null() {
+                        SetCapture(h);
+                    }
+                    return 0;
+                }
+            }
             if a.scrollbar_down(h, x, y) {
                 if let Some(diagnostics) = a.frame_diagnostics.as_mut() {
                     diagnostics.cancel_wheel();
@@ -2714,6 +2760,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         WM_CAPTURECHANGED | WM_CANCELMODE => {
+            if a.bulk_press.take().is_some() {
+                if msg == WM_CANCELMODE && GetCapture() == h {
+                    ReleaseCapture();
+                }
+                return 0;
+            }
             if a.suggestion_capture {
                 // Retain the consumed-up marker but disarm the pick. Never
                 // click underlying content if capture/DPI changed mid-press.
@@ -2814,6 +2866,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             a.hover = Hit::Nothing;
             return 0;
         }
+        WM_LBUTTONUP if a.bulk_press.is_some() => {
+            let (x, y) = coords(l);
+            let pressed = a.bulk_press.take();
+            if GetCapture() == h {
+                ReleaseCapture();
+            }
+            if let Some((hit @ Hit::Bulk(_), ids)) = pressed
+                && ids == a.ctl.snapshot().selected
+                && a.content_hit(h, x, y) == hit
+            {
+                a.act_pointer(h, hit, false, cursor(), w);
+            }
+            return 0;
+        }
         WM_LBUTTONUP if a.suggestion_capture => {
             let (x, y) = coords(l);
             if data.search_pending.get() {
@@ -2876,6 +2942,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
             let hit = a.content_hit(h, x, y);
+            // A row drag ending over a floating action is not a button click.
+            if matches!(hit, Hit::Bulk(_) | Hit::SelectionBar) && a.filter_grab.is_none() {
+                return 0;
+            }
             if msg == WM_LBUTTONUP {
                 if let Some(grab) = a.filter_grab.take() {
                     a.end_filter_press(h);

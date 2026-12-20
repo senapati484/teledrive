@@ -21,6 +21,9 @@ use windows_sys::Win32::{
 
 #[path = "paint_drive_header.rs"]
 mod drive_header;
+#[path = "paint_selection.rs"]
+mod selection;
+pub use selection::Bulk;
 
 const HEADER_BRAND: &str = "RE-TeleDrive";
 
@@ -274,6 +277,8 @@ pub enum Hit {
     SizeFilter,
     Category(usize),
     Bread(usize),
+    Bulk(Bulk),
+    SelectionBar,
     Cell(usize),
     Check(usize),
     CheckAll,
@@ -554,6 +559,7 @@ pub struct Layout {
     filter_press: Option<(Hit, f32)>,
     new_visible: bool,
     content_top: i32,
+    selection: Option<selection::Bar>,
 }
 impl Layout {
     pub fn new(client: Rect, dpi: u32, s: &Snapshot, scroll: i32) -> Self {
@@ -652,7 +658,10 @@ impl Layout {
         } else {
             (row_count.min(i32::MAX as usize) as i32).saturating_mul(row_h)
         };
-        let max_scroll = extent.saturating_sub(list.h).max(0);
+        let selection = selection::Bar::new(client, dpi, s);
+        // Allow the last row to scroll clear of the floating controls.
+        let reserve = selection.map_or(0, |bar| (list.bottom() - bar.bounds.y + p(8)).max(0));
+        let max_scroll = extent.saturating_add(reserve).saturating_sub(list.h).max(0);
         let search_left = nav + p(21);
         let search_right = (header_tools.theme.x - p(12)).max(search_left);
         let search_w = (search_right - search_left).min(p(672));
@@ -684,6 +693,7 @@ impl Layout {
             filter_press: None,
             new_visible: new_visible(s),
             content_top,
+            selection,
         }
     }
     pub fn scrollbar(self) -> Option<Scrollbar> {
@@ -905,6 +915,9 @@ impl Layout {
             Hit::Filters | Hit::DateFilter | Hit::SizeFilter => return None,
             Hit::Category(i) => *self.chips.categories.get(i)?,
             Hit::Bread(_) => self.path_band(),
+            Hit::SelectionBar => self.selection?.bounds,
+            Hit::Bulk(action) => self.selection?.button(action)?,
+
             Hit::Cell(i) | Hit::Check(i) if i < self.row_count => self.cell(i),
             Hit::Cell(_) | Hit::Check(_) => return None,
             Hit::RowMenu(i) => return self.row_menu_button(i),
@@ -1140,6 +1153,11 @@ impl Layout {
                 return Hit::AuthQr;
             }
             return Hit::Nothing;
+        }
+        if let Some(bar) = self.selection
+            && bar.bounds.contains(x, y)
+        {
+            return bar.hit(x, y, s);
         }
         if self
             .hover_rect(Hit::SearchClear)
@@ -3709,6 +3727,9 @@ unsafe fn paint_body(
                 p,
                 TABLE_TILE_CACHE_ENABLED.with(Cell::get),
             );
+            if let Some(bar) = l.selection {
+                bar.paint(dc, l, dirty, s, h, &f, p);
+            }
             return;
         }
         fill(dc, dirty, p.background);
@@ -4220,7 +4241,8 @@ unsafe fn paint_body(
             );
             paint_drive_viewport(dc, l, dirty, s, h, &f, p, false);
         }
-        let foot = Rect::new(l.list.x, l.sheet.bottom() - l.p(31), l.list.w, l.p(24));
+        let foot_width = l.selection.map_or(l.list.w, |bar| bar.bounds.x - l.list.x - l.p(8));
+        let foot = Rect::new(l.list.x, l.sheet.bottom() - l.p(31), foot_width, l.p(24));
         let status = if !detail.is_empty() {
             detail
         } else if s.busy {
@@ -4240,6 +4262,9 @@ unsafe fn paint_body(
             },
             false,
         );
+        if let Some(bar) = l.selection {
+            bar.paint(dc, l, dirty, s, h, &f, p);
+        }
     }
 }
 

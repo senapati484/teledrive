@@ -29,12 +29,14 @@ struct IconKey {
 enum Geometry {
     Icon(IconKey),
     Corner { radius: i32, orientation: u8 },
+    Shadow { w: i32, radius: i32, spread: i32, end: i8 },
 }
 impl Geometry {
     fn dimensions(self) -> (i32, i32) {
         match self {
             Self::Icon(icon) => (icon.w, icon.h),
             Self::Corner { radius, .. } => (radius, radius),
+            Self::Shadow { w, radius, spread, .. } => (w, 2 * (radius + spread)),
         }
     }
 }
@@ -478,6 +480,53 @@ pub unsafe fn icon_mask(
         ok
     })
 }
+/// Cached alpha falloff around a horizontal capsule. Reuse a straight
+/// middle strip so the surface stays small even at high display scales.
+///
+/// # Safety
+/// The destination must be a live GDI paint DC on the owning UI thread.
+pub(crate) unsafe fn pill_shadow(target: HDC, rect: RECT, spread: i32, offset: i32) {
+    let radius = (rect.bottom - rect.top) / 2;
+    let half = radius + spread;
+    if spread <= 0 || half * 2 > MAX_SIDE {
+        return;
+    }
+    // SAFETY: The caller keeps the DC valid. Each tile is clipped to its bitmap.
+    unsafe {
+        let Ok(Some(clip)) = drawable_clip(target) else { return };
+        let top = rect.top + offset - spread;
+        let strip = |left: i32, w: i32, end: i8| {
+            let tile = RECT { left, top, right: left + w, bottom: top + 2 * half };
+            let Some(crop) = Crop::new(tile, clip) else { return };
+            let key = RasterKey::new(Geometry::Shadow { w, radius, spread, end }, 0);
+            let cache = match cached_tile(target, crop, key) {
+                Lookup::Hit => return,
+                Lookup::Miss => true,
+                Lookup::Unavailable => false,
+            };
+            new_tile(target, crop, key, cache, |u, v| {
+                let x = match end {
+                    -1 => half as f32 - u as f32 - 0.5,
+                    1 => u as f32 + 0.5,
+                    _ => 0.0,
+                };
+                let y = v as f32 + 0.5 - half as f32;
+                let t = ((half as f32 - x.hypot(y)) / (2.0 * spread as f32)).clamp(0.0, 1.0);
+                (64.0 * t * t * (3.0 - 2.0 * t)) as u8
+            });
+        };
+        strip(rect.left - spread, half, -1);
+        let mut x = rect.left + radius;
+        let end = rect.right - radius;
+        while x < end {
+            let w = (end - x).min(128);
+            strip(x, w, 0);
+            x += w;
+        }
+        strip(end, half, 1);
+    }
+}
+
 fn corner(radius: i32) -> Vec<u8> {
     let mut a = Vec::with_capacity((radius * radius) as usize);
     let steps = SAMPLE * SAMPLE;
