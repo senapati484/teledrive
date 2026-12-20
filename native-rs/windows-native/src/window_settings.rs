@@ -510,7 +510,7 @@ unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
     let mut display = [0u16; 260];
     let info = BROWSEINFOW {
         hwndOwner: h,
-        pidlRoot: null(),
+        pidlRoot: null_mut(),
         pszDisplayName: display.as_mut_ptr(),
         lpszTitle: title.as_ptr(),
         ulFlags: (BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE) as u32,
