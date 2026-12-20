@@ -9,19 +9,72 @@ use crate::{
 };
 
 const ENABLE: &str = "RE_TELEDRIVE_SETTINGS_SCROLL_SYNTHETIC";
+const COLD: &str = "RE_TELEDRIVE_SETTINGS_COLD_SYNTHETIC";
 pub(super) const SOURCE_ROWS: usize = 5;
 const PACE: Duration = Duration::from_millis(48);
 const QUIET: Duration = Duration::from_millis(115);
 const TIMEOUT: Duration = Duration::from_secs(5);
+const WARM_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_PAINTS: usize = 512;
 
 pub(super) fn fixture_enabled() -> bool {
     std::env::var_os(ENABLE).is_some_and(|v| v == "1")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheScenario {
+    Reference,
+    Warm,
+    Cold,
+}
+
+impl CacheScenario {
+    fn select(enabled: bool, cold: bool) -> Result<Self, String> {
+        match (enabled, cold) {
+            (false, false) => Ok(Self::Reference),
+            (true, false) => Ok(Self::Warm),
+            (true, true) => Ok(Self::Cold),
+            (false, true) => Err("The Settings reference and idle-prime-disabled cold conditions cannot be combined.".into()),
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Reference => "reference",
+            Self::Warm => "warm",
+            Self::Cold => "cold",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CacheCounts {
+    idle_steps: u64,
+    idle_max_step_us: u64,
+    paints: u64,
+}
+
+impl CacheCounts {
+    fn read(s: &State) -> Self {
+        Self {
+            idle_steps: s.settings_scroll_warm_steps(),
+            idle_max_step_us: s.settings_scroll_warm_max_step_us(),
+            paints: s.settings_scroll_cached_paints(),
+        }
+    }
+}
 /// Relative display labels only: never passed to the real Backup adapter,
 /// never created on disk, and no commands, output, or enrollment capability.
 pub(super) fn synthetic_backup_panel() -> BackupPanelStatus {
+    // Keep the fictional "less than a minute" row stable during each
+    // short run, including runs that straddle an actual wall-clock minute.
+    static COMPLETED_AT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let completed_unix_ms = *COMPLETED_AT.get_or_init(|| {
+        let elapsed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+    });
     BackupPanelStatus {
         sources: (1..=SOURCE_ROWS)
             .map(|i| BackupSourceStatus {
@@ -35,7 +88,7 @@ pub(super) fn synthetic_backup_panel() -> BackupPanelStatus {
             skipped: 13,
             failed: 2,
             missing_roots: 1,
-            completed_unix_ms: 1_735_689_600_000,
+            completed_unix_ms,
             warning: Some("Example run only. Two fictional entries were unavailable in this native rendering fixture; the other rows remain visible for scroll and clipping verification. No sources or destination were opened or written.".into()),
         }),
         ..BackupPanelStatus::default()
@@ -117,6 +170,8 @@ pub(super) struct SettingsScrollPerfSmoke {
     initial_geometry: u64,
     initially_zoomed: bool,
     initial_paint: Option<Paint>,
+    scenario: Option<CacheScenario>,
+    cache_counts: CacheCounts,
     geometry: Option<Geometry>,
     active: Option<Burst>,
     completed: Vec<Burst>,
@@ -130,6 +185,12 @@ struct Burst {
     goal: i32,
     expected: u8,
     entered: Instant,
+    warm_wait_since: Option<Instant>,
+    warm_wait: Option<Duration>,
+    cache_at_post: Option<CacheCounts>,
+    cache_at_stop: Option<CacheCounts>,
+    cached_through_first_paint: Option<u64>,
+    cache_ready_before_first_post: bool,
     posted: u8,
     received: u8,
     first_post: Option<Instant>,
@@ -138,6 +199,8 @@ struct Burst {
     last_received: Option<Instant>,
     offsets: Vec<i32>,
     post_gaps: Vec<Duration>,
+    posted_at: Vec<Instant>,
+    post_to_dispatch: Vec<Duration>,
     receive_gaps: Vec<Duration>,
     gaps: Vec<Duration>,
     paint_walls: Vec<Duration>,
@@ -169,6 +232,12 @@ impl Burst {
                 g.count
             },
             entered: now,
+            warm_wait_since: None,
+            warm_wait: None,
+            cache_at_post: None,
+            cache_at_stop: None,
+            cached_through_first_paint: None,
+            cache_ready_before_first_post: false,
             posted: 0,
             received: 0,
             first_post: None,
@@ -177,6 +246,8 @@ impl Burst {
             last_received: None,
             offsets: Vec::with_capacity(128),
             post_gaps: Vec::with_capacity(48),
+            posted_at: Vec::with_capacity(48),
+            post_to_dispatch: Vec::with_capacity(48),
             receive_gaps: Vec::with_capacity(48),
             gaps: Vec::with_capacity(128),
             paint_walls: Vec::with_capacity(128),
@@ -196,6 +267,80 @@ impl Burst {
         self.offsets.last().copied().unwrap_or(self.from)
     }
 
+    /// True only after actual preparation is proven, never on a prediction
+    /// that the next WM_PAINT will build or finish the scroll raster bank.
+    fn arm_cache(
+        &mut self,
+        scenario: CacheScenario,
+        ready: bool,
+        counts: CacheCounts,
+        now: Instant,
+    ) -> Result<bool, String> {
+        if self.cache_at_post.is_some() {
+            return Ok(true);
+        }
+        match scenario {
+            CacheScenario::Warm => {
+                let wait = *self.warm_wait_since.get_or_insert(now);
+                if !ready {
+                    return Ok(false);
+                }
+                if counts.idle_steps == 0 {
+                    return Err("The Settings warm bank reported ready without doing any native idle prime steps.".into());
+                }
+                self.warm_wait = Some(now.saturating_duration_since(wait));
+            }
+            CacheScenario::Reference | CacheScenario::Cold => {
+                if ready || counts != CacheCounts::default() {
+                    return Err(format!(
+                        "Settings {} unexpectedly primed or used its native scroll cache before the first wheel packet: ready={ready}, counts={counts:?}.",
+                        scenario.key()
+                    ));
+                }
+            }
+        }
+        self.cache_ready_before_first_post = ready;
+        self.cache_at_post = Some(counts);
+        Ok(true)
+    }
+
+    fn check_timed_cache(
+        &self,
+        scenario: CacheScenario,
+        counts: CacheCounts,
+    ) -> Result<(), String> {
+        let Some(before) = self.cache_at_post else {
+            return Ok(());
+        };
+        if counts.idle_steps != before.idle_steps
+            || counts.idle_max_step_us != before.idle_max_step_us
+            || counts.paints < before.paints
+            || (scenario != CacheScenario::Warm && counts != CacheCounts::default())
+        {
+            return Err(format!(
+                "Settings {} {} changed its idle prime counters during real timed wheel motion, or used a cache in an unprimed control: pre-input={before:?}, current={counts:?}.",
+                scenario.key(),
+                self.pattern.key()
+            ));
+        }
+        Ok(())
+    }
+
+    fn finish_cache(&mut self, scenario: CacheScenario, counts: CacheCounts) -> Result<(), String> {
+        self.check_timed_cache(scenario, counts)?;
+        let before = self
+            .cache_at_post
+            .ok_or("Settings cache evidence was not armed before native input.")?;
+        if scenario == CacheScenario::Warm && counts.paints <= before.paints {
+            return Err(format!(
+                "Settings {} never actually painted scrolling content from its primed raster bank.",
+                self.pattern.key()
+            ));
+        }
+        self.cache_at_stop = Some(counts);
+        Ok(())
+    }
+
     fn may_post_paced(&self, now: Instant) -> bool {
         self.posted == self.received
             && self.posted < self.expected
@@ -210,6 +355,7 @@ impl Burst {
         }
         self.first_post.get_or_insert(at);
         self.last_post = Some(at);
+        self.posted_at.push(at);
         self.posted += 1;
     }
 
@@ -225,7 +371,7 @@ impl Burst {
             || delta != self.pattern.units()
             || w & 0xffff != 0
             || l != g.wheel_point
-            || self.first_post.is_none_or(|posted| at < posted)
+            || self.last_received.is_some_and(|previous| at < previous)
         {
             return Err(format!(
                 "Unexpected actual WM_MOUSEWHEEL for {}: signed delta={delta}, key mask=0x{:04x}, posted={}, received={}.",
@@ -235,8 +381,17 @@ impl Burst {
                 self.received
             ));
         }
+        let queued_at = self
+            .posted_at
+            .get(usize::from(self.received))
+            .copied()
+            .ok_or("A native Settings wheel dispatch has no matching posted packet.")?;
+        let latency = at
+            .checked_duration_since(queued_at)
+            .ok_or("Settings WM_MOUSEWHEEL entered before its own packet was posted.")?;
+        self.post_to_dispatch.push(latency);
         if let Some(last) = self.last_received {
-            self.receive_gaps.push(at.saturating_duration_since(last));
+            self.receive_gaps.push(at - last);
         }
         self.first_received.get_or_insert(at);
         self.last_received = Some(at);
@@ -346,6 +501,7 @@ impl Burst {
             ));
         }
         if self.offsets.len() < 4
+            || self.post_to_dispatch.len() != usize::from(self.expected)
             || self.changes_without_input < 2
             || self.gaps.len() + 1 != self.offsets.len()
         {
@@ -377,7 +533,14 @@ impl Burst {
                 .and_then(|(a, b)| b.checked_duration_since(a))
                 .map(ms)
         };
+        let counters = self.cache_at_post.zip(self.cache_at_stop);
         serde_json::json!({
+            "cache_ready_before_first_post": self.cache_ready_before_first_post,
+            "idle_warm_wait_ms": self.warm_wait.map(ms),
+            "phase_to_first_post_ms": duration(Some(self.entered), self.first_post),
+            "idle_warm_steps_during_motion": counters.map(|(a,b)| b.idle_steps - a.idle_steps),
+            "cached_motion_paints_during_burst": counters.map(|(a,b)| b.paints - a.paints),
+            "cached_motion_paints_through_first_changed_end_paint": self.cached_through_first_paint,
             "input_pattern": self.pattern.key(), "signed_wheel_delta": self.pattern.units(),
             "low_word_mouse_key_mask": 0, "posted_messages": self.posted, "received_messages": self.received,
             "start_offset_px": self.from, "first_changed_offset_px": self.offsets.first(),
@@ -394,6 +557,7 @@ impl Burst {
             "post_span_ms": duration(self.first_post, self.last_post),
             "delivery_span_ms": duration(self.first_received, self.last_received),
             "post_intervals": stats(&self.post_gaps), "delivery_intervals": stats(&self.receive_gaps),
+            "post_to_dispatch": stats(&self.post_to_dispatch),
             "end_paint_intervals": stats(&self.gaps), "wm_paint_to_end_paint": stats(&self.paint_walls),
             "native_clock_stopped": self.stopped.is_some(), "untimed_endpoint_pixels_verified": self.endpoint_checked,
         })
@@ -402,7 +566,9 @@ impl Burst {
 
 impl SettingsScrollPerfSmoke {
     pub(super) fn measuring(&self) -> bool {
-        matches!(self.phase, Phase::Forward | Phase::Reverse | Phase::Dense)
+        self.active
+            .as_ref()
+            .is_some_and(|burst| burst.posted != 0 && burst.stopped.is_none())
     }
 
     pub(super) fn phase(&self) -> String {
@@ -410,8 +576,11 @@ impl SettingsScrollPerfSmoke {
             || format!("{:?}", self.phase),
             |b| {
                 format!(
-                    "{} (posted={}, received={}, offset={}, target={}, paints={})",
+                    "{} (scenario={:?}, idle prime steps={}, awaiting readiness={}, posted={}, received={}, offset={}, target={}, paints={})",
                     b.pattern.key(),
+                    self.scenario,
+                    self.cache_counts.idle_steps,
+                    b.cache_at_post.is_none(),
                     b.posted,
                     b.received,
                     b.last_offset(),
@@ -429,6 +598,11 @@ impl SettingsScrollPerfSmoke {
         serde_json::json!({
             "kind": "Maximized native Settings Backup pane, fictional read-only displayed rows. Real posted WM_MOUSEWHEEL packets, not physical Precision Touchpad input. Timestamped WM_PAINT/EndPaint, not DWM or scanout FPS. Pixel reads only outside timed motion.",
             "verified": self.phase == Phase::Done && self.completed.len() == 3,
+            "cache_scenario": self.scenario.map(CacheScenario::key),
+            "idle_warm_steps": self.cache_counts.idle_steps,
+            "idle_max_step_us": self.cache_counts.idle_max_step_us,
+            "cached_motion_paints": self.cache_counts.paints,
+            "cache_timing_note": "Warm readiness is verified before posting. Idle work and its maximum wall step are reported separately from scroll latency. Cold leaves scroll caching enabled but opts out of idle priming; reference disables the scroll cache.",
             "fixture_display_rows": SOURCE_ROWS, "maximized": true, "dpi": g.dpi,
             "client_width_px": g.client.w, "client_height_px": g.client.h,
             "outer_width_px": g.outer.w, "outer_height_px": g.outer.h,
@@ -655,8 +829,11 @@ pub(super) fn record_wheel(
     l: LPARAM,
     received: Instant,
 ) -> Result<(), String> {
+    let counts = CacheCounts::read(s);
     let perf = &mut s.smoke_settings_scroll_perf;
-    if let (Some(b), Some(g)) = (perf.active.as_mut(), perf.geometry) {
+    if let (Some(b), Some(g), Some(scenario)) = (perf.active.as_mut(), perf.geometry, perf.scenario)
+    {
+        b.check_timed_cache(scenario, counts)?;
         b.note_delivery(w, l, received, g)?;
     }
     Ok(())
@@ -674,11 +851,22 @@ pub(super) fn record_paint(s: &mut State, paint: Paint) -> Result<(), String> {
         {
             s.smoke_settings_scroll_perf.initial_paint = Some(paint);
         }
-    } else if let (Some(b), Some(g)) = (
-        s.smoke_settings_scroll_perf.active.as_mut(),
-        s.smoke_settings_scroll_perf.geometry,
-    ) {
-        b.record(paint, g)?;
+    } else {
+        let counts = CacheCounts::read(s);
+        let perf = &mut s.smoke_settings_scroll_perf;
+        if let (Some(b), Some(g), Some(scenario)) =
+            (perf.active.as_mut(), perf.geometry, perf.scenario)
+        {
+            if b.stopped.is_none() && b.posted != 0 {
+                b.check_timed_cache(scenario, counts)?;
+            }
+            let already_changed = b.first_changed.is_some();
+            b.record(paint, g)?;
+            if !already_changed && b.first_changed.is_some() {
+                b.cached_through_first_paint =
+                    b.cache_at_post.map(|before| counts.paints - before.paints);
+            }
+        }
     }
     Ok(())
 }
@@ -694,17 +882,29 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
     if phase == Phase::Done {
         return Ok(true);
     }
-    if s.smoke_settings_scroll_perf
-        .phase_at
-        .is_some_and(|at| now.saturating_duration_since(at) > TIMEOUT)
-        || s.smoke_settings_scroll_perf
-            .active
-            .as_ref()
-            .is_some_and(|b| now.saturating_duration_since(b.entered) > TIMEOUT)
-    {
+    let counts = CacheCounts::read(s);
+    let perf = &mut s.smoke_settings_scroll_perf;
+    perf.cache_counts = counts;
+    let timed_out = if let Some(burst) = perf.active.as_ref() {
+        if let Some(first_post) = burst.first_post {
+            now.saturating_duration_since(first_post) > TIMEOUT
+        } else {
+            let wait = burst.warm_wait_since.unwrap_or(burst.entered);
+            let limit = if perf.scenario == Some(CacheScenario::Warm) {
+                WARM_TIMEOUT
+            } else {
+                TIMEOUT
+            };
+            now.saturating_duration_since(wait) > limit
+        }
+    } else {
+        perf.phase_at
+            .is_some_and(|at| now.saturating_duration_since(at) > TIMEOUT)
+    };
+    if timed_out {
         return Err(format!(
             "Timed out in native Settings scroll verification: {}.",
-            s.smoke_settings_scroll_perf.phase()
+            perf.phase()
         ));
     }
     match phase {
@@ -716,6 +916,9 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             if s.motion_policy() != crate::motion::Policy::Full {
                 return Err("Settings scrolling cadence fixture requires its explicit full-motion test policy.".into());
             }
+            let cold = std::env::var_os(COLD).is_some_and(|v| v == "1");
+            s.smoke_settings_scroll_perf.scenario =
+                Some(CacheScenario::select(s.scroll_caches_enabled, cold)?);
             s.smoke_settings_scroll_perf.initial_geometry = s.geometry_seq;
             s.smoke_settings_scroll_perf.initially_zoomed = IsZoomed(h) != 0;
             if !s.smoke_settings_scroll_perf.initially_zoomed
@@ -757,9 +960,11 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             let baseline = witness(h, g)?;
             s.smoke_settings_scroll_perf.geometry = Some(g);
             s.smoke_settings_scroll_perf.baseline = Some(baseline);
-            s.smoke_settings_scroll_perf.active = Some(Burst::new(Pattern::Forward, g, now));
+            let after_witness = Instant::now();
+            s.smoke_settings_scroll_perf.active =
+                Some(Burst::new(Pattern::Forward, g, after_witness));
             s.smoke_settings_scroll_perf.phase = Phase::Forward;
-            s.smoke_settings_scroll_perf.phase_at = Some(now);
+            s.smoke_settings_scroll_perf.phase_at = Some(after_witness);
         }
         Phase::Forward | Phase::Reverse | Phase::Dense => {
             let g = s
@@ -774,11 +979,28 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                     "The real Settings route or viewport changed during timed scrolling.".into(),
                 );
             }
+            let scenario = s
+                .smoke_settings_scroll_perf
+                .scenario
+                .ok_or("Missing Settings scroll cache scenario.")?;
+            let counts = CacheCounts::read(s);
+            let before_first_post = s
+                .smoke_settings_scroll_perf
+                .active
+                .as_ref()
+                .is_some_and(|burst| burst.posted == 0);
+            let ready = before_first_post && s.settings_scroll_cache_ready();
             let perf = &mut s.smoke_settings_scroll_perf;
             let b = perf
                 .active
                 .as_mut()
                 .ok_or("Missing active native Settings wheel burst.")?;
+            if !b.arm_cache(scenario, ready, counts, now)? {
+                return Ok(false);
+            }
+            if b.stopped.is_none() {
+                b.check_timed_cache(scenario, counts)?;
+            }
             if b.pattern == Pattern::Dense && b.posted == 0 {
                 while b.posted < b.expected {
                     post(h, b, g)?;
@@ -793,18 +1015,26 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
                 s.settings_scroll_pending() || s.frame_clock.roles() & frame_clock::MOTION != 0;
             let rendered = s.settings.scroll;
             let target = s.settings_scroll_target();
-            let done = s
-                .smoke_settings_scroll_perf
-                .active
-                .as_mut()
-                .unwrap()
-                .observe_stop(active, rendered, target, now)?;
+            let counts = CacheCounts::read(s);
+            let b = s.smoke_settings_scroll_perf.active.as_mut().unwrap();
+            let done = b.observe_stop(active, rendered, target, now)?;
+            if b.stopped.is_some() && b.cache_at_stop.is_none() {
+                b.finish_cache(scenario, counts)?;
+            }
             if !done {
                 return Ok(false);
             }
             // Only after settled and quiet; no reads contaminated the cadence.
             let pixels = witness(h, g)?;
+            let counts = CacheCounts::read(s);
+            if scenario != CacheScenario::Warm && counts != CacheCounts::default() {
+                return Err(format!(
+                    "Settings {} constructed or used a scroll cache outside its measured burst: {counts:?}.",
+                    scenario.key()
+                ));
+            }
             let perf = &mut s.smoke_settings_scroll_perf;
+            perf.cache_counts = counts;
             let base = perf
                 .baseline
                 .as_ref()
@@ -879,6 +1109,111 @@ mod tests {
         assert_eq!(
             4 * i32::from(Pattern::Dense.units()),
             i32::from(Pattern::Forward.units())
+        );
+    }
+
+    #[test]
+    fn exact_packet_latency_uses_its_own_post_not_the_batch_start() {
+        let g = geometry_for_test();
+        let origin = Instant::now();
+        let at = |n| origin + Duration::from_millis(n);
+        let mut burst = Burst::new(Pattern::Dense, g, origin);
+        let w = (Pattern::Dense.units() as u16 as usize) << 16;
+        burst.note_post(at(1));
+        burst.note_post(at(11));
+        burst.note_delivery(w, g.wheel_point, at(3), g).unwrap();
+        assert!(burst.note_delivery(w, g.wheel_point, at(10), g).is_err());
+        burst.note_delivery(w, g.wheel_point, at(14), g).unwrap();
+        assert_eq!(
+            burst.post_to_dispatch,
+            [Duration::from_millis(2), Duration::from_millis(3)]
+        );
+        assert_eq!(burst.report()["post_to_dispatch"]["median_ms"], 2.5);
+    }
+
+    #[test]
+    fn warm_priming_is_outside_motion_and_cold_and_reference_stay_uncached() {
+        let g = geometry_for_test();
+        let origin = Instant::now();
+        let at = |n| origin + Duration::from_millis(n);
+        let mut warm = Burst::new(Pattern::Forward, g, origin);
+        let empty = CacheCounts::default();
+        use CacheScenario::{Cold, Reference, Warm};
+        assert_eq!(CacheScenario::select(false, false).unwrap(), Reference);
+        assert_eq!(CacheScenario::select(true, false).unwrap(), Warm);
+        assert_eq!(CacheScenario::select(true, true).unwrap(), Cold);
+        assert!(CacheScenario::select(false, true).is_err());
+
+        assert!(!warm.arm_cache(Warm, false, empty, at(20)).unwrap());
+        assert!(warm.arm_cache(Warm, true, empty, at(22)).is_err());
+        let prepared = CacheCounts {
+            idle_steps: 10,
+            idle_max_step_us: 73,
+            paints: 4,
+        };
+        assert!(warm.arm_cache(Warm, true, prepared, at(170)).unwrap());
+        assert_eq!(warm.warm_wait, Some(Duration::from_millis(150)));
+        let first_burst = CacheCounts {
+            paints: 9,
+            ..prepared
+        };
+        warm.check_timed_cache(Warm, first_burst).unwrap();
+        assert!(
+            warm.check_timed_cache(
+                Warm,
+                CacheCounts {
+                    idle_steps: 11,
+                    ..first_burst
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            warm.finish_cache(Warm, prepared).is_err(),
+            "warmed but never used"
+        );
+        warm.finish_cache(Warm, first_burst).unwrap();
+        assert_eq!(warm.report()["cached_motion_paints_during_burst"], 5);
+        assert_eq!(warm.report()["idle_warm_steps_during_motion"], 0);
+
+        for scenario in [Cold, Reference] {
+            let mut no_cache = Burst::new(Pattern::Forward, g, origin);
+            assert!(no_cache.arm_cache(scenario, true, empty, at(1)).is_err());
+            assert!(
+                no_cache
+                    .arm_cache(scenario, false, prepared, at(1))
+                    .is_err()
+            );
+            assert!(no_cache.arm_cache(scenario, false, empty, at(1)).unwrap());
+            assert!(
+                no_cache
+                    .check_timed_cache(scenario, CacheCounts { paints: 1, ..empty })
+                    .is_err()
+            );
+            no_cache.finish_cache(scenario, empty).unwrap();
+            assert_eq!(no_cache.report()["idle_warm_steps_during_motion"], 0);
+            assert_eq!(no_cache.report()["cached_motion_paints_during_burst"], 0);
+            assert!(no_cache.report()["idle_warm_wait_ms"].is_null());
+        }
+
+        let mut smoke = SettingsScrollPerfSmoke {
+            active: Some(warm),
+            ..Default::default()
+        };
+        assert!(
+            !smoke.measuring(),
+            "preparation cannot prevent the idle prime"
+        );
+        let b = smoke.active.as_mut().unwrap();
+        b.note_post(at(172));
+        assert!(
+            smoke.measuring(),
+            "the posted-but-undispatched input also freezes priming"
+        );
+        smoke.active.as_mut().unwrap().stopped = Some(at(301));
+        assert!(
+            !smoke.measuring(),
+            "no forced extra motion paint after natural stop"
         );
     }
 
