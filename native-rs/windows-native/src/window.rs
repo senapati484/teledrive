@@ -64,10 +64,10 @@ use windows_sys::Win32::{
             SetProcessDpiAwarenessContext,
         },
         Input::KeyboardAndMouse::{
-            EnableWindow, GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
-            TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN,
-            VK_END, VK_ESCAPE, VK_F2, VK_F5, VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR,
-            VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+            EnableWindow, GetCapture, GetFocus, GetKeyState, IsWindowEnabled, ReleaseCapture,
+            SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_CONTROL,
+            VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_F5, VK_F10, VK_HOME, VK_LEFT, VK_NEXT,
+            VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
         },
         WindowsAndMessaging::*,
     },
@@ -88,6 +88,7 @@ struct WindowData {
     actor_wake: Option<frame_clock::ActorWake>,
     settings_back_buffer: RefCell<crate::motion_surface::MotionBackBuffer>,
     settings_retirement_pending: Cell<bool>,
+    settings_warm_deferred: Cell<bool>,
     geometry_pending: Cell<bool>,
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
@@ -116,6 +117,7 @@ impl WindowData {
             actor_wake,
             settings_back_buffer: RefCell::default(),
             settings_retirement_pending: Cell::new(false),
+            settings_warm_deferred: Cell::new(false),
             state: RefCell::new(state),
             geometry_pending: Cell::new(false),
             geometry_posted: Cell::new(false),
@@ -152,7 +154,17 @@ impl WindowData {
         {
             self.settings_retirement_pending.set(false);
             buffer.clear();
+            unsafe { state.settings_warm_disarm(h) };
             state.retire_settings_rasters();
+        }
+        if self.settings_warm_deferred.get()
+            && let Ok(mut state) = self.state.try_borrow_mut()
+        {
+            self.settings_warm_deferred.set(false);
+            unsafe {
+                state.settings_warm_disarm(h);
+                state.settings_warm_after_paint(h);
+            }
         }
         unsafe {
             if self.geometry_pending.get()
@@ -304,6 +316,7 @@ struct State {
     smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
     smoke_tabs_only: bool,
     smoke_settings_scroll_only: bool,
+    smoke_settings_cold: bool,
     smoke_settings_scroll_perf: settings_scroll_perf_smoke::SettingsScrollPerfSmoke,
     mailbox_event_active: bool,
     scroll_caches_enabled: bool,
@@ -367,6 +380,10 @@ impl State {
             smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
             smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
             smoke_settings_scroll_only: smoke && settings_scroll_perf_smoke::fixture_enabled(),
+            smoke_settings_cold: smoke
+                && settings_scroll_perf_smoke::fixture_enabled()
+                && std::env::var_os("RE_TELEDRIVE_SETTINGS_COLD_SYNTHETIC")
+                    .is_some_and(|v| v == "1"),
             smoke_settings_scroll_perf:
                 settings_scroll_perf_smoke::SettingsScrollPerfSmoke::default(),
             mailbox_event_active: false,
@@ -425,6 +442,7 @@ impl State {
         }
     }
     unsafe fn refresh_colors(&mut self, hwnd: HWND) {
+        self.settings_scroll_warm_dirty();
         self.theme = self.ctl.snapshot().theme;
         self.colors = Palette::for_theme(self.theme);
         self.search_edit.set_palette(self.colors);
@@ -1683,6 +1701,17 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             apply_geometry(h, data);
             return 0;
         }
+        WM_TIMER if w == settings_host::SETTINGS_SCROLL_WARM_TIMER => {
+            // Treat as a one-shot even inside a nested native modal pump.
+            KillTimer(h, settings_host::SETTINGS_SCROLL_WARM_TIMER);
+            let _after = FlushAfterState(data, h);
+            if let Ok(mut state) = data.state.try_borrow_mut() {
+                state.settings_warm_idle(h);
+            } else {
+                data.settings_warm_deferred.set(true);
+            }
+            return 0;
+        }
         WM_CTLCOLOREDIT => {
             // EDIT can reflect this message synchronously during SetFocus or
             // repositioning, while State is deliberately mutably borrowed.
@@ -1733,6 +1762,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         return DefWindowProcW(h, msg, w, l);
     };
+    let wheel_dispatched =
+        (msg == WM_MOUSEWHEEL && a.smoke_settings_scroll_only).then(Instant::now);
+    if matches!(msg, WM_MOUSEFIRST..=WM_MOUSELAST | WM_KEYFIRST..=WM_KEYLAST | WM_VSCROLL | WM_CAPTURECHANGED)
+    {
+        a.settings_warm_input();
+    }
     match msg {
         WM_CREATE => {
             a.depth = effective_dpi(h, 96);
@@ -1817,6 +1852,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 let (drawn, composited, shown_scroll) = settings_paint;
                 EndPaint(h, &ps);
                 let ended = paint_started.map(|_| Instant::now());
+                if drawn && sample.is_none() {
+                    a.settings_warm_after_paint(h);
+                }
                 if drawn
                     && (!composited || sample.is_some_and(visible_motion))
                     && let Some(scroll) = shown_scroll
@@ -2184,9 +2222,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             {
                 return 0;
             }
-            if a.smoke_settings_scroll_only
+            if let Some(dispatched) = wheel_dispatched
                 && let Err(error) =
-                    settings_scroll_perf_smoke::record_wheel(&mut a, w, l, Instant::now())
+                    settings_scroll_perf_smoke::record_wheel(&mut a, w, l, dispatched)
             {
                 a.smoke_error = Some(error);
                 PostMessageW(h, WM_CLOSE, 0, 0);
@@ -2505,6 +2543,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if !a.closing {
                 a.dismiss_suggestions(h);
                 a.closing = true;
+                a.settings_warm_disarm(h);
                 a.ctl.request_shutdown();
                 SetTimer(h, PULSE, 75, None);
             }
@@ -2516,6 +2555,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
         WM_DESTROY => {
             a.desktop.tray.take();
+            a.settings_warm_disarm(h);
             KillTimer(h, PULSE);
             a.frame_clock.stop(h);
             PostQuitMessage(0);
@@ -2955,6 +2995,8 @@ fn report_resize_smoke(
     report["drive_only"] = state.smoke_drive_only.into();
     report["scroll_caches_enabled"] = state.scroll_caches_enabled.into();
     report["native_clock_diagnostic"] = serde_json::json!(state.frame_clock.native_diagnostic());
+    report["compositor_clock_wakes"] = state.frame_clock.compositor_wakes().into();
+    report["output_clock_diagnostic"] = serde_json::json!(state.frame_clock.output_diagnostic());
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -3170,7 +3212,9 @@ pub fn run(
                 "clock_source": s.frame_clock.evidence_mode(),
                 "nominal_monitor_hz": s.frame_clock.evidence_refresh_hz(),
                 "output_vblank_wakes": s.frame_clock.vblank_frames(),
+                "compositor_clock_wakes": s.frame_clock.compositor_wakes(),
                 "native_clock_diagnostic": s.frame_clock.native_diagnostic(),
+                "output_clock_diagnostic": s.frame_clock.output_diagnostic(),
                 "summary": diagnostics.report(),
             });
             write_local_frame_report(path, &synth_free)?;

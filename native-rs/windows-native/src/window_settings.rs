@@ -29,8 +29,8 @@ use crate::{
     },
     settings_model::{self, Section},
     settings_panel::{
-        PanelCaps, PanelFeedback, SettingsHit, SettingsLayout, SettingsMotionRegion,
-        SettingsPainter, SettingsRasterCache, StorageStats,
+        PanelCaps, PanelFeedback, ScrollWarmStep, SettingsHit, SettingsLayout,
+        SettingsMotionRegion, SettingsPainter, SettingsRasterCache, StorageStats,
     },
     state::{DesktopPreference, SyncInterval},
     widget_motion::{PanelContour, composite_settings_body},
@@ -44,6 +44,31 @@ use windows_sys::Win32::{
     UI::Shell::ShellExecuteW,
 };
 
+// UI-owner-only, low-priority one-shot wake, inactive in hidden windows.
+pub(super) const SETTINGS_SCROLL_WARM_TIMER: usize = 3;
+const WARM_QUIET: Duration = Duration::from_millis(140);
+const WARM_NEXT: Duration = Duration::from_millis(32);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct WarmKey {
+    geometry: u64,
+    revision: u64,
+    monitor: usize,
+    section: Section,
+    menu: bool,
+}
+
+#[derive(Default)]
+struct ScrollWarm {
+    revision: u64,
+    due: Option<Instant>,
+    last_input: Option<Instant>,
+    completed: Option<(WarmKey, bool)>,
+    steps: u64,
+    max_step_us: u64,
+    used_on_motion: Cell<u64>,
+}
+
 pub(super) struct SettingsUi {
     pub active: Section,
     pub scroll: i32,
@@ -52,6 +77,7 @@ pub(super) struct SettingsUi {
     pub auto_start: Option<bool>,
     last_backup_notice: Option<&'static str>,
     raster_cache: RefCell<SettingsRasterCache>,
+    scroll_warm: ScrollWarm,
 }
 impl Default for SettingsUi {
     fn default() -> Self {
@@ -63,6 +89,7 @@ impl Default for SettingsUi {
             auto_start: None,
             last_backup_notice: None,
             raster_cache: RefCell::default(),
+            scroll_warm: ScrollWarm::default(),
         }
     }
 }
@@ -132,9 +159,161 @@ impl State {
     /// and display-change events may be followed by no further paint.
     pub(super) fn retire_settings_rasters(&mut self) {
         self.settings.raster_cache.get_mut().clear();
+        self.settings_scroll_warm_dirty();
     }
-    pub(super) fn retire_settings_scroll_rasters(&mut self) {
-        self.settings.raster_cache.get_mut().clear_scroll();
+
+    pub(super) fn settings_scroll_warm_dirty(&mut self) {
+        self.settings.scroll_warm.revision = self.settings.scroll_warm.revision.wrapping_add(1);
+        self.settings.scroll_warm.completed = None;
+    }
+
+    // This cheap stamp avoids redundant wake-ups. The raster checks all
+    // drawing inputs when building and consuming, not just this stamp.
+    unsafe fn settings_warm_key(&self, h: HWND) -> WarmKey {
+        WarmKey {
+            geometry: self.geometry_seq,
+            revision: self.settings.scroll_warm.revision,
+            monitor: MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as usize,
+            section: self.settings.active,
+            menu: self.settings.menu,
+        }
+    }
+
+    unsafe fn can_schedule_scroll_warm(&self, h: HWND) -> bool {
+        self.scroll_caches_enabled
+            && (!self.smoke || (self.smoke_settings_scroll_only && !self.smoke_settings_cold))
+            && !self.closing
+            && self.ctl.snapshot().scope == Scope::Settings
+            && IsWindowVisible(h) != 0
+            && IsWindowEnabled(h) != 0
+            && IsIconic(h) == 0
+    }
+
+    unsafe fn settings_warm_arm(&mut self, h: HWND, at: Instant) {
+        if self.settings.scroll_warm.due.is_some_and(|due| due <= at) {
+            return;
+        }
+        let delay = at.saturating_duration_since(Instant::now());
+        let ms = delay.as_micros().div_ceil(1000).clamp(10, 1000) as u32;
+        self.settings.scroll_warm.due =
+            (SetTimer(h, SETTINGS_SCROLL_WARM_TIMER, ms, None) != 0).then_some(at);
+    }
+
+    pub(super) unsafe fn settings_warm_disarm(&mut self, h: HWND) {
+        KillTimer(h, SETTINGS_SCROLL_WARM_TIMER);
+        self.settings.scroll_warm.due = None;
+    }
+
+    pub(super) fn settings_warm_input(&mut self) {
+        if self.ctl.snapshot().scope == Scope::Settings {
+            self.settings.scroll_warm.last_input = Some(Instant::now());
+        }
+    }
+
+    pub(super) unsafe fn settings_warm_after_paint(&mut self, h: HWND) {
+        if self.can_schedule_scroll_warm(h)
+            && self.settings_geometry_has_overflow()
+            && !self.settings_scroll_pending()
+            && self.settings.scroll_warm.due.is_none()
+            && self
+                .settings
+                .scroll_warm
+                .completed
+                .is_none_or(|(key, _)| key != self.settings_warm_key(h))
+        {
+            self.settings_warm_arm(h, Instant::now() + WARM_QUIET);
+        }
+    }
+
+    pub(super) unsafe fn settings_warm_idle(&mut self, h: HWND) {
+        // WndProc consumed this low-priority timer before borrowing State.
+        let Some(due) = self.settings.scroll_warm.due.take() else {
+            return;
+        };
+        if !self.can_schedule_scroll_warm(h) || !self.settings_geometry_has_overflow() {
+            return;
+        }
+        let now = Instant::now();
+        let key = self.settings_warm_key(h);
+        if self
+            .settings
+            .scroll_warm
+            .completed
+            .is_some_and(|(old, _)| old == key)
+        {
+            return;
+        }
+        if self.settings_scroll_pending()
+            || self.settings_body_frame().is_some()
+            || !GetCapture().is_null()
+            || (self.smoke_settings_scroll_only && self.smoke_settings_scroll_perf.measuring())
+        {
+            // The next real stationary paint can re-arm after the activity.
+            return;
+        }
+        let earliest = due.max(
+            self.settings
+                .scroll_warm
+                .last_input
+                .map_or(due, |at| at + WARM_QUIET),
+        );
+        if now < earliest {
+            self.settings_warm_arm(h, earliest);
+            return;
+        }
+        if GetUpdateRect(h, null_mut(), 0) != 0 {
+            self.settings_warm_arm(h, now + WARM_NEXT);
+            return;
+        }
+        let started = Instant::now();
+        let dc = GetDC(h);
+        let result = if dc.is_null() {
+            ScrollWarmStep::Unavailable
+        } else {
+            let layout = self.settings_layout(h);
+            let painter = SettingsPainter::new(&layout, self.colors, self.settings.focus);
+            let result =
+                self.settings
+                    .raster_cache
+                    .get_mut()
+                    .prime_scroll_step(dc, &painter, key.monitor);
+            ReleaseDC(h, dc);
+            result
+        };
+        let progress = &mut self.settings.scroll_warm;
+        progress.steps = progress.steps.saturating_add(1);
+        progress.max_step_us = progress
+            .max_step_us
+            .max(u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX));
+        match result {
+            ScrollWarmStep::More => self.settings_warm_arm(h, Instant::now() + WARM_NEXT),
+            ScrollWarmStep::Ready => progress.completed = Some((key, true)),
+            ScrollWarmStep::Unavailable => progress.completed = Some((key, false)),
+        }
+    }
+
+    pub(super) fn settings_scroll_cache_ready(&self) -> bool {
+        self.settings
+            .scroll_warm
+            .completed
+            .is_some_and(|(key, ready)| {
+                ready
+                    && key.geometry == self.geometry_seq
+                    && key.section == self.settings.active
+                    && key.menu == self.settings.menu
+            })
+    }
+
+    pub(super) fn settings_scroll_warm_steps(&self) -> u64 {
+        self.settings.scroll_warm.steps
+    }
+
+    pub(super) fn settings_scroll_warm_max_step_us(&self) -> u64 {
+        self.settings.scroll_warm.max_step_us
+    }
+
+    pub(super) fn settings_scroll_cached_paints(&self) -> u64 {
+        self.settings.scroll_warm.used_on_motion.get()
     }
 
     /// Do not keep newly failed work invisible above a scrolled panel. A
@@ -147,6 +326,8 @@ impl State {
         if scope != Scope::Settings {
             // The accepted route may leave Settings in the middle of an entrance.
             self.retire_settings_rasters();
+        } else {
+            self.settings_scroll_warm_dirty();
         }
         let newly_visible = scope == Scope::Settings
             && self.settings.active == Section::Backup
@@ -346,6 +527,7 @@ impl State {
     }
 
     pub(super) unsafe fn settings_action(&mut self, h: HWND, hit: SettingsHit) {
+        self.settings_scroll_warm_dirty();
         self.error.clear();
         let frame = self.ctl.snapshot();
         let lang = frame.language;
@@ -639,13 +821,18 @@ impl State {
             if !can_reuse_layers {
                 cache.clear_entrance();
             }
-            if self.scroll_caches_enabled && scrolling && frame.is_none() {
+            if self.scroll_caches_enabled && frame.is_none() && l.max_scroll > 0 {
                 let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) as usize;
                 if cache.paint_scroll(dc, &painter, monitor) {
+                    if scrolling
+                        || (self.smoke_settings_scroll_only
+                            && self.smoke_settings_scroll_perf.measuring())
+                    {
+                        let used = &self.settings.scroll_warm.used_on_motion;
+                        used.set(used.get().saturating_add(1));
+                    }
                     return (true, false, shown_scroll);
                 }
-            } else {
-                cache.clear_scroll();
             }
         }
         let composited = active.is_some_and(|(frame, content)| {

@@ -856,9 +856,6 @@ impl State {
             let changed = self.settings.scroll != next;
             self.settings.scroll = next;
             let animated = self.content_motion.settings_tab.is_active(now, policy);
-            if !self.content_motion.settings.is_active(now, policy) {
-                self.retire_settings_scroll_rasters();
-            }
             let was_animated =
                 std::mem::replace(&mut self.content_motion.settings_painted_tween, animated);
             let r = geometry.viewport;
@@ -866,6 +863,9 @@ impl State {
             // tab alpha/placement and one final settled pane still get paint.
             if (changed || animated || was_animated) && r.w > 0 && r.h > 0 {
                 InvalidateRect(h, &r.win(), 0);
+            }
+            if !animated && !self.content_motion.settings.is_active(now, policy) {
+                self.settings_warm_after_paint(h);
             }
         } else {
             self.content_motion.settings_painted_tween = false;
@@ -959,6 +959,12 @@ impl State {
         if queued {
             self.advance_content_motion(h, now, policy);
         }
+    }
+
+    pub(super) fn settings_geometry_has_overflow(&self) -> bool {
+        self.content_motion
+            .settings_geometry
+            .is_some_and(|g| g.max > 0 && g.viewport.w > 0 && g.viewport.h > 0)
     }
 
     pub(super) fn settings_scroll_pending(&self) -> bool {
