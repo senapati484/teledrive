@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     motion::{Effect, Frame, Policy, Transition},
     settings_model::Section,
-    settings_panel::{SettingsHit, SettingsLayout},
+    settings_panel::{SettingsHit, SettingsLayout, SettingsScrollbar},
     widget_motion::{
         DeviceRect, FilterPress, PanelPlacement, ScrollEase, TabHighlight, composite_settings,
     },
@@ -13,15 +13,91 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture
 enum ScrollDrag {
     Drive(i32),
     Settings(i32),
+    Consumed,
+}
+
+#[derive(Clone, Copy)]
+struct SettingsScrollGeometry {
+    client: Rect,
+    viewport: Rect,
+    dpi: u32,
+    max: i32,
+    bar: Option<SettingsScrollbar>,
+}
+impl From<&SettingsLayout> for SettingsScrollGeometry {
+    fn from(layout: &SettingsLayout) -> Self {
+        Self {
+            client: layout.client,
+            viewport: layout.viewport,
+            dpi: layout.dpi,
+            max: layout.max_scroll,
+            bar: layout.scrollbar(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DriveDamage {
+    None,
+    ScrollOnly,
+    Full,
+}
+
+#[derive(Default)]
+struct DrivePaintSchedule {
+    finish_wide_pass: bool,
+}
+impl DrivePaintSchedule {
+    fn arm(&mut self, wide_active: bool) {
+        self.finish_wide_pass |= wide_active;
+    }
+
+    fn next(&mut self, wide_active: bool, scroll_changed: bool) -> DriveDamage {
+        // A wide effect needs its ordinary endpoint published, even if the
+        // next clock sample has expired and only scrolling remains live.
+        let previous = std::mem::replace(&mut self.finish_wide_pass, wide_active);
+        if previous || wide_active {
+            DriveDamage::Full
+        } else if scroll_changed {
+            DriveDamage::ScrollOnly
+        } else {
+            DriveDamage::None
+        }
+    }
+}
+
+/// Only these pixels depend on the scroll offset. This includes the full
+/// scrollbar track so both old/new thumbs get cleared within one paint.
+fn drive_scroll_damage(client: Rect, list: Rect, track: Option<Rect>) -> Option<Rect> {
+    let x = list.x.min(track.map_or(list.x, |r| r.x)).max(client.x);
+    let y = list.y.min(track.map_or(list.y, |r| r.y)).max(client.y);
+    let right = list
+        .right()
+        .max(track.map_or(list.right(), Rect::right))
+        .min(client.right());
+    let bottom = list
+        .bottom()
+        .max(track.map_or(list.bottom(), Rect::bottom))
+        .min(client.bottom());
+    (right > x && bottom > y).then(|| Rect::new(x, y, right - x, bottom - y))
+}
+
+fn is_scrolling_hit(hit: Hit) -> bool {
+    matches!(
+        hit,
+        Hit::Cell(_) | Hit::Check(_) | Hit::RowMenu(_) | Hit::ScrollThumb | Hit::ScrollTrack
+    )
 }
 
 #[derive(Default)]
 pub(super) struct ContentMotion {
     drive: ScrollEase,
+    drive_layout: Option<Layout>,
+    drive_damage: DrivePaintSchedule,
     settings: ScrollEase,
     drag: Option<ScrollDrag>,
     settings_tab: MountedEntrance<Section>,
-    settings_viewport: Option<Rect>,
+    settings_geometry: Option<SettingsScrollGeometry>,
     empty_tab: MountedEntrance<DrivePage>,
     drive_family: Option<DrivePage>,
     category: TabHighlight<usize>,
@@ -154,6 +230,13 @@ impl State {
             // next pulse. Never keep an expired or reduced outer entrance.
             self.motion = None;
         }
+        if policy == Policy::Reduced {
+            // A disabled clock may never get another pulse. Do not let an
+            // old fractional scroll or category ease resume on re-enable.
+            self.content_motion.drive.settle();
+            self.content_motion.settings.settle();
+            self.content_motion.category.settle();
+        }
         let s = self.ctl.snapshot();
         let scope = s.scope;
         let path = s.path();
@@ -167,13 +250,12 @@ impl State {
         let changed =
             self.content_motion.last_scope != Some(scope) || self.content_motion.last_path != path;
         if changed {
+            self.content_motion.last_path = path.to_owned();
+            self.seal_scroll_drag();
             self.content_motion.last_scope = Some(scope);
             self.content_motion.filter_press = FilterPress::default();
-            self.content_motion.last_path = path.to_owned();
             self.scroll = 0;
-            self.content_motion
-                .drive
-                .reset(0, self.layout(h).max_scroll);
+            self.content_motion.drive.reset(0, 0);
             self.settings.scroll = 0;
             self.content_motion.settings.reset(0, 0);
         }
@@ -191,7 +273,9 @@ impl State {
         let page = if scope == Scope::Settings {
             let settings = self.settings_layout(h);
             let clip = Self::settings_body_rect(&settings);
-            self.content_motion.settings_viewport = Some(settings.viewport);
+            self.content_motion.settings_geometry = Some((&settings).into());
+            self.content_motion.drive_layout = None;
+            self.content_motion.drive_damage = DrivePaintSchedule::default();
             self.content_motion
                 .settings
                 .resize(settings.max_scroll, now, policy);
@@ -202,7 +286,13 @@ impl State {
                 None
             }
         } else {
-            self.content_motion.settings_viewport = None;
+            self.content_motion.settings_geometry = None;
+            let drive = self.layout(h);
+            self.content_motion.drive_layout = Some(drive);
+            self.content_motion
+                .drive
+                .resize(drive.max_scroll, now, policy);
+            self.scroll = self.content_motion.drive.position(now, policy);
             None
         };
         // Budget begins once the real child layout is known, not while
@@ -238,7 +328,7 @@ impl State {
         self.content_motion
             .empty_tab
             .observe(empty_page, Effect::Empty, now, empty_policy);
-        self.sync_motion_timer(h, now);
+        self.sync_motion_timer(h, now, policy);
     }
 
     /// Only the native chip colors sample the accepted 150 ms transition;
@@ -269,7 +359,7 @@ impl State {
         let now = Instant::now();
         let policy = self.motion_policy();
         if self.content_motion.filter_press.begin(hit, now, policy) {
-            self.sync_motion_timer(h, now);
+            self.sync_motion_timer(h, now, policy);
             self.invalidate(h);
         }
         true
@@ -282,7 +372,7 @@ impl State {
         if !self.content_motion.filter_press.end(now, policy) {
             return false;
         }
-        self.sync_motion_timer(h, now);
+        self.sync_motion_timer(h, now, policy);
         self.invalidate(h);
         true
     }
@@ -293,7 +383,7 @@ impl State {
         if !self.content_motion.filter_press.cancel() {
             return false;
         }
-        self.sync_motion_timer(h, Instant::now());
+        self.sync_motion_timer(h, Instant::now(), self.motion_policy());
         true
     }
 
@@ -376,77 +466,154 @@ impl State {
         .then_some(frame)
     }
 
-    fn animation_active(&self, now: Instant) -> bool {
-        let p = self.motion_policy();
-        self.motion.as_ref().is_some_and(|m| m.is_active(now, p))
-            || self.content_motion.drive.is_active(now, p)
-            || self.content_motion.settings.is_active(now, p)
-            || self.content_motion.settings_tab.is_active(now, p)
-            || self.content_motion.empty_tab.is_active(now, p)
-            || self.content_motion.category.is_active(now, p)
-            || self.content_motion.filter_press.is_active(now, p)
+    fn drive_wide_effect_active(&self, now: Instant, policy: Policy) -> bool {
+        self.motion
+            .as_ref()
+            .is_some_and(|m| m.is_active(now, policy))
+            || self.content_motion.empty_tab.is_active(now, policy)
+            || self.content_motion.category.is_active(now, policy)
+            || self.content_motion.filter_press.is_active(now, policy)
     }
 
-    /// An unchanged backend poll or repeated paint must not restart Win32's
-    /// timer interval. One owner keeps it armed only while pixels can change.
-    unsafe fn sync_motion_timer(&mut self, h: HWND, now: Instant) {
-        self.set_motion_clock(h, self.animation_active(now));
+    /// An unchanged backend poll or repeated paint must not restart the
+    /// clock. Track wide effects separately so scrolling needn't re-blit
+    /// stationary chrome, and always deliver a wide effect's final frame.
+    unsafe fn sync_motion_timer(&mut self, h: HWND, now: Instant, policy: Policy) {
+        let in_settings = self.ctl.snapshot().scope == Scope::Settings;
+        let wide = self.drive_wide_effect_active(now, policy);
+        if !in_settings {
+            self.content_motion.drive_damage.arm(wide);
+        }
+        let active = wide
+            || self.content_motion.drive.is_active(now, policy)
+            || self.content_motion.settings.is_active(now, policy)
+            || self.content_motion.settings_tab.is_active(now, policy);
+        self.set_motion_clock(h, active);
+    }
+
+    /// Input can arrive before a queued DPI/geometry update. A cheap client
+    /// rectangle and DPI check rejects stale cached shapes on that path; the
+    /// clock itself uses the last accepted layout, not a second layout per paint.
+    unsafe fn scroll_geometry_matches(&self, h: HWND, client: Rect, dpi: u32) -> bool {
+        let mut current = RECT::default();
+        GetClientRect(h, &mut current) != 0
+            && client == Rect::from_win(current)
+            && dpi == effective_dpi(h, self.depth)
+    }
+
+    unsafe fn drive_scroll_layout(&mut self, h: HWND, input: bool) -> Layout {
+        let mut l = self
+            .content_motion
+            .drive_layout
+            .filter(|l| !input || self.scroll_geometry_matches(h, l.client, l.dpi))
+            .unwrap_or_else(|| self.layout(h));
+        self.content_motion.drive_layout = Some(l);
+        l.scroll = self.scroll.clamp(0, l.max_scroll);
+        l
+    }
+
+    unsafe fn settings_scroll_geometry(&mut self, h: HWND, input: bool) -> SettingsScrollGeometry {
+        let geometry = self
+            .content_motion
+            .settings_geometry
+            .filter(|g| !input || self.scroll_geometry_matches(h, g.client, g.dpi))
+            .unwrap_or_else(|| (&self.settings_layout(h)).into());
+        self.content_motion.settings_geometry = Some(geometry);
+        geometry
     }
 
     pub(super) unsafe fn animation_pulse(&mut self, h: HWND) {
-        let now = Instant::now();
-        let p = self.motion_policy();
-        let settings_damage = if self.ctl.snapshot().scope == Scope::Settings {
-            self.settings.scroll = self.content_motion.settings.position(now, p);
-            // Accepted controller/layout changes refresh this geometry;
-            // an animation tick doesn't need to construct the controls.
-            self.content_motion.settings_viewport
-        } else {
-            let drive = self.layout(h);
-            self.content_motion.drive.resize(drive.max_scroll, now, p);
-            self.scroll = self.content_motion.drive.position(now, p);
-            None
-        };
-        if p == Policy::Reduced {
+        self.advance_content_motion(h, Instant::now(), self.motion_policy());
+    }
+
+    unsafe fn advance_content_motion(&mut self, h: HWND, now: Instant, policy: Policy) {
+        let wide = self.drive_wide_effect_active(now, policy);
+        if policy == Policy::Reduced {
             self.content_motion.settings_tab.settle();
             self.content_motion.empty_tab.settle();
         }
-        if !self.motion.as_ref().is_some_and(|m| m.is_active(now, p)) {
+        if !self
+            .motion
+            .as_ref()
+            .is_some_and(|m| m.is_active(now, policy))
+        {
             self.motion = None;
         }
-        if let Some(r) = settings_damage {
+
+        if self.ctl.snapshot().scope == Scope::Settings {
+            let geometry = self.settings_scroll_geometry(h, false);
+            self.settings.scroll = self.content_motion.settings.position(now, policy);
+            let r = geometry.viewport;
             if r.w > 0 && r.h > 0 {
                 InvalidateRect(h, &r.win(), 0);
             }
         } else {
-            self.invalidate(h);
+            let mut l = self.drive_scroll_layout(h, false);
+            self.content_motion.drive.resize(l.max_scroll, now, policy);
+            let scroll = self.content_motion.drive.position(now, policy);
+            let changed = self.scroll != scroll;
+            self.scroll = scroll;
+            l.scroll = scroll;
+            let damage = self.content_motion.drive_damage.next(wide, changed);
+            let snapshot = self.ctl.snapshot();
+            let overlay = changed && self.search_suggestions.view(now).is_some();
+            if changed && !wide && !overlay && snapshot.ready && is_scrolling_hit(self.hover) {
+                // Saved row/track hit indexes move under a stationary cursor.
+                // Only remap an existing scrolling hover, not static chrome or
+                // an owning popup. Pointer messages still own actual clicks.
+                let mut cursor = POINT::default();
+                if GetCursorPos(&mut cursor) != 0 && ScreenToClient(h, &mut cursor) != 0 {
+                    let next = l.hit(cursor.x, cursor.y, snapshot);
+                    self.hover = if is_scrolling_hit(next) {
+                        next
+                    } else {
+                        Hit::Nothing
+                    };
+                }
+            }
+            match damage {
+                DriveDamage::None => {}
+                DriveDamage::Full => self.invalidate(h),
+                DriveDamage::ScrollOnly
+                    if snapshot.ready && snapshot.catalog_loaded && !overlay =>
+                {
+                    if let Some(r) =
+                        drive_scroll_damage(l.client, l.list, l.scrollbar().map(|bar| bar.track))
+                    {
+                        InvalidateRect(h, &r.win(), 0);
+                    }
+                }
+                DriveDamage::ScrollOnly => self.invalidate(h),
+            }
         }
-        self.sync_motion_timer(h, now);
+        self.sync_motion_timer(h, now, policy);
     }
 
     pub(super) unsafe fn wheel_input(&mut self, h: HWND, raw_delta: i32) {
         let now = Instant::now();
         let policy = self.motion_policy();
-        if self.ctl.snapshot().scope == Scope::Settings {
-            let l = self.settings_layout(h);
+        let queued = if self.ctl.snapshot().scope == Scope::Settings {
+            let g = self.settings_scroll_geometry(h, true);
             self.content_motion.settings.wheel(
                 raw_delta,
-                wheel_distance(l.dpi, l.viewport.h),
-                l.max_scroll,
+                wheel_distance(g.dpi, g.viewport.h),
+                g.max,
                 now,
                 policy,
-            );
+            )
         } else {
-            let l = self.layout(h);
+            let l = self.drive_scroll_layout(h, true);
             self.content_motion.drive.wheel(
                 raw_delta,
                 wheel_distance(l.dpi, l.list.h),
                 l.max_scroll,
                 now,
                 policy,
-            );
+            )
+        };
+        if queued {
+            self.advance_content_motion(h, now, policy);
         }
-        self.animation_pulse(h);
     }
 
     pub(super) fn settings_scroll_pending(&self) -> bool {
@@ -460,84 +627,109 @@ impl State {
     }
 
     pub(super) fn reset_settings_scroll(&mut self) {
+        self.seal_scroll_drag();
         self.settings.scroll = 0;
         self.content_motion.settings.reset(0, 0);
+    }
+
+    pub(super) fn reset_drive_scroll(&mut self) {
+        self.seal_scroll_drag();
+        self.scroll = 0;
+        let max = self.content_motion.drive_layout.map_or(0, |l| l.max_scroll);
+        self.content_motion.drive.reset(0, max);
     }
 
     pub(super) unsafe fn scroll_delta(&mut self, h: HWND, delta: i32) {
         let now = Instant::now();
         let policy = self.motion_policy();
-        if self.ctl.snapshot().scope == Scope::Settings {
-            let l = self.settings_layout(h);
-            self.content_motion
-                .settings
-                .by(delta, l.max_scroll, now, policy);
+        let queued = if self.ctl.snapshot().scope == Scope::Settings {
+            let g = self.settings_scroll_geometry(h, true);
+            self.content_motion.settings.by(delta, g.max, now, policy)
         } else {
-            let l = self.layout(h);
+            let l = self.drive_scroll_layout(h, true);
             self.content_motion
                 .drive
-                .by(delta, l.max_scroll, now, policy);
+                .by(delta, l.max_scroll, now, policy)
+        };
+        if queued {
+            self.advance_content_motion(h, now, policy);
         }
-        self.animation_pulse(h);
     }
 
     pub(super) unsafe fn scrollbar_down(&mut self, h: HWND, x: i32, y: i32) -> bool {
-        let drag = if self.ctl.snapshot().scope == Scope::Settings {
+        if self.ctl.snapshot().scope == Scope::Settings {
+            // The hit needs the live thumb top, not its accepted-layout top.
+            // Captured moves below use only the invariant track and thumb h.
             let l = self.settings_layout(h);
             let Some(bar) = l.scrollbar().filter(|b| b.track.contains(x, y)) else {
                 return false;
             };
-            ScrollDrag::Settings(if bar.thumb.contains(x, y) {
+            self.content_motion.settings_geometry = Some((&l).into());
+            let grip = if bar.thumb.contains(x, y) {
                 y - bar.thumb.y
             } else {
                 bar.thumb.h / 2
-            })
+            };
+            self.content_motion.drag = Some(ScrollDrag::Settings(grip));
+            self.content_motion
+                .settings
+                .drag_to(bar.offset_at(y, grip), l.max_scroll);
         } else {
-            let l = self.layout(h);
+            let l = self.drive_scroll_layout(h, true);
             let Some(bar) = l.scrollbar().filter(|b| b.track.contains(x, y)) else {
                 return false;
             };
-            ScrollDrag::Drive(if bar.thumb.contains(x, y) {
+            let grip = if bar.thumb.contains(x, y) {
                 y - bar.thumb.y
             } else {
                 bar.thumb.h / 2
-            })
-        };
-        self.content_motion.drag = Some(drag);
+            };
+            self.content_motion.drag = Some(ScrollDrag::Drive(grip));
+            self.content_motion
+                .drive
+                .drag_to(bar.offset_at(y, grip), l.max_scroll);
+        }
         SetCapture(h);
-        self.scrollbar_drag(h, y)
+        self.advance_content_motion(h, Instant::now(), self.motion_policy());
+        true
     }
 
     pub(super) unsafe fn scrollbar_drag(&mut self, h: HWND, y: i32) -> bool {
-        match self.content_motion.drag {
-            Some(ScrollDrag::Drive(grip)) => {
-                let l = self.layout(h);
-                if let Some(bar) = l.scrollbar() {
+        let settings = self.ctl.snapshot().scope == Scope::Settings;
+        let moved = match self.content_motion.drag {
+            Some(ScrollDrag::Drive(grip)) if !settings => {
+                let l = self.drive_scroll_layout(h, true);
+                l.scrollbar().is_some_and(|bar| {
                     self.content_motion
                         .drive
-                        .drag_to(bar.offset_at(y, grip), l.max_scroll);
-                    self.scroll = self
-                        .content_motion
-                        .drive
-                        .position(Instant::now(), self.motion_policy());
-                }
+                        .drag_to(bar.offset_at(y, grip), l.max_scroll)
+                })
             }
-            Some(ScrollDrag::Settings(grip)) => {
-                let l = self.settings_layout(h);
-                if let Some(bar) = l.scrollbar() {
+            Some(ScrollDrag::Settings(grip)) if settings => {
+                let g = self.settings_scroll_geometry(h, true);
+                g.bar.is_some_and(|bar| {
                     self.content_motion
                         .settings
-                        .drag_to(bar.offset_at(y, grip), l.max_scroll);
-                    self.settings.scroll = self
-                        .content_motion
-                        .settings
-                        .position(Instant::now(), self.motion_policy());
-                }
+                        .drag_to(bar.offset_at(y, grip), g.max)
+                })
             }
+            // A route change can disarm a drag but cannot turn the consumed
+            // mouse pair into a click on the new panel.
+            Some(_) => false,
             None => return false,
+        };
+        if moved {
+            self.advance_content_motion(h, Instant::now(), self.motion_policy());
         }
-        self.invalidate(h);
         true
+    }
+
+    fn seal_scroll_drag(&mut self) {
+        if self.content_motion.drag.is_some() {
+            // The release still belongs to the scroller; don't activate an
+            // underlying button in the newly accepted route or panel.
+            self.content_motion.drag = Some(ScrollDrag::Consumed);
+        }
     }
 
     pub(super) fn scrollbar_cancel(&mut self) -> bool {
@@ -558,6 +750,63 @@ mod mounted_tests {
 
     fn at(t: Instant, ms: u64) -> Instant {
         t + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn scroll_damage_excludes_fixed_header_footer_and_includes_the_entire_old_thumb_track() {
+        let client = Rect::new(0, 0, 1600, 1000);
+        let list = Rect::new(290, 219, 1246, 730);
+        let track = Rect::new(1539, 219, 20, 730);
+        let damage = drive_scroll_damage(client, list, Some(track)).unwrap();
+        assert_eq!(damage, Rect::new(290, 219, 1269, 730));
+        for (x, y) in [(309, 217), (37, 499), (700, 973), (1565, 490)] {
+            assert!(!damage.contains(x, y));
+        }
+        assert!(damage.contains(track.x, track.y));
+        assert!(damage.contains(track.right() - 1, track.bottom() - 1));
+        assert_eq!(drive_scroll_damage(client, list, None), Some(list));
+        assert_eq!(
+            drive_scroll_damage(Rect::new(0, 0, 1545, 930), list, Some(track)),
+            Some(Rect::new(290, 219, 1255, 711))
+        );
+        assert_eq!(
+            drive_scroll_damage(client, Rect::new(30, 200, 0, 0), None),
+            None
+        );
+    }
+
+    #[test]
+    fn scroll_presents_only_changed_pixels_but_finalizes_a_wide_effect() {
+        let mut frames = DrivePaintSchedule::default();
+        assert_eq!(frames.next(false, false), DriveDamage::None);
+        assert_eq!(frames.next(false, true), DriveDamage::ScrollOnly);
+        frames.arm(true);
+        assert_eq!(frames.next(false, false), DriveDamage::Full);
+        assert_eq!(frames.next(false, false), DriveDamage::None);
+        assert_eq!(frames.next(true, true), DriveDamage::Full);
+        assert_eq!(frames.next(true, false), DriveDamage::Full);
+        assert_eq!(frames.next(false, true), DriveDamage::Full);
+        assert_eq!(frames.next(false, true), DriveDamage::ScrollOnly);
+        assert_eq!(frames.next(false, false), DriveDamage::None);
+    }
+
+    #[test]
+    fn reduced_or_direct_scroll_finishes_without_restoring_an_old_interpolated_position() {
+        let t = Instant::now();
+        let mut ease = ScrollEase::default();
+        assert!(ease.wheel(-30, 120, 900, t, Policy::Full));
+        assert!(ease.wheel(-30, 120, 900, at(t, 8), Policy::Full));
+        assert_eq!(ease.target(), 60);
+        let interpolated = ease.position(at(t, 24), Policy::Full);
+        assert!(interpolated > 0 && interpolated < 60);
+        ease.settle();
+        assert_eq!(ease.position(at(t, 25), Policy::Reduced), 60);
+        assert_eq!(ease.position(at(t, 26), Policy::Full), 60);
+        assert!(ease.drag_to(413, 900));
+        assert_eq!(ease.position(at(t, 27), Policy::Full), 413);
+        assert!(!ease.is_active(at(t, 27), Policy::Full));
+        ease.reset(0, 900);
+        assert_eq!(ease.position(at(t, 28), Policy::Full), 0);
     }
 
     #[test]
