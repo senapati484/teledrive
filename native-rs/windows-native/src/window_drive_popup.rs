@@ -102,8 +102,11 @@ impl PopupKind {
     fn align_end(self) -> bool {
         self == Self::File || self.sort_chrome()
     }
+    fn fixed_width(self) -> bool {
+        self == Self::File || self.sort_chrome()
+    }
     fn checkmark(self, selected: bool) -> bool {
-        selected && self != Self::Sort
+        selected && !matches!(self, Self::Sort | Self::File)
     }
     fn metrics(self) -> Metrics {
         match self {
@@ -175,15 +178,16 @@ impl Geometry {
         }
         let m = kind.metrics();
         let p = |n| paint::px(dpi, n);
-        let available_w = work.right.checked_sub(work.left)?.checked_sub(p(8))?;
-        let available_h = work.bottom.checked_sub(work.top)?.checked_sub(p(8))?;
+        let border = p(4);
+        let available_w = work.right.checked_sub(work.left)?.checked_sub(2 * border)?;
+        let available_h = work.bottom.checked_sub(work.top)?.checked_sub(2 * border)?;
         if available_w < p(90) || available_h < p(m.row + 2 * m.pad) {
             return None;
         }
         let pad = p(m.pad);
         let row_h = p(m.row);
         let div_h = p(m.div);
-        let width = if kind.sort_chrome() {
+        let width = if kind.fixed_width() {
             p(m.width).min(available_w)
         } else {
             p(m.width).max(measured).min(p(385)).min(available_w)
@@ -210,7 +214,6 @@ impl Geometry {
         }
         let point = anchor.left == anchor.right && anchor.top == anchor.bottom;
         let gap = if point { 0 } else { p(m.gap) };
-        let border = p(4);
         let below = anchor.bottom.saturating_add(gap);
         let above = anchor.top.saturating_sub(gap).saturating_sub(height);
         let flip =
@@ -782,20 +785,34 @@ fn palette_roles(
     }
     if item.danger {
         let red = p.by_theme(0xdc2626, 0xff6467);
-        return (active.then_some(p.by_theme(0xfef2f2, 0x321a1d)), red, red);
+        let back = if kind == PopupKind::File && p.dark {
+            // Pinned file menu: dark red-950 at 20% over the actual menu.
+            theme::mix(theme::color(0x141518), theme::color(0x460809), 20)
+        } else {
+            p.by_theme(0xfef2f2, 0x321a1d)
+        };
+        return (active.then_some(back), red, red);
     }
     if active && kind == PopupKind::Filter {
         let ink = p.by_theme(0x001d35, 0xc2e7ff);
         return (Some(p.by_theme(0xc2e7ff, 0x004a77)), ink, ink);
     }
-    let icon =
-        if kind == PopupKind::New && matches!(item.icon, Some(Icon::FolderPlus | Icon::Upload)) {
-            p.primary
-        } else {
-            p.secondary_text
-        };
+    let icon = if kind == PopupKind::File && item.selected && item.icon == Some(Icon::Star) {
+        theme::color(0xffb900)
+    } else if kind == PopupKind::New && matches!(item.icon, Some(Icon::FolderPlus | Icon::Upload)) {
+        p.primary
+    } else {
+        p.secondary_text
+    };
     (
-        active.then_some(p.by_theme(0xf1f1f1, 0x1f2124)),
+        active.then_some(p.by_theme(
+            if kind == PopupKind::File {
+                0xf0f4f9
+            } else {
+                0xf1f1f1
+            },
+            0x1f2124,
+        )),
         p.text,
         icon,
     )
@@ -819,11 +836,30 @@ fn draw(
     };
     let border = if p.high_contrast {
         p.border
+    } else if kind == PopupKind::File {
+        p.by_theme(0xe8edf3, 0x222326)
     } else {
         p.by_theme(0xe2e6ed, 0x242528)
     };
     let dc = layer.dc;
     fill(dc, g.panel, bg);
+    if kind == PopupKind::File {
+        // The upstream separator cancels the side padding. It stays clipped
+        // to the scrolled body vertically and the rounded matte horizontally.
+        let separator_ink = if p.high_contrast {
+            p.border
+        } else {
+            p.by_theme(0xebeff5, 0x222326)
+        };
+        for (_, separator) in &g.rows {
+            if let Some(separator) = separator {
+                let y = g.body.y + separator - input.offset;
+                if (g.body.y..g.body.bottom()).contains(&y) {
+                    fill(dc, BoxPx::new(g.panel.x, y, g.panel.w, 1), separator_ink);
+                }
+            }
+        }
+    }
     let save = unsafe { SaveDC(dc) };
     if save != 0 {
         unsafe {
@@ -838,7 +874,9 @@ fn draw(
             .then(|| Font(paint::font(dpi, 12, 700)));
         for (i, item) in rows.iter().enumerate() {
             let r = g.row(i, input.offset);
-            if let Some(separator) = g.rows[i].1 {
+            if kind != PopupKind::File
+                && let Some(separator) = g.rows[i].1
+            {
                 let y = g.body.y + separator - input.offset;
                 fill(dc, BoxPx::new(r.x + px(3), y, r.w - px(6), 1), border);
             }
@@ -1328,7 +1366,7 @@ pub(super) unsafe fn pick_with_policy(
     let dpi = dpi.clamp(72, 768);
     let font = Font(paint::font(
         dpi,
-        if kind.sort_chrome() { 12 } else { 13 },
+        if kind.fixed_width() { 12 } else { 13 },
         match kind {
             PopupKind::New => 600,
             PopupKind::Sort | PopupKind::Language => 400,
@@ -1341,7 +1379,7 @@ pub(super) unsafe fn pick_with_policy(
         anchor,
         work_area(&anchor, owner)?,
         dpi,
-        if kind.sort_chrome() {
+        if kind.fixed_width() {
             0
         } else {
             width_for_rows(rows, &font, dpi, kind)
@@ -1910,6 +1948,85 @@ mod tests {
                         |y| (left..right).any(|x| { lang.bgra_at(x, y) != sort.bgra_at(x, y) })
                     ),
                     "the check was not present in the selected pixel lane"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn file_menu_keeps_reference_width_on_long_captions_and_small_odd_dpi_work_areas() {
+        let rows = [
+            row(0, true, false),
+            row(1, false, false),
+            row(2, true, true),
+        ];
+        let anchor = RECT {
+            left: 600,
+            top: 181,
+            right: 632,
+            bottom: 213,
+        };
+        for dpi in [96, 120, 137, 144] {
+            let p = |n| paint::px(dpi, n);
+            let g = Geometry::make(PopupKind::File, &rows, anchor, work(), dpi, 1800).unwrap();
+            assert_eq!(g.placed.w, p(208));
+            assert_eq!(g.placed.right(), anchor.right);
+            assert_eq!(g.placed.y, anchor.bottom + p(4));
+            assert_eq!(g.row_h, p(32));
+            assert_eq!(g.radius, p(22));
+            assert_eq!(g.row(2, 0).y - g.row(1, 0).y, p(32) + p(9));
+            let compact = RECT {
+                left: 0,
+                top: 0,
+                right: p(118),
+                bottom: p(85),
+            };
+            let g = Geometry::make(PopupKind::File, &rows, anchor, compact, dpi, 450).unwrap();
+            assert!(g.placed.right() + p(4) <= compact.right && g.placed.x >= p(4));
+            assert!(g.placed.bottom() + p(4) <= compact.bottom && g.placed.y >= p(4));
+        }
+    }
+
+    #[test]
+    fn file_menu_paints_group_rules_through_its_padding_not_over_the_matte() {
+        for dpi in [96, 120, 144] {
+            for dark in [false, true] {
+                let mut options =
+                    std::array::from_fn::<_, 9, _>(|i| row(i, i != 2, matches!(i, 3 | 7 | 8)));
+                options[8].danger = true;
+                let p = Palette::standard(dark);
+                let g =
+                    Geometry::make(PopupKind::File, &options, RECT::default(), work(), dpi, 999)
+                        .unwrap();
+                let mut layer =
+                    Layer::new(g.panel.w + g.shadow * 2, g.panel.h + g.shadow * 2).unwrap();
+                draw(
+                    &mut layer,
+                    &g,
+                    &options,
+                    &Input::default(),
+                    PopupKind::File,
+                    dpi,
+                    p,
+                    &Font(paint::font(dpi, 12, 500)),
+                );
+                let rule = p.by_theme(0xebeff5, 0x222326);
+                let face = p.by_theme(0xffffff, 0x141518);
+                for at in [3, 7, 8] {
+                    let y = g.body.y + g.rows[at].1.unwrap();
+                    for x in [g.panel.x + 2, g.body.x + g.body.w / 2, g.panel.right() - 3] {
+                        assert_eq!(layer.bgra_at(x, y), Some((rule, 255)));
+                        assert_eq!(layer.bgra_at(x, y + 1), Some((face, 255)));
+                    }
+                }
+                assert!(
+                    layer
+                        .bgra_at(g.panel.x, g.panel.y)
+                        .is_some_and(|(_, a)| a < 255)
+                );
+                assert_eq!(
+                    palette_roles(p, PopupKind::File, &options[8], false).1,
+                    p.by_theme(0xdc2626, 0xff6467)
                 );
             }
         }
