@@ -73,6 +73,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native folder storage transaction tests failed on Windows.' }
           cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib native_session::route_tests
           if ($LASTEXITCODE -ne 0) { throw 'Native Telegram state, configuration and profile-lock tests failed on Windows.' }
+          cargo test --locked --manifest-path native-rs/Cargo.toml -p re-teledrive --target "$env:TARGET" --lib commit::tests
+          if ($LASTEXITCODE -ne 0) { throw 'The strict existing-catalog and folder-only transaction tests failed on Windows.' }
           # These tests exercise real native EDIT/default-dialog focus and
           # menus on one Windows desktop. Do not steal focus between fixtures.
           cargo test --locked --manifest-path native-rs/windows-native/Cargo.toml -p re-teledrive-native --target "$env:TARGET" -- --test-threads=1
