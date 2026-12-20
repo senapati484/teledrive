@@ -1675,8 +1675,9 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.items
                 .target(allow.then_some(SettingsHit::SetTheme(theme)), r, label);
         }
-        self.y += total + p(22);
-        self.notice(lang.text("System follows the Windows light or dark theme. High Contrast takes priority when enabled.","Системный режим следует теме Windows. Если включена высокая контрастность, она имеет приоритет."));
+        // The theme card is the last item. Flow's normal viewport padding
+        // is enough; do not reserve space for the removed appearance notice.
+        self.y += total;
     }
     fn languages(&mut self) {
         let p = self.p;
@@ -2571,6 +2572,117 @@ mod tests {
                 i, Item::Surface(r, _, Tone::Selected, Some(Tone::SelectionOutline))
                     if *r != mark && intersection(*r, mark) == Some(mark)
             )));
+        }
+    }
+
+    #[test]
+    fn appearance_ends_at_theme_card_with_no_notice_or_phantom_scroll() {
+        let mut s = snapshot();
+        let caps = PanelCaps {
+            preferences: true,
+            ..PanelCaps::default()
+        };
+        for language in [Language::English, Language::Russian] {
+            s.language = language;
+            for dpi in [96, 120, 144] {
+                for (width, height) in [(1100, 420), (520, 460)] {
+                    let p = |n| px(dpi, n);
+                    let layout = SettingsLayout::new(
+                        Rect::new(0, 0, p(width), p(height)),
+                        dpi,
+                        Section::Appearance,
+                        0,
+                        &s,
+                        caps,
+                    );
+                    let card = layout
+                        .body_items
+                        .iter()
+                        .find_map(|item| match item {
+                            Item::Surface(r, _, Tone::Surface, _) => Some(*r),
+                            _ => None,
+                        })
+                        .expect("appearance's existing Theme mode card");
+                    let pad = p(if layout.compact { 16 } else { 24 });
+                    assert_eq!(
+                        layout.max_scroll,
+                        (bottom(card) + pad - bottom(layout.viewport)).max(0),
+                        "the final page padding must not retain a gap or notice",
+                    );
+                    assert!(
+                        layout.max_scroll > 0,
+                        "exercise an actually scrollable layout"
+                    );
+                    assert!(
+                        !layout
+                            .body_items
+                            .iter()
+                            .any(|item| matches!(item, Item::Glyph(_, Icon::Info, _, _)))
+                    );
+                    assert_eq!(layout.hit(card.x + card.w / 2, bottom(card) + p(22)), None);
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn appearance_former_callout_pixels_are_plain_sheet_in_both_palettes() {
+        let mut s = snapshot();
+        s.language = Language::Russian;
+        let client = Rect::new(0, 0, 1100, 650);
+        let layout =
+            SettingsLayout::new(client, 96, Section::Appearance, 0, &s, PanelCaps::default());
+        let card = layout
+            .body_items
+            .iter()
+            .find_map(|item| match item {
+                Item::Surface(r, _, Tone::Surface, _) => Some(*r),
+                _ => None,
+            })
+            .expect("Appearance card");
+        let former_y = bottom(card) + 48;
+        assert!(layout.viewport.contains(card.x + card.w / 2, former_y));
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            assert!(!dc.is_null());
+            let header = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: client.w,
+                biHeight: -client.h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                dc,
+                &BITMAPINFO {
+                    bmiHeader: header,
+                    ..Default::default()
+                },
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
+            assert!(!bitmap.is_null() && !bits.is_null());
+            let previous = SelectObject(dc, bitmap);
+            for dark in [false, true] {
+                let palette = Palette::standard(dark);
+                draw(dc, &layout, &s, palette, None);
+                for x in [card.x + 22, card.x + card.w / 2, right(card) - 22] {
+                    assert_eq!(
+                        GetPixel(dc, x, former_y),
+                        palette.surface,
+                        "dark={dark}, x={x}"
+                    );
+                }
+            }
+            SelectObject(dc, previous);
+            DeleteDC(dc);
+            DeleteObject(bitmap);
         }
     }
 
