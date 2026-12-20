@@ -23,7 +23,7 @@ use windows_sys::Win32::{
         Controls::{DRAWITEMSTRUCT, ODS_FOCUS, ODS_HOTLIGHT, ODS_SELECTED, WM_MOUSELEAVE},
         Input::KeyboardAndMouse::{
             GetFocus, IsWindowEnabled, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-            VK_RETURN,
+            VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN,
         },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -32,6 +32,8 @@ use windows_sys::Win32::{
 
 const TICK: usize = 791;
 const PRESENT: u32 = WM_APP + 0x3a1;
+const SCROLL_QUERY: u32 = WM_APP + 0x3a2;
+const SCROLL_KEY: u32 = WM_APP + 0x3a3;
 const BUTTON_HOVER: usize = 0x5444;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,6 +63,32 @@ pub(super) trait Content {
     fn panel(&self) -> Rect;
     fn buttons(&self) -> &[Button];
     fn draw(&self, dc: HDC, pose: Pose);
+    fn primary_confirm(&self) -> bool {
+        false
+    }
+    fn scrollable(&self) -> bool {
+        false
+    }
+    fn scroll(&self, _step: Scroll) -> bool {
+        false
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Scroll {
+    Lines(i32),
+    Page(i32),
+    Home,
+    End,
+}
+fn scroll_key(key: u16) -> Option<Scroll> {
+    match key {
+        VK_PRIOR => Some(Scroll::Page(-1)),
+        VK_NEXT => Some(Scroll::Page(1)),
+        VK_HOME => Some(Scroll::Home),
+        VK_END => Some(Scroll::End),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -252,6 +280,19 @@ unsafe extern "system" fn watch_hover(
                 return DefSubclassProc(h, msg, w, l) | DLGC_WANTMESSAGE as isize;
             }
         }
+        if scroll_key(w as u16).is_some() {
+            let parent = GetParent(h);
+            if msg == WM_GETDLGCODE
+                && l != 0
+                && (&*(l as *const MSG)).message == WM_KEYDOWN
+                && SendMessageW(parent, SCROLL_QUERY, 0, 0) != 0
+            {
+                return DefSubclassProc(h, msg, w, l) | DLGC_WANTMESSAGE as isize;
+            }
+            if msg == WM_KEYDOWN && SendMessageW(parent, SCROLL_KEY, w, 0) != 0 {
+                return 0;
+            }
+        }
         if msg == WM_KEYDOWN && w == VK_RETURN as usize && GetFocus() == h {
             // Run the native Button click. DialogBox must not substitute its
             // safe default Cancel when Confirm is deliberately keyboard-focused.
@@ -314,6 +355,15 @@ fn draw_button(
                 theme::mix(c.sheet, color(0xffffff), 6)
             } else {
                 color(0xf1f5f9)
+            }),
+            px(11),
+        ),
+        ButtonKind::Confirm if h.content.primary_confirm() => (
+            pal.primary_text,
+            Some(if hot {
+                theme::mix(pal.primary, c.sheet, 13)
+            } else {
+                pal.primary
             }),
             px(11),
         ),
@@ -700,6 +750,23 @@ unsafe extern "system" fn dialog_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                     IDCANCEL | 201 => close(h, s, false),
                     _ => return 0,
+                }
+                1
+            }
+            SCROLL_QUERY => isize::from(s.phase.get() == Phase::Ready && s.content.scrollable()),
+            SCROLL_KEY | WM_KEYDOWN if s.phase.get() == Phase::Ready && s.content.scrollable() => {
+                if let Some(step) = scroll_key(w as u16) {
+                    if s.content.scroll(step) {
+                        InvalidateRect(h, &s.content.panel().win(), 0);
+                    }
+                    return 1;
+                }
+                0
+            }
+            WM_MOUSEWHEEL if s.phase.get() == Phase::Ready && s.content.scrollable() => {
+                let delta = ((w >> 16) as i16) as i32;
+                if delta != 0 && s.content.scroll(Scroll::Lines(-delta.signum() * 3)) {
+                    InvalidateRect(h, &s.content.panel().win(), 0);
                 }
                 1
             }

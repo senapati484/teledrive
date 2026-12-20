@@ -417,6 +417,13 @@ pub struct NativeWriteOffer {
     pub serial: u64,
     pub title: String,
     pub channel_id: i64,
+    pub folders_only: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeWriteNotice {
+    pub serial: u64,
+    pub body: &'static str,
+    pub next: &'static str,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StorageSummary {
@@ -539,6 +546,7 @@ pub struct Snapshot {
     pub sync_interval: SyncInterval,
     pub storage_summary: Option<StorageSummary>,
     pub native_write_offer: Option<NativeWriteOffer>,
+    pub native_write_notice: Option<NativeWriteNotice>,
     pub backup: BackupSnapshot,
     pub proxy: ProxySnapshot,
     pub(crate) thumbnails: ThumbnailCatalog,
@@ -583,6 +591,7 @@ impl Snapshot {
             sync_interval: SyncInterval::default(),
             storage_summary: None,
             native_write_offer: None,
+            native_write_notice: None,
             backup: BackupSnapshot::default(),
             proxy: ProxySnapshot::default(),
             thumbnails: ThumbnailCatalog::default(),

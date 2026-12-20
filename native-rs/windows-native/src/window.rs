@@ -63,6 +63,8 @@ mod window_logout_dialog;
 mod window_modal_dialog_shell;
 #[path = "window_welcome.rs"]
 mod window_welcome;
+#[path = "window_write_consent.rs"]
+mod window_write_consent;
 
 use crate::{
     controller::Controller,
@@ -116,6 +118,7 @@ enum DriveModal {
     Info(re_teledrive_native::file_info_model::FileInfo),
     Logout,
     WriteConsent(crate::state::NativeWriteOffer),
+    WriteNotice(crate::state::NativeWriteNotice),
 }
 const SEARCH_SYNC: u32 = WM_APP + 0x6b;
 const FRAME_TICK: u32 = WM_APP + 0x6c;
@@ -396,6 +399,7 @@ struct State {
     info_serial: u64,
     awaiting_info: Option<(String, u64)>,
     shown_write_offer: Option<u64>,
+    shown_write_notice: Option<u64>,
     worker_stop_reported: bool,
     inactive_backdrop: Option<inactive_backdrop::InactiveBackdrop>,
     privacy_since: Option<Instant>,
@@ -491,6 +495,7 @@ impl State {
             info_serial: 0,
             awaiting_info: None,
             shown_write_offer: None,
+            shown_write_notice: None,
             worker_stop_reported: false,
             inactive_backdrop: None,
             privacy_since: None,
@@ -724,6 +729,14 @@ impl State {
                 self.shown_write_offer = serial;
                 if let Some(offer) = offer.cloned() {
                     self.queue_drive_modal(h, DriveModal::WriteConsent(offer));
+                }
+            }
+            let notice = self.ctl.snapshot().native_write_notice;
+            let serial = notice.map(|notice| notice.serial);
+            if !self.closing && self.shown_write_notice != serial {
+                self.shown_write_notice = serial;
+                if let Some(notice) = notice {
+                    self.queue_drive_modal(h, DriveModal::WriteNotice(notice));
                 }
             }
             if self.ctl.snapshot().preview.is_some() && !self.shown_preview && !self.closing {
@@ -1904,10 +1917,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return None;
                 }
                 let frame = state.ctl.snapshot();
-                let backdrop = match task {
-                    DriveModal::WriteConsent(_) => None,
-                    _ => state.app_backdrop(h),
-                };
+                let backdrop = state.app_backdrop(h);
                 Some((
                     task,
                     state.depth,
@@ -1942,22 +1952,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                         }
                     }
                     DriveModal::WriteConsent(offer) => {
-                        let prompt = format!(
-                            "{}\r\n\r\n{} ({})\r\n\r\n{}",
-                            language.text(
-                                "Allow changes only in this verified private Telegram storage?",
-                                "Разрешить изменения только в этом проверенном приватном хранилище Telegram?",
-                            ),
-                            offer.title, offer.channel_id,
-                            language.text(
-                                "Applies until RE-TeleDrive is closed. No folder will be created yet.",
-                                "Это действует до закрытия RE-TeleDrive. Папка пока не будет создана.",
-                            ),
-                        );
-                        let accepted = ask(
+                        let accepted = window_write_consent::show(
                             h,
-                            language.text("Allow storage changes", "Разрешить изменение хранилища"),
-                            &prompt,
+                            dpi,
+                            colors,
+                            language,
+                            window_write_consent::ConsentContent::Grant {
+                                channel_label: &offer.title,
+                                channel_id: offer.channel_id,
+                                folders_only: offer.folders_only,
+                            },
+                            backdrop,
+                            policy == crate::motion::Policy::Full,
                         );
                         action = Some(if accepted {
                             Action::EnableRemoteWrites {
@@ -1968,6 +1974,24 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                                 offer: offer.serial,
                             }
                         });
+                    }
+                    DriveModal::WriteNotice(notice) => {
+                        window_write_consent::show(
+                            h,
+                            dpi,
+                            colors,
+                            language,
+                            window_write_consent::ConsentContent::Notice {
+                                title: language.text(
+                                    "Storage editing is unavailable",
+                                    "Запись в хранилище недоступна",
+                                ),
+                                body: notice.body,
+                                next: notice.next,
+                            },
+                            backdrop,
+                            policy == crate::motion::Policy::Full,
+                        );
                     }
                 }
                 if IsWindow(h) != 0 {

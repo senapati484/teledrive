@@ -1421,7 +1421,9 @@ async fn run_actor(
                     action @ (Action::PrepareRemoteWrites
                     | Action::EnableRemoteWrites { .. }
                     | Action::CancelRemoteWrites { .. }) => {
-                        tokio::select! { biased; _ = stop.changed() => break, r = native_write.apply(action, &mut session, &mut m) => r }
+                        m.frame.native_write_notice = None;
+                        let result = tokio::select! { biased; _ = stop.changed() => break, r = native_write.apply(action, &mut session, &mut m) => r };
+                        result.map_err(|issue| native_write.notice(&mut m.frame, issue))
                     }
                     other => io_action(other, &mut session, &mut m, &profile, out).await,
                 };
@@ -1777,16 +1779,50 @@ fn native_write_feedback(l: Language, issue: NativeWriteIssue) -> &'static str {
         NativeWriteIssue::OwnershipRequired => l.text("You must own the selected private Telegram channel.", "Вы должны быть владельцем выбранного закрытого канала Telegram."),
         NativeWriteIssue::VerificationUnavailable => l.text("Could not verify the current Telegram account or channel. Editing is still disabled.", "Не удалось проверить аккаунт или канал Telegram. Изменения по-прежнему отключены."),
         NativeWriteIssue::CatalogUnavailable => l.text("This channel does not have a complete, supported catalog for editing. Nothing was changed.", "В канале нет полного поддерживаемого каталога для записи. Ничего не изменилось."),
+        NativeWriteIssue::CatalogMissing => l.text("No established catalog was found. Storage was not changed.", "Каталог хранилища не найден. Ничего не изменено."),
+        NativeWriteIssue::CatalogIncomplete => l.text("The latest complete catalog could not be verified. Storage was not changed.", "Не удалось проверить последнюю полную версию каталога. Ничего не изменено."),
+        NativeWriteIssue::CatalogUnsupported => l.text("This catalog contains entries the app cannot safely edit. Storage was not changed.", "В каталоге есть записи, которые приложение не может безопасно изменить. Ничего не изменено."),
+        NativeWriteIssue::CatalogReadFailed => l.text("Telegram did not return the catalog. Storage was not changed.", "Не удалось прочитать каталог из Telegram. Ничего не изменено."),
         NativeWriteIssue::StaleOffer => l.text("This confirmation expired or the drive changed. Open it again.", "Подтверждение устарело или диск изменился. Откройте его заново."),
+    }
+}
+
+fn native_write_next(l: Language, issue: NativeWriteIssue) -> &'static str {
+    match issue {
+        NativeWriteIssue::CatalogMissing | NativeWriteIssue::CatalogIncomplete |
+        NativeWriteIssue::CatalogUnavailable | NativeWriteIssue::CatalogUnsupported => l.text(
+            "Open this drive in the original TeleDrive and check that its files and folders are available. Do not reinitialize this channel or turn off encryption.",
+            "Откройте этот диск в оригинальном TeleDrive и проверьте, доступны ли файлы и папки. Не переинициализируйте канал и не отключайте шифрование.",
+        ),
+        NativeWriteIssue::OwnershipRequired => l.text(
+            "Only the owner of the exact selected private storage can allow writing.",
+            "Разрешить запись может только владелец именно этого закрытого хранилища.",
+        ),
+        _ => l.text(
+            "Return to My Drive and retry Create after the storage has loaded.",
+            "Когда хранилище загрузится, откройте «Мой диск» и снова нажмите «Создать».",
+        )
     }
 }
 
 #[derive(Default)]
 struct NativeWriteFlow {
     serial: u64,
+    notice_serial: u64,
     pending: Option<(u64, NativeWriteAccess)>,
 }
 impl NativeWriteFlow {
+    fn notice(&mut self, frame: &mut Snapshot, issue: NativeWriteIssue) -> String {
+        self.notice_serial = self.notice_serial.saturating_add(1);
+        let body = native_write_feedback(frame.language, issue);
+        frame.native_write_notice = Some(crate::state::NativeWriteNotice {
+            serial: self.notice_serial,
+            body,
+            next: native_write_next(frame.language, issue),
+        });
+        body.into()
+    }
+
     fn reconcile(&mut self, frame: &mut Snapshot) {
         if self.pending.as_ref().is_some_and(|(_, access)| {
             !frame.can_request_native_write()
@@ -1805,33 +1841,31 @@ impl NativeWriteFlow {
         action: Action,
         session: &mut Session,
         m: &mut Model,
-    ) -> Result<String, String> {
+    ) -> Result<String, NativeWriteIssue> {
         self.reconcile(&mut m.frame);
         let l = m.frame.language;
-        let rejected = |issue| native_write_feedback(l, issue).to_owned();
         match action {
             Action::PrepareRemoteWrites => {
                 self.pending = None;
                 m.frame.native_write_offer = None;
                 if !m.frame.can_request_native_write() {
-                    return Err(rejected(NativeWriteIssue::Unavailable));
+                    return Err(NativeWriteIssue::Unavailable);
                 }
                 let serial = self
                     .serial
                     .checked_add(1)
-                    .ok_or_else(|| rejected(NativeWriteIssue::Unavailable))?;
-                let access = session
-                    .prepare_native_write_access()
-                    .await
-                    .map_err(rejected)?;
+                    .ok_or(NativeWriteIssue::Unavailable)?;
+                let access = session.prepare_native_write_access().await?;
                 if m.frame.storage_summary.and_then(|s| s.channel_id) != Some(access.channel_id()) {
-                    return Err(rejected(NativeWriteIssue::StaleOffer));
+                    return Err(NativeWriteIssue::StaleOffer);
                 }
                 self.serial = serial;
                 m.frame.native_write_offer = Some(NativeWriteOffer {
                     serial,
                     title: access.title().to_owned(),
                     channel_id: access.channel_id(),
+                    folders_only: access.level()
+                        == re_teledrive::native_session::NativeWriteLevel::FoldersOnly,
                 });
                 self.pending = Some((serial, access));
                 Ok(String::new())
@@ -1842,18 +1876,24 @@ impl NativeWriteFlow {
                     .as_ref()
                     .is_some_and(|(serial, _)| *serial == offer)
                 {
-                    return Err(rejected(NativeWriteIssue::StaleOffer));
+                    return Err(NativeWriteIssue::StaleOffer);
                 }
                 let (_, access) = self.pending.take().expect("matching one-shot offer");
                 m.frame.native_write_offer = None;
-                session
-                    .enable_native_write_access(access)
-                    .await
-                    .map_err(rejected)?;
-                Ok(l.text(
-                    "Telegram editing enabled for this session. Nothing was changed yet.",
-                    "Запись в Telegram разрешена на этот сеанс. Пока ничего не изменилось.",
-                )
+                let limited =
+                    access.level() == re_teledrive::native_session::NativeWriteLevel::FoldersOnly;
+                session.enable_native_write_access(access).await?;
+                Ok(if limited {
+                    l.text(
+                        "Folder creation is allowed for this session. No folder has been created.",
+                        "Создание папок разрешено на этот сеанс. Папка пока не создана.",
+                    )
+                } else {
+                    l.text(
+                        "Telegram editing enabled for this session. Nothing was changed yet.",
+                        "Запись в Telegram разрешена на этот сеанс. Пока ничего не изменилось.",
+                    )
+                }
                 .into())
             }
             Action::CancelRemoteWrites { offer } => {
@@ -1867,7 +1907,7 @@ impl NativeWriteFlow {
                 }
                 Ok(ready_text(m))
             }
-            _ => Err(rejected(NativeWriteIssue::Unavailable)),
+            _ => Err(NativeWriteIssue::Unavailable),
         }
     }
 }
