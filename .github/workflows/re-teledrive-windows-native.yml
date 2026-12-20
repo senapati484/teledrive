@@ -797,6 +797,33 @@ jobs:
                 throw "The native API Edit or shared language menu proof was incomplete: $scenario."
               }
             }
+            if ($scenario -in @('phone-ready','phone-ready-dark')) {
+              $flow = $login.phone_flow
+              $compact = $scenario -eq 'phone-ready-dark'
+              $theme = if ($compact) { 'dark' } else { 'light' }
+              if (-not $flow.initial_native_edit_empty -or -not $flow.separate_prefix_initial -or
+                  -not $flow.separate_prefix_after_real_ctrl_a_delete -or -not $flow.separate_prefix_after_real_backspace -or
+                  -not $flow.separate_prefix_restored -or -not $flow.actual_scoped_formatted_paste_normalized -or
+                  -not $flow.actual_second_native_typing_normalized -or
+                  -not $flow.keyboard_change_phone -or -not $flow.mouse_change_phone -or
+                  -not $flow.first_change_phone_render -or -not $flow.second_change_phone_render -or
+                  $flow.actual_compact_layout -ne $compact -or $login.theme -ne $theme -or
+                  $flow.first_code_challenge_generation -lt 1 -or
+                  $flow.second_code_challenge_generation -le $flow.first_code_challenge_generation -or
+                  -not $flow.final_code_challenge_invalidated -or -not $flow.no_code_entered -or
+                  $flow.first_blank_phone_end_paint -le $flow.first_code_end_paint -or
+                  $flow.second_code_end_paint -le $flow.first_blank_phone_end_paint -or
+                  $flow.second_blank_phone_end_paint -le $flow.second_code_end_paint -or
+                  -not $flow.native_pasted_glyph_caret.glyphs_inside_vertical_clip -or
+                  -not $flow.native_retyped_glyph_caret.glyphs_inside_vertical_clip) {
+                throw "Fixed prefix, actual phone navigation, or changed-code-generation proof was incomplete: $scenario."
+              }
+              if ($login.dpi -eq 96 -and
+                  ($flow.native_pasted_glyph_caret.text_line_height_px -le 26 -or
+                   $flow.native_retyped_glyph_caret.text_line_height_px -le 26)) {
+                throw "The phone EDIT did not use a larger actual font than the previous 26 px line: $scenario."
+              }
+            }
             if ($scenario -eq 'transport-failure-retry' -and
                 ($login.retry.click_pairs -ne 1 -or $login.retry.first_attempt -ne 1 -or $login.retry.second_attempt -ne 2 -or
                  $login.retry.second_failure_paint_serial -le $login.retry.first_failure_paint_serial)) {
@@ -820,7 +847,8 @@ jobs:
           Invoke-NativeLogin 'missing-config-fresh' 'missing_configuration' 0
           Invoke-NativeLogin 'invalid-config-existing' 'invalid_configuration' 0
           Invoke-NativeLogin 'transport-failure-retry' 'connection_unavailable' 2
-          Invoke-NativeLogin 'phone-ready' 'none' 1
+          Invoke-NativeLogin 'phone-ready' 'none' 3
+          Invoke-NativeLogin 'phone-ready-dark' 'none' 3
 
           $visualOutput = Join-Path $env:RUNNER_TEMP 're-teledrive-native-visual-check'
           $dialogEvidence = Join-Path $env:RUNNER_TEMP 're-teledrive-modal-evidence'

@@ -7,8 +7,15 @@ use super::*;
 use crate::state::{LoginIssue, LoginStartupCase};
 use serde_json::{Value, json};
 use windows_sys::Win32::{
-    Foundation::COLORREF,
-    System::{DataExchange::GetClipboardSequenceNumber, Threading::GetCurrentThreadId},
+    Foundation::{COLORREF, GetLastError, GlobalFree, SetLastError},
+    System::{
+        DataExchange::{
+            CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardOwner,
+            GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+        },
+        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        Threading::GetCurrentThreadId,
+    },
     UI::{
         Controls::{EM_EMPTYUNDOBUFFER, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETSEL},
         Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState},
@@ -579,6 +586,15 @@ unsafe fn probe_native_edit(
     if font.is_null() {
         return Err("The focused native configuration EDIT has no real font.".into());
     }
+    let mut actual_font = LOGFONTW::default();
+    if GetObjectW(
+        font.cast(),
+        size_of::<LOGFONTW>() as i32,
+        (&mut actual_font as *mut LOGFONTW).cast(),
+    ) != size_of::<LOGFONTW>() as i32
+    {
+        return Err("Could not inspect the actual selected native EDIT font size.".into());
+    }
     let old = SelectObject(dc.1, font);
     if old.is_null() || old as isize == -1 {
         return Err("Could not select the actual EDT font for line measurement.".into());
@@ -627,6 +643,7 @@ unsafe fn probe_native_edit(
     Ok(json!({
         "child_size_px": [client.w, client.h],
         "text_line_height_px": tm.tmHeight,
+        "font_height_px": actual_font.lfHeight.unsigned_abs(),
         "native_caret_size_px": [caret.w, caret.h],
         "glyph_ink_pixels": ink,
         "glyph_top_bottom_px": [first_y, last_y],
@@ -1062,6 +1079,545 @@ unsafe fn inspect_modal_popup(
     })))
 }
 
+// Fixed fictional values understood by the no-network phone fixture only.
+const PHONE_PASTE_FIXTURE: &str = "+1 (202) 555-0107";
+const PHONE_TYPED_FIXTURE: &[u8] = b"12025550108";
+const PHONE_DIGITS: i32 = 11;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum PhoneStep {
+    #[default]
+    Initial,
+    ClearSelection,
+    PrefixBackspace,
+    PasteReady,
+    PastedPaint,
+    FirstCode,
+    KeyboardChange,
+    FirstPhoneAgain,
+    RetypedPaint,
+    SecondCode,
+    FinalPhone,
+}
+
+#[derive(Default)]
+struct PhoneFlow {
+    step: PhoneStep,
+    since: Option<Instant>,
+    paint_floor: u64,
+    before_code_challenge: u64,
+    after_code_challenge: u64,
+    first_code_paint: u64,
+    second_code_paint: u64,
+    first_return_paint: u64,
+    key_tabs: usize,
+    first_change_action: Option<Value>,
+    second_change_action: Option<Value>,
+    initial_prefix: Option<Value>,
+    after_delete_prefix: Option<Value>,
+    after_backspace_prefix: Option<Value>,
+    pasted_witness: Option<Value>,
+    retyped_witness: Option<Value>,
+}
+
+impl PhoneFlow {
+    fn step(&mut self, next: PhoneStep) {
+        self.step = next;
+        self.since = Some(Instant::now());
+    }
+    fn waited(&self) -> bool {
+        self.since.is_some_and(|time| time.elapsed() >= INPUT_WAIT)
+    }
+
+    unsafe fn advance(
+        &mut self,
+        h: HWND,
+        s: &State,
+        scenario: &str,
+        painted: LoginPaint,
+    ) -> Result<Option<Value>, String> {
+        use window_welcome::InputKind::{Code, Phone};
+        let frame = s.ctl.snapshot();
+        let Some(model) = s.welcome_model() else {
+            return Ok(None);
+        };
+        if model.page == Page::Connecting
+            || frame.auth == Auth::Starting
+            || frame.busy
+            || s.ctl.has_pending()
+            || s.frame_clock.roles() & welcome_host::WELCOME_MOTION != 0
+            || GetUpdateRect(h, null_mut(), 0) != 0
+        {
+            return Ok(None);
+        }
+        if painted.page != model.page || frame.login_issue.is_some() {
+            return Ok(None);
+        }
+        let layout = s
+            .welcome_layout(h)
+            .ok_or("Phone fixture did not realize its native viewport.")?;
+        let mut client_rect = RECT::default();
+        if GetClientRect(h, &mut client_rect) == 0 {
+            return Err("Could not inspect the delegated native phone viewport.".into());
+        }
+        let client = Rect::from_win(client_rect);
+        let dpi = effective_dpi(h, s.depth);
+        let auth = frame.auth;
+        let attempt = frame.login_attempt;
+        let challenge = frame.login_challenge;
+        let phone = || s.welcome.editor_for(Phone);
+        let code = || s.welcome.editor_for(Code);
+        let require_empty_phone = || -> Result<HWND, String> {
+            let result = phone();
+            verify_login_editor(h, result, &layout, Phone, false)?;
+            if GetWindowTextLengthW(result) != 0 || !code().is_null() {
+                return Err(
+                    "Change Phone retained native phone digits or a previous code EDIT.".into(),
+                );
+            }
+            Ok(result)
+        };
+        let expect_phone = |attempts| {
+            attempt == attempts
+                && challenge == 0
+                && auth == Auth::Phone
+                && model.page == Page::Phone
+        };
+        let expect_code = |attempts| {
+            attempt == attempts && challenge != 0 && auth == Auth::Code && model.page == Page::Code
+        };
+        let pair = |r: Rect| {
+            let (x, y) = midpoint(r);
+            post_local_click(h, x, y)
+        };
+        match self.step {
+            PhoneStep::Initial if expect_phone(1) => {
+                let handle = require_empty_phone()?;
+                if GetForegroundWindow() != h {
+                    SetForegroundWindow(h);
+                }
+                SetFocus(handle);
+                if GetFocus() != handle {
+                    return Err("Could not focus the actual initially blank phone EDIT.".into());
+                }
+                self.initial_prefix = Some(probe_phone_prefix(h, &layout, client, s.colors, dpi)?);
+                post_chars(handle, b"74")?;
+                self.step(PhoneStep::ClearSelection);
+            }
+            PhoneStep::ClearSelection if expect_phone(1) && self.waited() => {
+                let handle = phone();
+                if GetFocus() != handle || GetWindowTextLengthW(handle) != 2 {
+                    return Err(
+                        "The native phone EDIT did not accept its two synthetic digits.".into(),
+                    );
+                }
+                select_all_focused_edit(handle, 2)?;
+                queue_key(handle, VK_DELETE)?;
+                self.step(PhoneStep::PrefixBackspace);
+            }
+            PhoneStep::PrefixBackspace if expect_phone(1) && self.waited() => {
+                let handle = require_empty_phone()?;
+                if GetWindowTextLengthW(handle) != 0 {
+                    return Err("Ctrl+A/Delete did not clear just the phone EDIT digits.".into());
+                }
+                self.after_delete_prefix =
+                    Some(probe_phone_prefix(h, &layout, client, s.colors, dpi)?);
+                // Real EDIT backspace at the start of a blank control cannot
+                // remove the plus drawn in the separate parent field.
+                if PostMessageW(handle, WM_CHAR, 8, 1) == 0 {
+                    return Err("Could not send Backspace to the actual phone EDIT.".into());
+                }
+                self.step(PhoneStep::PasteReady);
+            }
+            PhoneStep::PasteReady if expect_phone(1) && self.waited() => {
+                let handle = require_empty_phone()?;
+                self.after_backspace_prefix =
+                    Some(probe_phone_prefix(h, &layout, client, s.colors, dpi)?);
+                paste_fictional_phone(h, handle)?;
+                self.step(PhoneStep::PastedPaint);
+            }
+            PhoneStep::PastedPaint if expect_phone(1) && self.waited() => {
+                let handle = phone();
+                if GetFocus() != handle || GetWindowTextLengthW(handle) != PHONE_DIGITS {
+                    return Err("The real phone EDIT did not normalize the formatted synthetic paste into its eleven digits.".into());
+                }
+                let child = child_rect(h, handle)
+                    .ok_or("The synthetic phone EDIT child position is unavailable.")?;
+                let mut proof = probe_native_edit(handle, child, s.colors, dpi)?;
+                if proof["font_height_px"].as_i64().unwrap_or(0) < i64::from(paint::px(dpi, 17))
+                    || proof["text_line_height_px"].as_i64().unwrap_or(0)
+                        < i64::from(paint::px(dpi, 17))
+                {
+                    return Err("The actual phone EDIT still uses the old small text line.".into());
+                }
+                proof["border_and_hit_geometry"] = probe_field_border(h, &layout, Phone, s.colors)?;
+                self.pasted_witness = Some(proof);
+                let _ = target(&layout, client, WelcomeHit::Submit)?;
+                self.paint_floor = painted.serial;
+                queue_key(handle, VK_RETURN)?;
+                self.step(PhoneStep::FirstCode);
+            }
+            PhoneStep::FirstCode
+                if expect_code(2) && painted.proves(Page::Code, self.paint_floor) =>
+            {
+                let handle = code();
+                verify_login_editor(h, handle, &layout, Code, false)?;
+                if GetWindowTextLengthW(handle) != 0 || !phone().is_null() {
+                    return Err(
+                        "The first Code page prefilled a code or kept the old phone EDIT.".into(),
+                    );
+                }
+                self.first_change_action = Some(probe_change_phone_action(
+                    h, &layout, client, &model, s.colors, dpi,
+                )?);
+                self.before_code_challenge = challenge;
+                self.first_code_paint = painted.serial;
+                self.paint_floor = painted.serial;
+                SetFocus(handle);
+                queue_key(handle, VK_TAB)?;
+                self.key_tabs = 1;
+                self.step(PhoneStep::KeyboardChange);
+            }
+            PhoneStep::KeyboardChange if expect_code(2) && self.waited() => {
+                if challenge != self.before_code_challenge {
+                    return Err(
+                        "The first code challenge changed before the actual Change Phone action."
+                            .into(),
+                    );
+                }
+                if GetFocus() == h && s.welcome_focused_control() == Some(WelcomeHit::ChangePhone) {
+                    queue_key(h, VK_RETURN)?;
+                    self.step(PhoneStep::FirstPhoneAgain);
+                } else {
+                    if self.key_tabs >= layout.targets().len() + 1 {
+                        return Err("Native keyboard traversal did not reach the actual Change Phone action.".into());
+                    }
+                    let focus = GetFocus();
+                    if focus != h && focus != code() {
+                        return Err("Keyboard traversal escaped the isolated Code panel.".into());
+                    }
+                    queue_key(focus, VK_TAB)?;
+                    self.key_tabs += 1;
+                    self.step(PhoneStep::KeyboardChange);
+                }
+            }
+            PhoneStep::FirstPhoneAgain
+                if expect_phone(2) && painted.proves(Page::Phone, self.paint_floor) =>
+            {
+                let handle = require_empty_phone()?;
+                self.first_return_paint = painted.serial;
+                SetFocus(handle);
+                post_chars(handle, PHONE_TYPED_FIXTURE)?;
+                self.step(PhoneStep::RetypedPaint);
+            }
+            PhoneStep::RetypedPaint if expect_phone(2) && self.waited() => {
+                let handle = phone();
+                if GetFocus() != handle || GetWindowTextLengthW(handle) != PHONE_DIGITS {
+                    return Err("The blank Phone panel did not accept a second fictional number through actual typing.".into());
+                }
+                let child =
+                    child_rect(h, handle).ok_or("The second native phone EDIT is missing.")?;
+                let mut proof = probe_native_edit(handle, child, s.colors, dpi)?;
+                proof["border_and_hit_geometry"] = probe_field_border(h, &layout, Phone, s.colors)?;
+                self.retyped_witness = Some(proof);
+                self.paint_floor = painted.serial;
+                queue_key(handle, VK_RETURN)?;
+                self.step(PhoneStep::SecondCode);
+            }
+            PhoneStep::SecondCode
+                if expect_code(3) && painted.proves(Page::Code, self.paint_floor) =>
+            {
+                if challenge == self.before_code_challenge {
+                    return Err("The second Code page re-used the invalidated challenge.".into());
+                }
+                let handle = code();
+                verify_login_editor(h, handle, &layout, Code, false)?;
+                if GetWindowTextLengthW(handle) != 0 || !phone().is_null() {
+                    return Err(
+                        "The second Code pane retained an old response or phone EDIT.".into(),
+                    );
+                }
+                self.after_code_challenge = challenge;
+                self.second_code_paint = painted.serial;
+                self.paint_floor = painted.serial;
+                self.second_change_action = Some(probe_change_phone_action(
+                    h, &layout, client, &model, s.colors, dpi,
+                )?);
+                pair(target(&layout, client, WelcomeHit::ChangePhone)?)?;
+                self.step(PhoneStep::FinalPhone);
+            }
+            PhoneStep::FinalPhone
+                if expect_phone(3) && painted.proves(Page::Phone, self.paint_floor) =>
+            {
+                let _ = require_empty_phone()?;
+                let prefix = probe_phone_prefix(h, &layout, client, s.colors, dpi)?;
+                let branding = verify_login_paint(
+                    h,
+                    &layout,
+                    client,
+                    model.language,
+                    Page::Phone,
+                    s.colors,
+                    dpi,
+                )?;
+                let scaled = phone_layout_evidence(&model)?;
+                let mut phone_flow = json!({
+                        "initial_native_edit_empty":true,
+                        "separate_prefix_initial":self.initial_prefix,
+                        "separate_prefix_after_real_ctrl_a_delete":self.after_delete_prefix,
+                        "separate_prefix_after_real_backspace":self.after_backspace_prefix,
+                        "separate_prefix_restored":prefix,
+                        "actual_scoped_formatted_paste_normalized":true,
+                        "actual_second_native_typing_normalized":true,
+                        "native_pasted_glyph_caret":self.pasted_witness,
+                        "native_retyped_glyph_caret":self.retyped_witness,
+                        "keyboard_change_phone":true,
+                        "mouse_change_phone":true,
+                        "first_change_phone_render":self.first_change_action,
+                        "second_change_phone_render":self.second_change_action,
+                        "actual_compact_layout":client.h < paint::px(dpi,550) || client.w < paint::px(dpi,440),
+                        "actual_client_size_px":[client.w,client.h],
+                });
+                phone_flow["first_code_challenge_generation"] = json!(self.before_code_challenge);
+                phone_flow["second_code_challenge_generation"] = json!(self.after_code_challenge);
+                phone_flow["final_code_challenge_invalidated"] = json!(challenge == 0);
+                phone_flow["first_code_end_paint"] = json!(self.first_code_paint);
+                phone_flow["first_blank_phone_end_paint"] = json!(self.first_return_paint);
+                phone_flow["second_code_end_paint"] = json!(self.second_code_paint);
+                phone_flow["second_blank_phone_end_paint"] = json!(painted.serial);
+                phone_flow["no_code_entered"] = json!(true);
+                phone_flow["layout_only_dpi_checks"] = json!(scaled);
+                return Ok(Some(json!({
+                    "schema":1,
+                    "status":"passed",
+                    "scenario":scenario,
+                    "ordinary_packaged_launch":true,
+                    "mode":"telegram_read_only",
+                    "transport_boundary":"synthetic_no_network",
+                    "production_configuration_gate":false,
+                    "same_hwnd":true,
+                    "native_end_paint":true,
+                    "first_terminal_page":"phone",
+                    "typed_issue":"none",
+                    "session_authenticated":false,
+                    "search_edit_visible":false,
+                    "credential_edit_visible":true,
+                    "transport_attempts":attempt,
+                    "final_paint_serial":painted.serial,
+                    "theme":if s.colors.dark {"dark"} else {"light"},
+                    "dpi":dpi,
+                    "rendered_controls":branding,
+                    "phone_flow":phone_flow,
+                })));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+fn prefix_and_digits_separate(prefix: Rect, edit: Rect, border: Rect) -> bool {
+    inside(border, prefix)
+        && inside(border, edit)
+        && prefix.right() < edit.x
+        && prefix.y < edit.bottom()
+        && edit.y < prefix.bottom()
+}
+
+unsafe fn probe_phone_prefix(
+    h: HWND,
+    layout: &window_welcome::Layout,
+    client: Rect,
+    p: Palette,
+    dpi: u32,
+) -> Result<Value, String> {
+    use window_welcome::InputKind::Phone;
+    let prefix = layout
+        .phone_prefix()
+        .ok_or("The separate static phone prefix is missing.")?;
+    let edit = numeric_geometry(layout, Phone)?;
+    let border = layout
+        .field_border(Phone)
+        .ok_or("The phone prefix lacked its enclosing native field.")?;
+    let (x, y) = midpoint(prefix);
+    if !inside(client, border)
+        || !prefix_and_digits_separate(prefix, edit, border)
+        || layout.field_hit(x, y) != Some(Phone)
+    {
+        return Err(
+            "The phone prefix overlaps the editable digits or is outside the actual phone hitbox."
+                .into(),
+        );
+    }
+    let view = ClientDc::open(h)?;
+    let evidence = scan(
+        view.1,
+        prefix,
+        p.background,
+        p.text,
+        "Static phone prefix outside native EDIT",
+        dpi,
+        Literal {
+            text: window_welcome::PHONE_PREFIX,
+            layout_box: prefix,
+            dip: 18,
+            weight: 600,
+            center: true,
+            multiline: false,
+        },
+    )?;
+    Ok(json!({
+        "literal": window_welcome::PHONE_PREFIX,
+        "separate_static_glyph": true,
+        "inside_phone_hit_region": true,
+        "width_px": prefix.w,
+        "height_px": prefix.h,
+        "actual_glyph_pixels": evidence.report(),
+    }))
+}
+
+unsafe fn probe_change_phone_action(
+    h: HWND,
+    layout: &window_welcome::Layout,
+    client: Rect,
+    model: &window_welcome::Model<'_>,
+    p: Palette,
+    dpi: u32,
+) -> Result<Value, String> {
+    let change = target(layout, client, WelcomeHit::ChangePhone)?;
+    let submit = target(layout, client, WelcomeHit::Submit)?;
+    if !separated(change, submit) || change.y < submit.bottom() || layout.phone_prefix().is_some() {
+        return Err("Change Phone overlaps the actual Code submit or retained the editable phone projection.".into());
+    }
+    let view = ClientDc::open(h)?;
+    let px = |n| paint::px(dpi, n);
+    let glyph = scan(
+        view.1,
+        change.inset(px(14), px(4)),
+        login_card_matte(p),
+        p.text,
+        "Actual Change Phone action",
+        dpi,
+        Literal {
+            text: window_welcome::button_text(WelcomeHit::ChangePhone, model, false),
+            layout_box: change.inset(px(7), 0),
+            dip: 12,
+            weight: 600,
+            center: true,
+            multiline: false,
+        },
+    )?;
+    Ok(
+        json!({"actual_action_pixels":glyph.report(),"independent_hitbox":true,"height_px":change.h}),
+    )
+}
+
+fn phone_layout_evidence(model: &window_welcome::Model<'_>) -> Result<Vec<Value>, String> {
+    use window_welcome::InputKind::Phone;
+    let mut proofs = Vec::with_capacity(6);
+    for dpi in [120, 144, 192] {
+        let p = |n| paint::px(dpi, n);
+        for (w, h, compact) in [(756, 480, true), (1080, 640, false)] {
+            let client = Rect::new(0, 0, p(w), p(h));
+            let layout = window_welcome::Layout::new(client, dpi, model);
+            let edit = numeric_geometry(&layout, Phone)?;
+            let prefix = layout
+                .phone_prefix()
+                .ok_or("The scaled layout lost its separate phone prefix.")?;
+            let border = layout
+                .field_border(Phone)
+                .ok_or("The scaled phone field is missing.")?;
+            let (x, y) = midpoint(prefix);
+            if edit.h < p(24)
+                || !inside(client, border)
+                || !prefix_and_digits_separate(prefix, edit, border)
+                || layout.field_hit(x, y) != Some(Phone)
+            {
+                return Err(format!(
+                    "Phone prefix or digits clipped/overlapped in the {dpi} DPI compact={compact} layout."
+                ));
+            }
+            let _ = target(&layout, client, WelcomeHit::Submit)?;
+            proofs.push(json!({"dpi":dpi,"compact":compact,"prefix_inside_field":true,"edit_height_px":edit.h}));
+        }
+    }
+    Ok(proofs)
+}
+
+struct OpenTestClipboard;
+impl Drop for OpenTestClipboard {
+    fn drop(&mut self) {
+        unsafe { CloseClipboard() };
+    }
+}
+struct FixtureClipboardWrite {
+    owner: HWND,
+    sequence: u32,
+}
+impl FixtureClipboardWrite {
+    unsafe fn clear_ours(&self) -> bool {
+        if OpenClipboard(self.owner) == 0 {
+            return false;
+        }
+        let _close = OpenTestClipboard;
+        GetClipboardOwner() == self.owner
+            && GetClipboardSequenceNumber() == self.sequence
+            && EmptyClipboard() != 0
+    }
+}
+impl Drop for FixtureClipboardWrite {
+    fn drop(&mut self) {
+        if self.sequence != 0 {
+            unsafe { self.clear_ours() };
+        }
+    }
+}
+
+unsafe fn paste_fictional_phone(owner: HWND, edit: HWND) -> Result<(), String> {
+    // The mock is allowed to use a completely empty clipboard on the
+    // dedicated CI desktop. Never read formats/contents beyond the count,
+    // never replace pre-existing content, and remove only our exact version.
+    if GetFocus() != edit || OpenClipboard(owner) == 0 {
+        return Err("The isolated phone paste fixture could not open an empty clipboard.".into());
+    }
+    let open = OpenTestClipboard;
+    SetLastError(0);
+    if CountClipboardFormats() != 0 || GetLastError() != 0 || EmptyClipboard() == 0 {
+        return Err("The isolated phone fixture left pre-existing/unavailable clipboard contents untouched.".into());
+    }
+    let fixture = wide(PHONE_PASTE_FIXTURE);
+    let handle = GlobalAlloc(GMEM_MOVEABLE, fixture.len() * size_of::<u16>());
+    if handle.is_null() {
+        return Err("Could not allocate the synthetic clipboard payload.".into());
+    }
+    let ptr = GlobalLock(handle).cast::<u16>();
+    if ptr.is_null() {
+        GlobalFree(handle);
+        return Err("Could not access the synthetic clipboard payload.".into());
+    }
+    std::ptr::copy_nonoverlapping(fixture.as_ptr(), ptr, fixture.len());
+    GlobalUnlock(handle);
+    const CF_UNICODE_TEXT: u32 = 13;
+    if SetClipboardData(CF_UNICODE_TEXT, handle).is_null() {
+        GlobalFree(handle);
+        return Err("Could not publish the isolated synthetic paste payload.".into());
+    }
+    drop(open);
+    let mut payload = FixtureClipboardWrite {
+        owner,
+        sequence: GetClipboardSequenceNumber(),
+    };
+    if payload.sequence == 0 || GetClipboardOwner() != owner {
+        return Err("The isolated clipboard ownership changed before the fictional paste.".into());
+    }
+    SendMessageW(edit, WM_PASTE, 0, 0);
+    if !payload.clear_ours() {
+        return Err("The isolated clipboard changed during synthetic paste; no other clipboard content was cleared.".into());
+    }
+    payload.sequence = 0;
+    Ok(())
+}
+
 const fn login_terminal(case: LoginStartupCase) -> (Page, Auth, Option<LoginIssue>, u64) {
     match case {
         LoginStartupCase::MissingConfigFresh => (
@@ -1082,7 +1638,9 @@ const fn login_terminal(case: LoginStartupCase) -> (Page, Auth, Option<LoginIssu
             Some(LoginIssue::ConnectionUnavailable),
             1,
         ),
-        LoginStartupCase::PhoneReady => (Page::Phone, Auth::Phone, None, 1),
+        LoginStartupCase::PhoneReady | LoginStartupCase::PhoneReadyDark => {
+            (Page::Phone, Auth::Phone, None, 1)
+        }
     }
 }
 
@@ -1114,6 +1672,7 @@ pub(super) struct LoginStartupSmoke {
     language_popup: LanguagePopupProof,
     config_evidence: Option<Value>,
     language_evidence: Option<Value>,
+    phone_flow: PhoneFlow,
 }
 
 impl LoginStartupSmoke {
@@ -1127,6 +1686,7 @@ impl LoginStartupSmoke {
             language_popup: LanguagePopupProof::default(),
             config_evidence: None,
             language_evidence: None,
+            phone_flow: PhoneFlow::default(),
         }
     }
 
@@ -1151,21 +1711,28 @@ impl LoginStartupSmoke {
         }
         if self.started.elapsed() >= LOGIN_TIMEOUT {
             return Err(format!(
-                "Login proof {} timed out: auth={:?}, typed issue={:?}, attempt={}, painted={painted:?}, retry posted={}.",
+                "Login proof {} timed out: auth={:?}, typed issue={:?}, attempt={}, painted={painted:?}, retry posted={}, phone step={:?}, phone challenge={}.",
                 self.case.label(),
                 frame.auth,
                 frame.login_issue,
                 frame.login_attempt,
-                self.retry.is_some()
+                self.retry.is_some(),
+                self.phone_flow.step,
+                frame.login_challenge
             ));
         }
+        let phone_case = matches!(
+            self.case,
+            LoginStartupCase::PhoneReady | LoginStartupCase::PhoneReadyDark
+        );
         if frame.ready
             || frame.catalog_loaded
             || frame.qr.is_some()
             || !frame.rows.is_empty()
             || !frame.folders.is_empty()
             || frame.transfer_notice.is_some()
-            || !matches!(frame.auth, Auth::Starting | Auth::Unavailable | Auth::Phone)
+            || !(matches!(frame.auth, Auth::Starting | Auth::Unavailable | Auth::Phone)
+                || phone_case && frame.auth == Auth::Code)
         {
             return Err("The isolated login proof unexpectedly exposed account/catalog data or a credential challenge.".into());
         }
@@ -1184,6 +1751,10 @@ impl LoginStartupSmoke {
             );
         }
         let painted = painted.unwrap();
+        if phone_case {
+            return self.phone_flow.advance(h, s, self.case.label(), painted);
+        }
+
         let (page, auth, issue, first_attempts) = login_terminal(self.case);
         if let Some(retry) = self.retry.as_mut()
             && painted.proves(Page::Connecting, retry.initial.serial)
@@ -1255,11 +1826,7 @@ impl LoginStartupSmoke {
         }
         let mut reference =
             verify_login_paint(h, &layout, client, model.language, page, s.colors, dpi)?;
-        if self.case == LoginStartupCase::PhoneReady {
-            verify_login_editor(h, editor, &layout, window_welcome::InputKind::Phone, false)?;
-            let _ = target(&layout, client, WelcomeHit::Submit)?;
-            reference["phone_edit_visible"] = Value::Bool(true);
-        } else {
+        {
             if model.can_qr
                 || frame.permits("login_qr")
                 || layout.targets().iter().any(|target| {
@@ -2131,5 +2698,34 @@ mod tests {
             Some(Rect::new(1084, 286, 192, 360))
         );
         assert!(expected_popup_box(upper, Rect::new(0, 0, 60, 36), 96).is_none());
+    }
+
+    #[test]
+    fn phone_prefix_must_live_in_same_field_but_not_in_edit_layout() {
+        let border = Rect::new(10, 10, 200, 44);
+        let prefix = Rect::new(21, 16, 16, 30);
+        assert!(prefix_and_digits_separate(
+            prefix,
+            Rect::new(44, 15, 150, 29),
+            border
+        ));
+        assert!(!prefix_and_digits_separate(
+            prefix,
+            Rect::new(33, 15, 150, 29),
+            border
+        ));
+        assert!(!prefix_and_digits_separate(
+            prefix,
+            Rect::new(44, 5, 150, 19),
+            border
+        ));
+    }
+
+    #[test]
+    fn both_mock_themes_start_at_phone_before_any_challenge() {
+        assert_eq!(
+            login_terminal(LoginStartupCase::PhoneReady),
+            login_terminal(LoginStartupCase::PhoneReadyDark),
+        );
     }
 }
