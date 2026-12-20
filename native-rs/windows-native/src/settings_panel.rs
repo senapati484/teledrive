@@ -19,7 +19,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 #[cfg(windows)]
-use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsHit {
@@ -253,6 +253,15 @@ enum Item {
     Swatch(Rect, Theme),
 }
 impl Item {
+    #[cfg(windows)]
+    fn bounds(&self) -> Rect {
+        match self {
+            Self::Surface(r, ..) | Self::Text(r, ..) | Self::Glyph(r, ..) | Self::Swatch(r, ..) => {
+                *r
+            }
+        }
+    }
+
     fn moved_y(&mut self, dy: i32) {
         let r = match self {
             Self::Surface(r, ..) | Self::Text(r, ..) | Self::Glyph(r, ..) | Self::Swatch(r, ..) => {
@@ -375,7 +384,10 @@ pub struct SettingsLayout {
     static_items: Vec<Item>,
     body_items: Vec<Item>,
     targets: Vec<SettingsTarget>,
+    static_target_count: usize,
     scrollbar: Option<SettingsScrollbar>,
+    motion_content: Option<Rect>,
+    sheet_contour: Option<(Rect, i32)>,
 }
 impl SettingsLayout {
     pub fn new(
@@ -492,6 +504,8 @@ impl SettingsLayout {
             .collect();
         let mut body = Layer::default();
         let full_height;
+        let mut motion_content = None;
+        let mut sheet_contour = None;
         if menu {
             let y = below + p(8);
             for (i, tab) in sections.iter().copied().enumerate() {
@@ -558,6 +572,9 @@ impl SettingsLayout {
                 Tone::Surface,
                 (!compact).then_some(Tone::Border),
             );
+            if !compact && sheet.w > 0 && sheet.h > 0 {
+                sheet_contour = Some((sheet, p(20)));
+            }
             let pad = p(if compact { 16 } else { 24 });
             let mut flow = Flow {
                 items: &mut body,
@@ -568,11 +585,19 @@ impl SettingsLayout {
                 s,
                 c,
             };
+            let top = flow.y;
             flow.section(section, backup, proxy);
+            let box_height = flow.y.saturating_sub(top);
+            if flow.w > 0 && box_height > 0 {
+                motion_content = Some(Rect::new(flow.x, top, flow.w, box_height));
+            }
             full_height = (flow.y + pad - viewport.y).max(0);
         }
         let max_scroll = (full_height - viewport.h).max(0);
         let scroll = scroll.clamp(0, max_scroll);
+        if let Some(content) = &mut motion_content {
+            content.y = content.y.saturating_sub(scroll);
+        }
         for i in &mut body.items {
             i.moved_y(-scroll);
         }
@@ -583,6 +608,7 @@ impl SettingsLayout {
                 Some(t)
             })
             .collect();
+        let static_target_count = targets.len();
         targets.extend(body.targets.into_iter().filter_map(|mut t| {
             t.rect.y = t.rect.y.saturating_sub(scroll);
             t.rect = intersection(viewport, t.rect)?;
@@ -600,9 +626,26 @@ impl SettingsLayout {
             static_items: chrome.items,
             body_items: body.items,
             targets,
+            static_target_count,
             scrollbar,
+            motion_content,
+            sheet_contour,
         }
     }
+
+    /// The original keyed max-w-4xl wrapper, in client pixels. Its full
+    /// un-clipped box supplies the transform origin even when scrolled;
+    /// the compact section-picker has no such wrapper mounted.
+    pub fn motion_content(&self) -> Option<Rect> {
+        self.motion_content
+    }
+
+    /// The exact outer desktop sheet and radius used by the fixed painter.
+    /// The compact sheet has no rounded desktop contour.
+    pub fn sheet_contour(&self) -> Option<(Rect, i32)> {
+        self.sheet_contour
+    }
+
     pub fn scrollbar(&self) -> Option<SettingsScrollbar> {
         self.scrollbar
     }
@@ -2271,8 +2314,8 @@ impl Drop for Fonts {
         }
     }
 }
-/// Paint the already-computed layout in a valid native WM_PAINT device context.
-/// The optional target is a host-managed, visible keyboard focus ring.
+/// Paint the complete static layout (including compact navigation) on a
+/// valid native WM_PAINT device context.
 #[cfg(windows)]
 pub unsafe fn draw(
     dc: HDC,
@@ -2281,57 +2324,136 @@ pub unsafe fn draw(
     palette: Palette,
     focused: Option<SettingsHit>,
 ) {
-    if dc.is_null() {
-        return;
-    }
-    let fonts = Fonts::new(l.dpi);
-    let saved = unsafe { SaveDC(dc) };
-    if saved == 0 {
-        return;
-    }
     unsafe {
-        let client = l.client;
-        if client.w <= 0
-            || client.h <= 0
-            || IntersectClipRect(dc, client.x, client.y, right(client), bottom(client)) <= 1
-        {
-            RestoreDC(dc, saved);
-            return;
-        }
-        SetBkMode(dc, TRANSPARENT as i32);
-        draw_items(dc, &l.static_items, l.dpi, palette, &fonts);
-        let clip = SaveDC(dc);
-        if clip != 0 {
-            let v = l.viewport;
-            if v.w > 0 && v.h > 0 && IntersectClipRect(dc, v.x, v.y, right(v), bottom(v)) > 1 {
-                draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
-                if let Some(scrollbar) = l.scrollbar() {
-                    let p = |n| px(l.dpi, n);
-                    let rail = scrollbar.track.inset(p(3), 0);
-                    let thumb = scrollbar.thumb.inset(p(2), 0);
-                    shape(dc, rail, p(3), palette.muted, None);
-                    shape(
-                        dc,
-                        thumb,
-                        p(4),
-                        crate::theme::mix(palette.border, palette.secondary_text, 48),
-                        None,
-                    );
-                }
-            }
-            RestoreDC(dc, clip);
-        }
-        if let Some(t) = l.targets.iter().find(|t| Some(t.hit) == focused) {
-            let r = t.rect.inset(px(l.dpi, 2), px(l.dpi, 2));
-            let r = r.win();
-            DrawFocusRect(dc, &r);
-        }
-        RestoreDC(dc, saved);
+        draw_layers(dc, l, palette, focused, PanelPaint::Complete);
     }
 }
+
+/// Paint the stationary header, sidebar, sheet contour, focus and scroll rail.
+/// The dynamic body is deliberately absent from this backing pass.
+#[cfg(windows)]
+pub unsafe fn draw_chrome(
+    dc: HDC,
+    l: &SettingsLayout,
+    palette: Palette,
+    focused: Option<SettingsHit>,
+) -> bool {
+    unsafe { draw_layers(dc, l, palette, focused, PanelPaint::Chrome) }
+}
+
+/// Paint only keyed panel items. The compositor has sized and clipped the
+/// source; pre-clipping to the viewport here would lose pixels translated
+/// back into view from just above its top edge.
+#[cfg(windows)]
+pub unsafe fn draw_body(
+    dc: HDC,
+    l: &SettingsLayout,
+    palette: Palette,
+    focused: Option<SettingsHit>,
+) -> bool {
+    unsafe { draw_layers(dc, l, palette, focused, PanelPaint::CapturedBody) }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelPaint {
+    Complete,
+    Chrome,
+    CapturedBody,
+}
+
+#[cfg(windows)]
+unsafe fn draw_layers(
+    dc: HDC,
+    l: &SettingsLayout,
+    palette: Palette,
+    focused: Option<SettingsHit>,
+    paint: PanelPaint,
+) -> bool {
+    if dc.is_null() {
+        return false;
+    }
+    let saved = unsafe { SaveDC(dc) };
+    if saved == 0 {
+        return false;
+    }
+    unsafe {
+        let fonts = Fonts::new(l.dpi);
+        SetBkMode(dc, TRANSPARENT as i32);
+        if paint == PanelPaint::CapturedBody {
+            draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
+            draw_panel_focus(dc, &l.targets[l.static_target_count..], l.dpi, focused);
+        } else {
+            let client = l.client;
+            if client.w <= 0
+                || client.h <= 0
+                || IntersectClipRect(dc, client.x, client.y, right(client), bottom(client)) <= 1
+            {
+                RestoreDC(dc, saved);
+                return false;
+            }
+            draw_items(dc, &l.static_items, l.dpi, palette, &fonts);
+            let clip = SaveDC(dc);
+            if clip != 0 {
+                let v = l.viewport;
+                if v.w > 0 && v.h > 0 && IntersectClipRect(dc, v.x, v.y, right(v), bottom(v)) > 1 {
+                    if paint == PanelPaint::Complete {
+                        draw_items(dc, &l.body_items, l.dpi, palette, &fonts);
+                    }
+                    if let Some(scrollbar) = l.scrollbar() {
+                        let p = |n| px(l.dpi, n);
+                        let rail = scrollbar.track.inset(p(3), 0);
+                        let thumb = scrollbar.thumb.inset(p(2), 0);
+                        shape(dc, rail, p(3), palette.muted, None);
+                        shape(
+                            dc,
+                            thumb,
+                            p(4),
+                            crate::theme::mix(palette.border, palette.secondary_text, 48),
+                            None,
+                        );
+                    }
+                }
+                RestoreDC(dc, clip);
+            }
+            let targets = if paint == PanelPaint::Complete {
+                &l.targets
+            } else {
+                &l.targets[..l.static_target_count]
+            };
+            draw_panel_focus(dc, targets, l.dpi, focused);
+        }
+        RestoreDC(dc, saved) != 0
+    }
+}
+
+#[cfg(windows)]
+unsafe fn draw_panel_focus(
+    dc: HDC,
+    targets: &[SettingsTarget],
+    dpi: u32,
+    focused: Option<SettingsHit>,
+) {
+    if let Some(t) = targets.iter().find(|t| Some(t.hit) == focused) {
+        let r = t.rect.inset(px(dpi, 2), px(dpi, 2)).win();
+        unsafe { DrawFocusRect(dc, &r) };
+    }
+}
+
 #[cfg(windows)]
 unsafe fn draw_items(dc: HDC, items: &[Item], dpi: u32, p: Palette, f: &Fonts) {
+    let mut raw_clip = RECT::default();
+    let clip = match unsafe { GetClipBox(dc, &mut raw_clip) } {
+        0 => None, // GDI query error: keep the ordinary draw fallback
+        1 => return,
+        _ => Some(Rect::from_win(raw_clip)),
+    };
     for i in items {
+        // In particular, do not allocate rounded-card raster buffers for
+        // items outside the inverse-clipped source or current dirty area.
+        if clip.is_some_and(|r| intersection(r, i.bounds()).is_none()) {
+            continue;
+        }
         unsafe {
             match i {
                 Item::Surface(r, round, fill, stroke) => {
@@ -2503,6 +2625,73 @@ mod tests {
         s.capabilities.settings = true;
         s
     }
+    #[test]
+    fn all_original_settings_sections_have_a_real_natural_motion_box() {
+        let s = snapshot();
+        assert_eq!(SECTIONS.len(), 9);
+        for &section in SECTIONS {
+            for dpi in [96, 120, 144] {
+                let p = |value| px(dpi, value);
+                let client = Rect::new(0, 0, p(1920), p(740));
+                let cap = PanelCaps {
+                    network: true,
+                    ..PanelCaps::default()
+                };
+                let layout = SettingsLayout::new(client, dpi, section, 0, &s, cap);
+                let pane = layout
+                    .motion_content()
+                    .expect("section owns its max-w-4xl box");
+                assert_eq!(layout.section, section);
+                assert_eq!(
+                    (pane.x, pane.y),
+                    (layout.viewport.x + p(24), layout.viewport.y + p(24))
+                );
+                assert_eq!(pane.w, p(896));
+                assert!(pane.h >= p(78));
+                assert!(layout.body_items.iter().any(|item| matches!(
+                    item,
+                    Item::Text(r, _, Type::Title, _, _, _) if r.x == pane.x && r.y == pane.y
+                )));
+                let (sheet, radius) = layout.sheet_contour().expect("rounded desktop sheet");
+                assert_eq!(sheet.inset(p(1), p(1)), layout.viewport);
+                assert_eq!(radius, p(20));
+                assert!(
+                    layout.targets[..layout.static_target_count]
+                        .iter()
+                        .any(|candidate| candidate.hit == SettingsHit::Navigate(section))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flow_origin_tracks_scroll_but_compact_navigation_has_no_animated_box() {
+        let s = snapshot();
+        let rect = Rect::new(0, 0, 580, 460);
+        let cap = PanelCaps {
+            compact_menu: true,
+            network: true,
+            ..PanelCaps::default()
+        };
+        let menu = SettingsLayout::new(rect, 96, Section::Language, 0, &s, cap);
+        assert!(menu.compact);
+        assert_eq!(menu.motion_content(), None);
+        assert_eq!(menu.sheet_contour(), None);
+        let content = PanelCaps {
+            compact_menu: false,
+            ..cap
+        };
+        let top = SettingsLayout::new(rect, 96, Section::Language, 0, &s, content);
+        let scrolled = SettingsLayout::new(rect, 96, Section::Language, 82, &s, content);
+        let a = top.motion_content().unwrap();
+        let b = scrolled.motion_content().unwrap();
+        assert!(scrolled.scroll > 0);
+        assert_eq!((a.x, a.w, a.h), (b.x, b.w, b.h));
+        assert_eq!(a.y - b.y, scrolled.scroll);
+        assert_eq!(top.viewport, scrolled.viewport);
+        assert_eq!(scrolled.sheet_contour(), None);
+    }
+
     #[test]
     fn header_and_status_glyphs_do_not_have_a_badge_behind_them() {
         let s = snapshot();
