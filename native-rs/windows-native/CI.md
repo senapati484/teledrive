@@ -20,7 +20,7 @@ platform builds can coexist on `rust-port`.
    import and reject blocked ordinary **or delay-load** DLL imports, malformed
    tables, a CLR image, and raw embedded HTML document markers. See Microsoft’s
    [PE format reference](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
-4. Stage exactly three files: `re-teledrive-native.exe`, `LICENSE` and
+4. Stage exactly four files: `re-teledrive-native.exe`, `LICENSE`, `ICON-SOURCES.md` and
    `START-RU.md`. The quickstart points to the exact matching fork commit.
 5. Launch the **staged executable** outside the repository with
    `--smoke-test --profile <absolute disposable directory>`, without Telegram
@@ -39,7 +39,7 @@ platform builds can coexist on `rust-port`.
    Schema 1 requires `status: "passed"`, `offline_ready: true`, the exact sequence
    `["grow","shrink","maximize","restore"]`, and `paint_checks`, `edit_checks`,
    `hit_checks` and `pixel_checks` integer counts of at least four. The reports
-   stay in runner temporary storage; the three-file ZIP uploads
+   stay in runner temporary storage; the four-file ZIP uploads
    only after all gates pass. Find it in **Artifacts**, not **Releases**.
 
 The checks catch accidental reintroduction of known web shells; they do not
