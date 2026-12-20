@@ -1,5 +1,12 @@
 //! Direct desktop session. No listener, URL, WebView, or runtime asset bundle.
 pub use crate::storage::SyncInterval;
+#[path = "native_folder.rs"]
+pub(crate) mod native_folder;
+pub use native_folder::{
+    LOCAL_FOLDER_MAX_DEPTH, LOCAL_FOLDER_MAX_ENTRIES, LOCAL_FOLDER_MAX_FILE_BYTES,
+    LOCAL_FOLDER_MAX_TOTAL_BYTES, LocalFolderEntry, LocalFolderImportError,
+    LocalFolderImportReport, LocalFolderTree, valid_local_folder_component,
+};
 #[cfg(feature = "native-thumbnails")]
 #[path = "native_thumbnail.rs"]
 mod native_thumbnail;
@@ -209,6 +216,17 @@ impl Session {
         folder_id: Option<&str>,
     ) -> Result<Value, SessionError> {
         self.app.native_upload(local_read_path, folder_id).await
+    }
+
+    /// Atomically adds a complete tree and its empty folders to the local
+    /// catalog. The selected sources are consumed open handles, never paths.
+    /// Live (including recovery) rejects this before inspecting the tree.
+    pub async fn import_local_folder(
+        &mut self,
+        tree: LocalFolderTree,
+        folder_id: Option<&str>,
+    ) -> Result<LocalFolderImportReport, SessionError> {
+        self.app.native_import_local_folder(tree, folder_id).await
     }
 
     /// Streams to a disposable file in the chosen directory then publishes

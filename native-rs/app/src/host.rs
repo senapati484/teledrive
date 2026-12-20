@@ -1,6 +1,9 @@
 use crate::{
     E,
-    native_session::{ConnectionRoute, OwnedConnectionRoute},
+    native_session::{
+        ConnectionRoute, LocalFolderImportError, LocalFolderImportReport, LocalFolderTree,
+        OwnedConnectionRoute, native_folder,
+    },
     remote, storage,
 };
 use axum::{
@@ -730,6 +733,31 @@ impl App {
         }
         Ok(json!({"ok":true,"id":id,"size":expected}))
     }
+    pub(crate) async fn native_import_local_folder(
+        &mut self,
+        tree: LocalFolderTree,
+        folder_id: Option<&str>,
+    ) -> Result<LocalFolderImportReport, E> {
+        if self.live_requested
+            || self.telegram.is_some()
+            || self.writable
+            || self.auth != "ready"
+            || !self.loaded
+        {
+            return Err("folder import is available only in the offline local drive".into());
+        }
+        let plan = native_folder::plan(&self.files, folder_id, tree, now())?;
+        let stage = plan.stage(&self.profile).await?;
+        let mut next = self.files.clone();
+        next.try_reserve_exact(stage.count())?;
+        let (records, report) = stage.into_catalog_additions();
+        next.extend(records);
+        if self.save(next).await.is_err() {
+            return Err(LocalFolderImportError::PublicationUnverified.into());
+        }
+        Ok(report)
+    }
+
     async fn save(&mut self, next: Vec<cat::TeleFile>) -> Result<(), E> {
         if let Some(t) = &self.telegram {
             if !self.writable {
