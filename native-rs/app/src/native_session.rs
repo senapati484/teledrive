@@ -187,11 +187,12 @@ impl std::fmt::Display for NativeWriteIssue {
 }
 impl std::error::Error for NativeWriteIssue {}
 
-/// The scope a verified native user is asked to grant. The limited mode
-/// writes only the original folder metadata; never plaintext file payloads.
+/// Maximum scope of a verified native session. Protected catalogs never
+/// permit changes to existing entries. Only explicit opt-out permits new media.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeWriteLevel {
     Full,
+    AppendOnly,
     FoldersOnly,
 }
 impl NativeWriteLevel {
@@ -207,7 +208,9 @@ impl NativeWriteLevel {
                     | "trash"
                     | "restore"
                     | "load_file"
+                    | "upload"
             ),
+            Self::AppendOnly => matches!(action, "create_folder" | "upload"),
             Self::FoldersOnly => action == "create_folder",
         }
     }

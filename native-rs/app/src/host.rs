@@ -1129,7 +1129,7 @@ impl App {
             }
             let c = self.channel.as_ref().ok_or("no channel")?;
             if let Some(binding) = self.native_write_binding
-                && binding.level == NativeWriteLevel::FoldersOnly
+                && binding.level != NativeWriteLevel::Full
             {
                 if !crate::commit::is_native_folder_append(
                     &self.snapshot,

@@ -159,14 +159,20 @@ fn native_snapshot(
                 .iter()
                 .any(|f| f.0.get("enc").is_some_and(|value| !value.is_null()))
     });
-    Ok((
-        snap,
-        if protected {
-            NativeWriteLevel::FoldersOnly
-        } else {
-            NativeWriteLevel::Full
-        },
-    ))
+    let level = if !protected {
+        NativeWriteLevel::Full
+    } else if snap
+        .first()
+        .and_then(|r| r.chunk.e2ee.as_ref())
+        .and_then(|v| v.get("encryptNewUploads"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(false)
+    {
+        NativeWriteLevel::AppendOnly
+    } else {
+        NativeWriteLevel::FoldersOnly
+    };
+    Ok((snap, level))
 }
 
 /// Read and validate an existing owned catalog, never post/pin/initialize.
@@ -306,8 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn original_vault_catalog_adds_only_an_ordinary_folder_without_modifying_any_protected_record()
-    {
+    fn vault_with_new_encryption_disabled_allows_uploads_but_not_edits() {
         const CHANNEL: i64 = -1_234_567_890_123;
         let protected_file: TeleFile = serde_json::from_value(serde_json::json!({
             "id":"fixture", "name":"unchanged.txt", "folderPath":"/", "channelId":CHANNEL.to_string(),
@@ -325,10 +330,10 @@ mod tests {
         chunk.e2ee = Some(vault.clone());
         chunk.extra.insert("futureHeader".into(), 1.into());
         let (base, level) = native_snapshot(&[fixture(chunk.clone(), 1)]).unwrap();
-        assert_eq!(level, NativeWriteLevel::FoldersOnly);
+        assert_eq!(level, NativeWriteLevel::AppendOnly);
         assert!(level.allows("create_folder"));
+        assert!(level.allows("upload"));
         for action in [
-            "upload",
             "load_file",
             "rename",
             "archive",
@@ -339,6 +344,16 @@ mod tests {
             "star",
         ] {
             assert!(!level.allows(action), "{action} changed scope");
+        }
+        for flag in [Some(true), None] {
+            let object = chunk.e2ee.as_mut().unwrap().as_object_mut().unwrap();
+            object.remove("encryptNewUploads");
+            if let Some(value) = flag {
+                object.insert("encryptNewUploads".into(), value.into());
+            }
+            let limited = native_snapshot(&[fixture(chunk.clone(), 1)]).unwrap().1;
+            assert_eq!(limited, NativeWriteLevel::FoldersOnly);
+            assert!(!limited.allows("upload"));
         }
         chunk.e2ee = None;
         assert_eq!(
