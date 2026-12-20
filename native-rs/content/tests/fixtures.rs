@@ -383,3 +383,108 @@ fn text_handles_boms_and_binary() {
     assert_eq!(decode_text(&[0xef, 0xbb, 0xbf, 65]).unwrap(), "A");
     assert!(decode_text(b"a\0b").is_err());
 }
+
+#[test]
+fn formatted_html_is_inert_and_preserves_structure() {
+    use re_teledrive_content::preview::render_markup;
+    let source=br#"<h1 style="color:red" id="abc">Hello &amp; bye</h1><form method="post" action="/send"><input name="q"></form><p onfocus="x()"><a href="https://example.test" target="_blank">link words</a> and <strong>bold</strong><img src="/private"></p><script>not here</script><style>css not here</style><iframe srcdoc="secret"></iframe><svg><text>no SVG</text></svg><link rel="stylesheet" href="x"><meta http-equiv="refresh" content="0;URL=/next"><table><tr><td>Cell</td></tr></table>"#;
+    let html = render_markup("a.HTML", source).unwrap().unwrap();
+    assert!(html.contains("<h1>Hello &amp; bye</h1>"));
+    assert!(html.contains("<a>link words</a> and <strong>bold</strong>"));
+    assert!(html.contains("<td>Cell</td>"));
+    for word in [
+        "style=",
+        "id=",
+        "href=",
+        "target=",
+        "onfocus",
+        "src",
+        "img",
+        "form",
+        "script",
+        "not here",
+        "no SVG",
+        "http-equiv",
+        "ssheet",
+    ] {
+        assert!(!html.contains(word), "{word}: {html}");
+    }
+}
+
+#[test]
+fn formatted_markdown_is_inert_and_bounded() {
+    use re_teledrive_content::preview::{render_markup, MAX_MARKUP_BYTES};
+    let text=b"# Title\n\n**strong** and `code`\n\n[link](/app/path)\n\n| H |\n|---|\n| 4 |\n\n- [x] checked\n\n<iframe src='/somewhere'></iframe>";
+    let html = render_markup("a.md", text).unwrap().unwrap();
+    assert!(html.contains("<h1>Title</h1>"));
+    assert!(html.contains("<strong>strong</strong> and <code>code</code>"));
+    assert!(html.contains("<a>link</a>"));
+    assert!(html.contains("<td>4</td>"));
+    assert!(html.contains("☑ checked"));
+    assert!(html.contains("&lt;iframe"));
+    assert!(!html.contains("<iframe"));
+    assert!(render_markup("a.md", &vec![b'x'; MAX_MARKUP_BYTES + 1]).is_err());
+    assert!(render_markup("sample.txt", b"# header").unwrap().is_none());
+}
+
+#[test]
+fn text_edit_is_strict_revision_checked_and_encoding_preserved() {
+    use re_teledrive_content::preview::{
+        editable_text, replacement_text, TextEncoding, MAX_EDIT_BYTES,
+    };
+    let old = [0xfe, 0xff, 0, 65, 0, 10];
+    let opened = editable_text("report.txt", "text/plain", &old).unwrap();
+    assert_eq!(opened.text, "A\n");
+    assert_eq!(opened.encoding, TextEncoding::Utf16Be);
+    assert_eq!(
+        replacement_text("report.txt", "text/plain", &old, &opened.revision, "Б!").unwrap(),
+        vec![0xfe, 0xff, 4, 17, 0, 33]
+    );
+    assert_eq!(
+        replacement_text("report.txt", "text/plain", b"other", &opened.revision, "X")
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert!(editable_text("f.pdf", "text/plain", b"%PDF").is_err());
+    assert!(editable_text("f.txt", "text/plain", b"a\0b").is_err());
+    assert!(editable_text("f.txt", "text/plain", b"\xff").is_err());
+    assert!(editable_text("f.txt", "text/plain", &[0xff, 0xfe, 0]).is_err());
+    assert!(replacement_text(
+        "report.txt",
+        "text/plain",
+        &old,
+        &opened.revision,
+        &"x".repeat(MAX_EDIT_BYTES)
+    )
+    .is_err());
+    assert!(editable_text(".gitignore", "application/octet-stream", b"/build\n").is_ok());
+}
+
+#[test]
+fn duplicate_zip_paths_are_not_an_extraction_choice() {
+    let mut bytes = zipfiles(&[("a", "one"), ("b", "two")]);
+    let directory_headers: Vec<_> = memchr::memmem::find_iter(&bytes, b"PK\x01\x02").collect();
+    assert_eq!(directory_headers.len(), 2);
+    bytes[directory_headers[1] + 46] = b'a';
+    assert!(archive::list("ambiguous.zip", &bytes).is_err());
+    assert!(archive::member("ambiguous.zip", &bytes, "a").is_err());
+}
+
+#[test]
+fn filesystem_root_watcher_events_reverify_nested_files() {
+    let mut manifest = Manifest::empty("42");
+    manifest.entries.insert("/home/sample".into(), entry(7));
+    let file = WalkedFile {
+        abs_path: "/home/sample".into(),
+        rel_path: "home/sample".into(),
+        size: 4,
+        mtime_ms: 1.,
+    };
+    assert_eq!(
+        diff(&manifest, &[file], &["/".into()], false)
+            .to_upload
+            .len(),
+        1
+    );
+}

@@ -7,7 +7,7 @@ mod preview;
 mod settings;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet};
 use wasm_bindgen::{prelude::*, JsCast};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Element, Event, HtmlDialogElement, HtmlInputElement, HtmlSelectElement};
@@ -40,10 +40,12 @@ pub enum Overlay {
     Menu(String),
     Text(String, Option<String>),
     Confirm(String, Option<String>),
+    ConfirmSelection(String, Vec<String>),
+    Shortcuts,
     Detail(String),
     Preview(String, Value),
     Move {
-        id: String,
+        ids: Vec<String>,
         path: Vec<(String, String)>,
         folders: Vec<Item>,
     },
@@ -60,6 +62,8 @@ pub struct App {
     path: Vec<(String, String)>,
     query: String,
     items: Vec<Item>,
+    selected: BTreeSet<String>,
+    anchor: Option<String>,
     caps: Vec<String>,
     error: Option<String>,
     name: Option<String>,
@@ -96,7 +100,35 @@ impl App {
     fn folder(&self) -> Option<&str> {
         self.path.last().map(|p| p.0.as_str())
     }
+    fn clear_selected(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+    }
+    fn selection_limit(&self) -> usize {
+        if self.mode == "telegram" {
+            12
+        } else {
+            100
+        }
+    }
+    fn permits(&self, op: &str) -> bool {
+        if !self.can(op) {
+            return false;
+        }
+        match op {
+            "delete" | "restore" => self.scope == "trash",
+            "rename" | "move" | "star" | "archive" | "trash" => {
+                !matches!(self.scope.as_str(), "trash" | "backups" | "settings")
+            }
+            "create_folder" | "upload" | "load_file" | "upload_folder" => self.scope == "drive",
+            "preview" | "download" | "download_url" => {
+                !matches!(self.scope.as_str(), "trash" | "settings")
+            }
+            _ => true,
+        }
+    }
     fn nav(&mut self, scope: &str) {
+        self.clear_selected();
         self.scope = scope.to_owned();
         self.query.clear();
         self.path.clear();
@@ -114,7 +146,10 @@ impl App {
         self.loaded = false;
     }
 }
-thread_local! {static APP:RefCell<App>=RefCell::new(App::new());}
+thread_local! {
+ static APP:RefCell<App>=RefCell::new(App::new());
+ static G_PREFIX:std::cell::Cell<Option<f64>>=const{std::cell::Cell::new(None)};
+}
 fn read<T>(f: impl FnOnce(&App) -> T) -> T {
     APP.with(|a| f(&a.borrow()))
 }
@@ -176,6 +211,8 @@ fn render() {
         } else {
             auth::page(a)
         };
+        let focused = d.active_element().map(|x| x.id()).filter(|x| !x.is_empty());
+        let had_dialog = d.get_element_by_id("dialog").is_some();
         let address = format!("{}:{}:{}", a.auth, a.scope, a.folder().unwrap_or(""));
         let prev_y = if root.get_attribute("data-screen").as_deref() == Some(&address) {
             d.get_element_by_id("main").map(|m| m.scroll_top())
@@ -194,6 +231,20 @@ fn render() {
             .and_then(|x| x.dyn_into::<HtmlDialogElement>().ok())
         {
             let _ = dialog.show_modal();
+        } else if let Some(el) = focused
+            .and_then(|id| d.get_element_by_id(&id))
+            .or_else(|| {
+                if had_dialog {
+                    a.anchor
+                        .as_deref()
+                        .and_then(|id| d.get_element_by_id(&drive::item_dom_id(id)))
+                } else {
+                    None
+                }
+            })
+            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = el.focus();
         }
     });
 }
@@ -255,6 +306,11 @@ async fn reload() -> Result<(), String> {
                 .filter_map(|x| x.as_str().map(str::to_owned))
                 .collect();
         }
+        let ids: BTreeSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        a.selected.retain(|id| ids.contains(id.as_str()));
+        if a.anchor.as_deref().is_some_and(|id| !ids.contains(id)) {
+            a.anchor = None;
+        }
         a.items = items;
         a.loaded = true;
     });
@@ -265,7 +321,7 @@ async fn apply_auth(req: Value) -> Result<(), String> {
     edit(|a| state(a, &v))?;
     reload().await
 }
-async fn move_browse(id: String, path: Vec<(String, String)>) -> Result<(), String> {
+async fn move_browse(ids: Vec<String>, path: Vec<(String, String)>) -> Result<(), String> {
     let data = bridge::call(
         json!({"action":"list","scope":"drive","folderId":path.last().map(|x|&x.0),"query":""}),
     )
@@ -274,7 +330,7 @@ async fn move_browse(id: String, path: Vec<(String, String)>) -> Result<(), Stri
         serde_json::from_value(data["items"].clone()).map_err(|_| "Invalid folder listing")?;
     edit(|a| {
         a.overlay = Overlay::Move {
-            id,
+            ids,
             path,
             folders: dirs.into_iter().filter(|i| i.folder()).collect(),
         }
@@ -300,6 +356,91 @@ async fn mutate(request: Value) -> Result<(), String> {
         a.loaded = false;
     });
     reload().await
+}
+fn select(a: &mut App, key: &str, modifier: &str) {
+    let ids: Vec<String> = drive::entries(a)
+        .into_iter()
+        .map(|i| i.id.clone())
+        .collect();
+    let Some(at) = ids.iter().position(|x| x == key) else {
+        return;
+    };
+    if matches!(modifier, "range" | "extend") {
+        let start = a
+            .anchor
+            .as_ref()
+            .and_then(|id| ids.iter().position(|x| x == id))
+            .unwrap_or(at);
+        if modifier == "range" {
+            a.selected.clear();
+        }
+        a.selected
+            .extend(ids[start.min(at)..=start.max(at)].iter().cloned());
+        if a.anchor.is_none() {
+            a.anchor = Some(key.to_owned());
+        }
+    } else {
+        if !a.selected.remove(key) {
+            a.selected.insert(key.to_owned());
+        }
+        a.anchor = Some(key.to_owned());
+    }
+}
+fn selection(a: &App, op: &str) -> Result<Vec<String>, String> {
+    if !a.permits(op) || (op == "move" && a.scope != "drive") {
+        return Err("This action is not available in this view.".into());
+    }
+    let ids: Vec<String> = drive::entries(a)
+        .into_iter()
+        .filter(|i| a.selected.contains(&i.id))
+        .map(|i| i.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Err("Select one or more items first.".into());
+    }
+    if ids.len() > a.selection_limit() {
+        return Err(format!(
+            "Select at most {} items for one operation.",
+            a.selection_limit()
+        ));
+    }
+    Ok(ids)
+}
+async fn batch(op: &str, ids: Vec<String>, folder: Option<String>) -> Result<(), String> {
+    if !read(|a| a.permits(op) && ids.len() <= a.selection_limit()) || ids.is_empty() {
+        return Err("This operation is unavailable.".into());
+    }
+    let count = ids.len();
+    // Apply the existing, individually validated host mutations serially. Stop on the first failure
+    // (do not unknowingly retry rejected operations or start a burst of Telegram writes).
+    let mut completed = 0;
+    for id in ids {
+        let q = match op {
+            "star" => json!({"action":"star","id":id,"starred":!read(|a|a.scope=="starred")}),
+            "archive" => {
+                json!({"action":"archive","id":id,"archived":!read(|a|a.scope=="archived")})
+            }
+            "move" => json!({"action":"move","id":id,"folderId":folder}),
+            "trash" | "restore" | "delete" => json!({"action":op,"id":id}),
+            _ => return Err("Unsupported selection operation".into()),
+        };
+        if bridge::call(q).await.is_err() {
+            break;
+        }
+        completed += 1;
+        edit(|a| {
+            a.selected.remove(&id);
+        });
+    }
+    edit(|a| a.overlay = Overlay::None);
+    if op == "delete" && completed > 0 {
+        refresh_usage().await;
+    }
+    let list = reload().await;
+    if completed < count {
+        return Err(format!("Completed {completed} of {count}. Stopped when the host did not confirm the next item. Refresh before retrying."));
+    }
+    list
 }
 async fn action(op: String, key: String, field: String) -> Result<(), String> {
     if op == "retry" {
@@ -355,6 +496,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
         "crumb" => {
             if let Ok(i) = key.parse::<usize>() {
                 edit(|a| {
+                    a.clear_selected();
                     a.path.truncate(i);
                     a.loaded = false;
                     a.limit = 100;
@@ -395,6 +537,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
         }
         "filter" => {
             edit(|a| {
+                a.clear_selected();
                 a.filter = key;
                 a.limit = 100;
             });
@@ -412,6 +555,46 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
             edit(|a| a.overlay = Overlay::None);
             Ok(())
         }
+        "select" => {
+            edit(|a| select(a, &key, &field));
+            Ok(())
+        }
+        "select_all" => {
+            edit(|a| {
+                let ids = drive::entries(a)
+                    .into_iter()
+                    .map(|i| i.id.clone())
+                    .collect();
+                a.selected = ids;
+            });
+            Ok(())
+        }
+        "clear_selected" => {
+            edit(App::clear_selected);
+            Ok(())
+        }
+        "shortcuts" => {
+            edit(|a| a.overlay = Overlay::Shortcuts);
+            Ok(())
+        }
+        "selection_action" => {
+            let ids = read(|a| selection(a, &key))?;
+            match key.as_str() {
+                "move" => move_browse(ids, vec![]).await,
+                "trash" | "delete" => {
+                    edit(|a| a.overlay = Overlay::ConfirmSelection(key, ids));
+                    Ok(())
+                }
+                "star" | "archive" | "restore" => batch(&key, ids, None).await,
+                _ => Err("Unsupported selection operation".into()),
+            }
+        }
+        "selection_confirm" => {
+            let Overlay::ConfirmSelection(op, ids) = read(|a| a.overlay.clone()) else {
+                return Ok(());
+            };
+            batch(&op, ids, None).await
+        }
         "new" => {
             edit(|a| a.overlay = Overlay::New);
             Ok(())
@@ -419,6 +602,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
         "menu" | "detail" => {
             edit(|a| {
                 if a.get(&key).is_some() {
+                    a.anchor = Some(key.clone());
                     a.overlay = if op == "menu" {
                         Overlay::Menu(key)
                     } else {
@@ -435,20 +619,28 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
                     if a.scope == "search" || a.scope == "recent" || a.scope == "starred" {
                         a.nav("drive")
                     }
+                    a.clear_selected();
                     a.path.push((i.id, i.name));
                     a.limit = 100;
                     a.loaded = false;
                 });
                 reload().await
             } else {
+                edit(|a| a.anchor = Some(i.id.clone()));
                 show_item(i).await
             }
         }
-        "preview" if read(|a| a.can("preview")) => {
+        "preview_prev" | "preview_next" if read(|a| a.permits("preview")) => {
+            if let Some(i) = read(|a| drive::preview_neighbor(a, op == "preview_next").cloned()) {
+                show_item(i).await?;
+            }
+            Ok(())
+        }
+        "preview" if read(|a| a.permits("preview")) => {
             let i = read(|a| a.get(&key).cloned()).ok_or("Item not found")?;
             show_item(i).await
         }
-        "create_folder" | "rename" if read(|a| a.can(&op)) => {
+        "create_folder" | "rename" if read(|a| a.permits(&op)) => {
             edit(|a| a.overlay = Overlay::Text(op, if key.is_empty() { None } else { Some(key) }));
             Ok(())
         }
@@ -456,7 +648,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
             let Overlay::Text(call, id) = read(|a| a.overlay.clone()) else {
                 return Ok(());
             };
-            if !read(|a| a.can(&call)) {
+            if !read(|a| a.permits(&call)) {
                 return Err("Unsupported action".into());
             }
             let n = field.trim();
@@ -477,7 +669,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
             };
             mutate(q).await
         }
-        "star" | "archive" if read(|a| a.can(&op)) => {
+        "star" | "archive" if read(|a| a.permits(&op)) => {
             let i = read(|a| a.get(&key).cloned()).ok_or("Item not found")?;
             let q = if op == "star" {
                 json!({"action":"star","id":key,"starred":!i.starred})
@@ -486,20 +678,20 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
             };
             mutate(q).await
         }
-        "download_url" if read(|a| a.can("download_url")) => {
+        "download_url" if read(|a| a.permits("download_url")) => {
             let v = bridge::call(json!({"action":"download_url","id":key})).await?;
             bridge::start_download(&v)?;
             edit(|a| a.overlay = Overlay::None);
             Ok(())
         }
-        "restore" | "download" if read(|a| a.can(&op)) => {
+        "restore" | "download" if read(|a| a.permits(&op)) => {
             mutate(json!({"action":op,"id":key})).await
         }
-        "upload" | "upload_folder" if read(|a| a.can(&op)) => {
+        "upload" | "upload_folder" if read(|a| a.permits(&op)) => {
             mutate(read(|a| json!({"action":op,"folderId":a.folder()}))).await
         }
         "lock" if read(|a| a.can("lock")) => apply_auth(json!({"action":"lock"})).await,
-        "trash" | "delete" | "logout" if read(|a| a.can(&op)) => {
+        "trash" | "delete" | "logout" if read(|a| a.permits(&op)) => {
             edit(|a| {
                 a.overlay = Overlay::Confirm(op, if key.is_empty() { None } else { Some(key) })
             });
@@ -509,7 +701,7 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
             let Overlay::Confirm(call, id) = read(|a| a.overlay.clone()) else {
                 return Ok(());
             };
-            if !read(|a| a.can(&call)) {
+            if !read(|a| a.permits(&call)) {
                 return Err("Unsupported action".into());
             }
             if call == "logout" {
@@ -518,10 +710,10 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
                 mutate(json!({"action":call,"id":id})).await
             }
         }
-        "move" if read(|a| a.can("move")) => move_browse(key, vec![]).await,
-        "move_into" | "move_up" | "move_here" if read(|a| a.can("move")) => {
+        "move" if read(|a| a.permits("move")) => move_browse(vec![key], vec![]).await,
+        "move_into" | "move_up" | "move_here" if read(|a| a.permits("move")) => {
             let Overlay::Move {
-                id,
+                ids,
                 mut path,
                 folders,
             } = read(|a| a.overlay.clone())
@@ -529,27 +721,28 @@ async fn action(op: String, key: String, field: String) -> Result<(), String> {
                 return Ok(());
             };
             if op == "move_here" {
-                return mutate(
-                    json!({"action":"move","id":id,"folderId":path.last().map(|x|&x.0)}),
-                )
-                .await;
+                let folder = path.last().map(|x| x.0.clone());
+                if ids.len() == 1 {
+                    return mutate(json!({"action":"move","id":ids[0],"folderId":folder})).await;
+                }
+                return batch("move", ids, folder).await;
             }
             if op == "move_into" {
                 let i = folders
                     .into_iter()
-                    .find(|x| x.id == key && x.id != id)
+                    .find(|x| x.id == key && !ids.contains(&x.id))
                     .ok_or("Folder unavailable")?;
                 path.push((i.id, i.name));
             } else {
                 path.pop();
             }
-            move_browse(id, path).await
+            move_browse(ids, path).await
         }
         _ => Ok(()),
     }
 }
 async fn show_item(i: Item) -> Result<(), String> {
-    if read(|a| a.can("preview")) {
+    if read(|a| a.permits("preview")) {
         let p = bridge::call(json!({"action":"preview","id":i.id})).await?;
         edit(|a| a.overlay = Overlay::Preview(i.id, p));
     } else {
@@ -631,6 +824,159 @@ fn browser_file(file: web_sys::File) {
         render();
     });
 }
+fn modifier(e: &Event, name: &str) -> bool {
+    js_sys::Reflect::get(e.as_ref(), &name.into())
+        .ok()
+        .and_then(|x| x.as_bool())
+        .unwrap_or(false)
+}
+fn keyboard(e: Event) {
+    let Some(k) = e.dyn_ref::<web_sys::KeyboardEvent>() else {
+        return;
+    };
+    if k.is_composing() || !read(|a| a.auth == "ready") {
+        return;
+    }
+    let key = k.key();
+    let cmd = k.ctrl_key() || k.meta_key();
+    let el = event_target(&e);
+    let text = el.as_ref().is_some_and(|x| {
+        x.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")
+            .ok()
+            .flatten()
+            .is_some()
+    });
+    let modal = read(|a| !matches!(a.overlay, Overlay::None));
+    if key == "Escape" && modal {
+        e.prevent_default();
+        run("close", String::new(), String::new());
+        return;
+    }
+    if modal {
+        let media = el.as_ref().is_some_and(|x| {
+            x.closest("audio, video, table, pre, summary")
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        if !cmd
+            && !k.alt_key()
+            && !text
+            && !media
+            && read(|a| matches!(a.overlay, Overlay::Preview(..)))
+        {
+            match key.as_str() {
+                "ArrowLeft" => {
+                    e.prevent_default();
+                    run("preview_prev", String::new(), String::new())
+                }
+                "ArrowRight" => {
+                    e.prevent_default();
+                    run("preview_next", String::new(), String::new())
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    if key == "Escape" && text {
+        if let Some(active) = el.and_then(|x| x.dyn_into::<web_sys::HtmlElement>().ok()) {
+            let _ = active.blur();
+        }
+        return;
+    }
+    if text || k.alt_key() {
+        return;
+    }
+    let op = match key.as_str() {
+        "/" if !cmd => Some(("focus_search", String::new())),
+        "f" | "F" if cmd => Some(("focus_search", String::new())),
+        "a" | "A" if cmd => {
+            read(|a| (a.scope != "settings").then_some(("select_all", String::new())))
+        }
+        "d" | "D" if cmd => read(|a| {
+            let i = a
+                .selected
+                .first()
+                .filter(|_| a.selected.len() == 1)
+                .and_then(|id| a.get(id))
+                .filter(|i| !i.folder())?;
+            let op = ["download_url", "download"]
+                .into_iter()
+                .find(|op| a.permits(op))?;
+            Some((op, i.id.clone()))
+        }),
+        "F2" if !cmd => read(|a| {
+            if !a.permits("rename") {
+                return None;
+            }
+            Some((
+                "rename",
+                a.selected
+                    .first()
+                    .filter(|_| a.selected.len() == 1)?
+                    .clone(),
+            ))
+        }),
+        "Delete" | "Backspace" if !cmd && !k.repeat() => read(|a| {
+            let op = if a.scope == "trash" {
+                "delete"
+            } else {
+                "trash"
+            };
+            (a.permits(op) && !a.selected.is_empty()).then_some(("selection_action", op.into()))
+        }),
+        "Escape" if !cmd => read(|a| {
+            if a.drawer {
+                Some(("drawer", String::new()))
+            } else if !a.selected.is_empty() {
+                Some(("clear_selected", String::new()))
+            } else {
+                None
+            }
+        }),
+        "?" if !cmd => Some(("shortcuts", String::new())),
+        "ContextMenu" if !cmd => el
+            .as_ref()
+            .and_then(|el| el.closest("[data-row]").ok().flatten())
+            .and_then(|row| row.get_attribute("data-row"))
+            .map(|id| ("menu", id)),
+        "F10" if k.shift_key() && !cmd => el
+            .as_ref()
+            .and_then(|el| el.closest("[data-row]").ok().flatten())
+            .and_then(|row| row.get_attribute("data-row"))
+            .map(|id| ("menu", id)),
+        _ => None,
+    };
+    if let Some((op, key)) = op {
+        G_PREFIX.with(|g| g.set(None));
+        e.prevent_default();
+        if op == "focus_search" {
+            if let Some(i) = doc()
+                .get_element_by_id("search")
+                .and_then(|el| el.dyn_into::<HtmlInputElement>().ok())
+            {
+                let _ = i.focus();
+                i.select();
+            }
+        } else {
+            run(op, key, String::new());
+        }
+        return;
+    }
+    if !cmd && !k.shift_key() && !k.repeat() && read(|a| a.scope != "settings") {
+        let now = js_sys::Date::now();
+        let prefix = G_PREFIX.with(|g| g.replace(None).is_some_and(|stamp| now - stamp < 550.));
+        if prefix && matches!(key.as_str(), "g" | "l") {
+            if let Some(sheet) = doc().get_element_by_id("main") {
+                e.prevent_default();
+                sheet.set_scroll_top(if key == "g" { 0 } else { sheet.scroll_height() });
+            }
+        } else if key == "g" {
+            G_PREFIX.with(|g| g.set(Some(now)));
+        }
+    }
+}
 fn main() {
     listen("click", |e| {
         let Some(btn) = event_target(&e).and_then(|el| el.closest("[data-act]").ok().flatten())
@@ -650,11 +996,25 @@ fn main() {
                 }
                 return;
             }
-            run(
-                &op,
-                btn.get_attribute("data-key").unwrap_or_default(),
-                String::new(),
-            )
+            let key = btn.get_attribute("data-key").unwrap_or_default();
+            let extend = modifier(&e, "ctrlKey") || modifier(&e, "metaKey");
+            let shift = modifier(&e, "shiftKey");
+            if matches!(op.as_str(), "select" | "open") && (op == "select" || extend || shift) {
+                run(
+                    "select",
+                    key,
+                    if shift && extend {
+                        "extend"
+                    } else if shift {
+                        "range"
+                    } else {
+                        "toggle"
+                    }
+                    .into(),
+                );
+            } else {
+                run(&op, key, String::new())
+            }
         }
     });
     listen("submit", |e| {
@@ -678,6 +1038,53 @@ fn main() {
             run(&op, String::new(), field)
         }
     });
+    listen("input", |e| {
+        let Some(i) = event_target(&e)
+            .and_then(|x| x.dyn_into::<HtmlInputElement>().ok())
+            .filter(|x| x.id() == "move-search")
+        else {
+            return;
+        };
+        let q = i.value().to_lowercase();
+        let mut node = doc()
+            .get_element_by_id("move-folders")
+            .and_then(|el| el.first_element_child());
+        let mut has_any = false;
+        while let Some(el) = node {
+            if el.get_attribute("data-act").as_deref() == Some("move_into") {
+                let matching = el
+                    .text_content()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(q.trim());
+                if matching {
+                    let _ = el.remove_attribute("hidden");
+                } else {
+                    let _ = el.set_attribute("hidden", "");
+                }
+                has_any |= matching;
+            }
+            node = el.next_element_sibling();
+        }
+        if let Some(note) = doc().get_element_by_id("move-empty") {
+            if has_any {
+                let _ = note.set_attribute("hidden", "");
+            } else {
+                let _ = note.remove_attribute("hidden");
+            }
+            let msg = read(|a| {
+                layout::tr(
+                    a,
+                    if q.trim().is_empty() {
+                        "files.browser.dialogs.moveTo.noSubfolders"
+                    } else {
+                        "files.browser.dialogs.moveTo.noMatchingFolders"
+                    },
+                )
+            });
+            note.set_inner_html(&msg);
+        }
+    });
     listen("change", |e| {
         if let Some(i) = event_target(&e).and_then(|x| x.dyn_into::<HtmlInputElement>().ok()) {
             if i.id() == "upload-picker" {
@@ -696,34 +1103,57 @@ fn main() {
             }
         }
     });
-    listen("keydown", |e| {
-        let Some(k) = e.dyn_ref::<web_sys::KeyboardEvent>() else {
+    listen("contextmenu", |e| {
+        if !read(|a| a.auth == "ready" && matches!(a.overlay, Overlay::None)) {
             return;
-        };
-        if k.key() == "Escape" && !read(|a| matches!(a.overlay, Overlay::None)) {
-            e.prevent_default();
-            run("close", String::new(), String::new());
-        } else if k.key() == "/"
-            && !k.ctrl_key()
-            && !k.alt_key()
-            && !k.meta_key()
-            && !event_target(&e)
-                .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT"))
+        }
+        if let Some(id) = event_target(&e)
+            .and_then(|el| el.closest("[data-row]").ok().flatten())
+            .and_then(|el| el.get_attribute("data-row"))
         {
-            if let Some(i) = doc()
-                .get_element_by_id("search")
-                .and_then(|el| el.dyn_into::<HtmlInputElement>().ok())
-            {
-                e.prevent_default();
-                let _ = i.focus();
-            }
+            e.prevent_default();
+            run("menu", id, String::new());
         }
     });
+    listen("keydown", keyboard);
     run("retry", String::new(), String::new());
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sorted_range_selection_and_safe_batch_bounds() {
+        let mut a = App::new();
+        a.caps = vec![
+            "move".into(),
+            "delete".into(),
+            "load_file".into(),
+            "trash".into(),
+        ];
+        a.items = ["a", "c", "b", "d"]
+            .into_iter()
+            .map(|n| Item {
+                id: n.into(),
+                name: n.into(),
+                kind: "file".into(),
+                ..Default::default()
+            })
+            .collect();
+        select(&mut a, "a", "toggle");
+        select(&mut a, "c", "range");
+        assert_eq!(selection(&a, "move").unwrap(), vec!["a", "b", "c"]);
+        select(&mut a, "d", "extend");
+        assert_eq!(a.selected.len(), 4);
+        assert!(selection(&a, "delete").is_err());
+        a.nav("backups");
+        assert!(a.selected.is_empty());
+        assert!(!a.permits("load_file"));
+        assert!(!a.permits("trash"));
+        a.nav("trash");
+        assert!(a.permits("delete"));
+        a.mode = "telegram".into();
+        assert_eq!(a.selection_limit(), 12);
+    }
     #[test]
     fn escapes_untrusted_markup() {
         assert_eq!(esc("<a x='1'>&"), "&lt;a x=&#39;1&#39;&gt;&amp;");

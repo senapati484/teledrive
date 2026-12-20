@@ -15,11 +15,38 @@ use grammers_session::{
     defs::{PeerInfo, PeerRef},
 };
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tokio::sync::Mutex;
+
+/// Minimal profile identity for a local confirmation. No phone number or credential.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccountIdentity {
+    pub id: i64,
+    pub display_name: String,
+    pub username: Option<String>,
+}
+
+pub(crate) struct CreationGate {
+    pub(crate) scope: Arc<()>,
+    pub(crate) attempted: HashSet<i64>,
+}
+impl Default for CreationGate {
+    fn default() -> Self {
+        Self {
+            scope: Arc::new(()),
+            attempted: HashSet::new(),
+        }
+    }
+}
+impl CreationGate {
+    fn invalidate(&mut self) {
+        self.scope = Arc::new(());
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoginState {
@@ -113,7 +140,7 @@ pub struct Telegram {
     pending: Mutex<Pending>,
     session: Arc<SqliteSession>,
     api_id: i32,
-    pub(crate) create_guard: Mutex<()>,
+    pub(crate) create_guard: Mutex<CreationGate>,
 }
 impl Telegram {
     /// No network credentials are embedded. This must run inside a Tokio runtime.
@@ -162,13 +189,58 @@ impl Telegram {
             session,
             api_id,
             pending: Mutex::new(Pending::None),
-            create_guard: Mutex::new(()),
+            create_guard: Mutex::default(),
         })
     }
     pub async fn is_authorized(&self) -> Result<bool> {
         Ok(self.client.is_authorized().await?)
     }
+    /// This makes an authenticated, read-only self query. Only return identity
+    /// of the currently authorized human account. The SDK owns the session.
+    pub async fn account_identity(&self) -> Result<AccountIdentity> {
+        let res = self
+            .client
+            .invoke(&tl::functions::users::GetUsers {
+                id: vec![tl::enums::InputUser::UserSelf],
+            })
+            .await?;
+        let [tl::enums::User::User(raw)] = res.as_slice() else {
+            return Err(Error::Invalid("missing Telegram account identity"));
+        };
+        if !raw.is_self || raw.bot || raw.deleted || raw.id <= 0 {
+            return Err(Error::Invalid(
+                "an authorized Telegram user account is required",
+            ));
+        }
+        let clean = |s: &str| {
+            s.chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let display = [raw.first_name.as_deref(), raw.last_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(clean)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        Ok(AccountIdentity {
+            id: raw.id,
+            display_name: if display.is_empty() {
+                "Telegram account".into()
+            } else {
+                display
+            },
+            username: raw.username.as_deref().map(clean).filter(|s| !s.is_empty()),
+        })
+    }
     pub async fn request_login_code(&self, phone: &str, api_hash: &str) -> Result<()> {
+        // Prevent an old confirmation from surviving an authentication transition.
+        let mut creation = self.create_guard.lock().await;
+        creation.invalidate();
         if phone.trim().is_empty() || api_hash.is_empty() {
             return Err(Error::Invalid("phone and API hash required"));
         }
@@ -177,6 +249,9 @@ impl Telegram {
         Ok(())
     }
     pub async fn sign_in(&self, code: &str) -> Result<LoginState> {
+        // Prevent an old confirmation from surviving an authentication transition.
+        let mut creation = self.create_guard.lock().await;
+        creation.invalidate();
         let mut p = self.pending.lock().await;
         let Pending::Code(token) = &*p else {
             return Err(Error::Invalid("request a login code first"));
@@ -194,6 +269,9 @@ impl Telegram {
         }
     }
     pub async fn check_password(&self, password: &str) -> Result<()> {
+        // Prevent an old confirmation from surviving an authentication transition.
+        let mut creation = self.create_guard.lock().await;
+        creation.invalidate();
         let mut p = self.pending.lock().await;
         let Pending::Password(token) = &*p else {
             return Err(Error::Invalid("no pending two-factor challenge"));
@@ -205,6 +283,9 @@ impl Telegram {
     /// Start or refresh a QR login. The UI shows the link as a local QR; do not
     /// send it to a remote QR rendering service. Refresh only on a scan or expiry.
     pub async fn qr_login(&self, api_hash: &str) -> Result<QrState> {
+        // Prevent an old confirmation from surviving an authentication transition.
+        let mut creation = self.create_guard.lock().await;
+        creation.invalidate();
         let mut pending = self.pending.lock().await;
         let mut result = self
             .client
@@ -271,6 +352,9 @@ impl Telegram {
         }
     }
     pub async fn sign_out(&self) -> Result<()> {
+        // Prevent an old confirmation from surviving an authentication transition.
+        let mut creation = self.create_guard.lock().await;
+        creation.invalidate();
         let mut p = self.pending.lock().await;
         self.client.sign_out().await?;
         *p = Pending::None;

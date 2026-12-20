@@ -788,3 +788,347 @@ pub fn preview(name: &str, data: &[u8]) -> io::Result<Preview> {
         )),
     }
 }
+
+/// Formatted markup is deliberately a smaller preview than plain source.
+pub const MAX_MARKUP_BYTES: usize = 1024 * 1024;
+const MAX_MARKUP_OUTPUT: usize = 4 * 1024 * 1024;
+
+struct Out(Vec<u8>);
+impl io::Write for Out {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.0.len().saturating_add(bytes.len()) > MAX_MARKUP_OUTPUT {
+            return Err(invalid("formatted preview output limit exceeded"));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Returns an **inert fragment**, not the uploaded HTML. The ordinary `preview` API
+/// still shows markup source. This opt-in path keeps headings, text emphasis,
+/// lists, code blocks, and tables; it removes all attributes and external resources.
+/// Presentation hosts should still sandbox any document frame and use a no-network CSP.
+pub fn render_markup(name: &str, bytes: &[u8]) -> io::Result<Option<String>> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let markdown = match ext.as_deref() {
+        Some("md" | "markdown" | "mdown" | "mkd") => true,
+        Some("html" | "htm" | "xhtml") => false,
+        _ => return Ok(None),
+    };
+    if bytes.len() > MAX_MARKUP_BYTES {
+        return Err(invalid("formatted preview limit exceeded"));
+    }
+    let source = decode_text(bytes)?;
+    let input = if markdown {
+        let mut output = Out(Vec::new());
+        let options = pulldown_cmark::Options::ENABLE_TABLES
+            | pulldown_cmark::Options::ENABLE_STRIKETHROUGH
+            | pulldown_cmark::Options::ENABLE_TASKLISTS;
+        let parser = pulldown_cmark::Parser::new_ext(&source, options);
+        // Disable Markdown HTML passthrough at the parser level too. Pure HTML takes the
+        // independent allowlist path below. Escaped source remains visible as text.
+        let parser = parser.map(|event| match event {
+            pulldown_cmark::Event::Html(html) | pulldown_cmark::Event::InlineHtml(html) => {
+                pulldown_cmark::Event::Text(html)
+            }
+            pulldown_cmark::Event::TaskListMarker(checked) => {
+                pulldown_cmark::Event::Text(if checked { "☑ " } else { "☐ " }.into())
+            }
+            event => event,
+        });
+        pulldown_cmark::html::write_html_io(&mut output, parser)?;
+        std::borrow::Cow::Owned(String::from_utf8(output.0).map_err(invalid)?)
+    } else {
+        source
+    };
+    if input.len() > MAX_MARKUP_OUTPUT
+        || memchr::memchr_iter(b'<', input.as_bytes())
+            .take(75_001)
+            .count()
+            > 75_000
+    {
+        return Err(invalid("markup preview structure limit exceeded"));
+    }
+
+    let mut builder = ammonia::Builder::new();
+    builder
+        .tags(
+            [
+                "p",
+                "span",
+                "div",
+                "section",
+                "article",
+                "main",
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "hr",
+                "br",
+                "blockquote",
+                "strong",
+                "b",
+                "em",
+                "i",
+                "del",
+                "s",
+                "mark",
+                "kbd",
+                "samp",
+                "abbr",
+                "sub",
+                "sup",
+                "pre",
+                "code",
+                "ul",
+                "ol",
+                "li",
+                "dl",
+                "dt",
+                "dd",
+                "table",
+                "caption",
+                "thead",
+                "tbody",
+                "tfoot",
+                "tr",
+                "th",
+                "td",
+                "a",
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .clean_content_tags(
+            [
+                "script", "style", "template", "noscript", "iframe", "object", "embed", "applet",
+                "svg", "math", "head", "title", "textarea", "select", "video", "audio", "canvas",
+                "form", "button",
+            ]
+            .into_iter()
+            .collect(),
+        )
+        .tag_attributes(Default::default())
+        .generic_attributes(Default::default())
+        .url_schemes(Default::default())
+        .link_rel(None);
+    let mut output = Out(Vec::new());
+    builder.clean(&input).write_to(&mut output)?;
+    Ok(Some(String::from_utf8(output.0).map_err(invalid)?))
+}
+
+/// Maximum complete byte length for safe text edits. A truncated preview is never
+/// a valid edit base. Hosts must fetch the entire committed version before opening it.
+pub const MAX_EDIT_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TextEncoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableText {
+    pub text: String,
+    pub encoding: TextEncoding,
+    /// SHA-256 of the exact committed encoded bytes. The resolver must also guard the item id
+    /// and storage revision atomically when it commits a replacement.
+    pub revision: String,
+}
+
+fn can_edit_type(name: &str, mime: &str) -> bool {
+    let mime = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let name = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ext = name.rsplit_once('.').map(|(_, s)| s).unwrap_or("");
+    if mime.starts_with("image/") && mime != "image/svg+xml"
+        || mime.starts_with("audio/")
+        || mime.starts_with("video/")
+        || matches!(
+            mime.as_str(),
+            "inode/directory"
+                | "application/x-directory"
+                | "application/pdf"
+                | "application/zip"
+                | "application/gzip"
+        )
+        || matches!(
+            ext,
+            "pdf"
+                | "zip"
+                | "rar"
+                | "7z"
+                | "xpi"
+                | "gz"
+                | "xz"
+                | "bz2"
+                | "tar"
+                | "tgz"
+                | "docx"
+                | "xlsx"
+                | "pptx"
+                | "doc"
+                | "xls"
+                | "ppt"
+                | "ods"
+                | "odt"
+                | "odp"
+                | "epub"
+                | "png"
+                | "webp"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "mp4"
+                | "mkv"
+                | "mp3"
+                | "woff"
+                | "woff2"
+                | "exe"
+        )
+    {
+        return false;
+    }
+    const MIME: &str = "image/svg+xml application/json application/ld+json application/xml application/sql application/yaml application/javascript application/typescript application/x-sh";
+    const BASENAMES: &str = "dockerfile containerfile makefile readme license gemfile caddyfile jenkinsfile procfile vagrantfile .gitignore .gitattributes .gitmodules .npmrc .nvmrc .editorconfig .bashrc .zshrc .profile .inputrc .env";
+    const EXTENSIONS: &str = "txt md markdown mdown mkd csv tsv json jsonc json5 ndjson geojson yaml yml toml ini conf config cfg properties env envrc xml svg html htm xhtml css scss less sass styl js mjs cjs ts tsx jsx mts cts py pyw pyi ipynb go mod sum rs rb rake php java gradle kt kts swift c h cpp hpp cs csx sh bash zsh fish ksh bat cmd ps1 sql graphql gql log rst adoc proto thrift tf tfvars hcl lua r dart ex exs clj cljs edn hs elm vue svelte astro zig sol prisma tex patch diff srt vtt ass vcf ics";
+    mime.starts_with("text/")
+        || MIME.split_ascii_whitespace().any(|m| m == mime)
+        || BASENAMES.split_ascii_whitespace().any(|n| n == name)
+        || EXTENSIONS.split_ascii_whitespace().any(|e| e == ext)
+}
+
+fn validate_edit_text(text: &str) -> io::Result<()> {
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\x0c'))
+    {
+        return Err(invalid(
+            "binary or control characters cannot be edited as text",
+        ));
+    }
+    Ok(())
+}
+
+fn decode_edit(data: &[u8]) -> io::Result<(String, TextEncoding)> {
+    let (start, encoding) = if data.starts_with(&[0xff, 0xfe]) {
+        (2, TextEncoding::Utf16Le)
+    } else if data.starts_with(&[0xfe, 0xff]) {
+        (2, TextEncoding::Utf16Be)
+    } else if data.starts_with(&[0xef, 0xbb, 0xbf]) {
+        (3, TextEncoding::Utf8Bom)
+    } else {
+        (0, TextEncoding::Utf8)
+    };
+    let bytes = &data[start..];
+    let text = match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
+            std::str::from_utf8(bytes).map_err(invalid)?.to_owned()
+        }
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            if bytes.len() % 2 != 0 {
+                return Err(invalid("truncated UTF-16 code unit"));
+            }
+            char::decode_utf16(bytes.chunks_exact(2).map(|b| {
+                if encoding == TextEncoding::Utf16Le {
+                    u16::from_le_bytes([b[0], b[1]])
+                } else {
+                    u16::from_be_bytes([b[0], b[1]])
+                }
+            }))
+            .collect::<Result<String, _>>()
+            .map_err(invalid)?
+        }
+    };
+    validate_edit_text(&text)?;
+    Ok((text, encoding))
+}
+
+/// Strict, bounded input for an editor. Unlike the viewer this never uses lossy
+/// decoding, and never opens a local file or executes content.
+pub fn editable_text(name: &str, mime: &str, complete_bytes: &[u8]) -> io::Result<EditableText> {
+    if complete_bytes.len() > MAX_EDIT_BYTES || !can_edit_type(name, mime) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "binary type or text edit size limit exceeded",
+        ));
+    }
+    let (text, encoding) = decode_edit(complete_bytes)?;
+    Ok(EditableText {
+        text,
+        encoding,
+        revision: crate::backup::content_sha256(complete_bytes)?,
+    })
+}
+
+/// Prepare a replacement to persist with the app's existing verified upload/commit
+/// path. No disk/network writes, no implicit overwrite. Byte hashes are checked
+/// here; the host still needs optimistic concurrency around lookup and commit.
+pub fn replacement_text(
+    name: &str,
+    mime: &str,
+    original: &[u8],
+    expected_revision: &str,
+    new_text: &str,
+) -> io::Result<Vec<u8>> {
+    if new_text.len() > MAX_EDIT_BYTES {
+        return Err(invalid("text edit size limit exceeded"));
+    }
+    validate_edit_text(new_text)?;
+    let base = editable_text(name, mime, original)?;
+    if base.revision != expected_revision {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "file changed since the editor was opened",
+        ));
+    }
+    let mut out = Vec::new();
+    match base.encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => {
+            if base.encoding == TextEncoding::Utf8Bom {
+                out.extend_from_slice(&[0xef, 0xbb, 0xbf]);
+            }
+            out.extend_from_slice(new_text.as_bytes());
+        }
+        TextEncoding::Utf16Le | TextEncoding::Utf16Be => {
+            let le = base.encoding == TextEncoding::Utf16Le;
+            if le {
+                out.extend_from_slice(&[0xff, 0xfe]);
+            } else {
+                out.extend_from_slice(&[0xfe, 0xff]);
+            }
+            for ch in new_text.encode_utf16() {
+                if out.len() + 2 > MAX_EDIT_BYTES {
+                    return Err(invalid("encoded text edit size limit exceeded"));
+                }
+                out.extend_from_slice(&if le {
+                    ch.to_le_bytes()
+                } else {
+                    ch.to_be_bytes()
+                });
+            }
+        }
+    }
+    if out.len() > MAX_EDIT_BYTES {
+        return Err(invalid("encoded text edit size limit exceeded"));
+    }
+    Ok(out)
+}

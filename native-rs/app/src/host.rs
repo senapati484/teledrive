@@ -64,52 +64,48 @@ fn folder(files: &[cat::TeleFile], req: &Value) -> Result<String, E> {
         .ok_or_else(|| "unknown folder".into())
 }
 fn rows(files: &[cat::TeleFile], r: &Value) -> Result<Value, E> {
-    let scope = strval(r, "scope")?;
-    let path = folder(files, r)?;
-    let below = r["folderId"].is_string();
-    let mut items: Vec<&cat::TeleFile> = match scope {
-        "search" => cat::search(
-            files,
-            r["query"].as_str().unwrap_or(""),
-            Default::default(),
-            now(),
-        ),
-        "drive" | "starred" | "recent" | "archived" | "trash" | "backups" => files
-            .iter()
-            .filter(|f| match scope {
-                "drive" => {
-                    f.active()
-                        && f.folder_path() == path
-                        && (!f.is_backup() || cat::under_backup(&path))
-                }
-                "starred" => f.active() && f.flag("starred"),
-                "recent" => {
-                    f.active()
-                        && !f.is_dir()
-                        && (f.number("lastOpenedAt") > 0 || f.number("uploadedAt") > 0)
-                }
-                "archived" => {
-                    f.flag("archived") && !f.flag("trashed") && (!below || f.folder_path() == path)
-                }
-                "trash" => f.flag("trashed") && (!below || f.folder_path() == path),
-                "backups" => {
-                    f.active()
-                        && if below {
-                            f.folder_path() == path
-                        } else {
-                            f.folder_path() == cat::BACKUP_ROOT
-                        }
-                }
-                _ => false,
-            })
-            .collect(),
-        _ => return Err("unknown view".into()),
-    };
-    if scope == "recent" {
-        items.sort_by_key(|f| {
-            std::cmp::Reverse(f.number("lastOpenedAt").max(f.number("uploadedAt")))
-        });
+    fn tag<'a>(r: &'a Value, key: &str, default: &'a str) -> Result<&'a str, E> {
+        if r[key].is_null() {
+            Ok(default)
+        } else {
+            strval(r, key)
+        }
     }
+    let scope = strval(r, "scope")?.parse::<cat::ViewScope>()?;
+    let path = folder(files, r)?;
+    let category = match tag(r, "category", "all")? {
+        "all" => None,
+        tag => Some(tag.parse()?),
+    };
+    let sort = tag(
+        r,
+        "sort",
+        match scope {
+            cat::ViewScope::Search => "relevance",
+            cat::ViewScope::Recent => "dateDesc",
+            _ => "nameAsc",
+        },
+    )?
+    .parse()?;
+    let items = cat::list_view(
+        files,
+        cat::ViewOptions {
+            scope,
+            path: &path,
+            query: match &r["query"] {
+                Value::Null => "",
+                Value::String(x) if x.len() <= 4096 => x,
+                _ => return Err("invalid query".into()),
+            },
+            filters: cat::SearchFilters {
+                date: tag(r, "dateRange", "all")?.parse()?,
+                size: tag(r, "sizeRange", "all")?.parse()?,
+            },
+            category,
+            sort,
+        },
+        now(),
+    )?;
     Ok(
         json!({"items":items.into_iter().map(|f|json!({"id":f.id(),"name":f.name(),"kind":if f.is_dir(){"folder"}else{"file"},"size":f.number("size"),"modified":f.number("uploadedAt"),"archived":f.flag("archived"),"starred":f.flag("starred"),"mime":f.mime()})).collect::<Vec<_>>()}),
     )
@@ -301,9 +297,33 @@ impl App {
         let mut purge = Vec::new();
         let mut next = self.files.clone();
         let id = q["id"].as_str().unwrap_or_default();
-        if a != "create_folder" && !next.iter().any(|f| f.id() == id) {
-            return Err("unknown item".into());
-        }
+        let ids = if let Some(list) = q["ids"].as_array() {
+            if !matches!(
+                a,
+                "move" | "star" | "archive" | "trash" | "restore" | "delete"
+            ) || !q["id"].is_null()
+                || list.is_empty()
+                || list.len() > 1000
+            {
+                return Err("invalid bulk selection".into());
+            }
+            list.iter()
+                .map(|v| {
+                    v.as_str()
+                        .filter(|x| !x.is_empty() && x.len() <= 4096)
+                        .map(str::to_owned)
+                        .ok_or("invalid selection")
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            if !q["ids"].is_null() {
+                return Err("invalid bulk selection".into());
+            }
+            if a == "rename" && id.is_empty() {
+                return Err("unknown item".into());
+            }
+            vec![id.to_string()]
+        };
         match a {
             "create_folder" => {
                 let path = folder(&next, q)?;
@@ -322,7 +342,7 @@ impl App {
             "rename" => cat::rename(&mut next, id, strval(q, "name")?)?,
             "move" => {
                 let path = folder(&next, q)?;
-                cat::move_items(&mut next, &[id.to_string()], &path)?;
+                cat::move_items(&mut next, &ids, &path)?;
             }
             "star" | "archive" | "trash" | "restore" => {
                 let act = match a {
@@ -337,13 +357,21 @@ impl App {
                     "trash" => cat::DriveAction::Trash,
                     _ => cat::DriveAction::Restore,
                 };
-                cat::apply_action(&mut next, &[id.to_string()], act);
+                let changed = if a == "star" && ids.len() == 1 {
+                    usize::from(cat::set_star(
+                        &mut next,
+                        &ids[0],
+                        matches!(act, cat::DriveAction::Star),
+                    )?)
+                } else {
+                    cat::apply_bulk_action(&mut next, &ids, act)?
+                };
+                if changed == 0 {
+                    return Ok(json!({"ok":true}));
+                }
             }
             "delete" => {
-                if !next.iter().any(|f| f.id() == id && f.flag("trashed")) {
-                    return Err("move the item to trash before deletion".into());
-                }
-                let (kept, removed) = cat::partition_delete(next, &[id.to_string()]);
+                let (kept, removed) = cat::partition_trashed(next, &ids)?;
                 for f in &removed {
                     if !f.text("nativeBlob").is_empty()
                         && !kept
@@ -571,13 +599,60 @@ pub async fn fetch(profile: PathBuf, id: &str, out: &Path) -> Result<(), E> {
     tmp.persist_noclobber(out)?;
     Ok(())
 }
+pub async fn export_local(profile: &Path, id: &str, output: &Path, stage: &Path) -> Result<(), E> {
+    use re_teledrive_transfer::stream::ResumableDownload;
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let profile = profile.canonicalize()?;
+    let _profile_lock = storage::lock(&profile)?;
+    let files = storage::files(&profile)?;
+    let item = files
+        .iter()
+        .find(|f| f.id() == id && !f.is_dir())
+        .ok_or("offline item not found")?;
+    let path = blobs::path(&profile, item)?;
+    let total = item.number("size");
+    let meta = std::fs::symlink_metadata(&path)?;
+    if !meta.is_file() || meta.len() != total {
+        return Err("local payload no longer matches its metadata".into());
+    }
+    // Local objects are immutable UUID files in a profile locked for this export.
+    let identity = path
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut state = ResumableDownload::open(stage, output, &identity, total)?;
+    let mut src = tokio::fs::File::open(&path).await?;
+    src.seek(std::io::SeekFrom::Start(state.durable_bytes()))
+        .await?;
+    const BATCH: u64 = 8 * 1024 * 1024;
+    while state.durable_bytes() < total {
+        let old = state.durable_bytes();
+        let size = BATCH.min(total - old);
+        let mut part = (&mut src).take(size);
+        let mut dst = tokio::fs::File::from_std(state.writer()?);
+        if tokio::io::copy(&mut part, &mut dst).await? != size {
+            return Err("source ended before this checkpoint".into());
+        }
+        dst.flush().await?;
+        drop(dst);
+        state.checkpoint(old + size)?;
+        eprintln!("Saved {} / {} bytes", state.durable_bytes(), total);
+    }
+    state.publish()?;
+    Ok(())
+}
 pub fn print_preview(path: &Path) -> Result<(), E> {
     let data = storage::read_limited(path, re_teledrive_content::archive::MAX_BYTES as u64)?;
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or("invalid file name")?;
-    let p = re_teledrive_content::preview::preview(name, &data)?;
+    let p = match re_teledrive_content::preview::render_markup(name, &data)? {
+        Some(html) => re_teledrive_content::preview::Preview::Document { html },
+        None => re_teledrive_content::preview::preview(name, &data)?,
+    };
     println!("{}", serde_json::to_string_pretty(&p)?);
     Ok(())
 }

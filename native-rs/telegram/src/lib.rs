@@ -4,11 +4,12 @@ mod channel;
 mod files;
 mod session;
 pub use channel::{
-    ChannelTarget, StorageChannel, StorageMessage, matches_storage_title, parse_channel_target,
+    ChannelTarget, DriveCreateOutcome, DriveCreation, StorageChannel, StorageMessage,
+    matches_storage_title, parse_channel_target,
 };
 pub use files::{RemoteFile, validate_range};
 pub use re_teledrive_transfer::{Config as DownloadConfig, Control as DownloadControl};
-pub use session::{LoginState, QrState, Telegram, prepare_session_directory};
+pub use session::{AccountIdentity, LoginState, QrState, Telegram, prepare_session_directory};
 
 use std::{fmt, io};
 pub type Result<T> = std::result::Result<T, Error>;

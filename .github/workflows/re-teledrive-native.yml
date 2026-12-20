@@ -1,46 +1,125 @@
-name: RE-TeleDrive native checks
+name: RE-TeleDrive native builds
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - native-rs/**
-      - .github/workflows/re-teledrive-native.yml
+  push:
+    branches: [rust-port]
+    paths: [native-rs/**, .github/workflows/re-teledrive-native.yml]
 permissions:
   contents: read
+concurrency:
+  group: re-teledrive-native-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  assets:
+    if: github.repository == 'saymonpolicity/RE-TeleDrive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: rustup show
-      - run: cargo test --locked --manifest-path native-rs/Cargo.toml --workspace --all-targets
-      - run: cargo build --locked --manifest-path native-rs/Cargo.toml -p re-teledrive
-      - if: runner.os == 'Linux'
-        run: python3 native-rs/tests/native_e2e.py native-rs/target/debug/re-teledrive
-      - if: github.event_name == 'workflow_dispatch'
-        run: cargo build --release --locked --manifest-path native-rs/Cargo.toml -p re-teledrive
-      - if: github.event_name == 'workflow_dispatch' && runner.os != 'Windows'
-        uses: actions/upload-artifact@v7
         with:
-          name: re-teledrive-host-${{ runner.os }}
-          path: native-rs/target/release/re-teledrive
-      - if: github.event_name == 'workflow_dispatch' && runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with:
-          name: re-teledrive-host-Windows
-          path: native-rs/target/release/re-teledrive.exe
-      - if: runner.os == 'Linux'
-        run: |
+          persist-credentials: false
+      - run: |
           rustup target add wasm32-unknown-unknown
           cargo install --locked trunk --version 0.22.2
           cargo install --locked wasm-bindgen-cli --version 0.2.130
-          cd native-rs/ui && trunk build --release --locked
-      - if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v7
+          cd native-rs/ui
+          trunk build --release --locked
+      - uses: actions/upload-artifact@v7
         with:
           name: re-teledrive-wasm-ui
-          path: native-rs/ui/dist/
+          path: native-rs/ui/dist
+          if-no-files-found: error
+  desktop:
+    if: github.repository == 'saymonpolicity/RE-TeleDrive'
+    needs: assets
+    name: Desktop preview (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: re-teledrive-wasm-ui
+          path: native-rs/ui/dist
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --locked --manifest-path native-rs/Cargo.toml --workspace --all-targets
+      - run: cargo test --locked --manifest-path native-rs/desktop/Cargo.toml --no-default-features
+      - run: cargo build --locked --release --manifest-path native-rs/Cargo.toml -p re-teledrive --target ${{ matrix.target }}
+      - run: cargo build --locked --release --manifest-path native-rs/desktop/Cargo.toml --target ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: python3 native-rs/tests/native_e2e.py native-rs/target/${{ matrix.target }}/release/re-teledrive
+      - run: python native-rs/desktop/package_preview.py ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: re-teledrive-preview-${{ matrix.target }}
+          path: native-rs/artifacts/*
+          if-no-files-found: error
+  mobile-core:
+    if: github.repository == 'saymonpolicity/RE-TeleDrive'
+    name: Mobile core only (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: aarch64-linux-android
+            clang: aarch64-linux-android24-clang
+          - os: ubuntu-24.04
+            target: armv7-linux-androideabi
+            clang: armv7a-linux-androideabi24-clang
+          - os: ubuntu-24.04
+            target: i686-linux-android
+            clang: i686-linux-android24-clang
+          - os: ubuntu-24.04
+            target: x86_64-linux-android
+            clang: x86_64-linux-android24-clang
+          - os: macos-15
+            target: aarch64-apple-ios
+          - os: macos-15
+            target: aarch64-apple-ios-sim
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup target add ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+          CLANG: ${{ matrix.clang }}
+        run: |
+          set -eu
+          sdkmanager --install 'ndk;27.1.12297006'
+          tools="$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$tools/$CLANG"
+          cc_key=$(printf '%s' "$TARGET" | tr '-' '_')
+          cargo_key=$(printf '%s' "$cc_key" | tr '[:lower:]' '[:upper:]')
+          {
+            printf 'CC_%s=%s/%s\n' "$cc_key" "$tools" "$CLANG"
+            printf 'AR_%s=%s/llvm-ar\n' "$cc_key" "$tools"
+            printf 'CARGO_TARGET_%s_LINKER=%s/%s\n' "$cargo_key" "$tools" "$CLANG"
+          } >> "$GITHUB_ENV"
+      - name: Compile reusable core crates (no phone app)
+        run: >-
+          cargo build --locked --release --manifest-path native-rs/Cargo.toml
+          --target ${{ matrix.target }} -p re-teledrive-catalog -p re-teledrive-transfer
+          -p re-teledrive-content

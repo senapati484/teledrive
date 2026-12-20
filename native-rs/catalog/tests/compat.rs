@@ -542,3 +542,266 @@ mod commits {
         assert_eq!(s.posts, 0);
     }
 }
+
+mod views_and_batches {
+    use super::*;
+
+    fn ids<'a>(r: Vec<&'a TeleFile>) -> Vec<&'a str> {
+        r.into_iter().map(TeleFile::id).collect()
+    }
+    #[test]
+    fn scopes_do_not_leak_other_views_and_are_applied_before_search_cap() {
+        let mut found = file(1);
+        found.set("name", "target clean");
+        let mut secret = file(2);
+        secret.set("name", "target");
+        secret.set("folderPath", " // TeleDrive Backups // Phone /");
+        let mut archived = file(3);
+        archived.set("name", "target");
+        archived.set("archived", true);
+        let mut trash = file(4);
+        trash.set("name", "target");
+        trash.set("trashed", true);
+        let mut similar = file(5);
+        similar.set("name", "target near prefix");
+        similar.set("folderPath", "/TeleDrive Backups-letters");
+        let mut rows = vec![found, secret, archived, trash, similar];
+        for i in 6..=70 {
+            let mut f = file(i);
+            f.set("trashed", true);
+            f.set("name", "target");
+            rows.push(f);
+        }
+        assert_eq!(
+            ids(list_view(
+                &rows,
+                ViewOptions {
+                    scope: ViewScope::Search,
+                    query: "target",
+                    sort: ViewSort::Relevance,
+                    ..Default::default()
+                },
+                0
+            )
+            .unwrap()),
+            ["file_1", "file_5"]
+        );
+        assert_eq!(
+            ids(list_view(
+                &rows,
+                ViewOptions {
+                    scope: ViewScope::Archive,
+                    ..Default::default()
+                },
+                0
+            )
+            .unwrap()),
+            ["file_3"]
+        );
+        assert_eq!(
+            ids(list_view(
+                &rows,
+                ViewOptions {
+                    scope: ViewScope::Backups,
+                    path: "// TeleDrive Backups/Phone",
+                    ..Default::default()
+                },
+                0
+            )
+            .unwrap()),
+            ["file_2"]
+        );
+        assert!(list_view(
+            &rows,
+            ViewOptions {
+                scope: ViewScope::Backups,
+                path: "/TeleDrive Backups-letters",
+                ..Default::default()
+            },
+            0
+        )
+        .is_err());
+        assert!(list_view(
+            &rows,
+            ViewOptions {
+                scope: ViewScope::Drive,
+                path: "/TeleDrive Backups/Phone",
+                ..Default::default()
+            },
+            0
+        )
+        .is_err());
+    }
+    #[test]
+    fn view_preserves_type_precedence_filters_size_and_folder_first_natural_numbers() {
+        let f = folder_record("/", "zFolder.pdf", "t", 5);
+        let folder = f.id().to_owned();
+        let mut a = file(1);
+        a.set("name", "café-010.MKV");
+        a.set("mime", "application/octet-stream");
+        a.set("folderPath", "/");
+        a.set("size", 100u64 * 1024 * 1024);
+        let mut b = file(2);
+        b.set("name", "CAFE-2.MKV");
+        b.set("mime", "application/octet-stream");
+        b.set("folderPath", "/");
+        b.set("size", 1024u64 * 1024);
+        let mut c = file(3);
+        c.set("name", "archive.zip");
+        c.set("mime", "image/other");
+        c.set("folderPath", "/");
+        c.set("size", 1);
+        let mut d = file(4);
+        d.set("name", "cafe-999999999999999999999.MKV");
+        d.set("mime", "application/octet-stream");
+        d.set("folderPath", "/");
+        d.set("size", 101u64 * 1024 * 1024);
+        let rows = vec![a, b, c, d, f];
+        assert_eq!(file_category(&rows[2]), FileCategory::Images);
+        assert_eq!(file_category(&rows[4]), FileCategory::Other);
+        assert_eq!(
+            ids(list_view(&rows, Default::default(), 0).unwrap()),
+            [folder.as_str(), "file_3", "file_2", "file_1", "file_4"]
+        );
+        let o = ViewOptions {
+            sort: ViewSort::SizeDesc,
+            category: Some(FileCategory::Videos),
+            filters: SearchFilters {
+                size: SizeRange::Medium,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(ids(list_view(&rows, o, 0).unwrap()), ["file_1", "file_2"]);
+        let o = ViewOptions {
+            filters: SearchFilters {
+                size: SizeRange::Large,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(ids(list_view(&rows, o, 0).unwrap()), ["file_4"]);
+        assert_eq!(
+            "7d".parse::<DateRange>().unwrap() as u8,
+            DateRange::Week as u8
+        );
+        assert_eq!("nameAsc".parse::<ViewSort>().unwrap(), ViewSort::NameAsc);
+        assert!("typo".parse::<SizeRange>().is_err());
+        assert_eq!(
+            "archives".parse::<FileCategory>().unwrap().as_str(),
+            "archives"
+        );
+    }
+    #[test]
+    fn date_filter_and_date_order_reproduce_distinct_upstream_timestamp_rules() {
+        let now = 1_700_000_000_000u64;
+        let day = 86_400_000;
+        let mut a = file(1);
+        a.set("folderPath", "/");
+        a.set("uploadedAt", now - 3 * day);
+        a.set("lastOpenedAt", now - 4 * day);
+        let mut b = file(2);
+        b.set("folderPath", "/");
+        b.set("uploadedAt", now - 8 * day);
+        b.set("lastOpenedAt", now - 2 * day);
+        let mut c = file(3);
+        c.set("folderPath", "/");
+        c.set("uploadedAt", now - 10 * day);
+        let rows = vec![a, b, c];
+        let o = ViewOptions {
+            scope: ViewScope::Recent,
+            filters: SearchFilters {
+                date: DateRange::Week,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(ids(list_view(&rows, o, now).unwrap()), ["file_2", "file_1"]);
+        assert_eq!(
+            ids(list_view(
+                &rows,
+                ViewOptions {
+                    sort: ViewSort::DateAsc,
+                    ..o
+                },
+                now
+            )
+            .unwrap()),
+            ["file_1", "file_2"]
+        );
+    }
+    #[test]
+    fn stale_duplicate_and_mixed_readonly_batches_change_nothing() {
+        let dir = folder_record("/", "a", "c", 1);
+        let id = dir.id().to_owned();
+        let mut child = file(1);
+        child.set("folderPath", "/a");
+        child.set("future", json!({"kept":[true]}));
+        let mut backup = file(2);
+        backup.set("folderPath", " // TeleDrive Backups//Device");
+        let dest = folder_record("/", "destination", "c", 1);
+        let mut rows = vec![dir, child, backup, dest];
+        let orig = rows.clone();
+        for ids in [
+            vec![id.clone(), "missing".into()],
+            vec![id.clone(), id.clone()],
+            vec![id.clone(), "file_2".into()],
+        ] {
+            assert!(apply_bulk_action(&mut rows, &ids, DriveAction::Archive).is_err());
+            assert_eq!(rows, orig);
+            assert!(move_items(&mut rows, &ids, "/destination").is_err());
+            assert_eq!(rows, orig);
+        }
+        assert!(set_star(&mut rows, "file_2", true).is_err());
+        assert!(set_star(&mut rows, &id, true).unwrap());
+        assert!(!rows[1].flag("starred"));
+        assert_eq!(
+            apply_bulk_action(&mut rows, std::slice::from_ref(&id), DriveAction::Archive).unwrap(),
+            2
+        );
+        assert_eq!(
+            apply_bulk_action(&mut rows, std::slice::from_ref(&id), DriveAction::Archive).unwrap(),
+            0
+        );
+        assert!(rows[0].flag("archived") && rows[1].flag("archived"));
+        assert!(!rows[0].flag("starred"));
+        assert_eq!(rows[1].0["future"], orig[1].0["future"]);
+    }
+    #[test]
+    fn purge_does_not_include_active_descendants_or_hidden_backups() {
+        let mut dir = folder_record("/", "a", "c", 1);
+        let id = dir.id().to_owned();
+        dir.set("trashed", true);
+        let mut restored = file(1);
+        restored.set("folderPath", "/a");
+        let mut b = file(2);
+        b.set("trashed", true);
+        b.set("folderPath", "/TeleDrive Backups/Phone");
+        let rows = vec![dir, restored, b];
+        assert_eq!(
+            partition_trashed(rows.clone(), &[id.clone()])
+                .unwrap_err()
+                .0,
+            "item_not_trashed"
+        );
+        let (kept, removed) = partition_empty_trash(rows).unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].id(), id);
+        assert!(!kept[0].flag("trashed"));
+        assert!(kept[1].is_backup());
+    }
+    #[test]
+    fn file_name_validation_and_reserved_root_do_not_hide_a_file() {
+        let mut f = file(1);
+        f.set("folderPath", "/Documents");
+        let dest = folder_record("/", "Documents", "c", 1);
+        let mut rows = vec![f, dest];
+        assert!(rename(&mut rows, "file_1", " .. ").is_err());
+        assert!(rename(&mut rows, "file_1", "slash\\file").is_err());
+        rename(&mut rows, "file_1", "TeleDrive Backups").unwrap();
+        let old = rows.clone();
+        assert!(move_items(&mut rows, &["file_1".into()], "/").is_err());
+        assert_eq!(rows, old);
+    }
+}

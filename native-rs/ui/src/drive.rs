@@ -120,7 +120,7 @@ fn act(k: &str, id: &str, label: &str) -> String {
         esc(id)
     )
 }
-pub fn view(a: &App) -> String {
+pub fn entries(a: &App) -> Vec<&Item> {
     let mut entries: Vec<_> = a
         .items
         .iter()
@@ -129,6 +129,103 @@ pub fn view(a: &App) -> String {
     if a.sort != "recent" {
         entries.sort_by(|x, y| compare(x, y, &a.sort));
     }
+    entries
+}
+pub fn item_dom_id(id: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("item-");
+    for b in id.bytes() {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+pub fn preview_neighbor(a: &App, next: bool) -> Option<&Item> {
+    let Overlay::Preview(id, _) = &a.overlay else {
+        return None;
+    };
+    let files: Vec<_> = entries(a).into_iter().filter(|i| !i.folder()).collect();
+    let pos = files.iter().position(|i| &i.id == id)?;
+    let target = if next { pos + 1 } else { pos.checked_sub(1)? };
+    files.get(target).copied()
+}
+fn selection_toolbar(a: &App) -> String {
+    if a.selected.is_empty() {
+        return String::new();
+    }
+    let count = a.selected.len();
+    let downloadable = count == 1
+        && a.selected
+            .first()
+            .and_then(|id| a.get(id))
+            .is_some_and(|i| !i.folder());
+    let buttons: Vec<_> = [
+        ("move", "moveSelected"),
+        ("trash", "moveSelectedToTrash"),
+        ("restore", "restoreSelected"),
+        ("delete", "deletePermanently"),
+    ]
+    .into_iter()
+    .filter(|(op, _)| a.permits(op) && (*op != "move" || a.scope == "drive"))
+    .map(|(op, k)| {
+        act(
+            "selection_action",
+            op,
+            &tr(a, &format!("files.browser.bulkBar.{k}")),
+        )
+    })
+    .collect();
+    let mut buttons = buttons.join("");
+    if a.permits("archive") {
+        buttons += &act(
+            "selection_action",
+            "archive",
+            &tr(
+                a,
+                if a.scope == "archived" {
+                    "files.menu.unarchive"
+                } else {
+                    "files.menu.archive"
+                },
+            ),
+        );
+    }
+    if a.permits("star") {
+        buttons += &act(
+            "selection_action",
+            "star",
+            &tr(
+                a,
+                if a.scope == "starred" {
+                    "files.menu.removeStar"
+                } else {
+                    "files.menu.addStar"
+                },
+            ),
+        );
+    }
+    if downloadable {
+        if let Some(op) = ["download_url", "download"]
+            .into_iter()
+            .find(|op| a.permits(op))
+        {
+            if let Some(id) = a.selected.first() {
+                buttons += &act(op, id, &tr(a, "files.menu.download"));
+            }
+        }
+    }
+    let status = tr(
+        a,
+        if count == 1 {
+            "files.browser.bulkBar.selected_one"
+        } else {
+            "files.browser.bulkBar.selected_other"
+        },
+    )
+    .replace("{{count}}", &count.to_string());
+    format!("<div class='selection-bar' role='group' aria-label='Selection'><button data-act='clear_selected' aria-label='{}'>{}</button><strong role='status'>{count} {status}</strong>{buttons}</div>",tr(a,"files.browser.bulkBar.clearSelection"),icon("close"))
+}
+pub fn view(a: &App) -> String {
+    let entries = entries(a);
     let title = if a.scope == "search" {
         format!(
             "{}: {}",
@@ -205,12 +302,15 @@ pub fn view(a: &App) -> String {
                 .replace("{{query}}", &esc(&a.query))
         );
     }
+    let toolbar = selection_toolbar(a);
     let mut body = String::new();
     for item in entries.iter().take(a.limit) {
         let key = esc(&item.id);
         let name = esc(&item.name);
-        body+=&format!("<div class='entry' role='listitem'><button class='entry-name' data-act='open' data-key='{key}'><span class='glyph {}'>{}</span><span dir='auto'>{name}</span>{}</button><span class='col'>{}</span><span class='col'>{}</span><span class='col'>{}</span><button class='round' aria-label='More actions: {name}' data-act='menu' data-key='{key}'>{}</button></div>",
- ico(item),icon(ico(item)),if item.starred{icon("star")}else{String::new()},type_label(a,item),item.size.map(size).unwrap_or_else(||"—".into()),date(item),icon("more"));
+        let selected = a.selected.contains(&item.id);
+        let dom_id = item_dom_id(&item.id);
+        body+=&format!("<div class='entry' role='listitem' data-row='{key}' data-selected='{selected}'><div class='entry-main'><button type='button' class='select-row' id='select-{dom_id}' role='checkbox' aria-checked='{selected}' aria-label='Select {name}' data-act='select' data-key='{key}'><span aria-hidden='true'>{}</span></button><button class='entry-name' id='{dom_id}' data-act='open' data-key='{key}'><span class='glyph {}'>{}</span><span dir='auto'>{name}</span>{}</button></div><span class='col'>{}</span><span class='col'>{}</span><span class='col'>{}</span><button class='round' aria-label='More actions: {name}' data-act='menu' data-key='{key}'>{}</button></div>",
+ if selected{"✓"}else{""},ico(item),icon(ico(item)),if item.starred{icon("star")}else{String::new()},type_label(a,item),item.size.map(size).unwrap_or_else(||"—".into()),date(item),icon("more"));
     }
     let cols = if a.grid {
         String::new()
@@ -224,7 +324,7 @@ pub fn view(a: &App) -> String {
         )
     };
     format!(
-        "{header}{cols}<div class='{}' role='list'>{body}</div>{}",
+        "{header}{toolbar}{cols}<div class='{}' role='list'>{body}</div>{}",
         if a.grid { "cards" } else { "rows" },
         if entries.len() > a.limit {
             format!(
@@ -240,7 +340,7 @@ pub fn view(a: &App) -> String {
 pub fn overlay(a: &App) -> String {
     let close=format!("<button type='button' class='round dialogclose' data-act='close' aria-label='{}'>{}</button>",tr(a,"drive.actions.close"),icon("close"));
     let button = |op: &str, id: &str, key: &str| {
-        if a.can(op) {
+        if a.permits(op) {
             act(op, id, &tr(a, key))
         } else {
             String::new()
@@ -253,7 +353,7 @@ pub fn overlay(a: &App) -> String {
             format!(
                 "<div class='menu'>{}{}{}</div>",
                 button("create_folder", "", "drive.newMenu.newFolder"),
-                if a.can("load_file") {
+                if a.permits("load_file") {
                     format!(
                         "{}<input type='file' hidden id='upload-picker'>",
                         button("load_file", "", "drive.newMenu.fileUpload")
@@ -352,25 +452,95 @@ pub fn overlay(a: &App) -> String {
             };
             (tr(a,title),format!("<p>{description}</p>{}<footer>{}<button class='danger' data-act='confirm'>{}</button></footer>",if op=="delete"{"<p>This cannot be undone.</p>"}else{""},act("close","",&tr(a,"files.browser.dialogs.cancel")),tr(a,if op=="logout"{"settings.logout.confirm"}else if op=="trash"{"files.menu.moveToTrash"}else{"files.browser.dialogs.deleteForever"})))
         }
+        Overlay::ConfirmSelection(op, ids) => {
+            let trash = op == "trash";
+            let count = ids.len();
+            let title = tr(
+                a,
+                if trash {
+                    "files.browser.bulkBar.moveSelectedToTrash"
+                } else {
+                    "files.browser.dialogs.bulkDelete.title"
+                },
+            );
+            let subject = if count == 1 {
+                "1 item is selected.".into()
+            } else {
+                format!("{count} items are selected.")
+            };
+            (title,format!("<p>{subject}</p>{}<footer>{}<button class='danger' data-act='selection_confirm'>{}</button></footer>",if trash{""}else{"<p>This cannot be undone.</p>"},act("close","",&tr(a,"files.browser.dialogs.cancel")),tr(a,if trash{"files.menu.moveToTrash"}else{"files.browser.dialogs.deleteForever"})))
+        }
+        Overlay::Shortcuts => {
+            let defs = [
+                ("focusSearch", "/ · Ctrl/Cmd+F"),
+                ("showHelp", "?"),
+                ("scrollToTop", "g g"),
+                ("scrollToBottom", "g l"),
+                ("clearSelection", "Esc"),
+                ("selectAll", "Ctrl/Cmd+A"),
+                ("rename", "F2"),
+                ("download", "Ctrl/Cmd+D"),
+                ("moveToTrash", "Delete / Backspace"),
+            ];
+            let rows = defs
+                .into_iter()
+                .map(|(key, keys)| {
+                    format!(
+                        "<dt>{}</dt><dd><kbd>{keys}</kbd></dd>",
+                        tr(a, &format!("drive.shortcuts.{key}"))
+                    )
+                })
+                .collect::<String>();
+            (
+                tr(a, "drive.shortcuts.title"),
+                format!("<dl class='shortcut-list'>{rows}</dl>"),
+            )
+        }
         Overlay::Preview(id, v) => {
             let Some(i) = a.get(id) else {
                 return String::new();
             };
-            (esc(&i.name), crate::preview::content(i, v))
+            let prev = preview_neighbor(a, false)
+                .map(|_| act("preview_prev", "", "← Previous"))
+                .unwrap_or_default();
+            let next = preview_neighbor(a, true)
+                .map(|_| act("preview_next", "", "Next →"))
+                .unwrap_or_default();
+            let dl = if a.permits("download_url") {
+                "download_url"
+            } else {
+                "download"
+            };
+            (
+                esc(&i.name),
+                format!(
+                    "<div class='preview-nav'>{prev}{next}{}</div>{}",
+                    button(dl, id, "files.menu.download"),
+                    crate::preview::content(i, v)
+                ),
+            )
         }
-        Overlay::Move { id, path, folders } => {
+        Overlay::Move { ids, path, folders } => {
             let mut dirs = String::new();
             if !path.is_empty() {
                 dirs += &act("move_up", "", "↑  ..")
             }
-            for i in folders.iter().filter(|i| &i.id != id) {
+            for i in folders.iter().filter(|i| !ids.contains(&i.id)) {
                 dirs += &act(
                     "move_into",
                     &i.id,
                     &format!("{} {}", icon("folder"), esc(&i.name)),
                 )
             }
-            (tr(a,"files.menu.moveTo"),format!("<p>{}</p><div class='menu folders'>{dirs}</div><footer>{}<button data-act='move_here' class='primary'>{}</button></footer>",path.last().map(|(_,name)|esc(name)).unwrap_or_else(||tr(a,"drive.nav.myDrive")),act("close","",&tr(a,"files.browser.dialogs.cancel")),tr(a,"files.browser.dialogs.moveTo.submit")))
+            let title = if ids.len() > 1 {
+                tr(a, "files.browser.dialogs.moveTo.titleMultiple")
+                    .replace("{{count}}", &ids.len().to_string())
+            } else {
+                tr(a, "files.menu.moveTo")
+            };
+            (title,format!("<p>{}</p><label for='move-search'>{q}</label><input id='move-search' placeholder='{q}' type='search' autocomplete='off' spellcheck='false'><div class='menu folders' id='move-folders'>{dirs}</div><p id='move-empty' {}>{}</p><footer>{}<button data-act='move_here' class='primary'>{}</button></footer>",path.last().map(|(_,name)|esc(name)).unwrap_or_else(||tr(a,"drive.nav.myDrive")),
+            if folders.iter().any(|f|!ids.contains(&f.id)){"hidden"}else{""},tr(a,"files.browser.dialogs.moveTo.noSubfolders"),
+            act("close","",&tr(a,"files.browser.dialogs.cancel")),tr(a,"files.browser.dialogs.moveTo.submit"),q=tr(a,"files.browser.dialogs.moveTo.searchPlaceholder")))
         }
     };
     format!("<dialog id='dialog' aria-labelledby='dialog-title'>{close}<h2 id='dialog-title'>{label}</h2>{}{content}</dialog>",crate::notice(a))

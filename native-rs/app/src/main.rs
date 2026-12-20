@@ -53,6 +53,17 @@ enum Cmd {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Export an offline item; use the same private stage and destination to resume.
+    ExportLocal {
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long)]
+        stage: PathBuf,
+    },
     /// Preview supported local document formats as inert text/metadata.
     Preview { path: PathBuf },
 }
@@ -115,6 +126,12 @@ async fn main() -> Result<(), E> {
             id,
             output,
         } => host::fetch(profile, &id, &output).await?,
+        Cmd::ExportLocal {
+            profile,
+            id,
+            output,
+            stage,
+        } => host::export_local(&profile, &id, &output, &stage).await?,
         Cmd::Preview { path } => host::print_preview(&path)?,
     }
     Ok(())

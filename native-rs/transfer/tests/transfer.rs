@@ -583,3 +583,202 @@ fn async_output_backpressure_never_issues_next_window() {
         assert_eq!(started.get(), 30);
     });
 }
+
+#[test]
+fn resume_reopens_durable_prefix_discards_uncommitted_tail_and_publishes() {
+    use re_teledrive_transfer::stream::ResumableDownload;
+    let d = Temp::new();
+    let dir = d.0.join("job");
+    let dest = d.0.join("complete");
+    let scope = "fixture:owner:channel:document-v1";
+    let total = (CH * 4 + 19) as u64;
+    let source = Src(|offset: u64, limit: usize| {
+        let n = (total - offset).min(limit as u64) as usize;
+        Ok((0..n).map(|j| ((offset + j as u64) % 127) as u8).collect())
+    });
+    {
+        let mut stage = ResumableDownload::open(&dir, &dest, scope, total).unwrap();
+        {
+            let mut writer = stage.writer().unwrap();
+            download(
+                &source,
+                total,
+                0..CH as u64,
+                &mut writer,
+                &cfg(),
+                &Control::default(),
+            )
+            .unwrap();
+            writer.flush().unwrap();
+        }
+        stage.checkpoint(CH as u64).unwrap();
+        {
+            let mut extra = stage.writer().unwrap();
+            extra.write_all(b"never checkpointed").unwrap();
+        }
+        assert!(!dest.exists());
+        assert!(stage.writer().is_err());
+    }
+    assert!(!dest.exists());
+    let mut stage = ResumableDownload::open(&dir, &dest, scope, total).unwrap();
+    assert_eq!(stage.durable_bytes(), CH as u64);
+    {
+        let mut writer = stage.writer().unwrap();
+        let m = download(
+            &source,
+            total,
+            stage.durable_bytes()..total,
+            &mut writer,
+            &cfg(),
+            &Control::default(),
+        )
+        .unwrap();
+        assert_eq!(m.bytes, total - CH as u64);
+        writer.flush().unwrap();
+    }
+    stage.checkpoint(total).unwrap();
+    stage.publish().unwrap();
+    assert_eq!(
+        fs::read(&dest).unwrap(),
+        (0..total).map(|i| (i % 127) as u8).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fs::read_dir(dir).unwrap().count(),
+        1,
+        "only the inactive job lock is left"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
+fn resume_rejects_active_job_wrong_identity_and_publish_conflict_without_clobber() {
+    use re_teledrive_transfer::stream::ResumableDownload;
+    let d = Temp::new();
+    let dir = d.0.join("job");
+    let dest = d.0.join("complete");
+    let total = 4;
+    let mut stage = ResumableDownload::open(&dir, &dest, "scope", total).unwrap();
+    assert!(ResumableDownload::open(&dir, &dest, "scope", total).is_err());
+    assert!(stage.checkpoint(total).is_err());
+    {
+        let mut out = stage.writer().unwrap();
+        out.write_all(b"test").unwrap();
+        out.flush().unwrap();
+    }
+    stage.checkpoint(total).unwrap();
+    assert!(stage.checkpoint(total - 2).is_err());
+    drop(stage);
+    assert!(ResumableDownload::open(&dir, &dest, "other file", total).is_err());
+    assert!(ResumableDownload::open(&dir, &dest, "scope", total + 1).is_err());
+    assert!(ResumableDownload::open(&dir, d.0.join("wrong-destination"), "scope", total).is_err());
+    let stage = ResumableDownload::open(&dir, &dest, "scope", total).unwrap();
+    fs::write(&dest, b"existing").unwrap();
+    assert!(stage.publish().is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"existing");
+    assert_eq!(fs::read(dir.join("data")).unwrap(), b"test");
+}
+
+#[test]
+fn resume_refuses_truncated_checkpointed_stage_and_untrusted_entries() {
+    use re_teledrive_transfer::stream::ResumableDownload;
+    let d = Temp::new();
+    let dir = d.0.join("job");
+    let dest = d.0.join("dest");
+    let mut stage = ResumableDownload::open(&dir, &dest, "scope", 10).unwrap();
+    {
+        let mut out = stage.writer().unwrap();
+        out.write_all(b"good").unwrap();
+        out.flush().unwrap();
+    }
+    stage.checkpoint(4).unwrap();
+    drop(stage);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("data"))
+        .unwrap()
+        .set_len(2)
+        .unwrap();
+    assert!(ResumableDownload::open(&dir, &dest, "scope", 10).is_err());
+    assert!(!dest.exists());
+    #[cfg(unix)]
+    {
+        let redirected = d.0.join("redirect");
+        std::os::unix::fs::symlink(&dir, &redirected).unwrap();
+        assert!(ResumableDownload::open(&redirected, &dest, "scope", 10).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn resume_refuses_to_touch_data_with_an_external_link() {
+    use re_teledrive_transfer::stream::ResumableDownload;
+    let parent = Temp::new();
+    let job = parent.0.join("job");
+    let dest = parent.0.join("dest");
+    let preserved = parent.0.join("preserved");
+    let stage = ResumableDownload::open(&job, &dest, "scope", 5).unwrap();
+    {
+        let mut out = stage.writer().unwrap();
+        out.write_all(b"saved").unwrap();
+        out.flush().unwrap();
+    }
+    drop(stage);
+    fs::hard_link(job.join("data"), &preserved).unwrap();
+    assert!(ResumableDownload::open(&job, &dest, "scope", 5).is_err());
+    assert_eq!(fs::read(preserved).unwrap(), b"saved");
+}
+
+#[test]
+fn async_progress_reports_only_the_bytes_written_before_a_short_response() {
+    run_async(async {
+        let size = 3 * CH as u64;
+        let range = 13..size - 5;
+        let mut out = Vec::new();
+        let mut events = Vec::new();
+        let err =
+            async_download_with_progress(
+                size,
+                range.clone(),
+                &mut out,
+                &Config {
+                    parallelism: 1,
+                    ..cfg()
+                },
+                &Control::default(),
+                |offset, limit| async move {
+                    Ok(vec![0; if offset == 2 * CH as u64 { 11 } else { limit }])
+                },
+                |p| {
+                    events.push(p);
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Length { actual: 11, .. }));
+        assert_eq!(out.len(), 2 * CH - 13);
+        let total = range.end - range.start;
+        assert_eq!(
+            events,
+            vec![
+                DownloadProgress {
+                    accepted_bytes: CH as u64 - 13,
+                    total_bytes: total,
+                    retries: 0
+                },
+                DownloadProgress {
+                    accepted_bytes: 2 * CH as u64 - 13,
+                    total_bytes: total,
+                    retries: 0
+                },
+            ]
+        );
+    });
+}

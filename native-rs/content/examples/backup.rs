@@ -462,15 +462,78 @@ fn restore(destination: &Path, rel: &Path, output: &Path, id: Option<u64>) -> io
     println!("Restored {n} bytes to {}", output.display());
     Ok(())
 }
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifyReport {
+    referencing_versions: usize,
+    checked_blobs: usize,
+    invalid_records: usize,
+    failed_blobs: usize,
+}
+fn audit_blobs(root: &Path, manifest: &Manifest) -> VerifyReport {
+    let mut report = VerifyReport::default();
+    let mut blobs = std::collections::BTreeMap::new();
+    for entry in manifest.entries.values() {
+        for (hash, size) in std::iter::once((entry.hash.as_deref(), entry.size))
+            .chain(entry.versions.iter().map(|v| (v.hash.as_deref(), v.size)))
+        {
+            report.referencing_versions += 1;
+            if let Some(digest) = hash.filter(|h| digest_ok(h)) {
+                // Same digest references must agree on size. Count malformed metadata separately.
+                let previous = blobs.entry(digest).or_insert(size);
+                if *previous != size {
+                    report.invalid_records += 1;
+                }
+            } else {
+                report.invalid_records += 1;
+            }
+        }
+    }
+    for (digest, size) in blobs {
+        let checked = (|| -> io::Result<()> {
+            let path = root.join("blobs").join(digest);
+            no_link(&path)?;
+            // Reject non-regular entries before open (e.g. a pipe that would block checksum).
+            let md = fs::metadata(&path)?;
+            if !md.is_file() || md.len() != size {
+                return Err(err("backup blob size mismatch"));
+            }
+            let fd = File::open(path)?;
+            let (got, n) = sha(fd.take(size.saturating_add(1)), &mut io::sink())?;
+            if got != digest || n != size {
+                return Err(err("backup blob checksum mismatch"));
+            }
+            Ok(())
+        })();
+        report.checked_blobs += 1;
+        if checked.is_err() {
+            report.failed_blobs += 1;
+        }
+    }
+    report
+}
+fn verify(destination: &Path) -> io::Result<()> {
+    let root = clean_dest(destination)?;
+    let _profile = profile(&root)?;
+    let _lock = lock(&root)?;
+    let m = ManifestStore::new(root.join("state")).load(CHANNEL)?;
+    let report = audit_blobs(&root, &m);
+    println!("{}", serde_json::to_string_pretty(&report).map_err(err)?);
+    if report.invalid_records != 0 || report.failed_blobs != 0 {
+        return Err(err("vault verification failed; no blobs were changed"));
+    }
+    Ok(())
+}
 fn command(a: &[OsString]) -> io::Result<()> {
     let op = a.first().and_then(|v| v.to_str());
     match(op,&a[1.min(a.len())..]){
  (Some("run"),[src,dst])=>run(src.as_ref(),dst.as_ref(),false),
  (Some("run"),[src,dst,flag]) if flag=="--verify-all"=>run(src.as_ref(),dst.as_ref(),true),
+ (Some("verify"),[dst])=>verify(dst.as_ref()),
  (Some("versions"),[dst,path])=>versions(dst.as_ref(),path.as_ref()),
  (Some("restore"),[dst,path,out])=>restore(dst.as_ref(),path.as_ref(),out.as_ref(),None),
  (Some("restore"),[dst,path,out,id])=>restore(dst.as_ref(),path.as_ref(),out.as_ref(),Some(id.to_str().and_then(|s|s.parse().ok()).ok_or_else(||err("invalid version id"))?)),
- _=>Err(err("usage: backup run SOURCE NEW_OR_OWNED_DEST [--verify-all] | backup versions DEST RELATIVE_FILE | backup restore DEST RELATIVE_FILE NEW_OUTPUT [VERSION_ID]"))}
+ _=>Err(err("usage: backup run SOURCE NEW_OR_OWNED_DEST [--verify-all] | backup verify DEST | backup versions DEST RELATIVE_FILE | backup restore DEST RELATIVE_FILE NEW_OUTPUT [VERSION_ID]"))}
 }
 fn main() -> std::process::ExitCode {
     match command(&env::args_os().skip(1).collect::<Vec<_>>()) {
@@ -512,8 +575,11 @@ mod tests {
         assert_eq!(fs::read(&out).unwrap(), b"old");
         assert!(restore(&dest, Path::new("report.txt"), &out, None).is_err());
         assert_eq!(fs::read(&data).unwrap(), b"new contents");
+        verify(&dest).unwrap();
         let blob = dest.join("blobs").join(v2.hash.unwrap());
-        fs::write(blob, b"bad contents").unwrap();
+        fs::write(&blob, b"bad contents").unwrap();
+        assert!(verify(&dest).is_err());
+        assert_eq!(fs::read(blob).unwrap(), b"bad contents");
         let o = t.path().join("no-output");
         assert!(restore(&dest, Path::new("report.txt"), &o, None).is_err());
         assert!(!o.exists());

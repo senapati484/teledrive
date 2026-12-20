@@ -47,7 +47,7 @@ impl Telegram {
         }
         Ok(())
     }
-    fn record_wait(&self, e: &grammers_client::InvocationError) {
+    pub(crate) fn record_wait(&self, e: &grammers_client::InvocationError) {
         if let grammers_client::InvocationError::Rpc(r) = e {
             if r.code == 420 {
                 if let Some(secs) = r.value {
@@ -65,7 +65,7 @@ impl Telegram {
         self.record_wait(&e);
         part_error(e)
     }
-    fn start_transfer(&self) -> Result<()> {
+    pub(crate) fn start_transfer(&self) -> Result<()> {
         self.transfer_ready()
             .map_err(|e| Error::Transfer(re_teledrive_transfer::Error::Remote(e)))
     }

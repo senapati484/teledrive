@@ -1,8 +1,30 @@
 use crate::{
     folder_record, join_path, normalize_path, normalized_name, under_backup, within, Error,
-    TeleFile,
+    TeleFile, BACKUP_ROOT,
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
+use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+
+fn validated_name(name: &str) -> Result<String, Error> {
+    let n = normalized_name(name);
+    if n.is_empty() {
+        return Err(Error("empty"));
+    }
+    if n.contains('/') {
+        return Err(Error("slash"));
+    }
+    if n.chars().count() > 255
+        || n.chars().any(|c| c == '\\' || c.is_control())
+        || matches!(n.as_str(), "." | "..")
+    {
+        return Err(Error("invalid_name"));
+    }
+    Ok(n)
+}
 
 pub fn create_folder(
     files: &mut Vec<TeleFile>,
@@ -12,13 +34,7 @@ pub fn create_folder(
     now: u64,
 ) -> Result<String, Error> {
     let p = normalize_path(parent);
-    let n = normalized_name(name);
-    if n.is_empty() {
-        return Err(Error("empty"));
-    }
-    if n.contains('/') {
-        return Err(Error("slash"));
-    }
+    let n = validated_name(name)?;
     let full = join_path(&p, &n);
     if under_backup(&full) {
         return Err(Error("backup_readonly"));
@@ -35,27 +51,23 @@ pub fn create_folder(
     Ok(id)
 }
 pub fn rename(files: &mut [TeleFile], id: &str, new_name: &str) -> Result<(), Error> {
-    let n = normalized_name(new_name);
-    if n.is_empty() {
-        return Err(Error("empty"));
-    }
+    let n = validated_name(new_name)?;
+    let ids = vec![id.to_owned()];
+    let mask = checked_selection(files, &ids)?;
     let target = files
         .iter()
         .position(|f| f.id() == id)
         .ok_or(Error("not_found"))?;
     let f = &files[target];
-    if f.is_backup() {
-        return Err(Error("backup_readonly"));
-    }
     if !f.is_dir() {
+        if under_backup(&join_path(f.folder_path(), &n)) {
+            return Err(Error("backup_readonly"));
+        }
         if n == f.name() {
             return Err(Error("no_change"));
         }
         files[target].set("name", n);
         return Ok(());
-    }
-    if n.contains('/') {
-        return Err(Error("slash"));
     }
     let old = f.full_path();
     let new = join_path(f.folder_path(), &n);
@@ -72,7 +84,10 @@ pub fn rename(files: &mut [TeleFile], id: &str, new_name: &str) -> Result<(), Er
     {
         return Err(Error("already_exists"));
     }
-    for e in files {
+    for (e, selected) in files.iter_mut().zip(mask) {
+        if !selected {
+            continue;
+        }
         if e.is_dir() && e.full_path() == old {
             e.set("name", n.as_str());
             continue;
@@ -92,14 +107,12 @@ pub fn move_items(files: &mut [TeleFile], ids: &[String], target: &str) -> Resul
     if under_backup(&dest) {
         return Err(Error("backup_readonly"));
     }
+    checked_selection(files, ids)?;
     let req: HashSet<_> = ids.iter().map(String::as_str).collect();
     let selected: Vec<_> = files.iter().filter(|f| req.contains(f.id())).collect();
     let count = selected.len();
     if count == 0 {
         return Err(Error("nothing_to_move"));
-    }
-    if selected.iter().any(|f| f.is_backup()) {
-        return Err(Error("backup_readonly"));
     }
     if dest != "/"
         && !files
@@ -131,7 +144,11 @@ pub fn move_items(files: &mut [TeleFile], ids: &[String], target: &str) -> Resul
             continue;
         }
         roots.insert(f.id().to_owned());
+        if under_backup(&join_path(&dest, f.name())) {
+            return Err(Error("backup_readonly"));
+        }
         if f.is_dir() {
+            validated_name(f.name())?;
             let new = join_path(&dest, f.name());
             if new != p && !shifts.iter().any(|(a, _)| a == &p) {
                 shifts.push((p, new));
@@ -226,7 +243,20 @@ fn trigrams(s: &str) -> HashSet<[u16; 3]> {
         .collect();
     s.windows(3).map(|w| [w[0], w[1], w[2]]).collect()
 }
-fn token_score(q: &str, name: &str, path: &str, mime: &str) -> u32 {
+struct SearchToken<'a> {
+    text: &'a str,
+    trigrams: Option<HashSet<[u16; 3]>>,
+}
+impl<'a> SearchToken<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            trigrams: (text.encode_utf16().count() >= 3).then(|| trigrams(text)),
+        }
+    }
+}
+fn token_score(query: &SearchToken<'_>, name: &str, path: &str, mime: &str) -> u32 {
+    let q = query.text;
     let mut n = if name == q {
         100
     } else if name.starts_with(q) {
@@ -236,8 +266,7 @@ fn token_score(q: &str, name: &str, path: &str, mime: &str) -> u32 {
     } else {
         0
     };
-    if n == 0 && q.encode_utf16().count() >= 3 {
-        let qset = trigrams(q);
+    if let Some(qset) = query.trigrams.as_ref().filter(|_| n == 0) {
         let mut best: f64 = 0.0;
         for token in std::iter::once(name)
             .chain(name.split(|c: char| c.is_whitespace() || "._-/".contains(c)))
@@ -265,19 +294,29 @@ pub fn search<'a>(
     filters: SearchFilters,
     now: u64,
 ) -> Vec<&'a TeleFile> {
+    search_refs(files.iter(), query, filters, now)
+}
+fn search_refs<'a>(
+    files: impl Iterator<Item = &'a TeleFile>,
+    query: &str,
+    filters: SearchFilters,
+    now: u64,
+) -> Vec<&'a TeleFile> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
-    let tokens: Vec<_> = q.split_whitespace().collect();
-    let mut scored = Vec::new();
-    for f in files.iter().filter(|f| filtered(f, filters, now)) {
+    const MAX_RESULTS: usize = 50;
+    let whole = SearchToken::new(&q);
+    let tokens: Vec<_> = q.split_whitespace().map(SearchToken::new).collect();
+    let mut scored: Vec<(u32, &TeleFile)> = Vec::with_capacity(MAX_RESULTS + 1);
+    for f in files.filter(|f| filtered(f, filters, now)) {
         let (name, path, mime) = (
             f.name().to_lowercase(),
             f.folder_path().to_lowercase(),
             f.mime().to_lowercase(),
         );
-        let mut score = token_score(&q, &name, &path, &mime);
+        let mut score = token_score(&whole, &name, &path, &mime);
         if tokens.len() > 1 {
             let mut sum = 0;
             let mut all = true;
@@ -294,11 +333,20 @@ pub fn search<'a>(
             }
         }
         if score > 0 {
-            scored.push((score, f));
+            // Keep only the current best rows. Stable exact ties follow
+            // input order, like the former complete stable sort.
+            let i = scored.partition_point(|(seen, record)| {
+                *seen > score || (*seen == score && record.name() <= f.name())
+            });
+            if i < MAX_RESULTS {
+                scored.insert(i, (score, f));
+                if scored.len() > MAX_RESULTS {
+                    scored.pop();
+                }
+            }
         }
     }
-    scored.sort_by(|(sa, a), (sb, b)| sb.cmp(sa).then_with(|| a.name().cmp(b.name())));
-    scored.into_iter().take(50).map(|(_, f)| f).collect()
+    scored.into_iter().map(|(_, f)| f).collect()
 }
 /// Rebuild missing virtual ancestors without reassigning existing IDs.
 pub fn reconstruct(files: &mut Vec<TeleFile>, channel: &str, now: u64) -> usize {
@@ -505,13 +553,30 @@ pub fn apply_action(files: &mut [TeleFile], ids: &[String], action: DriveAction)
     count
 }
 pub fn toggle_star(files: &mut [TeleFile], id: &str) -> Result<bool, Error> {
-    let f = files
-        .iter_mut()
+    let old = files
+        .iter()
         .find(|f| f.id() == id)
-        .ok_or(Error("not_found"))?;
-    let state = !f.flag("starred");
-    f.set("starred", state);
-    Ok(state)
+        .ok_or(Error("not_found"))?
+        .flag("starred");
+    set_star(files, id, !old)?;
+    Ok(!old)
+}
+/// Set exactly one item's star. In contrast, an explicit bulk star includes
+/// its selected folder subtrees, as in the original file browser.
+pub fn set_star(files: &mut [TeleFile], id: &str, starred: bool) -> Result<bool, Error> {
+    let mut pairs = files.iter_mut().filter(|f| f.id() == id);
+    let f = pairs.next().ok_or(Error("unknown_id"))?;
+    if id.is_empty() || pairs.next().is_some() {
+        return Err(Error("ambiguous_id"));
+    }
+    if f.is_backup() {
+        return Err(Error("backup_readonly"));
+    }
+    if f.flag("starred") == starred {
+        return Ok(false);
+    }
+    f.set("starred", starred);
+    Ok(true)
 }
 /// Separate records without deleting a Telegram message. Callers must journal
 /// tombstones, commit a coherent index, then clean up remote resources.
@@ -526,4 +591,403 @@ pub fn partition_delete(files: Vec<TeleFile>, ids: &[String]) -> (Vec<TeleFile>,
         }
     }
     (live, removed)
+}
+
+macro_rules! tags {
+    ($ty:ty, $err:literal, $($tag:pat => $value:path),+ $(,)?) => {
+        impl FromStr for $ty {
+            type Err = Error;
+            fn from_str(tag:&str)->Result<Self,Error>{
+                match tag { $($tag=>Ok($value),)+ _=>Err(Error($err)) }
+            }
+        }
+    };
+}
+tags!(DateRange,"unknown date range","all"=>DateRange::All,"7d"=>DateRange::Week,"30d"=>DateRange::Month,"1y"=>DateRange::Year);
+tags!(SizeRange,"unknown size range","all"=>SizeRange::All,"small"=>SizeRange::Small,"medium"=>SizeRange::Medium,"large"=>SizeRange::Large);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ViewScope {
+    #[default]
+    Drive,
+    Starred,
+    Recent,
+    Archive,
+    Trash,
+    Backups,
+    Search,
+}
+tags!(ViewScope,"unknown view","drive"=>ViewScope::Drive,"starred"=>ViewScope::Starred,"recent"=>ViewScope::Recent,"archived"=>ViewScope::Archive,"trash"=>ViewScope::Trash,"backups"=>ViewScope::Backups,"search"=>ViewScope::Search);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ViewSort {
+    #[default]
+    NameAsc,
+    NameDesc,
+    DateAsc,
+    DateDesc,
+    SizeAsc,
+    SizeDesc,
+    Relevance,
+}
+tags!(ViewSort,"unknown sort","nameAsc"|"name_asc"=>ViewSort::NameAsc,"nameDesc"|"name_desc"=>ViewSort::NameDesc,"dateAsc"|"date_asc"=>ViewSort::DateAsc,"dateDesc"|"date_desc"|"recent"=>ViewSort::DateDesc,"sizeAsc"|"size_asc"=>ViewSort::SizeAsc,"sizeDesc"|"size_desc"=>ViewSort::SizeDesc,"relevance"=>ViewSort::Relevance);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileCategory {
+    Documents,
+    Images,
+    Videos,
+    Audio,
+    Archives,
+    Other,
+}
+tags!(FileCategory,"unknown category","documents"=>FileCategory::Documents,"images"=>FileCategory::Images,"videos"=>FileCategory::Videos,"audio"=>FileCategory::Audio,"archives"=>FileCategory::Archives,"other"=>FileCategory::Other);
+impl FileCategory {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Documents => "documents",
+            Self::Images => "images",
+            Self::Videos => "videos",
+            Self::Audio => "audio",
+            Self::Archives => "archives",
+            Self::Other => "other",
+        }
+    }
+}
+
+// Matches the extension families and precedence from upstream fileUtils.ts.
+const IMAGE_EXT:&str="jpg jpeg png gif bmp webp svg tiff tif heic heif ico psd ai raw cr2 nef orf arw dng avif jxl xbm ppm pgm pbm tga";
+const VIDEO_EXT: &str =
+    "mp4 mkv avi mov wmv flv webm m4v 3gp mpeg mpg ogv ts mts m2ts vob divx xvid rmvb rm asf amv";
+const AUDIO_EXT: &str =
+    "mp3 wav ogg m4a flac aac wma opus amr mpga aiff aif mid midi ra au voc oga spx caf mka";
+const ARCHIVE_EXT: &str =
+    "zip rar 7z tar gz bz2 xz zipx iso dmg cab pkg deb rpm apk ipa jar war ear tgz";
+const DOC_EXT:&str="pdf txt md doc docx xls xlsx ppt pptx csv rtf odt ods odp epub pages numbers key abw wpd wps tex latex bib ris enl djvu xps oxps";
+const CODE_EXT:&str="js ts jsx tsx html htm css scss sass less vue svelte json xml yaml yml toml ini conf cfg env properties plist lock py go rs c cpp cc cxx c++ h hpp hh cs java kt kts scala groovy clj cljs erl ex exs hs lhs ml mli fs fsx fsi v sv vhd vhdl swift m mm dart gradle sh bash zsh fish ps1 psm1 psd1 bat cmd vbs rb pl pm lua r rmd jl matlab awk sed sql ddl dml graphql gql tf tfvars hcl dockerfile makefile cmake mak mk proto thrift avsc wsdl xsd asm s lisp scm clojure coffee elm nim zig odin php phtml asp aspx jsp erb haml jade pug mustache hbs";
+pub fn file_category(f: &TeleFile) -> FileCategory {
+    let mime = f.mime().trim().to_ascii_lowercase();
+    if matches!(mime.as_str(), "inode/directory" | "application/x-directory") {
+        return FileCategory::Other;
+    }
+    let ext = f
+        .name()
+        .rsplit_once('.')
+        .map(|(_, s)| s.trim().to_ascii_lowercase());
+    let has = |list: &str| {
+        ext.as_ref()
+            .is_some_and(|e| list.split_ascii_whitespace().any(|v| v == e))
+    };
+    if mime.starts_with("image/") || has(IMAGE_EXT) {
+        return FileCategory::Images;
+    }
+    if mime.starts_with("video/") || has(VIDEO_EXT) {
+        return FileCategory::Videos;
+    }
+    if mime.starts_with("audio/") || has(AUDIO_EXT) {
+        return FileCategory::Audio;
+    }
+    if ["zip", "tar", "rar", "gzip", "archive", "compressed"]
+        .iter()
+        .any(|s| mime.contains(s))
+        || has(ARCHIVE_EXT)
+    {
+        return FileCategory::Archives;
+    }
+    if mime.starts_with("text/")
+        || [
+            "document",
+            "msword",
+            "pdf",
+            "spreadsheet",
+            "excel",
+            "presentation",
+            "powerpoint",
+            "json",
+            "javascript",
+            "xml",
+        ]
+        .iter()
+        .any(|s| mime.contains(s))
+        || has(DOC_EXT)
+        || has(CODE_EXT)
+    {
+        return FileCategory::Documents;
+    }
+    FileCategory::Other
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewOptions<'a> {
+    pub scope: ViewScope,
+    pub path: &'a str,
+    pub query: &'a str,
+    pub filters: SearchFilters,
+    pub category: Option<FileCategory>,
+    pub sort: ViewSort,
+}
+impl Default for ViewOptions<'_> {
+    fn default() -> Self {
+        Self {
+            scope: ViewScope::Drive,
+            path: "/",
+            query: "",
+            filters: SearchFilters::default(),
+            category: None,
+            sort: ViewSort::NameAsc,
+        }
+    }
+}
+fn modified(f: &TeleFile) -> u64 {
+    let last = f.number("lastOpenedAt");
+    if last == 0 {
+        f.number("uploadedAt")
+    } else {
+        last
+    }
+}
+fn fold_name(s: &str) -> String {
+    s.nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn natural_cmp(mut a: &[u8], mut b: &[u8]) -> Ordering {
+    while let (Some(&x), Some(&y)) = (a.first(), b.first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let ax = a
+                .iter()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(a.len());
+            let by = b
+                .iter()
+                .position(|c| !c.is_ascii_digit())
+                .unwrap_or(b.len());
+            let significant = |d: &[u8]| d.iter().position(|c| *c != b'0').unwrap_or(d.len());
+            let sa = &a[significant(&a[..ax])..ax];
+            let sb = &b[significant(&b[..by])..by];
+            let c = sa.len().cmp(&sb.len()).then_with(|| sa.cmp(sb));
+            if c != Ordering::Equal {
+                return c;
+            }
+            a = &a[ax..];
+            b = &b[by..];
+        } else {
+            let c = x.cmp(&y);
+            if c != Ordering::Equal {
+                return c;
+            }
+            a = &a[1..];
+            b = &b[1..];
+        }
+    }
+    a.len().cmp(&b.len())
+}
+/// Borrowed listing: no file records are copied, mutated, or sent over a transport.
+/// Apply visibility before ranking/capping search; never leak the contents of
+/// archived, trashed or backup scopes through a general Drive search.
+pub fn list_view<'a>(
+    files: &'a [TeleFile],
+    options: ViewOptions<'_>,
+    now: u64,
+) -> Result<Vec<&'a TeleFile>, Error> {
+    let mut path = normalize_path(options.path);
+    if options.scope == ViewScope::Backups {
+        if path == "/" {
+            path = BACKUP_ROOT.into();
+        }
+        if !under_backup(&path) {
+            return Err(Error("invalid_backup_path"));
+        }
+    } else if under_backup(&path) {
+        return Err(Error("backup_readonly"));
+    }
+    let scope = options.scope;
+    let pool = files.iter().filter(|f| match scope {
+        ViewScope::Drive => f.active() && !f.is_backup() && normalize_path(f.folder_path()) == path,
+        ViewScope::Starred => f.active() && !f.is_backup() && f.flag("starred"),
+        ViewScope::Recent | ViewScope::Search => f.active() && !f.is_backup(),
+        ViewScope::Archive => {
+            f.flag("archived")
+                && !f.flag("trashed")
+                && !f.is_backup()
+                && (path == "/" || normalize_path(f.folder_path()) == path)
+        }
+        ViewScope::Trash => {
+            f.flag("trashed")
+                && !f.is_backup()
+                && (path == "/" || normalize_path(f.folder_path()) == path)
+        }
+        ViewScope::Backups => f.active() && normalize_path(f.folder_path()) == path,
+    });
+    let mut rows = if scope == ViewScope::Search {
+        search_refs(pool, options.query, options.filters, now)
+    } else {
+        pool.filter(|f| filtered(f, options.filters, now)).collect()
+    };
+    if let Some(c) = options.category {
+        // Upstream applies this predicate after the fuzzy result cap and does
+        // not let a folder pass a file category regardless of its suffix.
+        rows.retain(|f| !f.is_dir() && file_category(f) == c);
+    }
+    let sort = match (scope, options.sort) {
+        (ViewScope::Recent, ViewSort::NameAsc) => ViewSort::DateDesc,
+        (ViewScope::Search, ViewSort::Relevance) => return Ok(rows),
+        (_, ViewSort::Relevance) => ViewSort::NameAsc,
+        (_, s) => s,
+    };
+    if matches!(sort, ViewSort::NameAsc | ViewSort::NameDesc) {
+        let mut keyed = rows
+            .iter()
+            .map(|f| (*f, fold_name(f.name())))
+            .collect::<Vec<_>>();
+        keyed.sort_by(|(a, ka), (b, kb)| {
+            b.is_dir().cmp(&a.is_dir()).then_with(|| {
+                let ord = natural_cmp(ka.as_bytes(), kb.as_bytes());
+                if sort == ViewSort::NameDesc {
+                    ord.reverse()
+                } else {
+                    ord
+                }
+            })
+        });
+        return Ok(keyed.into_iter().map(|(f, _)| f).collect());
+    }
+    rows.sort_by(|a, b| {
+        b.is_dir().cmp(&a.is_dir()).then_with(|| match sort {
+            ViewSort::DateAsc => modified(a).cmp(&modified(b)),
+            ViewSort::DateDesc => modified(b).cmp(&modified(a)),
+            ViewSort::SizeAsc => a.number("size").cmp(&b.number("size")),
+            ViewSort::SizeDesc => b.number("size").cmp(&a.number("size")),
+            _ => Ordering::Equal,
+        })
+    });
+    Ok(rows)
+}
+
+/// Resolve the whole selection before touching any record; unknown or stale
+/// IDs, ambiguous identities, invalid virtual roots and read-only backups
+/// fail the entire operation instead of partially changing valid matches.
+fn checked_selection(files: &[TeleFile], ids: &[String]) -> Result<Vec<bool>, Error> {
+    if ids.is_empty() {
+        return Err(Error("empty_selection"));
+    }
+    let mut remaining: HashSet<_> = ids.iter().map(String::as_str).collect();
+    if remaining.len() != ids.len() || remaining.contains("") {
+        return Err(Error("duplicate_or_empty_id"));
+    }
+    let req = remaining.clone();
+    for f in files.iter().filter(|f| req.contains(f.id())) {
+        if !remaining.remove(f.id()) {
+            return Err(Error("ambiguous_id"));
+        }
+        if f.is_dir() && f.full_path() == "/" {
+            return Err(Error("invalid_folder_root"));
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(Error("unknown_id"));
+    }
+    let mask = subtree_selection(files, ids);
+    if files
+        .iter()
+        .zip(&mask)
+        .any(|(f, selected)| *selected && f.is_backup())
+    {
+        return Err(Error("backup_readonly"));
+    }
+    validate_mask_ids(files, &mask)?;
+    Ok(mask)
+}
+fn validate_mask_ids(files: &[TeleFile], mask: &[bool]) -> Result<(), Error> {
+    let mut affected = HashSet::new();
+    for (f, on) in files.iter().zip(mask) {
+        if *on && (f.id().is_empty() || !affected.insert(f.id())) {
+            return Err(Error("ambiguous_subtree_id"));
+        }
+    }
+    if files
+        .iter()
+        .zip(mask)
+        .any(|(f, on)| !*on && affected.contains(f.id()))
+    {
+        return Err(Error("ambiguous_subtree_id"));
+    }
+    Ok(())
+}
+/// Atomic local metadata change; make one persistence call with the result.
+/// Success returns the number of rows whose logical flags changed.
+pub fn apply_bulk_action(
+    files: &mut [TeleFile],
+    ids: &[String],
+    action: DriveAction,
+) -> Result<usize, Error> {
+    let mask = checked_selection(files, ids)?;
+    let mut changed = 0;
+    for (f, on) in files.iter_mut().zip(mask) {
+        if !on {
+            continue;
+        }
+        let before = (f.flag("trashed"), f.flag("archived"), f.flag("starred"));
+        let (trash, archive, star) = before;
+        let after = match action {
+            DriveAction::Trash => (true, archive, star),
+            DriveAction::Restore => (false, archive, star),
+            DriveAction::Archive => (trash, true, false),
+            DriveAction::Unarchive => (trash, false, star),
+            DriveAction::Star if f.active() => (trash, archive, true),
+            DriveAction::Star => before,
+            DriveAction::Unstar => (trash, archive, false),
+        };
+        if before != after {
+            for (field, (old, new)) in [
+                ("trashed", (trash, after.0)),
+                ("archived", (archive, after.1)),
+                ("starred", (star, after.2)),
+            ] {
+                if old != new {
+                    f.set(field, new);
+                }
+            }
+            changed += 1;
+        }
+    }
+    Ok(changed)
+}
+fn split_records(files: Vec<TeleFile>, mask: Vec<bool>) -> (Vec<TeleFile>, Vec<TeleFile>) {
+    let (mut kept, mut removed) = (vec![], vec![]);
+    for (f, selected) in files.into_iter().zip(mask) {
+        if selected {
+            removed.push(f)
+        } else {
+            kept.push(f)
+        }
+    }
+    (kept, removed)
+}
+/// Prepare metadata for irreversible deletion after separate confirmation.
+/// Explicit and automatically included descendants must all already be trashed.
+pub fn partition_trashed(
+    files: Vec<TeleFile>,
+    ids: &[String],
+) -> Result<(Vec<TeleFile>, Vec<TeleFile>), Error> {
+    let mask = checked_selection(&files, ids)?;
+    if files
+        .iter()
+        .zip(&mask)
+        .any(|(f, selected)| *selected && !f.flag("trashed"))
+    {
+        return Err(Error("item_not_trashed"));
+    }
+    Ok(split_records(files, mask))
+}
+/// Empty Trash removes only trashed non-backup rows, not an active descendant
+/// once restored individually. This function never removes local or remote data.
+pub fn partition_empty_trash(
+    files: Vec<TeleFile>,
+) -> Result<(Vec<TeleFile>, Vec<TeleFile>), Error> {
+    let mask = files
+        .iter()
+        .map(|f| f.flag("trashed") && !f.is_backup())
+        .collect::<Vec<_>>();
+    validate_mask_ids(&files, &mask)?;
+    Ok(split_records(files, mask))
 }

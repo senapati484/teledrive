@@ -31,3 +31,35 @@ No Telegram credentials, live Telegram account or real message data are used by 
 Before issuing a mutation, compare against a fresh complete baseline. Preserve root/slot extras and vault metadata; reject removal of an opaque header during repartition. Reuse untouched satellites when an explicit manifest can name them, post new satellites first, re-read the entire baseline and staged messages, and only then append a new commit marker. If a manifest cannot fit, do not reuse historical satellites for the unmanifested epoch. Verify the winning new epoch before pinning. This path never deletes or edits older data, automatically unpins, or runs orphan collection. It intentionally may leave orphan satellites after interruption.
 
 Telegram has no compare-and-swap for channel messages: there remains a race between the final read, posting the marker, verification, and pinning. A concurrent winner can supersede this commit, including after a successful return. A lost reply to publishing is **publication uncertain**, not proof of rollback; reload before retrying. Pin failures return a warning along with an already verified snapshot and should not trigger a blind second commit. Serialize same-process writers; do not claim globally serializable remote writes. The pure `prepare_commit` API is available for previewing a plan.
+
+## Validated browser views and atomic metadata batches
+
+`list_view` accepts a scope, virtual parent path, search string, date/size
+ranges, optional file category, and sort. It applies the scope **before** fuzzy
+ranking or result limits so Trash, Archive and Backups cannot leak into general
+search. The active Backups root is a separate view. The predicate and ranges are
+ported from `FileBrowser.tsx`, `searchEngine.ts` and `fileUtils.ts` at the same
+upstream revision. Search holds at most 50 ranked records and reuses the query
+trigrams. Category selection is applied after the fuzzy cap, matching upstream.
+
+Name sort is numeric and case/diacritic-insensitive with folders before files,
+but uses deterministic Unicode comparisons, not an OS/browser-locale ICU
+collation. Date filters use the greater of opened/uploaded timestamps; explicit
+date sorting uses opened time if present, matching the upstream distinction.
+The catalog view borrows persisted records. It does not synthesize missing
+virtual backup folders at read time: `reconstruct` is available for a separate
+recovery pass. Duplicate-record healing is likewise explicit, not actual deletion
+during a read.
+
+`apply_bulk_action` validates every selected ID, includes matching subtrees,
+and rejects ambiguous or read-only targets before manipulating a flag. A caller
+must persist the result once as a unit. `set_star` affects just one record, while
+the explicit bulk star includes applicable descendants. `move_items` validates
+stale selections and reserved namespaces before updating paths. Successful
+no-op batches may return zero without requiring a save.
+
+`partition_trashed` rejects any explicitly selected or inherited active row
+instead of silently deleting it. `partition_empty_trash` only plans removal of
+already-trashed non-backup records. Preparation never deletes a disk file or a
+Telegram message; the host is responsible for authorization, confirmation,
+commit ordering and post-commit cleanup.

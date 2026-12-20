@@ -111,6 +111,16 @@ where
     (job, future.await)
 }
 
+/// Progress of bytes successfully accepted by the active writer. These counts
+/// are relative to the requested range, including on a resumed transfer. They
+/// do not imply a flush, fsync, or successful final publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub accepted_bytes: u64,
+    pub total_bytes: u64,
+    pub retries: u64,
+}
+
 /// Download a half-open byte range from a known-length file in ascending order.
 ///
 /// `fetch` receives an aligned offset and the full request limit, even for the
@@ -136,6 +146,27 @@ where
     W: AsyncWrite + Unpin + ?Sized,
     F: Fn(u64, usize) -> Fut,
     Fut: Future<Output = Result<Vec<u8>, PartError>>,
+{
+    async_download_with_progress(size, range, output, config, ctrl, fetch, |_| Ok(())).await
+}
+
+/// Variant of [async_download] that reports accepted bytes after each part.
+/// Return an I/O error from the callback to abort; no queued chunk is published
+/// by this function. Flush and checkpoint separately when resuming on disk.
+pub async fn async_download_with_progress<W, F, Fut, P>(
+    size: u64,
+    range: Range<u64>,
+    output: &mut W,
+    config: &Config,
+    ctrl: &Control,
+    fetch: F,
+    mut progress: P,
+) -> Result<Metrics, Error>
+where
+    W: AsyncWrite + Unpin + ?Sized,
+    F: Fn(u64, usize) -> Fut,
+    Fut: Future<Output = Result<Vec<u8>, PartError>>,
+    P: FnMut(DownloadProgress) -> std::io::Result<()>,
 {
     config.validate()?;
     if range.start > range.end || range.end > size {
@@ -180,6 +211,11 @@ where
             cancellable(ctrl, output.write_all(&bytes[from..to])).await??;
             metrics.bytes += (to - from) as u64;
             metrics.parts += 1;
+            progress(DownloadProgress {
+                accepted_bytes: metrics.bytes,
+                total_bytes: range.end - range.start,
+                retries: metrics.retries,
+            })?;
             cursor += 1;
             continue;
         }

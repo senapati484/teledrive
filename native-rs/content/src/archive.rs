@@ -85,6 +85,33 @@ fn zip_directory_budget(b: &[u8]) -> io::Result<()> {
     }
     Ok(())
 }
+/// The ZIP crate indexes raw filename bytes and coalesces exact duplicates; compare
+/// with the physical directory before presenting path-based extraction choices.
+fn check_physical_zip_entries(data: &[u8], from: u64, expected: usize) -> io::Result<()> {
+    let mut offset = usize::try_from(from).map_err(invalid)?;
+    let mut count = 0usize;
+    while data.get(offset..offset.saturating_add(4)) == Some(b"PK\x01\x02") {
+        let header = data
+            .get(offset..offset.saturating_add(46))
+            .ok_or_else(|| invalid("short ZIP directory header"))?;
+        let len = [28, 30, 32]
+            .into_iter()
+            .map(|at| u16::from_le_bytes([header[at], header[at + 1]]) as usize)
+            .sum::<usize>();
+        offset = offset
+            .checked_add(46 + len)
+            .filter(|end| *end <= data.len())
+            .ok_or_else(|| invalid("ZIP directory header extends beyond input"))?;
+        count += 1;
+        if count > expected {
+            return Err(invalid("ambiguous duplicate ZIP member"));
+        }
+    }
+    if count != expected {
+        return Err(invalid("ZIP directory entry count mismatch"));
+    }
+    Ok(())
+}
 pub(crate) struct Zip<'a> {
     z: ZipArchive<Cursor<&'a [u8]>>,
     pub index: BTreeMap<String, (usize, u64, bool)>,
@@ -100,6 +127,7 @@ impl<'a> Zip<'a> {
         if z.len() > MAX_ENTRIES {
             return Err(invalid("too many archive members"));
         }
+        check_physical_zip_entries(data, z.central_directory_start(), z.len())?;
         let mut index = BTreeMap::new();
         let mut sum = 0u64;
         for i in 0..z.len() {

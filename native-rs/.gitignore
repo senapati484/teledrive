@@ -3,3 +3,5 @@ target/
 dist/
 /ui/dist/
 **/.DS_Store
+
+/artifacts/

@@ -29,3 +29,27 @@ python3 native-rs/ui/tests/browser.py native-rs/target/debug/re-teledrive native
 ```
 
 If `CARGO_TARGET_DIR` is configured, substitute that directory in executable paths. Python/Node are test harnesses only; the native host application is written in Rust.
+
+## Phase 2: platform builds and additional acceptance
+
+The GitHub build matrix covers Linux x86-64, Windows x86-64 and Intel/Apple
+Silicon macOS with a portable host, WebView launcher and Rust/WASM asset pack.
+The release CLI is smoke-launched against an isolated offline profile before
+archiving. This is not an installer: the upstream MSI/NSIS, DEB/RPM/AppImage
+and DMG installers are not rebuilt by this workflow. The mobile jobs cover the
+upstream four Android ABIs and iOS arm64 device/simulator targets at the
+Rust core layer only (catalog, transfer and content); they do not bundle a
+phone application. No GitHub releases or signed installers are published.
+
+See the exact GitHub run logs before treating a target as passing. No user
+Telegram account, real Telegram speed data or OS-level GUI certification was
+used here. The earlier synthetic measurements do not validate these matters.
+
+The second pass adds catalog filtering and validated metadata batch operations,
+UI keyboard and selection controls, an offline resumable CLI export, and local
+backup byte verification. HTML/Markdown CLI previews use inert parsed
+formatting. The two-step private Telegram channel creation primitive is
+available in the SDK adapter only; there is no new-drive button or initialization
+workflow in the browser yet. The UI's bulk actions are deliberately sequential
+and report partial results even though the host also supports an explicit
+multi-ID transaction. The staged export does not resume live Telegram downloads.

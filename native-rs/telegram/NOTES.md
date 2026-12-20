@@ -22,6 +22,17 @@ session databases to an issue, chat, crash report, or telemetry endpoint.
   refuses creation if discovery failed. Custom targets are separate: resolve a
   specific joined, writable channel/group explicitly with `select_channel`.
   A shared group or public channel exposes posted files to its audience.
+- A private drive may be created only by a separately confirmed
+  `prepare_private_drive` → `create_private_drive` flow. Preview shows only
+  the signed-in account's name, username/ID, and the fixed channel title.
+  The opaque preview is single-use and expires after two minutes; signing in
+  or out invalidates it. Confirmation rechecks both dialog folders and never
+  creates a duplicate when an owned private TeleDrive channel is visible.
+  Existing channels are only reported, never automatically bound. No members
+  are added, links created, or files/indices posted by channel creation.
+  An ambiguous or cancelled create locks out retries in this app session;
+  check Telegram itself before reopening the app. Separate devices creating
+  at exactly the same time cannot share this in-process guard.
 - History (bounded pages), pinned-message list, post/edit/pin/delete, and
   uploads return actual Telegram message IDs. Pass the existing wire-compatible
   index/captions unmodified or obtain them from the catalog crate.

@@ -49,8 +49,20 @@ impl TeleFile {
         join_path(self.folder_path(), self.name())
     }
     pub fn is_backup(&self) -> bool {
-        self.folder_path() == "/" && self.name() == "TeleDrive Backups"
-            || under_backup(self.folder_path())
+        let path = self.folder_path();
+        let canonical;
+        let path = if path.starts_with('/')
+            && path.trim() == path
+            && !path.contains("//")
+            && path.split('/').all(|s| s.trim() == s)
+            && (path == "/" || !path.ends_with('/'))
+        {
+            path
+        } else {
+            canonical = normalize_path(path);
+            &canonical
+        };
+        path == "/" && self.name().trim() == "TeleDrive Backups" || under_backup(path)
     }
     pub fn set(&mut self, k: &str, v: impl Into<Value>) {
         self.0.insert(k.into(), v.into());

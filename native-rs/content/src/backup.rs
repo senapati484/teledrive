@@ -512,7 +512,11 @@ pub struct Diff {
 }
 fn key(path: &str, windows: bool) -> String {
     let s = path.replace('\\', "/");
-    let s = s.trim_end_matches('/');
+    let s = if s.starts_with('/') && s.bytes().all(|b| b == b'/') {
+        "/"
+    } else {
+        s.trim_end_matches('/')
+    };
     if windows {
         s.to_lowercase()
     } else {
@@ -535,6 +539,7 @@ pub fn diff(manifest: &Manifest, walk: &[WalkedFile], changed: &[String], window
             }
             match part.rsplit_once('/') {
                 Some((p, _)) if !p.is_empty() => part = p,
+                Some(("", _)) if part.starts_with('/') => break changed.contains("/"),
                 _ => break false,
             }
         };

@@ -69,12 +69,23 @@ with tempfile.TemporaryDirectory() as tmp:
         st,_,b=req(addr,"/upload",b"food,cost\npea,7\n",{"X-File-Name":"food.csv"}); assert st==200
         model=api(addr,"preview",id=json.loads(b)["id"]); assert model["kind"]=="spreadsheet" and ["pea","7"] in model["sheets"][0]["rows"]
         api(addr,"archive",id=item,archived=True);assert api(addr,"list",scope="archived")["items"][0]["id"]==item
-        api(addr,"archive",id=item,archived=False);api(addr,"trash",id=item);assert api(addr,"list",scope="trash")["items"][0]["id"]==item
+        assert not api(addr,"list",scope="search",query="hello")["items"]
+        api(addr,"archive",id=item,archived=False)
+        assert api(addr,"list",scope="drive",category="videos",sort="sizeDesc")["items"][0]["id"]==media_id
+        st,_,_=req(addr,"/api",json.dumps(dict(action="trash",ids=[item,"stale-id"])).encode())
+        assert st==422 and not api(addr,"list",scope="trash")["items"]
+        api(addr,"trash",ids=[item]);assert api(addr,"list",scope="trash")["items"][0]["id"]==item
         api(addr,"restore",id=item);assert not api(addr,"list",scope="starred")["items"]  # upstream Archive clears stars
         api(addr,"star",id=item,starred=True);api(addr,"set_setting",key="theme",value="dark")
         assert api(addr,"list",scope="search",query="hello")["items"][0]["id"]==item
+    exported=tmp/"offline-export";stage=tmp/"export-stage"
+    cmd("export-local","--profile",profile,"--id",item,"--output",exported,"--stage",stage)
+    assert exported.read_bytes()==content
+    cmd("export-local","--profile",profile,"--id",item,"--output",exported,"--stage",stage,ok=False)
     with host(profile,assets) as addr:
         assert api(addr,"state")["theme"]=="dark" and api(addr,"list",scope="starred")["items"][0]["id"]==item
         api(addr,"trash",id=item);api(addr,"delete",id=item);assert not api(addr,"list",scope="trash")["items"]
     csv=tmp/"people.csv";csv.write_text("name,age\nAda,21\n");assert "Ada" in cmd("preview",csv)
+    html=tmp/"tiny.html";html.write_text("<p>Safe</p><script>throw 5</script>")
+    inert=json.loads(cmd("preview",html))["html"];assert "<p>Safe</p>" in inert and "<script" not in inert
 print("PASS: CLI, profile no-clobber, strict import, HTTP security, folder/file lifecycle, streaming byte identity, search, preview and restart.")

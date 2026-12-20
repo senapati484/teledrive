@@ -47,6 +47,9 @@ struct Args {
     /// Test startup and controlled child shutdown with no WebView, offline only.
     #[arg(long, requires = "offline", conflicts_with_all = ["telegram","allow_remote_write"])]
     check_launch: bool,
+    /// Explicit temporary root for an offline smoke launch only.
+    #[arg(long, requires = "check_launch")]
+    smoke_data_dir: Option<PathBuf>,
 }
 
 fn parse_profile_name(s: &str) -> std::result::Result<String, &'static str> {
@@ -106,6 +109,11 @@ fn use_private_directory(p: &Path, create: bool) -> Result<()> {
 }
 
 fn app_paths(args: &Args) -> Result<(PathBuf, PathBuf)> {
+    if let Some(root) = &args.smoke_data_dir {
+        // This flag is accepted only with --offline --check-launch.
+        let root = fs::canonicalize(root)?;
+        return mode_paths(&root, false, &args.profile);
+    }
     let dirs = ProjectDirs::from("io", "RETeleDrive", "RE-TeleDrive")
         .ok_or("could not find per-user operating system app data directory")?;
     let root = dirs.data_local_dir();
