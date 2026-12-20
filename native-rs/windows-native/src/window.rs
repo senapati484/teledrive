@@ -4,6 +4,8 @@
 mod desktop_host;
 #[path = "window_drive_popup.rs"]
 mod drive_popup;
+#[path = "window_frame_clock.rs"]
+mod frame_clock;
 #[path = "window_new_folder_dialog.rs"]
 mod new_folder_form;
 #[path = "window_proxy_dialog.rs"]
@@ -62,27 +64,30 @@ use windows_sys::Win32::{
 };
 const PULSE: usize = 1;
 const MOTION_TIMER: usize = 2;
-const SEARCH_TIMER: usize = 3;
 const GEOMETRY: u32 = WM_APP + 1;
 const PREVIEW: u32 = WM_APP + 2;
 const SEARCH_SYNC: u32 = WM_APP + 0x6b;
+const FRAME_TICK: u32 = WM_APP + 0x6c;
 
 /// Geometry notifications can arrive synchronously inside native sizing, a
 /// popup or an owned control update. Record them without borrowing app state.
 struct WindowData {
     state: RefCell<State>,
     search: Rc<SearchEditColors>,
+    clock: Rc<frame_clock::FrameClock>,
     geometry_pending: Cell<bool>,
     geometry_posted: Cell<bool>,
     paint_deferred: Cell<bool>,
     dpi_rect: Cell<Option<RECT>>,
     search_pending: Cell<bool>,
     search_posted: Cell<bool>,
+    search_pill_dirty: Cell<bool>,
 }
 impl WindowData {
     fn new(state: State) -> Self {
         Self {
             search: Rc::clone(&state.search_edit),
+            clock: Rc::clone(&state.frame_clock),
             state: RefCell::new(state),
             geometry_pending: Cell::new(false),
             geometry_posted: Cell::new(false),
@@ -90,6 +95,7 @@ impl WindowData {
             dpi_rect: Cell::new(None),
             search_pending: Cell::new(false),
             search_posted: Cell::new(false),
+            search_pill_dirty: Cell::new(false),
         }
     }
     fn queue_geometry(&self, h: HWND) {
@@ -226,10 +232,12 @@ struct State {
     font: HFONT,
     font_dpi: u32,
     search_edit: Rc<SearchEditColors>,
+    frame_clock: Rc<frame_clock::FrameClock>,
     search_suggestions: SuggestionState,
     suggestion_freshness: Option<search_host::Freshness>,
     suggestion_wait: Option<(u64, Instant)>,
     suggestion_timer: bool,
+    suggestion_animating: bool,
     suggestion_hover: Option<usize>,
     suggestion_capture: bool,
     suggestion_last_click: Option<(Instant, POINT)>,
@@ -274,10 +282,12 @@ impl State {
             font: null_mut(),
             font_dpi: 0,
             search_edit,
+            frame_clock: Rc::new(frame_clock::FrameClock::new()),
             search_suggestions: SuggestionState::default(),
             suggestion_freshness: None,
             suggestion_wait: None,
             suggestion_timer: false,
+            suggestion_animating: false,
             suggestion_hover: None,
             suggestion_capture: false,
             suggestion_last_click: None,
@@ -331,15 +341,23 @@ impl State {
     unsafe fn invalidate(&self, hwnd: HWND) {
         InvalidateRect(hwnd, null(), 0);
     }
+    unsafe fn invalidate_search_pill(&self, hwnd: HWND) {
+        let frame = self.ctl.snapshot();
+        if frame.ready && frame.scope != Scope::Settings {
+            let l = self.layout(hwnd);
+            // The focus outline and all antialiasing are within this damage
+            // band. User32 excludes the child EDIT from the parent's DC.
+            let margin = paint::px(l.dpi, 4);
+            let dirty = l.search.inset(-margin, -margin).win();
+            InvalidateRect(hwnd, &dirty, 0);
+        }
+    }
     unsafe fn refresh_colors(&mut self, hwnd: HWND) {
         self.theme = self.ctl.snapshot().theme;
         self.colors = Palette::for_theme(self.theme);
         self.search_edit.set_palette(self.colors);
         desktop_host::apply_window_chrome(hwnd, self.colors);
         self.invalidate(hwnd);
-        if !self.edit.is_null() {
-            InvalidateRect(self.edit, null(), 1);
-        }
     }
     unsafe fn edit_layout(&mut self, hwnd: HWND, apply_font: bool) {
         if self.edit.is_null() {
@@ -1531,15 +1549,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
         }
         SEARCH_EDIT_CHANGED if data.search.owns(l as HWND) => {
-            data.search.invalidate_edit();
-            InvalidateRect(h, null(), 0);
+            if data.search.refresh_visual() {
+                data.search_pill_dirty.set(true);
+            }
             data.queue_search(h);
             return 0;
         }
         WM_COMMAND if data.search.owns(l as HWND) && ((w >> 16) & 0xffff) == EN_CHANGE as usize => {
             // Draw/hit uses the live native EDIT value, not the last
             // asynchronously committed catalog search.
-            InvalidateRect(h, null(), 0);
+            data.search_pill_dirty.set(true);
             data.queue_search(h);
             return 0;
         }
@@ -1549,6 +1568,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if let Ok(mut state) = data.state.try_borrow_mut()
                 && data.search_pending.replace(false)
             {
+                if data.search_pill_dirty.replace(false) {
+                    state.invalidate_search_pill(h);
+                }
                 state.sync_search_input(h);
             }
             return 0;
@@ -1577,7 +1599,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 0,
                 wide("EDIT").as_ptr(),
                 wide("").as_ptr(),
-                WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | ES_AUTOHSCROLL as u32,
                 0,
                 0,
                 8,
@@ -1621,7 +1643,8 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 let sample = a.settings_body_frame();
                 let mut composited = false;
-                if !crate::motion_surface::buffered_frame(dc, a.layout(h).client, |buffer| {
+                let dirty = Rect::from_win(ps.rcPaint);
+                if !crate::motion_surface::buffered_frame(dc, dirty, |buffer| {
                     composited = a.paint_settings_frame(h, buffer, sample);
                     true
                 }) {
@@ -1630,13 +1653,13 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     a.paint_settings_frame(h, dc, None);
                     composited = false;
                 }
+                EndPaint(h, &ps);
                 if a.smoke
                     && let Err(error) = settings_smoke::record_tab(h, &mut a, sample, composited)
                 {
                     a.smoke_error = Some(error);
                     PostMessageW(h, WM_CLOSE, 0, 0);
                 }
-                EndPaint(h, &ps);
                 if a.smoke
                     && let Err(error) = settings_smoke::record_presented(h, &mut a, None)
                 {
@@ -1768,6 +1791,12 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             EndPaint(h, &ps);
             if a.smoke
+                && let Err(error) = search_smoke::record_edit_hover_presented(h, &mut a)
+            {
+                a.smoke_error = Some(error);
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+            if a.smoke
                 && search_host::synthetic_suggestions_enabled()
                 && let Some(opacity) = suggestions_drawn
                 && let Err(error) = search_smoke::record_suggestions_presented(h, &mut a, opacity)
@@ -1783,12 +1812,14 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             return 0;
         }
-        WM_TIMER if w == MOTION_TIMER => {
-            a.animation_pulse(h);
-            return 0;
-        }
-        WM_TIMER if w == SEARCH_TIMER => {
-            a.advance_suggestions(h, Instant::now());
+        FRAME_TICK | WM_TIMER if msg == FRAME_TICK || w == MOTION_TIMER => {
+            let active = a.frame_clock.roles();
+            if active & frame_clock::MOTION != 0 {
+                a.animation_pulse(h);
+            }
+            if active & frame_clock::SEARCH != 0 {
+                a.advance_suggestions(h, Instant::now());
+            }
             return 0;
         }
         WM_TIMER if w == PULSE => {
@@ -1903,7 +1934,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             if a.search_edit
                 .set_hovered(matches!(next, Hit::Search | Hit::SearchClear))
             {
-                a.search_edit.invalidate_edit();
+                a.invalidate_search_pill(h);
             }
             if a.hover != next {
                 if a.hover == Hit::Nothing && next != Hit::Nothing {
@@ -1943,7 +1974,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 a.invalidate(h);
             }
             if a.search_edit.set_hovered(false) {
-                a.search_edit.invalidate_edit();
+                a.invalidate_search_pill(h);
             }
             if let Some(r) = a.layout(h).hover_dirty_rect(a.hover) {
                 InvalidateRect(h, &r.win(), 0);
@@ -2094,8 +2125,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_DESTROY => {
             a.desktop.tray.take();
             KillTimer(h, PULSE);
-            KillTimer(h, MOTION_TIMER);
-            KillTimer(h, SEARCH_TIMER);
+            a.frame_clock.stop(h);
             PostQuitMessage(0);
             return 0;
         }
@@ -2398,6 +2428,7 @@ fn report_resize_smoke(
     settings: &settings_smoke::SettingsSmoke,
     search: &search_smoke::SearchSmoke,
     dpi: u32,
+    motion_clock: &'static str,
 ) -> Result<(), String> {
     let Some(path) = std::env::var_os("RE_TELEDRIVE_RESIZE_SMOKE_REPORT").map(PathBuf::from) else {
         return Ok(());
@@ -2418,7 +2449,10 @@ fn report_resize_smoke(
        "filter_reflow_verified":settings.filter_reflow_verified,"search_dark_verified":search.verified_dark,
        "search_light_verified":search.verified_light,"search_suggestions_dark":search.suggestions_dark_verified,
        "search_suggestions_light":search.suggestions_light_verified,"search_suggestions_open":search.suggestions_open_verified,
-       "search_suggestions_motion_frames":search.suggestions_motion_frames,"per_monitor_v2":true,"window_dpi":dpi});
+       "search_suggestions_motion_frames":search.suggestions_motion_frames,
+       "search_hover_dark":search.hover_dark_verified,"search_hover_light":search.hover_light_verified,"search_hover_outside_checks":search.hover_outside_checks,
+       "settings_panes":settings.panes_report(),"motion_clock":motion_clock,
+       "per_monitor_v2":true,"window_dpi":dpi});
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -2480,6 +2514,23 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 DestroyWindow(win);
                 return Err("The real Windows HWND did not retain the application caption.".into());
             }
+            if cfg!(target_env = "msvc") {
+                let dpi = GetDpiForWindow(win).max(96);
+                let mut state = data.state.borrow_mut();
+                state.desktop.set_app_icon(win, dpi);
+                if !crate::app_icon::verify_embedded() || !state.desktop.verifies_app_icon(win, dpi)
+                {
+                    drop(state);
+                    DestroyWindow(win);
+                    return Err(
+                        "The PE or live window did not load the original app icon at its DPI."
+                            .into(),
+                    );
+                }
+                eprintln!(
+                    "Native app icon: PE loaded at 96/144 DPI; live WM_GETICON matches at {dpi} DPI."
+                );
+            }
             eprintln!(
                 "Window DPI: {}; per-monitor v2 active",
                 GetDpiForWindow(win)
@@ -2502,12 +2553,26 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
         }
         let mut message = MSG::default();
         loop {
-            let r = GetMessageW(&mut message, null_mut(), 0, 0);
-            if r == -1 {
-                DestroyWindow(win);
-                return Err("The Windows message loop failed.".into());
-            } else if r == 0 {
-                break;
+            match data.clock.next(win, &mut message) {
+                frame_clock::Wake::Failed => {
+                    DestroyWindow(win);
+                    return Err("The Windows message loop failed.".into());
+                }
+                frame_clock::Wake::Quit => break,
+                frame_clock::Wake::Frame => {
+                    if IsWindow(win) != 0 {
+                        SendMessageW(win, FRAME_TICK, 0, 0);
+                        if IsWindowVisible(win) != 0 && IsIconic(win) == 0 {
+                            UpdateWindow(win);
+                        }
+                        if smoke_test && IsWindow(win) != 0 {
+                            advance_resize_smoke(win, &data);
+                        }
+                    }
+                    data.clock.after_present(win);
+                    continue;
+                }
+                frame_clock::Wake::Message => {}
             }
             if message.message == WM_KEYDOWN {
                 let _after = FlushAfterState(&data, win);
@@ -2564,6 +2629,7 @@ pub fn run(controller: Controller, smoke_test: bool) -> Result<(), String> {
                 &s.smoke_settings,
                 &s.smoke_search,
                 s.depth,
+                s.frame_clock.mode(),
             )?;
         }
         Ok(())

@@ -42,6 +42,7 @@ impl State {
 
     pub(super) unsafe fn sync_search_input(&mut self, hwnd: HWND) {
         let now = Instant::now();
+        let popup_before = self.search_suggestions.view(now).is_some();
         let (focused, text) = if self.can_show_suggestions()
             && !self.edit.is_null()
             && IsWindowVisible(self.edit) != 0
@@ -59,7 +60,9 @@ impl State {
             self.search_suggestions.focus(focused, now) | self.search_suggestions.edit(&text, now);
         if visual {
             self.suggestion_hover = None;
-            self.invalidate(hwnd);
+            if popup_before || self.search_suggestions.view(now).is_some() {
+                self.invalidate(hwnd);
+            }
         }
         self.advance_suggestions(hwnd, now);
     }
@@ -141,25 +144,19 @@ impl State {
             });
         // Include one final paint on the first tick at/after the end. The last
         // frame before it can still be at slightly less than full opacity.
-        if redraw
-            || animating
-            || (self.suggestion_timer && self.search_suggestions.view(now).is_some())
-        {
+        let was_animating = std::mem::replace(&mut self.suggestion_animating, animating);
+        if redraw || animating || (was_animating && self.search_suggestions.view(now).is_some()) {
             self.invalidate(hwnd);
         }
         let needs_timer = !self.closing
             && (animating
                 || self.suggestion_wait.is_some()
                 || self.search_suggestions.next_deadline().is_some());
-        if needs_timer && !self.suggestion_timer {
-            self.suggestion_timer =
-                SetTimer(hwnd, SEARCH_TIMER, crate::motion::FRAME_INTERVAL_MS, None) != 0;
-            if !self.suggestion_timer {
+        if needs_timer || self.suggestion_timer {
+            self.suggestion_timer = self.frame_clock.set(hwnd, frame_clock::SEARCH, needs_timer);
+            if needs_timer && !self.suggestion_timer {
                 SetTimer(hwnd, PULSE, 75, None);
             }
-        } else if !needs_timer && self.suggestion_timer {
-            KillTimer(hwnd, SEARCH_TIMER);
-            self.suggestion_timer = false;
         }
     }
 

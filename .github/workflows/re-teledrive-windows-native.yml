@@ -141,7 +141,20 @@ jobs:
               dpi = report.get("window_dpi")
               if report.get("per_monitor_v2") is not True or type(dpi) is not int or not 48 <= dpi <= 768:
                   raise ValueError("the actual HWND must report a Per-Monitor V2 DPI context")
+              panes = report.get("settings_panes", {})
+              expected_panes = {"account", "backup", "security", "general", "network", "appearance", "language", "storage", "about"}
+              if set(panes.get("stopped_sections", [])) != expected_panes:
+                  raise ValueError("the nine Settings sections did not each stop at a verified static repaint")
+              if report.get("motion_clock") not in {"high_resolution_waitable", "window_timer_fallback"}:
+                  raise ValueError("the native frame scheduler was not identified")
               if sys.argv[2] == "initial-launch":
+                  if set(panes.get("full_sections", [])) != expected_panes or panes.get("corner_checks", 0) < 36:
+                      raise ValueError("not all nine Settings sections painted differently through their native rounded transition")
+                  pace = panes.get("timing", {})
+                  if pace.get("interval_samples", 0) < 10 or any(pace.get(k) is None for k in ("median_ms", "p95_ms", "max_ms")):
+                      raise ValueError("not enough real within-transition EndPaint interval samples")
+                  if report.get("search_hover_dark") is not True or report.get("search_hover_light") is not True or report.get("search_hover_outside_checks", 0) < 4:
+                      raise ValueError("physical Search hover did not preserve the outside pixels in both palettes")
                   if report.get("settings_exercised") is not True:
                       raise ValueError("native settings input and rendering were not confirmed")
                   motion = report.get("motion_paints")
@@ -178,6 +191,8 @@ jobs:
                   if type(suggest_frames) is not int or suggest_frames < 2:
                       raise ValueError("Live Search lacked a genuinely presented animated frame in each theme")
               elif sys.argv[2] == "reopen-same-profile":
+                  if set(panes.get("reduced_sections", [])) != expected_panes:
+                      raise ValueError("not all nine Settings sections settled immediately with reduced motion")
                   if report.get("settings_reopened") is not True:
                       raise ValueError("the second process did not read the saved background theme")
                   if report.get("reduced_tab_verified") is not True:
@@ -195,6 +210,10 @@ jobs:
                 ", ".join(f"{name}={report[name]}" for name in checks))
           print("Native Search quick results: " + ", ".join(f"{name}={report[name]}" for name in
                 ("search_suggestions_dark", "search_suggestions_light", "search_suggestions_open", "search_suggestions_motion_frames")))
+          print("Native EDIT hover proof: " + ", ".join(f"{name}={report[name]}" for name in
+                ("search_hover_dark", "search_hover_light", "search_hover_outside_checks")))
+          print("Native Settings panes and frame pacing (clock=" + report["motion_clock"] + "): " +
+                json.dumps(report["settings_panes"], sort_keys=True))
           print("Settings exercised: " + str(report["settings_exercised"]) +
                 "; settings persisted after reopen: " + str(report["settings_reopened"]) +
                 "; actually composited entrance frames: " + str(report["motion_paints"]) +
