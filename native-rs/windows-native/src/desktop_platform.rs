@@ -120,7 +120,7 @@ impl StdError for Error {}
 fn run_command(path: &[u16], mode: LaunchMode) -> Result<Vec<u16>, Error> {
     startup_command(path, mode, true)
 }
-fn startup_command(path: &[u16], mode: LaunchMode, marked: bool) -> Result<Vec<u16>, Error> {
+fn startup_command(path: &[u16], mode: LaunchMode, current: bool) -> Result<Vec<u16>, Error> {
     const PREFIX: [u16; 4] = [92, 92, 63, 92];
     let path = path.strip_prefix(&PREFIX).unwrap_or(path);
     let letter = path.first().copied().unwrap_or_default();
@@ -149,12 +149,17 @@ fn startup_command(path: &[u16], mode: LaunchMode, marked: bool) -> Result<Vec<u
     command.push(34);
     command.extend(path);
     command.push(34);
-    if mode == LaunchMode::TelegramReadOnly {
-        command.extend(" --telegram".encode_utf16());
-    }
-    if marked {
-        command.extend(" --autostart".encode_utf16());
-    }
+    // The new manual default is read-only Telegram, so newly written local
+    // Startup entries must state both the profile and their launch intent.
+    // Previous exact `--autostart` commands are still recognized as local;
+    // a bare executable does not identify an existing offline Run command.
+    let flags = match (mode, current) {
+        (LaunchMode::Offline, true) => " --offline --autostart",
+        (LaunchMode::TelegramReadOnly, true) => " --telegram --autostart",
+        (LaunchMode::Offline, false) => " --autostart",
+        (LaunchMode::TelegramReadOnly, false) => " --telegram",
+    };
+    command.extend(flags.encode_utf16());
     command.push(0);
     if command.len() > MAX_RUN_UNITS {
         return Err(Error::StartupCommandTooLong);
@@ -714,7 +719,7 @@ mod tests {
         let b = run_command(&path, LaunchMode::TelegramReadOnly).unwrap();
         assert_eq!(
             String::from_utf16(&a).unwrap(),
-            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\" --autostart\0"
+            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\" --offline --autostart\0"
         );
         assert_eq!(
             String::from_utf16(&b).unwrap(),
@@ -754,6 +759,10 @@ mod tests {
             AutostartState::Registered(LaunchMode::Offline)
         );
         assert_eq!(
+            String::from_utf16(&prior_a).unwrap(),
+            "\"C:\\Apps\\RE-TeleDrive.exe\" --autostart\0"
+        );
+        assert_eq!(
             status(REG_SZ_TYPE, &prior_b),
             AutostartState::Registered(LaunchMode::TelegramReadOnly)
         );
@@ -780,6 +789,11 @@ mod tests {
         assert_eq!(
             status(REG_SZ_TYPE, &utf("\"D:\\Apps\\RE-TeleDrive.exe\"\0")),
             AutostartState::ForeignEntry
+        );
+        assert_eq!(
+            status(REG_SZ_TYPE, &utf("\"C:\\Apps\\RE-TeleDrive.exe\"\0")),
+            AutostartState::ForeignEntry,
+            "with no explicit marker, don't silently adopt the new manual default"
         );
     }
     #[test]
