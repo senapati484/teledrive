@@ -11,6 +11,39 @@ use tokio::io::AsyncWriteExt;
 
 pub type SessionError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Non-sensitive diagnostics for opening a profile. Only a conflicting
+/// operating-system lock may be retried automatically by a frontend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileOpenIssue {
+    InUse,
+    AccessDenied,
+    InvalidMetadata,
+    Unavailable,
+}
+
+pub fn classify_profile_open(error: &(dyn std::error::Error + 'static)) -> ProfileOpenIssue {
+    let mut cause = Some(error);
+    while let Some(e) = cause {
+        if matches!(
+            e.downcast_ref::<storage::ProfileLockError>(),
+            Some(storage::ProfileLockError::InUse)
+        ) {
+            return ProfileOpenIssue::InUse;
+        }
+        if e.downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == ErrorKind::PermissionDenied)
+        {
+            return ProfileOpenIssue::AccessDenied;
+        }
+        if e.downcast_ref::<serde_json::Error>()
+            .is_some_and(|e| e.is_syntax() || e.is_data() || e.is_eof())
+        {
+            return ProfileOpenIssue::InvalidMetadata;
+        }
+        cause = e.source();
+    }
+    ProfileOpenIssue::Unavailable
+}
 /// An exclusive view of a dedicated local or Telegram profile. Call on an
 /// application-owned Tokio runtime, never on the Windows drawing thread.
 pub struct Session(App);

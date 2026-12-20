@@ -40,15 +40,52 @@ pub fn session_dir(p: &Path) -> Result<(), E> {
         Err(e) => Err(e.into()),
     }
 }
-pub fn lock(p: &Path) -> Result<File, E> {
-    private_dir(p)?;
+/// Only the OS's advisory-lock contention is classified as an active owner.
+/// Access issues, unsupported filesystems, and other I/O errors are distinct.
+#[derive(Debug)]
+pub(crate) enum ProfileLockError {
+    InUse,
+    Io(std::io::Error),
+    Directory(E),
+}
+impl std::fmt::Display for ProfileLockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InUse => f.write_str("profile is already in use"),
+            Self::Io(e) => write!(f, "{e}"),
+            Self::Directory(e) => write!(f, "{e}"),
+        }
+    }
+}
+impl std::error::Error for ProfileLockError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InUse => None,
+            Self::Io(e) => Some(e),
+            Self::Directory(e) => Some(e.as_ref()),
+        }
+    }
+}
+pub(crate) fn lock(p: &Path) -> Result<File, ProfileLockError> {
+    private_dir(p).map_err(ProfileLockError::Directory)?;
     let f = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(p.join("instance.lock"))?;
-    FileExt::try_lock_exclusive(&f).map_err(|_| "profile is already in use")?;
+        .open(p.join("instance.lock"))
+        .map_err(ProfileLockError::Io)?;
+    FileExt::try_lock_exclusive(&f).map_err(|e| {
+        let expected = fs2::lock_contended_error();
+        if let Some(code) = expected.raw_os_error() {
+            if e.raw_os_error() == Some(code) {
+                return ProfileLockError::InUse;
+            }
+        } else if e.raw_os_error().is_none() && e.kind() == expected.kind() {
+            return ProfileLockError::InUse;
+        }
+        ProfileLockError::Io(e)
+    })?;
     Ok(f)
 }
 pub fn create(p: &Path, rows: Vec<IndexMessage>) -> Result<(), E> {

@@ -1,19 +1,21 @@
 //! The Win32 surface only enqueues commands and polls prepared snapshots. The
 //! session, runtime, file data, sorting and all storage/Telegram I/O stay on
 //! one background actor. Captured path and data never cross through an HWND.
-use crate::state::{Action, Auth, Mode, Model, Preview, QrCode, Scope, Snapshot};
-use re_teledrive::native_session::Session;
+use crate::state::{Action, Auth, Language, Mode, Model, Preview, QrCode, Scope, Snapshot};
+use re_teledrive::native_session::{ProfileOpenIssue, Session, classify_profile_open};
 use re_teledrive_catalog::{self as cat, TeleFile};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, watch};
 
 const QUEUE_LIMIT: usize = 32;
+const PROFILE_LOCK_GRACE: Duration = Duration::from_millis(1500);
+const PROFILE_LOCK_POLL: Duration = Duration::from_millis(80);
 const MAX_LOCAL_BATCH: usize = 1000;
 const MAX_LIVE_BATCH: usize = 100;
 const MAX_UPLOAD_BATCH: usize = 64;
@@ -147,11 +149,15 @@ impl Controller {
     }
     /// Synchronous and nonblocking: call after window events or from WM_TIMER.
     pub fn poll(&mut self) -> bool {
+        // A just-finished worker may have published after an earlier mailbox
+        // read. Sample termination first so its final diagnostics are drained.
+        let worker_finished = self.worker.as_ref().is_some_and(JoinHandle::is_finished);
         let update = self
             .mailbox
             .try_lock()
             .ok()
             .map(|mut m| std::mem::take(&mut *m));
+        let mailbox_read = update.is_some();
         let mut change = false;
         if let Some(Mailbox {
             frame,
@@ -188,7 +194,7 @@ impl Controller {
                 change = true;
             }
         }
-        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+        if worker_finished && mailbox_read {
             let panicked = self.worker.take().is_some_and(|w| w.join().is_err());
             self.sender = None;
             self.pending_views = 0;
@@ -256,6 +262,79 @@ async fn state(session: &mut Session, m: &mut Model) -> Result<(), String> {
     m.refresh_state(&v);
     Ok(())
 }
+fn startup_language() -> Language {
+    #[cfg(windows)]
+    {
+        // The lock may prevent opening preferences. Use the Windows user UI
+        // language without opening another profile file or revealing a path.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        // Microsoft LANGID uses the low ten bits for the primary language.
+        const PRIMARY_LANGUAGE_MASK: u16 = 0x03ff;
+        const LANG_RUSSIAN: u16 = 0x19;
+        if unsafe { GetUserDefaultUILanguage() } & PRIMARY_LANGUAGE_MASK == LANG_RUSSIAN {
+            return Language::Russian;
+        }
+    }
+    Language::English
+}
+fn startup_failure(l: Language, issue: ProfileOpenIssue) -> &'static str {
+    match issue {
+        ProfileOpenIssue::InUse=>l.text("Profile already in use. Close the other RE-TeleDrive window and reopen.", "Профиль уже используется. Закройте другое окно RE-TeleDrive и откройте приложение снова."),
+        ProfileOpenIssue::AccessDenied=>l.text("Access to the private profile was denied. Nothing was deleted.", "Нет доступа к локальному профилю. Ничего не удалено."),
+        ProfileOpenIssue::InvalidMetadata=>l.text("Profile catalog or settings could not be read. Nothing was reset.", "Не удалось прочитать каталог или настройки профиля. Данные не сброшены."),
+        ProfileOpenIssue::Unavailable=>l.text("Could not open the selected private profile.", "Не удалось открыть выбранный локальный профиль."),
+    }
+}
+
+async fn open_profile(
+    profile: PathBuf,
+    mode: Mode,
+    stop: &mut watch::Receiver<bool>,
+    out: &Shared,
+    language: Language,
+) -> Option<Result<Session, ProfileOpenIssue>> {
+    let mut wait_until = None;
+    loop {
+        if *stop.borrow() {
+            return None;
+        }
+        let attempt = Session::open(
+            profile.clone(),
+            mode.is_telegram(),
+            mode == Mode::TelegramWritable,
+        );
+        let result = tokio::select! {biased;_=stop.changed()=>return None,r=attempt=>r};
+        match result {
+            Ok(session) => return Some(Ok(session)),
+            Err(e) => {
+                let issue = classify_profile_open(e.as_ref());
+                if issue != ProfileOpenIssue::InUse {
+                    return Some(Err(issue));
+                }
+                let until = *wait_until.get_or_insert_with(|| {
+                    progress(
+                        out,
+                        language
+                            .text(
+                                "Waiting for the other window to release this profile…",
+                                "Ожидание освобождения профиля другим окном…",
+                            )
+                            .into(),
+                    );
+                    tokio::time::Instant::now() + PROFILE_LOCK_GRACE
+                });
+                let now = tokio::time::Instant::now();
+                if now >= until {
+                    return Some(Err(issue));
+                }
+                tokio::select! {biased;_=stop.changed()=>return None,_=tokio::time::sleep_until((now+PROFILE_LOCK_POLL).min(until))=>{}}
+            }
+        }
+    }
+}
 async fn run_actor(
     profile: PathBuf,
     mode: Mode,
@@ -264,11 +343,13 @@ async fn run_actor(
     out: &Shared,
 ) {
     let mut m = Model::new(mode);
-    let opening = Session::open(profile, mode.is_telegram(), mode == Mode::TelegramWritable);
-    let mut session = match tokio::select! {biased; _=stop.changed()=>return,r=opening=>r} {
-        Ok(s) => s,
-        Err(_) => {
-            m.frame.status = "Could not open the selected private profile".into();
+    let language = startup_language();
+    let mut session = match open_profile(profile, mode, &mut stop, out, language).await {
+        Some(Ok(s)) => s,
+        None => return,
+        Some(Err(issue)) => {
+            m.frame.language = language;
+            m.frame.status = startup_failure(language, issue).into();
             m.frame.auth = Auth::Unavailable;
             m.frame.busy = false;
             publish(out, m.frame, true, 0);
@@ -885,5 +966,77 @@ mod tests {
             assert!(std::time::Instant::now() < until);
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
+    }
+    fn close(c: &mut Controller) {
+        c.request_shutdown();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        while !c.shutdown_ready() {
+            c.poll();
+            assert!(std::time::Instant::now() < until);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    #[test]
+    fn same_profile_is_exclusive_then_reopens_unchanged() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let mut a = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut a, |s| s.ready && s.catalog_loaded && !s.busy);
+        a.dispatch(Action::CreateFolder("Keep this".into()))
+            .unwrap();
+        wait_for(&mut a, |s| {
+            !s.busy && s.rows.iter().any(|r| r.name == "Keep this")
+        });
+        let snapshot = std::fs::read(profile.join("catalog.json")).unwrap();
+
+        let mut b = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut b, |s| s.auth == Auth::Unavailable && !s.busy);
+        assert_eq!(
+            b.snapshot().status,
+            startup_failure(startup_language(), ProfileOpenIssue::InUse)
+        );
+        assert!(!b.snapshot().ready);
+        assert_eq!(
+            std::fs::read(profile.join("catalog.json")).unwrap(),
+            snapshot
+        );
+        close(&mut b);
+
+        let mut c = Controller::start(profile.clone(), false, false).unwrap();
+        let waiting = startup_language().text(
+            "Waiting for the other window to release this profile…",
+            "Ожидание освобождения профиля другим окном…",
+        );
+        wait_for(&mut c, |s| s.status == waiting);
+        close(&mut a);
+        wait_for(&mut c, |s| {
+            s.ready && !s.busy && s.rows.iter().any(|r| r.name == "Keep this")
+        });
+        assert_eq!(
+            std::fs::read(profile.join("catalog.json")).unwrap(),
+            snapshot
+        );
+        close(&mut c);
+    }
+    #[test]
+    fn invalid_catalog_is_not_misdiagnosed_or_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let mut a = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut a, |s| s.ready && s.catalog_loaded && !s.busy);
+        close(&mut a);
+        let invalid = b"{ incomplete json";
+        std::fs::write(profile.join("catalog.json"), invalid).unwrap();
+        let mut b = Controller::start(profile.clone(), false, false).unwrap();
+        wait_for(&mut b, |s| s.auth == Auth::Unavailable && !s.busy);
+        assert_eq!(
+            b.snapshot().status,
+            startup_failure(startup_language(), ProfileOpenIssue::InvalidMetadata)
+        );
+        assert_eq!(
+            std::fs::read(profile.join("catalog.json")).unwrap(),
+            invalid
+        );
+        close(&mut b);
     }
 }
