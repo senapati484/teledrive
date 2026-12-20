@@ -944,7 +944,9 @@ async fn io_action(
         Action::Refresh => {
             permits(m, "refresh")?;
             sync_catalog(session, m).await?;
-            Ok(l.text("Catalog refreshed", "Каталог обновлён").into())
+            // The refresh control's busy appearance is sufficient. Do not
+            // add a success caption absent from the original Drive.
+            Ok(String::new())
         }
         Action::CreateFolder(name) => {
             permits(m, "create_folder")?;
