@@ -324,6 +324,7 @@ fn periodic(elapsed: Duration, millis: u64) -> f32 {
 pub enum Property {
     RowHover,
     CardHover,
+    Navigation,
     Focus,
     Icon,
     Switch,
@@ -337,6 +338,7 @@ impl Property {
         match self {
             Self::RowHover => (100, EASE_IN_OUT),
             Self::CardHover => (150, EASE_OUT),
+            Self::Navigation => (150, EASE_IN_OUT),
             Self::Focus | Self::Icon | Self::Switch => (200, EASE_IN_OUT),
             Self::TransferLayout => (300, EASE_IN_OUT),
             Self::TransferProgress => (300, EASE_OUT),
