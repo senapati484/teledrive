@@ -3,6 +3,8 @@ type E = Box<dyn std::error::Error + Send + Sync>;
 mod commit;
 mod host;
 pub mod mobile;
+#[cfg(feature = "native-thumbnails")]
+pub mod native_avatar;
 pub mod native_session;
 mod qr;
 mod remote;

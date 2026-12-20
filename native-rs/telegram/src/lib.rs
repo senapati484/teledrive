@@ -10,6 +10,8 @@ pub use channel::{
 pub use files::{RemoteFile, validate_range};
 pub use re_teledrive_transfer::{Config as DownloadConfig, Control as DownloadControl};
 pub use session::{AccountIdentity, LoginState, QrState, Telegram, prepare_session_directory};
+mod self_avatar;
+pub use self_avatar::{MAX_SELF_AVATAR_ENCODED, SelfAvatarBytes};
 
 use std::{fmt, io};
 pub type Result<T> = std::result::Result<T, Error>;

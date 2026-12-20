@@ -338,6 +338,30 @@ impl App {
         .await
     }
 
+    #[cfg(feature = "native-thumbnails")]
+    pub(crate) fn current_account_read(&self) -> Option<crate::native_avatar::CurrentAccountRead> {
+        if self.auth != "ready" || !self.live_requested || !self.native_login_configured {
+            return None;
+        }
+        Some(crate::native_avatar::CurrentAccountRead {
+            telegram: Arc::clone(self.telegram.as_ref()?),
+            scope: Arc::clone(&self.native_write_scope),
+        })
+    }
+    #[cfg(feature = "native-thumbnails")]
+    pub(crate) fn current_account_matches(
+        &self,
+        result: &crate::native_avatar::CurrentAccount,
+    ) -> bool {
+        self.auth == "ready"
+            && self.live_requested
+            && self.native_login_configured
+            && self.telegram.as_ref().is_some_and(|transport| {
+                std::ptr::eq(Arc::as_ptr(transport), result.transport.as_ptr())
+            })
+            && Arc::ptr_eq(&self.native_write_scope, &result.scope)
+    }
+
     fn native_readonly_channel(&self) -> Result<(&Telegram, i64), NativeWriteIssue> {
         if !self.native_login_configured || self.auth != "ready" || !self.loaded || self.writable {
             return Err(NativeWriteIssue::Unavailable);

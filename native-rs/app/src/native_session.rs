@@ -329,6 +329,15 @@ impl Session {
     {
         self.app.retry_native_login(select).await;
     }
+    #[cfg(feature = "native-thumbnails")]
+    pub fn current_account_read(&self) -> Option<crate::native_avatar::CurrentAccountRead> {
+        self.app.current_account_read()
+    }
+    #[cfg(feature = "native-thumbnails")]
+    pub fn current_account_matches(&self, result: &crate::native_avatar::CurrentAccount) -> bool {
+        self.app.current_account_matches(result)
+    }
+
     pub fn native_login_outcome(&self) -> (Option<NativeConnectIssue>, u64) {
         self.app.native_login_outcome()
     }
