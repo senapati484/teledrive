@@ -1872,6 +1872,20 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 return 0;
             }
         }
+        WM_SETCURSOR if (l as u32 & 0xffff) == HTCLIENT => {
+            let mut p = cursor();
+            if ScreenToClient(h, &mut p) != 0
+                && a.suggestion_pointer(h, p.x, p.y, Instant::now())
+                    .1
+                    .is_some()
+            {
+                let hand = LoadCursorW(null_mut(), IDC_HAND);
+                if !hand.is_null() {
+                    SetCursor(hand);
+                    return 1;
+                }
+            }
+        }
         WM_MOUSEMOVE => {
             let (x, y) = coords(l);
             if a.scrollbar_drag(h, y) || a.ctl.snapshot().scope == Scope::Settings {

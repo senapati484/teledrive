@@ -196,7 +196,7 @@ impl State {
         let contains = geometry.visual_outer(age, reduced).contains(x, y);
         let row = geometry
             .visual_hit(x, y, age, reduced)
-            .filter(|_| view.interactive);
+            .filter(|_| view.interactive && GetFocus() == self.edit);
         (contains, row)
     }
 
