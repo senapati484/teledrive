@@ -1637,7 +1637,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     fn open_telegram_row(&mut self) {
         // Native welcome-flow extension, not the upstream sign-in action.
         // The owning window must opt in and revalidate before opening the
-        // separate read-only profile; the painter never signs anyone in.
+        // separate Telegram profile; the painter never signs anyone in.
         let p = self.p;
         if !self.c.open_telegram
             || self.s.mode != Mode::Offline
@@ -1652,8 +1652,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let lang = self.s.language;
         let title = lang.text("Connect Telegram", "Подключить Telegram");
         let detail = lang.text(
-            "Separate read-only profile. Sign in if needed; local files stay here.",
-            "Отдельный профиль только для чтения. Войдите, если нужно. Локальные файлы останутся здесь.",
+            "Separate profile. Write access is checked automatically. Local files stay here.",
+            "Права на запись проверяются автоматически. Локальные файлы останутся здесь.",
         );
         let h = p(if self.w < p(360) { 110 } else { 90 });
         let row = self.r(0, 0, self.w, h);

@@ -5,7 +5,7 @@ A work-in-progress Rust rewrite of [TeleDrive](https://github.com/senapati484/te
 ## Try the preview
 
 - Run the native Rust host and Rust/WASM UI using a local profile. Browse, search and organize files, or upload and download without Telegram in offline mode.
-- A separate Telegram profile supports standard sign-in, drive discovery and guarded transfers. Read-only is the default; writes require explicit opt-in. Test against nonessential data after backing up your catalog.
+- A separate Telegram profile supports standard sign-in, drive discovery and guarded transfers. Windows native automatically checks ownership and catalog compatibility before enabling writes. The local web server still requires explicit opt-in. Test against nonessential data after backing up your catalog.
 - Use the optional WebView wrapper on desktop or open the same UI in a browser.
 
 [Setup](https://github.com/saymonpolicity/RE-TeleDrive/blob/rust-port/native-rs/README.md) · [Быстрый старт](https://github.com/saymonpolicity/RE-TeleDrive/blob/rust-port/native-rs/START-RU.md) · [Feature and migration ledger](https://github.com/saymonpolicity/RE-TeleDrive/blob/rust-port/native-rs/PARITY.md)

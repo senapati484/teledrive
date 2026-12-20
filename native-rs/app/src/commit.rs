@@ -386,6 +386,21 @@ mod tests {
             CHANNEL
         ));
 
+        let mut rows = rows;
+        let mut upload = crate::native_session::native_folder::file_record(
+            "/Synthetic folder",
+            "new.txt",
+            "new-file",
+            32,
+            25,
+        );
+        upload.0.remove("nativeBlob");
+        upload.set("channelId", CHANNEL.to_string());
+        upload.set("messageId", 78);
+        rows.push(upload);
+        // Generic folder edits cannot smuggle in an upload. The upload path
+        // appends staged records to the exact snapshot and preserves the vault.
+        assert!(!is_native_folder_append(&base, &rows, CHANNEL));
         let plan = re_teledrive_catalog::prepare_commit(&base, &rows, 40).unwrap();
         assert_eq!(plan.chunks[0].e2ee, Some(vault));
         assert_eq!(plan.chunks[0].extra, base[0].chunk.extra);
