@@ -1462,6 +1462,14 @@ pub unsafe fn draw(
         return;
     }
     unsafe {
+        let client = l.client;
+        if client.w <= 0
+            || client.h <= 0
+            || IntersectClipRect(dc, client.x, client.y, right(client), bottom(client)) <= 1
+        {
+            RestoreDC(dc, saved);
+            return;
+        }
         SetBkMode(dc, TRANSPARENT as i32);
         draw_items(dc, &l.static_items, l.dpi, palette, &fonts);
         let clip = SaveDC(dc);
@@ -1522,6 +1530,16 @@ unsafe fn shape(dc: HDC, r: Rect, radius: i32, background: u32, stroke: Option<u
         return;
     }
     unsafe {
+        if radius == 0 && stroke.is_none() {
+            // Clear every pixel of an opaque client/card fill, including the
+            // final row and column. GDI Rectangle has different edge rules.
+            let brush = CreateSolidBrush(background);
+            if !brush.is_null() {
+                FillRect(dc, &r.win(), brush);
+                DeleteObject(brush);
+            }
+            return;
+        }
         let b = SelectObject(dc, GetStockObject(DC_BRUSH));
         let pen = SelectObject(
             dc,
@@ -1856,11 +1874,20 @@ mod tests {
             let pen = GetCurrentObject(dc, OBJ_PEN as u32);
             let mode = GetGraphicsMode(dc);
             for &section in SECTIONS {
-                shape(dc, Rect::new(0, 0, W, H), 0, SENTINEL, None);
+                let primer = CreateSolidBrush(SENTINEL);
+                assert!(!primer.is_null());
+                assert_ne!(FillRect(dc, &Rect::new(0, 0, W, H).win(), primer), 0);
+                DeleteObject(primer);
+                assert_eq!(GetPixel(dc, W - 1, H - 1), SENTINEL, "test surface seed");
                 let l = SettingsLayout::new(client, 120, section, 48, &s, PanelCaps::default());
                 draw(dc, &l, &s, palette, Some(SettingsHit::Back));
                 assert_eq!(GetPixel(dc, 0, 0), SENTINEL, "{section:?}");
                 assert_eq!(GetPixel(dc, W - 1, H - 1), SENTINEL, "{section:?}");
+                assert_ne!(
+                    GetPixel(dc, right(client) - 1, bottom(client) - 1),
+                    SENTINEL,
+                    "{section:?}"
+                );
                 assert_ne!(
                     GetPixel(dc, client.x + 1, client.y + 1),
                     SENTINEL,
