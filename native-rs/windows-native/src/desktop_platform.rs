@@ -115,9 +115,12 @@ impl fmt::Display for Error {
 }
 impl StdError for Error {}
 
-/// Shell startup uses an exact quoted .exe followed by zero or one fixed
-/// argument, never invokes cmd.exe and never accepts arbitrary command text.
+/// Shell startup uses an exact quoted .exe and fixed arguments, never
+/// invokes cmd.exe and never accepts arbitrary command text.
 fn run_command(path: &[u16], mode: LaunchMode) -> Result<Vec<u16>, Error> {
+    startup_command(path, mode, true)
+}
+fn startup_command(path: &[u16], mode: LaunchMode, marked: bool) -> Result<Vec<u16>, Error> {
     const PREFIX: [u16; 4] = [92, 92, 63, 92];
     let path = path.strip_prefix(&PREFIX).unwrap_or(path);
     let letter = path.first().copied().unwrap_or_default();
@@ -142,12 +145,15 @@ fn run_command(path: &[u16], mode: LaunchMode) -> Result<Vec<u16>, Error> {
     {
         return Err(Error::ExecutableNotLocal);
     }
-    let mut command = Vec::with_capacity(path.len() + 16);
+    let mut command = Vec::with_capacity(path.len() + 28);
     command.push(34);
     command.extend(path);
     command.push(34);
     if mode == LaunchMode::TelegramReadOnly {
         command.extend(" --telegram".encode_utf16());
+    }
+    if marked {
+        command.extend(" --autostart".encode_utf16());
     }
     command.push(0);
     if command.len() > MAX_RUN_UNITS {
@@ -160,8 +166,8 @@ fn run_command(path: &[u16], mode: LaunchMode) -> Result<Vec<u16>, Error> {
 fn identify_value(
     value_type: u32,
     value: &[u16],
-    offline: &[u16],
-    live: Option<&[u16]>,
+    offline: [Option<&[u16]>; 2],
+    live: [Option<&[u16]>; 2],
 ) -> AutostartState {
     if value_type != REG_SZ_TYPE
         || value.last() != Some(&0)
@@ -169,9 +175,9 @@ fn identify_value(
     {
         return AutostartState::ForeignEntry;
     }
-    if value == offline {
+    if offline.contains(&Some(value)) {
         AutostartState::Registered(LaunchMode::Offline)
-    } else if live == Some(value) {
+    } else if live.contains(&Some(value)) {
         AutostartState::Registered(LaunchMode::TelegramReadOnly)
     } else {
         AutostartState::ForeignEntry
@@ -281,8 +287,8 @@ mod windows {
             Ok(identify_value(
                 class,
                 &bytes[..n / 2],
-                &command.offline,
-                command.live.as_deref(),
+                [command.offline.as_deref(), Some(&command.legacy_offline)],
+                [command.live.as_deref(), command.legacy_live.as_deref()],
             ))
         }
     }
@@ -293,8 +299,10 @@ mod windows {
         }
     }
     struct Commands {
-        offline: Vec<u16>,
+        offline: Option<Vec<u16>>,
         live: Option<Vec<u16>>,
+        legacy_offline: Vec<u16>,
+        legacy_live: Option<Vec<u16>>,
     }
     impl Commands {
         fn current() -> Result<Self, Error> {
@@ -310,17 +318,18 @@ mod windows {
             }
             let path: Vec<u16> = path.as_os_str().encode_wide().collect();
             Ok(Self {
-                offline: run_command(&path, LaunchMode::Offline)?,
+                offline: run_command(&path, LaunchMode::Offline).ok(),
                 live: run_command(&path, LaunchMode::TelegramReadOnly).ok(),
+                legacy_offline: startup_command(&path, LaunchMode::Offline, false)?,
+                legacy_live: startup_command(&path, LaunchMode::TelegramReadOnly, false).ok(),
             })
         }
         fn for_mode(&self, mode: LaunchMode) -> Result<&[u16], Error> {
             match mode {
-                LaunchMode::Offline => Ok(&self.offline),
-                LaunchMode::TelegramReadOnly => {
-                    self.live.as_deref().ok_or(Error::StartupCommandTooLong)
-                }
+                LaunchMode::Offline => self.offline.as_deref(),
+                LaunchMode::TelegramReadOnly => self.live.as_deref(),
             }
+            .ok_or(Error::StartupCommandTooLong)
         }
     }
 
@@ -705,11 +714,11 @@ mod tests {
         let b = run_command(&path, LaunchMode::TelegramReadOnly).unwrap();
         assert_eq!(
             String::from_utf16(&a).unwrap(),
-            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\"\0"
+            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\" --autostart\0"
         );
         assert_eq!(
             String::from_utf16(&b).unwrap(),
-            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\" --telegram\0"
+            "\"C:\\Apps\\Мой диск\\RE-TeleDrive.EXE\" --telegram --autostart\0"
         );
         for bad in [
             r"tool.exe",
@@ -735,7 +744,19 @@ mod tests {
         let exe = utf(r"C:\Apps\RE-TeleDrive.exe");
         let a = run_command(&exe, LaunchMode::Offline).unwrap();
         let b = run_command(&exe, LaunchMode::TelegramReadOnly).unwrap();
-        let status = |k, x: &[u16]| identify_value(k, x, &a, Some(&b));
+        let prior_a = startup_command(&exe, LaunchMode::Offline, false).unwrap();
+        let prior_b = startup_command(&exe, LaunchMode::TelegramReadOnly, false).unwrap();
+        let status = |k, x: &[u16]| {
+            identify_value(k, x, [Some(&a), Some(&prior_a)], [Some(&b), Some(&prior_b)])
+        };
+        assert_eq!(
+            status(REG_SZ_TYPE, &prior_a),
+            AutostartState::Registered(LaunchMode::Offline)
+        );
+        assert_eq!(
+            status(REG_SZ_TYPE, &prior_b),
+            AutostartState::Registered(LaunchMode::TelegramReadOnly)
+        );
         assert_eq!(
             status(REG_SZ_TYPE, &a),
             AutostartState::Registered(LaunchMode::Offline)

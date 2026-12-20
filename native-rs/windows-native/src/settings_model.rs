@@ -702,8 +702,8 @@ const GENERAL: &[SettingRow] = &[
         "general.startup.startMinimized.title",
         "Start minimized to tray",
         "Запуск в системном трее",
-        "When the native tray is available, start there without opening the main window.",
-        "Если системный трей доступен, при запуске основное окно не открывается."
+        "When Windows launches the app at sign-in, start in the tray if available. Opening it yourself still shows the main window.",
+        "При автозапуске Windows приложение открывается в трее, если он доступен. При ручном запуске открывается основное окно."
     ),
     row!(
         "notification_permission",

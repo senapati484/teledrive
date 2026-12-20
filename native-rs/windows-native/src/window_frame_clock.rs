@@ -40,6 +40,7 @@ pub(super) enum Wake {
     Message,
     Frame,
     Actor,
+    ActivateWindow,
     Quit,
     Failed,
 }
@@ -1111,6 +1112,7 @@ impl FrameClock {
         owner: HWND,
         msg: &mut MSG,
         actor: Option<&ActorWake>,
+        activation: Option<&crate::desktop_activation::Event>,
     ) -> Wake {
         loop {
             if self.prefer_message.replace(false)
@@ -1128,14 +1130,14 @@ impl FrameClock {
                 .and_then(|source| self.worker(source).get().map(|worker| (source, worker)));
             let worker = request.map(|(_, worker)| worker);
             let timer = self.timer_handle().filter(|_| self.due.get().is_some());
-            if worker.is_none() && timer.is_none() && actor.is_none() {
+            if worker.is_none() && timer.is_none() && actor.is_none() && activation.is_none() {
                 return match unsafe { GetMessageW(msg, null_mut(), 0, 0) } {
                     -1 => Wake::Failed,
                     0 => Wake::Quit,
                     _ => Wake::Message,
                 };
             }
-            let mut objects = [null_mut(); 3];
+            let mut objects = [null_mut(); 4];
             let mut count = 0;
             if let Some(worker) = worker {
                 objects[count] = worker.ready.raw();
@@ -1145,6 +1147,12 @@ impl FrameClock {
                 objects[count] = timer;
                 count += 1;
             }
+            let activation_index = activation.map(|wake| {
+                let index = count;
+                objects[count] = wake.raw();
+                count += 1;
+                WAIT_OBJECT_0 + index as u32
+            });
             let actor_index = actor.map(|wake| {
                 let index = count;
                 objects[count] = wake.raw();
@@ -1204,6 +1212,10 @@ impl FrameClock {
                         }
                         None => {} // obsolete event already drained by a monitor transition
                     }
+                }
+                n if activation_index == Some(n) => {
+                    self.prefer_message.set(true);
+                    return Wake::ActivateWindow;
                 }
                 n if actor_index == Some(n) => {
                     self.prefer_message.set(true);

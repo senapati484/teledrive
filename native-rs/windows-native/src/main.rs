@@ -5,6 +5,8 @@ use re_teledrive_native::{controller, state};
 #[cfg(windows)]
 mod app_icon;
 #[cfg(windows)]
+mod desktop_activation;
+#[cfg(windows)]
 mod desktop_platform;
 #[cfg(windows)]
 mod dialog_backdrop;
@@ -49,6 +51,7 @@ mod entry {
         live: bool,
         writable: bool,
         smoke: bool,
+        autostart: bool,
         frame_report: Option<PathBuf>,
     }
 
@@ -67,6 +70,7 @@ mod entry {
                 Some("--telegram") if !options.live => options.live = true,
                 Some("--allow-remote-write") if !options.writable => options.writable = true,
                 Some("--smoke-test") if !options.smoke => options.smoke = true,
+                Some("--autostart") if !options.autostart => options.autostart = true,
                 Some("--frame-report") if options.frame_report.is_none() => {
                     let path =
                         PathBuf::from(args.next().ok_or("Missing local frame report path.")?);
@@ -85,7 +89,9 @@ mod entry {
                 _ => return Err("unknown or repeated argument".into()),
             }
         }
-        if options.writable && !options.live || options.smoke && options.live {
+        if options.writable && (!options.live || options.autostart)
+            || options.smoke && (options.live || options.autostart)
+        {
             return Err("invalid offline/live mode combination".into());
         }
         Ok(options)
@@ -122,6 +128,12 @@ mod entry {
     }
 
     fn start(options: Options) -> Result<(), String> {
+        // Dedicated packaged regression fixture, never used for live sessions
+        // or anonymous profiles. Ordinary launch still takes the real path.
+        let brand_report = std::env::var_os("RE_TELEDRIVE_BRAND_STARTUP_REPORT")
+            .filter(|_| !options.live && !options.smoke && options.profile.is_some())
+            .map(|path| local_report_target(Path::new(&path)))
+            .transpose()?;
         let frame_report = options
             .frame_report
             .as_deref()
@@ -146,9 +158,30 @@ mod entry {
         };
         let parent = profile.parent().ok_or("missing profile parent")?;
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let activation = if options.smoke {
+            None
+        } else {
+            match crate::desktop_activation::claim(&profile, !options.autostart) {
+                Ok(crate::desktop_activation::Claim::Primary(event)) => Some(event),
+                Ok(crate::desktop_activation::Claim::Existing) => {
+                    if frame_report.is_some() || brand_report.is_some() {
+                        return Err("Close the existing RE-TeleDrive window before starting a new frame report.".into());
+                    }
+                    return Ok(());
+                }
+                Err(_) => None, // The existing profile lock still owns storage admission.
+            }
+        };
         let controller =
             crate::controller::Controller::start(profile, options.live, options.writable)?;
-        let result = crate::window::run(controller, options.smoke, frame_report);
+        let result = crate::window::run(
+            controller,
+            options.smoke,
+            options.autostart,
+            frame_report,
+            brand_report,
+            activation,
+        );
         drop(disposable);
         result
     }
@@ -168,11 +201,16 @@ mod entry {
     pub fn run() -> ExitCode {
         let args = std::env::args_os().skip(1).collect::<Vec<_>>();
         let smoke = args.iter().any(|arg| arg == "--smoke-test");
+        let brand_probe = std::env::var_os("RE_TELEDRIVE_BRAND_STARTUP_REPORT").is_some()
+            && args.iter().any(|arg| arg == "--profile")
+            && !args
+                .iter()
+                .any(|arg| arg == "--telegram" || arg == "--smoke-test");
         let report_requested = args.iter().any(|arg| arg == "--frame-report");
         match parse(args).and_then(start) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                if smoke {
+                if smoke || brand_probe {
                     eprintln!("RE-TeleDrive smoke failed: {error}");
                 } else if report_requested
                     && (error.contains("frame report") || error.contains(".json file"))
@@ -199,6 +237,11 @@ mod entry {
         fn smoke_is_offline_and_profiles_explicitly_absolute() {
             assert!(from(&["--smoke-test", "--telegram"]).is_err());
             assert!(from(&["--allow-remote-write"]).is_err());
+            assert!(!from(&[]).unwrap().autostart);
+            assert!(from(&["--autostart"]).unwrap().autostart);
+            assert!(from(&["--smoke-test", "--autostart"]).is_err());
+            assert!(from(&["--autostart", "--telegram", "--allow-remote-write"]).is_err());
+            assert!(from(&["--autostart", "--telegram"]).unwrap().autostart);
             assert!(from(&["--profile", "relative"]).is_err());
             assert!(from(&["--smoke-test", "--profile", r"C:\retd-smoke\profile"]).is_ok());
             assert!(

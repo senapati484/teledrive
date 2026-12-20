@@ -1,5 +1,7 @@
 //! Win32 message pump, native controls/dialogs, and capability-gated user commands.
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
+#[path = "window_brand_startup_smoke.rs"]
+mod brand_startup_smoke;
 #[path = "window_create_smoke.rs"]
 mod create_smoke;
 #[path = "window_desktop.rs"]
@@ -313,6 +315,8 @@ struct State {
     smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke,
     smoke_scroll_vblank_start: Option<u64>,
     smoke_visual_done: bool,
+    brand_startup_pending: bool,
+    brand_startup_presented: bool,
     smoke_tab_latency: tab_latency_smoke::TabLatencySmoke,
     smoke_tabs_only: bool,
     smoke_settings_scroll_only: bool,
@@ -377,6 +381,8 @@ impl State {
             smoke_drive_scroll: drive_scroll_smoke::DriveScrollSmoke::default(),
             smoke_scroll_vblank_start: None,
             smoke_visual_done: false,
+            brand_startup_pending: false,
+            brand_startup_presented: false,
             smoke_tab_latency: tab_latency_smoke::TabLatencySmoke::default(),
             smoke_tabs_only: smoke && tab_latency_smoke::fixture_enabled(),
             smoke_settings_scroll_only: smoke && settings_scroll_perf_smoke::fixture_enabled(),
@@ -583,7 +589,12 @@ impl State {
         }
         let backup_panel = self.ctl.snapshot().scope == Scope::Settings
             && self.settings.active == crate::settings_model::Section::Backup;
-        if !self.closing && !self.smoke && !self.ctl.has_pending() && !backup_panel {
+        if !self.closing
+            && !self.smoke
+            && !self.brand_startup_pending
+            && !self.ctl.has_pending()
+            && !backup_panel
+        {
             KillTimer(h, PULSE);
         }
         false
@@ -1822,6 +1833,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             let mut tab_drive = None;
             let mut shown_drive_scroll = None;
             let mut diagnostic_drive = None;
+            let mut brand_painted = false;
             if !dc.is_null() && a.ctl.snapshot().scope == Scope::Settings {
                 paint::retire_table_row_surfaces();
                 let sample = a.settings_body_frame();
@@ -2063,6 +2075,16 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 };
                 let ready = frame.ready && frame.catalog_loaded;
                 let painted_scope = frame.scope;
+                // The Drive entrance affects only the content beneath this
+                // stationary header; its visibility is proved independently.
+                if a.brand_startup_pending
+                    && ready
+                    && painted_scope == Scope::Drive
+                    && observed.drawn
+                {
+                    let (icon, title) = layout.header_brand_rects();
+                    brand_painted = covers_damage(dirty, icon) && covers_damage(dirty, title);
+                }
                 drive_drawn = observed.drawn
                     && painted_scope == Scope::Drive
                     && ready
@@ -2127,6 +2149,9 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             EndPaint(h, &ps);
             let ended = paint_started.map(|_| Instant::now());
+            if brand_painted {
+                a.brand_startup_presented = true;
+            }
             if let Some(scroll) = shown_drive_scroll {
                 a.confirm_scroll_presented(scroll, Rect::from_win(ps.rcPaint));
             }
@@ -3011,8 +3036,25 @@ fn report_resize_smoke(
 pub fn run(
     controller: Controller,
     smoke_test: bool,
+    autostart: bool,
     frame_report: Option<PathBuf>,
+    brand_report: Option<PathBuf>,
+    activation: Option<crate::desktop_activation::Event>,
 ) -> Result<(), String> {
+    let mut brand_probe = brand_report
+        .map(|path| {
+            let scenario = brand_startup_smoke::Scenario::from_environment()?.ok_or_else(|| {
+                "A packaged brand/startup test requires an exact scenario.".to_owned()
+            })?;
+            if scenario.wants_autostart() != autostart {
+                return Err(
+                    "The packaged startup scenario did not use its matching real launch marker."
+                        .into(),
+                );
+            }
+            Ok::<_, String>((brand_startup_smoke::BrandStartupSmoke::new(scenario), path))
+        })
+        .transpose()?;
     unsafe {
         // Win32 application manifest may already set awareness; an existing setting is retained.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -3029,6 +3071,12 @@ pub fn run(
             return Err("Could not register RE-TeleDrive's native dialog.".into());
         }
         let mut app = State::new(controller, smoke_test);
+        app.brand_startup_pending = brand_probe.is_some();
+        app.desktop.set_startup_intent(if autostart {
+            desktop_host::StartupIntent::Autostart
+        } else {
+            desktop_host::StartupIntent::Manual
+        });
         paint::set_table_tile_cache_enabled(app.scroll_caches_enabled);
         app.frame_diagnostics = frame_report
             .as_ref()
@@ -3071,17 +3119,19 @@ pub fn run(
                 let dpi = GetDpiForWindow(win).max(96);
                 let mut state = data.state.borrow_mut();
                 state.desktop.set_app_icon(win, dpi);
-                if !crate::app_icon::verify_embedded() || !state.desktop.verifies_app_icon(win, dpi)
+                if !crate::app_icon::verify_embedded()
+                    || ![96, 120, 144].into_iter().all(paint::verify_header_brand)
+                    || !state.desktop.verifies_app_icon(win, dpi)
                 {
                     drop(state);
                     DestroyWindow(win);
                     return Err(
-                        "The PE or live window did not load the original app icon at its DPI."
+                        "The PE, real brand painter, or live window did not use the original app icon at its DPI."
                             .into(),
                     );
                 }
                 eprintln!(
-                    "Native app icon: PE loaded at 96/144 DPI; live WM_GETICON matches at {dpi} DPI."
+                    "Native app icon: PE loaded at 96/144 DPI; main brand exact at 96/120/144; live WM_GETICON matches at {dpi} DPI."
                 );
             }
             eprintln!(
@@ -3111,10 +3161,19 @@ pub fn run(
                 state.desktop.tray = crate::desktop_platform::TrayIcon::install(win).ok();
             }
             desktop_host::initial_visibility(win, &data);
+            if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe) {
+                DestroyWindow(win);
+                return Err(error);
+            }
         }
         let mut message = MSG::default();
         loop {
-            match data.clock.next(win, &mut message, data.actor_wake.as_ref()) {
+            match data.clock.next(
+                win,
+                &mut message,
+                data.actor_wake.as_ref(),
+                activation.as_ref(),
+            ) {
                 frame_clock::Wake::Failed => {
                     DestroyWindow(win);
                     return Err("The Windows message loop failed.".into());
@@ -3126,11 +3185,47 @@ pub fn run(
                         if IsWindowVisible(win) != 0 && IsIconic(win) == 0 {
                             UpdateWindow(win);
                         }
-                        if smoke_test && IsWindow(win) != 0 {
-                            advance_resize_smoke(win, &data);
+                        if IsWindow(win) != 0 {
+                            if smoke_test {
+                                advance_resize_smoke(win, &data);
+                            } else if let Err(error) =
+                                observe_brand_startup(win, &data, &mut brand_probe)
+                            {
+                                DestroyWindow(win);
+                                return Err(error);
+                            }
                         }
                     }
                     data.clock.after_present(win);
+                    continue;
+                }
+                frame_clock::Wake::ActivateWindow => {
+                    if IsWindow(win) != 0 {
+                        let reopen = {
+                            let mut state = data.state.borrow_mut();
+                            if state.closing {
+                                false
+                            } else {
+                                state
+                                    .desktop
+                                    .set_startup_intent(desktop_host::StartupIntent::Manual);
+                                true
+                            }
+                        };
+                        if reopen {
+                            desktop_host::initial_visibility(win, &data);
+                            if IsWindowVisible(win) == 0 || IsIconic(win) != 0 {
+                                ShowWindow(win, SW_RESTORE);
+                            }
+                            SetForegroundWindow(win); // Windows may preserve foreground focus.
+                            UpdateWindow(win);
+                            if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe)
+                            {
+                                DestroyWindow(win);
+                                return Err(error);
+                            }
+                        }
+                    }
                     continue;
                 }
                 frame_clock::Wake::Actor => {
@@ -3138,8 +3233,18 @@ pub fn run(
                         // Same nonblocking mailbox drain and route-adoption
                         // code as the fallback application timer.
                         SendMessageW(win, WM_TIMER, PULSE, 0);
-                        if smoke_test && IsWindow(win) != 0 {
-                            advance_resize_smoke(win, &data);
+                        if IsWindow(win) != 0 {
+                            if smoke_test {
+                                advance_resize_smoke(win, &data);
+                            } else {
+                                desktop_host::initial_visibility(win, &data);
+                                if let Err(error) =
+                                    observe_brand_startup(win, &data, &mut brand_probe)
+                                {
+                                    DestroyWindow(win);
+                                    return Err(error);
+                                }
+                            }
                         }
                     }
                     continue;
@@ -3182,10 +3287,17 @@ pub fn run(
                     advance_resize_smoke(win, &data);
                 } else {
                     desktop_host::initial_visibility(win, &data);
+                    if let Err(error) = observe_brand_startup(win, &data, &mut brand_probe) {
+                        DestroyWindow(win);
+                        return Err(error);
+                    }
                 }
             }
         }
         let s = data.state.borrow();
+        if s.brand_startup_pending {
+            return Err("The real startup/brand fixture closed before producing evidence.".into());
+        }
         if smoke_test {
             if let Some(e) = &s.smoke_error {
                 return Err(e.clone());
@@ -3222,6 +3334,32 @@ pub fn run(
         Ok(())
     }
 }
+unsafe fn observe_brand_startup(
+    h: HWND,
+    data: &WindowData,
+    probe: &mut Option<(brand_startup_smoke::BrandStartupSmoke, PathBuf)>,
+) -> Result<(), String> {
+    let Some((fixture, path)) = probe.as_mut() else {
+        return Ok(());
+    };
+    let evidence = {
+        let state = data.state.borrow();
+        fixture.advance(
+            h,
+            &state,
+            state.desktop.startup_decided(),
+            state.brand_startup_presented,
+        )?
+    };
+    if let Some(evidence) = evidence {
+        write_local_frame_report(path, &evidence)?;
+        data.state.borrow_mut().brand_startup_pending = false;
+        *probe = None;
+        PostMessageW(h, WM_CLOSE, 0, 0);
+    }
+    Ok(())
+}
+
 fn write_local_frame_report(
     path: &std::path::Path,
     report: &serde_json::Value,
