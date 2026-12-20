@@ -32,8 +32,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             GetClientRect, GetCursorPos, GetParent, GetWindowRect, IsWindow, IsWindowVisible,
             PRF_CHECKVISIBLE, PRF_CLIENT, PRF_ERASEBKGND, PostMessageW, SendMessageW, WM_APP,
-            WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KILLFOCUS, WM_MOUSEMOVE, WM_NCDESTROY,
-            WM_PRINTCLIENT, WM_SETFOCUS,
+            WM_CHAR, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS, WM_MOUSEMOVE,
+            WM_NCDESTROY, WM_PRINTCLIENT, WM_SETFOCUS,
         },
     },
 };
@@ -136,8 +136,8 @@ impl SearchEditColors {
         search
     }
 
-    /// Register the EDIT before first showing it. The subclass only requests
-    /// invalidation, never consumes or synthesizes text/keyboard/IME messages.
+    /// Register the EDIT before first showing it. Apart from focused Ctrl+A,
+    /// the subclass leaves all text, keyboard, and IME messages to USER32.
     pub(crate) fn set_edit(&self, edit: HWND) {
         if self.edit.get() == edit {
             return;
@@ -322,6 +322,11 @@ unsafe extern "system" fn search_edit_proc(
     id: usize,
     parent: usize,
 ) -> LRESULT {
+    if matches!(msg, WM_CHAR | WM_KEYDOWN)
+        && unsafe { crate::window::edit_keys::select_all(edit, msg, w) }
+    {
+        return 0;
+    }
     // Search is a borderless *single-line* native EDIT. Its client paint
     // draws the same reflected fill as the owner shell. Never put a class
     // background on screen in a separate erase pass.
@@ -424,13 +429,13 @@ mod tests {
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Controls::EM_SETSEL,
+            Controls::EM_GETSEL,
             Input::KeyboardAndMouse::SetFocus,
             WindowsAndMessaging::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL,
                 GWLP_USERDATA, GetWindowLongPtrW, GetWindowTextW, PRF_CLIENT, PRF_ERASEBKGND,
                 RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW, ShowWindow,
-                UnregisterClassW, WM_CHAR, WM_CTLCOLOREDIT, WM_NCCREATE, WM_PRINTCLIENT, WNDCLASSW,
+                UnregisterClassW, WM_CTLCOLOREDIT, WM_NCCREATE, WM_PRINTCLIENT, WNDCLASSW,
                 WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_POPUP, WS_TABSTOP, WS_VISIBLE,
             },
         },
@@ -732,13 +737,28 @@ mod tests {
         assert_eq!(data.fallback_while_busy.get(), 0);
         drop(held);
 
-        // The standard EDIT still owns keyboard input and selection; the
-        // subclass forwards native messages without inserting or selecting.
+        // Feed USER32 real character messages. The control character from
+        // Ctrl+A must select the full native range without inserting text.
+        let selection = || {
+            let (mut start, mut end) = (0u32, 0u32);
+            unsafe {
+                SendMessageW(
+                    edit,
+                    EM_GETSEL,
+                    (&mut start as *mut u32) as WPARAM,
+                    (&mut end as *mut u32) as LPARAM,
+                );
+            }
+            (start, end)
+        };
         unsafe {
             SendMessageW(edit, WM_CHAR, 'x' as WPARAM, 1);
-            SendMessageW(edit, EM_SETSEL, 0, -1);
-            SendMessageW(edit, WM_CHAR, 'Ж' as WPARAM, 1);
+            SendMessageW(edit, WM_CHAR, 'я' as WPARAM, 1);
         }
+        assert_eq!(selection(), (2, 2));
+        unsafe { SendMessageW(edit, WM_CHAR, 0x01, 1) };
+        assert_eq!(selection(), (0, 2));
+        unsafe { SendMessageW(edit, WM_CHAR, 'Ж' as WPARAM, 1) };
         let mut text = [0u16; 8];
         let n = unsafe { GetWindowTextW(edit, text.as_mut_ptr(), text.len() as i32) };
         assert_eq!(&text[..n as usize], &['Ж' as u16]);

@@ -236,6 +236,7 @@ unsafe extern "system" fn flat_edit_proc(
     _: usize,
 ) -> isize {
     match message {
+        WM_CHAR | WM_KEYDOWN if unsafe { super::edit_keys::select_all(edit, message, w) } => 0,
         // Both owners paint field chrome. A single-line EDIT fills its
         // own client during its normal paint: suppress a separate erase.
         WM_NCPAINT => 0,
@@ -786,7 +787,52 @@ pub(super) unsafe fn probe_native_edit_hover(
         DeleteObject(bitmap);
         SetFocus(edit);
     }
-    check
+    check?;
+    unsafe { probe_native_edit_select_all(edit) }
+}
+
+/// Both proxy and folder dialogs use this probe on their actual visible EDIT
+/// controls. Only the disposable test text/focus is touched, never the clipboard.
+#[cfg(test)]
+unsafe fn probe_native_edit_select_all(edit: HWND) -> Result<(), String> {
+    use windows_sys::Win32::UI::{Controls::EM_GETSEL, Input::KeyboardAndMouse::VK_END};
+    if unsafe { GetFocus() } != edit {
+        return Err("Could not focus the native EDIT before testing Ctrl+A".into());
+    }
+    // Folder opens blank; proxy may already contain a synthetic endpoint.
+    let blank = unsafe { GetWindowTextLengthW(edit) } == 0;
+    if blank && unsafe { SetWindowTextW(edit, wide("Новая папка").as_ptr()) } == 0 {
+        return Err("Could not seed a disposable EDIT draft".into());
+    }
+    let len = unsafe { GetWindowTextLengthW(edit) } as u32;
+    let selection = || {
+        let (mut start, mut end) = (0u32, 0u32);
+        unsafe {
+            SendMessageW(
+                edit,
+                EM_GETSEL,
+                (&mut start as *mut u32) as WPARAM,
+                (&mut end as *mut u32) as LPARAM,
+            );
+        }
+        (start, end)
+    };
+    unsafe { SendMessageW(edit, WM_KEYDOWN, usize::from(VK_END), 1) };
+    let before = selection();
+    unsafe { SendMessageW(edit, WM_CHAR, 0x01, 1) };
+    let after = selection();
+    let same_len = unsafe { GetWindowTextLengthW(edit) } as u32 == len;
+    if blank {
+        // Restore the original blank state before the caller checks its
+        // real Enter/Escape handling or captures the settled layout.
+        unsafe { SetWindowTextW(edit, [0u16].as_ptr()) };
+    }
+    if len == 0 || before != (len, len) || after != (0, len) || !same_len {
+        return Err(format!(
+            "Ctrl+A did not preserve and select the full native EDIT range: before={before:?}, after={after:?}, length={len}"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
