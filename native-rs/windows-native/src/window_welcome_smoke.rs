@@ -148,9 +148,9 @@ impl WelcomeSmoke {
                     || offline.h < paint::px(dpi, 24)
                     || client.w < paint::px(dpi, 450)
                 {
-                    return Err(
-                        "The real local continuation target is clipped or too small.".into(),
-                    );
+                    return Err(format!(
+                        "The real local continuation target is clipped or too small: {offline:?}, client {client:?}, DPI {dpi}."
+                    ));
                 }
                 let lang = s
                     .welcome_model()

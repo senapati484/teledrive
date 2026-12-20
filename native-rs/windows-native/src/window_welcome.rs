@@ -528,7 +528,9 @@ impl Layout {
         let (principal, additional) = actions(model);
         let primary_h = p(if model.page == Page::Qr { 36 } else { 39 });
         let secondary_h = p(if compact { 29 } else { 34 });
-        let offline_h = p(if compact { 23 } else { 27 });
+        // Keep the explicit local escape at least a 30-DIP hit target
+        // on short desktops too; the label itself stays the same size.
+        let offline_h = p(if compact { 30 } else { 34 });
         let gap = p(if compact { 4 } else { 6 });
         let kind = match model.page {
             Page::Phone => Some(InputKind::Phone),
@@ -1612,6 +1614,31 @@ mod tests {
                 submit(InputKind::TelegramApi, invalid),
                 Err(Feedback::InvalidConfiguration)
             ));
+        }
+    }
+
+    #[test]
+    fn compact_local_drive_has_thirty_dip_hit_height_in_each_pre_auth_view() {
+        for dpi in [96, 144, 192] {
+            let client = Rect::new(0, 0, px(dpi, 756), px(dpi, 480));
+            for page in [
+                Page::Welcome,
+                Page::Unconfigured,
+                Page::Unavailable,
+                Page::Phone,
+                Page::Qr,
+            ] {
+                let mut model = view(page);
+                model.can_open_offline = true;
+                let layout = Layout::new(client, dpi, &model);
+                let target = layout
+                    .targets()
+                    .iter()
+                    .find(|t| t.hit == Hit::OpenOffline)
+                    .expect("compact explicit local target");
+                assert!(covers(client, target.rect));
+                assert!(target.rect.h >= px(dpi, 30));
+            }
         }
     }
 
