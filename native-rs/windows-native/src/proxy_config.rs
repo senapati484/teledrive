@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Strict, local configuration for the native client's anonymous SOCKS5 route.
-//! No network operation, credential storage, or fallback occurs in this module.
-
+//! Strict, local configuration for native Telegram routes.
+mod endpoint;
 use cap_primitives::fs::{FollowSymlinks, OpenOptions, open_dir_nofollow};
 use cap_std::{ambient_authority, fs::Dir};
+pub use endpoint::{ProxyEndpoint, ProxyKind};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
     fmt,
     fs::{File, Metadata},
     io::{self, ErrorKind, Read, Write},
-    net::{Ipv4Addr, Ipv6Addr},
     path::{Component, Path, PathBuf},
 };
 
 const FILE_NAME: &str = "telegram-proxy.json";
-const MAX_LINK_BYTES: usize = 1_024;
 const MAX_FILE_BYTES: u64 = 2_048;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -24,17 +22,6 @@ pub enum ProxyRoute {
     Environment,
     Direct,
     Socks5(ProxyEndpoint),
-}
-
-#[derive(Clone, Eq, PartialEq)]
-pub struct ProxyEndpoint {
-    host: String, // Canonical IPv4/IPv6 or ASCII DNS, without IPv6 brackets.
-    port: u16,
-}
-impl fmt::Debug for ProxyEndpoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ProxyEndpoint").finish_non_exhaustive()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,9 +36,7 @@ pub enum ProxyError {
 impl fmt::Display for ProxyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidEndpoint => {
-                "Enter a SOCKS5 link with a valid host and explicit port, without credentials"
-            }
+            Self::InvalidEndpoint => "Check the proxy type, server, port and credentials",
             Self::UnsafeProfile => "The local profile directory is unavailable or unsafe",
             Self::UnsafeFile => "The proxy preference file is not an ordinary private file",
             Self::InvalidConfig => "The saved proxy preference is invalid and was not changed",
@@ -72,180 +57,6 @@ impl ProxyError {
     }
 }
 
-impl ProxyEndpoint {
-    /// Recognizes only endpoint-only URLs and the two documented Telegram
-    /// aliases; a URL is never opened. Telegram links may percent-encode the
-    /// host and port. Userinfo, secrets, and any other query keys are rejected.
-    pub fn parse(input: &str) -> Result<Self, ProxyError> {
-        if input.len() > MAX_LINK_BYTES
-            || !input.is_ascii()
-            || input.bytes().any(|b| b.is_ascii_control())
-        {
-            return Err(ProxyError::InvalidEndpoint);
-        }
-        let input = input.trim_matches(' ');
-        let (host, port) = if let Some(authority) = remove_ascii_prefix(input, "socks5://") {
-            let authority = authority.strip_suffix('/').unwrap_or(authority);
-            let (host, port) = split_authority(authority)?;
-            (normalize_host(host)?, parse_port(port)?)
-        } else {
-            let (base, query) = input.split_once('?').ok_or(ProxyError::InvalidEndpoint)?;
-            if !base.eq_ignore_ascii_case("tg://socks")
-                && !base.eq_ignore_ascii_case("https://t.me/socks")
-            {
-                return Err(ProxyError::InvalidEndpoint);
-            }
-            let mut host = None;
-            let mut port = None;
-            for pair in query.split('&') {
-                let (key, value) = pair.split_once('=').ok_or(ProxyError::InvalidEndpoint)?;
-                match key {
-                    "server" if host.is_none() => {
-                        host = Some(normalize_host(&decode_query(value)?)?)
-                    }
-                    "port" if port.is_none() => port = Some(parse_port(&decode_query(value)?)?),
-                    _ => return Err(ProxyError::InvalidEndpoint),
-                }
-            }
-            (
-                host.ok_or(ProxyError::InvalidEndpoint)?,
-                port.ok_or(ProxyError::InvalidEndpoint)?,
-            )
-        };
-        Ok(Self { host, port })
-    }
-
-    pub fn host(&self) -> &str {
-        &self.host
-    }
-
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
-    pub fn url(&self) -> String {
-        if self.host.contains(':') {
-            format!("socks5://[{}]:{}", self.host, self.port)
-        } else {
-            format!("socks5://{}:{}", self.host, self.port)
-        }
-    }
-}
-
-fn remove_ascii_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let first = s.get(..prefix.len())?;
-    first
-        .eq_ignore_ascii_case(prefix)
-        .then(|| &s[prefix.len()..])
-}
-
-fn split_authority(s: &str) -> Result<(&str, &str), ProxyError> {
-    if let Some(ip) = s.strip_prefix('[') {
-        let (ip, port) = ip.split_once(']').ok_or(ProxyError::InvalidEndpoint)?;
-        // Port delimiters must not be ambiguous in an IPv6 authority.
-        if ip.parse::<Ipv6Addr>().is_err() {
-            return Err(ProxyError::InvalidEndpoint);
-        }
-        Ok((
-            ip,
-            port.strip_prefix(':').ok_or(ProxyError::InvalidEndpoint)?,
-        ))
-    } else {
-        let (host, port) = s.split_once(':').ok_or(ProxyError::InvalidEndpoint)?;
-        if host.contains(['[', ']']) {
-            return Err(ProxyError::InvalidEndpoint);
-        }
-        Ok((host, port))
-    }
-}
-
-fn decode_query(input: &str) -> Result<String, ProxyError> {
-    fn hex(c: u8) -> Result<u8, ProxyError> {
-        match c {
-            b'0'..=b'9' => Ok(c - b'0'),
-            b'a'..=b'f' => Ok(c - b'a' + 10),
-            b'A'..=b'F' => Ok(c - b'A' + 10),
-            _ => Err(ProxyError::InvalidEndpoint),
-        }
-    }
-    let mut decoded = Vec::with_capacity(input.len());
-    let mut bytes = input.bytes();
-    while let Some(byte) = bytes.next() {
-        decoded.push(match byte {
-            b'%' => {
-                let hi = hex(bytes.next().ok_or(ProxyError::InvalidEndpoint)?)?;
-                let lo = hex(bytes.next().ok_or(ProxyError::InvalidEndpoint)?)?;
-                hi * 16 + lo
-            }
-            b'+' => return Err(ProxyError::InvalidEndpoint),
-            byte => byte,
-        });
-    }
-    String::from_utf8(decoded).map_err(|_| ProxyError::InvalidEndpoint)
-}
-
-fn parse_port(input: &str) -> Result<u16, ProxyError> {
-    if input.is_empty() || input.len() > 5 || !input.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(ProxyError::InvalidEndpoint);
-    }
-    match input.parse::<u16>() {
-        Ok(port) if port != 0 => Ok(port),
-        _ => Err(ProxyError::InvalidEndpoint),
-    }
-}
-
-fn normalize_host(input: &str) -> Result<String, ProxyError> {
-    if input.starts_with('[') || input.ends_with(']') {
-        return input
-            .strip_prefix('[')
-            .and_then(|s| s.strip_suffix(']'))
-            .and_then(|s| s.parse::<Ipv6Addr>().ok())
-            .map(|ip| ip.to_string())
-            .ok_or(ProxyError::InvalidEndpoint);
-    }
-    if let Ok(ip) = input.parse::<Ipv4Addr>() {
-        return Ok(ip.to_string());
-    }
-    if let Ok(ip) = input.parse::<Ipv6Addr>() {
-        return Ok(ip.to_string());
-    }
-
-    let wire = input.strip_suffix('.').unwrap_or(input);
-    if wire.is_empty() || wire.len() > 253 {
-        return Err(ProxyError::InvalidEndpoint);
-    }
-    let is_numeric_alias = |label: &str| {
-        label.bytes().all(|b| b.is_ascii_digit())
-            || remove_ascii_prefix(label, "0x")
-                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
-    };
-    // Don't allow alternate textual spellings of IPv4 to fall through to a
-    // resolver as if they were DNS names (127.1, 0177..., 0x7f000001).
-    if wire.split('.').all(is_numeric_alias)
-        || wire
-            .rsplit('.')
-            .next()
-            .is_some_and(|label| label.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(ProxyError::InvalidEndpoint);
-    }
-    for label in wire.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return Err(ProxyError::InvalidEndpoint);
-        }
-    }
-    // Preserve the trailing dot: an absolute DNS name must not pick up a local
-    // search suffix. International DNS names may use their ASCII A-labels.
-    Ok(input.to_ascii_lowercase())
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
 enum Stored {
@@ -264,7 +75,7 @@ impl Stored {
             } => {
                 let parsed =
                     ProxyEndpoint::parse(&endpoint).map_err(|_| ProxyError::InvalidConfig)?;
-                if parsed.url() != endpoint {
+                if parsed.kind() != ProxyKind::Socks5 || parsed.url() != endpoint {
                     return Err(ProxyError::InvalidConfig);
                 }
                 Ok(ProxyRoute::Socks5(parsed))
@@ -301,6 +112,11 @@ impl ProxyRoute {
     /// The caller holds the application's profile lock. Corrupt/unsafe prior
     /// state is preserved for explicit recovery, not silently replaced.
     pub fn save(&self, profile: &Path) -> Result<(), ProxyError> {
+        if let Self::Socks5(ep) = self
+            && (ep.kind() != ProxyKind::Socks5 || !ep.username().is_empty())
+        {
+            return Err(ProxyError::CannotWrite);
+        }
         let dir = open_profile(profile, false)?.ok_or(ProxyError::UnsafeProfile)?;
         read_existing(&dir)?;
         let bytes = serde_json::to_vec(&Stored::from(self)).map_err(|_| ProxyError::CannotWrite)?;
@@ -627,16 +443,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_junk_credentials_ambiguity_and_oversize_with_static_errors() {
+    fn rejects_junk_ambiguity_and_oversize_with_static_errors() {
         for input in [
-            "socks5://account:sentinel-secret@proxy.example:1080",
+            "socks5://account:sentinel-secret@@proxy.example:1080",
             "socks5://sentinel-secret%40proxy.example:1080",
             "socks5://proxy.example:1080?sentinel-secret=1",
             "socks5://proxy.example:1080#sentinel-secret",
             "socks5://proxy.example:1080/path",
             "socks5://proxy.example:1080//",
             "socks5://proxy.example:1080\\suffix",
-            "socks5://proxy.example",
+            "socks5://proxy.example:",
             "socks5://proxy.example:0",
             "socks5://proxy.example:+1080",
             "socks5://proxy.example:65536",
@@ -666,16 +482,16 @@ mod tests {
             "tg://socks?server=a%2&port=1080",
             "tg://socks?server=a%252ecom&port=1080",
             "tg://socks?server=a+example&port=1080",
-            "tg://socks?server=a",
+            "tg://socks?server=",
             "tg://socks?port=1080",
             "tg://socks/?server=a&port=1080",
             "tg://proxy?server=a&port=1080&secret=sentinel-secret",
             "https://t.me.evil/socks?server=a&port=1080",
             "https://t.me:443/socks?server=a&port=1080",
             "https://t.me@proxy.example/socks?server=a&port=1080",
-            "http://t.me/socks?server=a&port=1080",
+            "http://t.me/socks?server=a&port=0",
             "https://t.me/socks-suffix?server=a&port=1080",
-            "socks5h://proxy.example:1080",
+            "socks4://proxy.example:1080",
             "socks5://proxy.example:1080\n",
         ] {
             let error = ProxyEndpoint::parse(input).expect_err("malformed endpoint was accepted");

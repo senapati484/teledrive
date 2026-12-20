@@ -12,6 +12,9 @@ publish = false
 grammers-mtsender = { path = "vendor/grammers-mtsender" }
 
 [dependencies]
+base64 = "0.22"
+hex = "0.4"
+zeroize = "1"
 ring = "0.17.14"
 globset = "0.4"
 re-teledrive = { path = "../app", features = ["native-thumbnails", "native-proxy"] }
@@ -40,6 +43,7 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_DataExchange",
