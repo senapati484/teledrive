@@ -427,7 +427,8 @@ pub struct StorageSummary {
     pub channel_id: Option<i64>,
 }
 impl StorageSummary {
-    pub(crate) fn from_native(v: &Value) -> Option<Self> {
+    /// Decode a response from the in-process session used by the Windows host.
+    pub fn from_native(v: &Value) -> Option<Self> {
         if v["ready"].as_bool() != Some(true) {
             return None;
         }

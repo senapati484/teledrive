@@ -1183,7 +1183,7 @@ fn still_owns_popup(owner: HWND, surface: HWND) -> bool {
 }
 
 /// Read-only details of the actually presented layered HWND, collected only
-/// for the welcome's synthetic test. Coordinates (except dy/offset) are the
+/// by isolated native fixtures. Coordinates (except dy/offset) are the
 /// final screen pose. This does not capture the screen, owner or editor.
 #[derive(Clone, Copy)]
 pub(super) struct PopupProof {
@@ -1417,7 +1417,7 @@ pub(super) unsafe fn pick_with_policy(
         }
     }
     let proof = observer
-        .filter(|_| kind == PopupKind::Language)
+        .filter(|_| kind == PopupKind::Language || cfg!(test) && kind == PopupKind::New)
         .map(|callback| {
             (
                 ProofScope::new(owner, surface, &geometry, rows, palette, animated),

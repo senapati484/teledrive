@@ -2,6 +2,9 @@
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 FFI is confined to this module; callback data is UI-thread owned.
 #[path = "window_brand_startup_smoke.rs"]
 mod brand_startup_smoke;
+#[cfg(test)]
+#[path = "window_create_consent_smoke.rs"]
+mod create_consent_smoke;
 #[path = "window_create_smoke.rs"]
 mod create_smoke;
 #[path = "window_desktop.rs"]
@@ -1222,54 +1225,20 @@ impl State {
     }
     unsafe fn new_menu(&mut self, h: HWND, pos: POINT) {
         let f = self.ctl.snapshot();
-        if f.can_request_native_write() {
-            let options = [popup_row(
-                0,
-                f.language
-                    .text("Allow storage changes…", "Разрешить изменение хранилища…"),
-                Icon::Lock,
-                false,
-                false,
-                true,
-            )];
-            let anchor = self.popup_anchor(h, Hit::New, pos);
-            if drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options)
-                == Some(0)
-            {
-                self.dispatch(h, Action::PrepareRemoteWrites);
-            }
-            return;
-        }
-        if !paint::can_new(f) {
-            return;
-        }
         let lang = f.language;
-        let options = [
-            popup_row(
-                0,
-                lang.text("New folder", "Новая папка"),
-                Icon::FolderPlus,
-                false,
-                false,
-                f.permits("create_folder"),
-            ),
-            popup_row(
-                1,
-                lang.text("File upload", "Загрузить файлы"),
-                Icon::Upload,
-                true,
-                false,
-                f.permits("upload"),
-            ),
-            popup_row(
-                2,
-                lang.text("Folder upload", "Загрузить папку"),
-                Icon::Folder,
-                false,
-                false,
-                f.can_import_local_folder(),
-            ),
-        ];
+        let options = match new_menu_entries(f) {
+            NewMenu::Hidden => return,
+            NewMenu::Consent(options) => {
+                let anchor = self.popup_anchor(h, Hit::New, pos);
+                if drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options)
+                    == Some(0)
+                {
+                    self.dispatch(h, Action::PrepareRemoteWrites);
+                }
+                return;
+            }
+            NewMenu::Operations(options) => options,
+        };
         let anchor = self.popup_anchor(h, Hit::New, pos);
         match drive_popup::pick(h, anchor, self.depth, self.colors, PopupKind::New, &options) {
             Some(0) => self.new_folder(h),
@@ -4089,6 +4058,55 @@ fn screen_point_rect(p: POINT) -> RECT {
         bottom: p.y,
     }
 }
+enum NewMenu {
+    Hidden,
+    Consent([PopupRow<'static>; 1]),
+    Operations([PopupRow<'static>; 3]),
+}
+
+fn new_menu_entries(frame: &Snapshot) -> NewMenu {
+    let lang = frame.language;
+    if frame.can_request_native_write() {
+        return NewMenu::Consent([popup_row(
+            0,
+            lang.text("Allow storage changes…", "Разрешить изменение хранилища…"),
+            Icon::Lock,
+            false,
+            false,
+            true,
+        )]);
+    }
+    if !paint::can_new(frame) {
+        return NewMenu::Hidden;
+    }
+    NewMenu::Operations([
+        popup_row(
+            0,
+            lang.text("New folder", "Новая папка"),
+            Icon::FolderPlus,
+            false,
+            false,
+            frame.permits("create_folder"),
+        ),
+        popup_row(
+            1,
+            lang.text("File upload", "Загрузить файлы"),
+            Icon::Upload,
+            true,
+            false,
+            frame.permits("upload"),
+        ),
+        popup_row(
+            2,
+            lang.text("Folder upload", "Загрузить папку"),
+            Icon::Folder,
+            false,
+            false,
+            frame.can_import_local_folder(),
+        ),
+    ])
+}
+
 fn popup_row(
     id: usize,
     label: &'static str,
