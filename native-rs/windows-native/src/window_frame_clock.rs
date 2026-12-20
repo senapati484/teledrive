@@ -1,4 +1,4 @@
-//! Native output vblank for active redraws, with an honest software fallback.
+//! Active redraws use output vblank, a compositor heartbeat, or software timing.
 use super::*;
 use std::{
     mem::size_of,
@@ -6,13 +6,18 @@ use std::{
     thread,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, LUID, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{
+        CloseHandle, FreeLibrary, HANDLE, HMODULE, LUID, STATUS_GRAPHICS_PRESENT_OCCLUDED,
+        WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
     Graphics::Gdi::{
         CreateDCW, DEVMODEW, DeleteDC, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
         GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
     },
     System::{
-        LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        LibraryLoader::{
+            GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        },
         Threading::{
             CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CancelWaitableTimer, CreateEventW,
             CreateWaitableTimerExW, INFINITE, ResetEvent, SetEvent, SetWaitableTimerEx,
@@ -26,6 +31,8 @@ pub(super) const SEARCH: u8 = 2;
 const DEFAULT_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 const OUTPUT_SETTLE: Duration = Duration::from_millis(65);
 const UI_WATCHDOG: Duration = Duration::from_millis(650);
+const COMPOSITOR_WAIT_MS: u32 = 250;
+const COMPOSITOR_RETRY: Duration = Duration::from_secs(5);
 const WAIT_ACCESS: u32 = 0x0010_0000; // SYNCHRONIZE
 type DeviceName = [u16; 32];
 
@@ -40,14 +47,35 @@ pub(super) enum Wake {
 #[derive(Clone, Copy, Debug)]
 struct Job {
     generation: u64,
-    device: DeviceName,
+    device: Option<DeviceName>,
     start_at: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Notice {
     Blank(Option<u32>, AdapterRoute),
+    Compositor,
     Fault(Option<u32>, NativeDiagnostic),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeSource {
+    Output,
+    Compositor,
+}
+impl NativeSource {
+    fn source(self) -> Source {
+        match self {
+            Self::Output => Source::OutputVBlank,
+            Self::Compositor => Source::CompositorClock,
+        }
+    }
+    fn stage(self, output: &'static str, compositor: &'static str) -> NativeDiagnostic {
+        NativeDiagnostic::stage(match self {
+            Self::Output => output,
+            Self::Compositor => compositor,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,9 +120,9 @@ struct Slot {
     closed: bool,
 }
 impl Slot {
-    fn select(&mut self, output: Option<(DeviceName, Instant)>) {
+    fn select(&mut self, request: Option<(Option<DeviceName>, Instant)>) {
         self.generation = self.generation.wrapping_add(1);
-        self.job = output.map(|(device, start_at)| Job {
+        self.job = request.map(|(device, start_at)| Job {
             generation: self.generation,
             device,
             start_at,
@@ -184,12 +212,12 @@ fn ceil_millis(delay: Duration) -> u32 {
 }
 
 struct Worker {
-    command: OwnedHandle, // manual reset: also cancels current D3DKMT wait
-    ready: OwnedHandle,   // automatic reset: one outstanding present notice
+    command: OwnedHandle, // manual reset: also cancels the active native wait
+    ready: OwnedHandle,   // automatic reset: one outstanding redraw notice
     slot: Mutex<Slot>,
 }
 impl Worker {
-    fn start() -> Option<Arc<Self>> {
+    fn start(source: NativeSource) -> Option<Arc<Self>> {
         let worker = Arc::new(Self {
             command: OwnedHandle::event(true)?,
             ready: OwnedHandle::event(false)?,
@@ -200,8 +228,11 @@ impl Worker {
         // cancellation object; the worker still owns all its adapter/events
         // until it returns, even if a broken display driver stalls.
         thread::Builder::new()
-            .name("re-teledrive-output-vblank".into())
-            .spawn(move || child.run())
+            .name(match source {
+                NativeSource::Output => "re-teledrive-output-vblank".into(),
+                NativeSource::Compositor => "re-teledrive-compositor-clock".into(),
+            })
+            .spawn(move || child.run(source))
             .ok()?;
         Some(worker)
     }
@@ -210,9 +241,9 @@ impl Worker {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
     }
-    fn select(&self, output: Option<(DeviceName, Instant)>) {
+    fn select(&self, request: Option<(Option<DeviceName>, Instant)>) {
         let mut slot = self.lock();
-        slot.select(output);
+        slot.select(request);
         // Serialize publication and native event reset with the generation
         // switch so a stale monitor event cannot queue a frame.
         unsafe {
@@ -243,11 +274,16 @@ impl Worker {
             unsafe { SetEvent(self.ready.raw()) };
         }
     }
-    fn run(&self) {
-        let kernel = KmtApi::load();
+    fn run(&self, source: NativeSource) {
+        let mut backend = match source {
+            NativeSource::Output => Backend::Output {
+                api: KmtApi::load(),
+                adapter: None,
+                hz: None,
+            },
+            NativeSource::Compositor => Backend::Compositor(CompositorClock::load()),
+        };
         let mut current = None;
-        let mut hz = None;
-        let mut adapter = None;
         let mut last_frame: Option<Instant> = None;
         loop {
             let (selected, permit) = {
@@ -262,9 +298,8 @@ impl Worker {
             };
             if current != selected.map(|job| job.generation) {
                 current = selected.map(|job| job.generation);
-                adapter = None;
+                backend.reset();
                 last_frame = None;
-                hz = None;
             }
             let Some(job) = selected.filter(|_| permit) else {
                 if unsafe { WaitForSingleObject(self.command.raw(), INFINITE) } != WAIT_OBJECT_0 {
@@ -281,48 +316,32 @@ impl Worker {
                 }
                 continue;
             }
-            if adapter.is_none() {
-                hz = output_refresh(&job.device);
-                match kernel.and_then(|api| api.open(&job.device)) {
-                    Ok(opened) => adapter = Some(opened),
-                    Err(reason) => {
-                        self.publish(job, Notice::Fault(hz, reason));
-                        continue;
-                    }
-                }
-            }
-            let Some(connection) = adapter.as_ref() else {
+            let Some(value) = backend.wait(job.device.as_ref(), self.command.raw()) else {
                 continue;
             };
-            // A new job may have arrived while OpenAdapter was in the driver.
-            if unsafe { WaitForSingleObject(self.command.raw(), 0) } == WAIT_OBJECT_0 {
-                continue;
-            }
-            match connection.wait(self.command.raw()) {
-                VBlank::Signal => {
+            let value = match value {
+                Notice::Fault(..) => value,
+                Notice::Blank(..) | Notice::Compositor => {
                     let now = Instant::now();
-                    // Some unsupported virtual drivers claim immediate success.
-                    // Don't let incoherently fast signals turn into repaint spin.
+                    // Unsupported/virtual drivers sometimes report instant success.
+                    // Avoid spin without treating a missed or coalesced slot as a fault.
                     if last_frame.is_some_and(|last| {
                         now.saturating_duration_since(last) < Duration::from_micros(250)
                     }) {
-                        self.publish(
-                            job,
-                            Notice::Fault(hz, NativeDiagnostic::stage("implausibly_fast_vblank")),
-                        );
+                        Notice::Fault(
+                            backend.hz(),
+                            source.stage(
+                                "implausibly_fast_vblank",
+                                "implausibly_fast_compositor_clock",
+                            ),
+                        )
                     } else {
                         last_frame = Some(now);
-                        self.publish(job, Notice::Blank(hz, connection.route));
+                        value
                     }
                 }
-                VBlank::Changed => {}
-                VBlank::Fault(status) => {
-                    self.publish(
-                        job,
-                        Notice::Fault(hz, NativeDiagnostic::status("wait_vblank", status)),
-                    );
-                }
-            }
+            };
+            self.publish(job, value);
         }
     }
 }
@@ -528,6 +547,131 @@ impl Drop for Adapter {
     }
 }
 
+type WaitForCompositorClock = unsafe extern "system" fn(u32, *const HANDLE, u32) -> u32;
+
+struct SystemLibrary(HMODULE);
+impl Drop for SystemLibrary {
+    fn drop(&mut self) {
+        unsafe { FreeLibrary(self.0) };
+    }
+}
+
+struct CompositorClock {
+    // Keep the HMODULE reference alive until the worker has returned from wait.
+    _library: SystemLibrary,
+    wait: WaitForCompositorClock,
+}
+impl CompositorClock {
+    fn load() -> Result<Self, NativeDiagnostic> {
+        // This Windows 11 export is optional. System32-only loading keeps the
+        // executable/AppDir, PATH and current-directory search out of the path.
+        let name = crate::theme::wide("dcomp.dll");
+        let module =
+            unsafe { LoadLibraryExW(name.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        if module.is_null() {
+            return Err(NativeDiagnostic::stage("compositor_module_missing"));
+        }
+        let library = SystemLibrary(module);
+        let entry = unsafe {
+            GetProcAddress(
+                module,
+                c"DCompositionWaitForCompositorClock".as_ptr().cast(),
+            )
+        }
+        .ok_or(NativeDiagnostic::stage("compositor_entry_missing"))?;
+        Ok(Self {
+            _library: library,
+            // dcomp.h: DWORD WINAPI (UINT count, const HANDLE *, DWORD timeout).
+            wait: unsafe { std::mem::transmute::<_, WaitForCompositorClock>(entry) },
+        })
+    }
+
+    fn wait(&self, command: HANDLE) -> Option<Notice> {
+        let status = unsafe { (self.wait)(1, &command, COMPOSITOR_WAIT_MS) };
+        compositor_result(status, || {
+            (unsafe { WaitForSingleObject(command, 0) }) == WAIT_OBJECT_0
+        })
+    }
+}
+
+fn compositor_result(status: u32, command_signalled: impl FnOnce() -> bool) -> Option<Notice> {
+    // Microsoft's clock sample uses WAIT_OBJECT_0 + count for the compositor,
+    // WAIT_OBJECT_0 for our sole command HANDLE. An unexplained zero must not
+    // spin if a driver ever reports generic success rather than a wait index.
+    Some(if status == WAIT_OBJECT_0 + 1 {
+        Notice::Compositor
+    } else if status == WAIT_OBJECT_0 && command_signalled() {
+        return None;
+    } else {
+        let stage = match status {
+            WAIT_OBJECT_0 => "compositor_unexpected_command",
+            WAIT_TIMEOUT => "compositor_wait_timeout",
+            n if n == STATUS_GRAPHICS_PRESENT_OCCLUDED as u32 => "compositor_display_occluded",
+            _ => "wait_compositor_clock",
+        };
+        Notice::Fault(None, NativeDiagnostic::status(stage, status as i32))
+    })
+}
+
+enum Backend {
+    Output {
+        api: Result<KmtApi, NativeDiagnostic>,
+        adapter: Option<Adapter>,
+        hz: Option<u32>,
+    },
+    Compositor(Result<CompositorClock, NativeDiagnostic>),
+}
+impl Backend {
+    fn reset(&mut self) {
+        if let Self::Output { adapter, hz, .. } = self {
+            *adapter = None;
+            *hz = None;
+        }
+    }
+    fn hz(&self) -> Option<u32> {
+        match self {
+            Self::Output { hz, .. } => *hz,
+            // The system compositor heartbeat is not the nominal mode of
+            // whichever monitor the GDI HWND is on.
+            Self::Compositor(_) => None,
+        }
+    }
+    fn wait(&mut self, device: Option<&DeviceName>, command: HANDLE) -> Option<Notice> {
+        match self {
+            Self::Output { api, adapter, hz } => {
+                if adapter.is_none() {
+                    let Some(device) = device else {
+                        return Some(Notice::Fault(
+                            None,
+                            NativeDiagnostic::stage("monitor_device_unavailable"),
+                        ));
+                    };
+                    *hz = output_refresh(device);
+                    match api.and_then(|api| api.open(device)) {
+                        Ok(opened) => *adapter = Some(opened),
+                        Err(reason) => return Some(Notice::Fault(*hz, reason)),
+                    }
+                }
+                // A new target may have been set during the driver call.
+                if unsafe { WaitForSingleObject(command, 0) } == WAIT_OBJECT_0 {
+                    return None;
+                }
+                let connection = adapter.as_ref()?;
+                match connection.wait(command) {
+                    VBlank::Signal => Some(Notice::Blank(*hz, connection.route)),
+                    VBlank::Changed => None,
+                    VBlank::Fault(status) => Some(Notice::Fault(
+                        *hz,
+                        NativeDiagnostic::status("wait_vblank", status),
+                    )),
+                }
+            }
+            Self::Compositor(Ok(clock)) => clock.wait(command),
+            Self::Compositor(Err(reason)) => Some(Notice::Fault(None, *reason)),
+        }
+    }
+}
+
 fn monitor_device(monitor: HMONITOR) -> Option<DeviceName> {
     if monitor.is_null() {
         return None;
@@ -564,6 +708,7 @@ fn visible(owner: HWND) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     OutputVBlank,
+    CompositorClock,
     HighResolutionWaitable,
     WindowTimer,
 }
@@ -571,6 +716,7 @@ impl Source {
     fn name(self) -> &'static str {
         match self {
             Self::OutputVBlank => "output_vblank",
+            Self::CompositorClock => "compositor_clock",
             Self::HighResolutionWaitable => "high_resolution_waitable",
             Self::WindowTimer => "window_timer_fallback",
         }
@@ -580,6 +726,7 @@ impl Source {
 struct Evidence {
     latest: Option<(Source, Option<u32>)>,
     vblank_frames: u64,
+    compositor_wakes: u64,
 }
 impl Evidence {
     fn record(&mut self, source: Source, hz: Option<u32>) {
@@ -587,6 +734,22 @@ impl Evidence {
         if source == Source::OutputVBlank {
             self.vblank_frames = self.vblank_frames.saturating_add(1);
         }
+        if source == Source::CompositorClock {
+            self.compositor_wakes = self.compositor_wakes.saturating_add(1);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Rejection {
+    monitor: HMONITOR,
+    reason: NativeDiagnostic,
+    retry_at: Option<Instant>,
+}
+impl Rejection {
+    fn screening(self, monitor: HMONITOR, now: Instant) -> Option<NativeDiagnostic> {
+        (monitor == self.monitor && self.retry_at.is_none_or(|retry_at| now < retry_at))
+            .then_some(self.reason)
     }
 }
 
@@ -596,17 +759,20 @@ pub(super) struct FrameClock {
     due: Cell<Option<Instant>>,
     roles: Cell<u8>,
     timer_fallback: Cell<bool>,
-    worker: std::cell::OnceCell<Arc<Worker>>,
-    worker_unavailable: Cell<bool>,
+    output_worker: std::cell::OnceCell<Arc<Worker>>,
+    compositor_worker: std::cell::OnceCell<Arc<Worker>>,
     monitor: Cell<HMONITOR>,
-    rejected: Cell<HMONITOR>,
+    output_rejected: Cell<Option<Rejection>>,
+    compositor_rejected: Cell<Option<Rejection>>,
     nominal: Cell<Option<u32>>,
     nominal_monitor: Cell<HMONITOR>,
-    native: Cell<bool>,
+    native: Cell<Option<NativeSource>>,
+    requested: Cell<Option<NativeSource>>,
     prefer_message: Cell<bool>,
     watchdog: Cell<Option<Instant>>,
     evidence: Cell<Evidence>,
     native_diagnostic: Cell<Option<NativeDiagnostic>>,
+    output_diagnostic: Cell<Option<NativeDiagnostic>>,
 }
 impl FrameClock {
     pub(super) fn new() -> Self {
@@ -617,17 +783,20 @@ impl FrameClock {
             due: Cell::new(None),
             roles: Cell::new(0),
             timer_fallback: Cell::new(false),
-            worker: std::cell::OnceCell::new(),
-            worker_unavailable: Cell::new(false),
+            output_worker: std::cell::OnceCell::new(),
+            compositor_worker: std::cell::OnceCell::new(),
             monitor: Cell::new(null_mut()),
-            rejected: Cell::new(null_mut()),
+            output_rejected: Cell::new(None),
+            compositor_rejected: Cell::new(None),
             nominal: Cell::new(None),
             nominal_monitor: Cell::new(null_mut()),
-            native: Cell::new(false),
+            native: Cell::new(None),
+            requested: Cell::new(None),
             prefer_message: Cell::new(false),
             watchdog: Cell::new(None),
             evidence: Cell::new(Evidence::default()),
             native_diagnostic: Cell::new(None),
+            output_diagnostic: Cell::new(None),
         }
     }
 
@@ -636,8 +805,8 @@ impl FrameClock {
     }
 
     fn source(&self) -> Source {
-        if self.native.get() {
-            Source::OutputVBlank
+        if let Some(native) = self.native.get() {
+            native.source()
         } else if self.high_resolution_enabled.get() {
             Source::HighResolutionWaitable
         } else {
@@ -665,10 +834,18 @@ impl FrameClock {
     pub(super) fn vblank_frames(&self) -> u64 {
         self.evidence.get().vblank_frames
     }
+    /// Compositor heartbeats are not per-monitor vblanks or proof of display.
+    pub(super) fn compositor_wakes(&self) -> u64 {
+        self.evidence.get().compositor_wakes
+    }
     /// Last observed output route or fallback reason; never contains output
     /// names, machine identifiers or driver paths. Kept across stop for smoke.
     pub(super) fn native_diagnostic(&self) -> Option<(&'static str, Option<u32>)> {
         self.native_diagnostic.get().map(|d| (d.stage, d.status))
+    }
+    /// Keeps the KMT route or failure even when a later compositor probe wins.
+    pub(super) fn output_diagnostic(&self) -> Option<(&'static str, Option<u32>)> {
+        self.output_diagnostic.get().map(|d| (d.stage, d.status))
     }
 
     fn record(&self, source: Source) {
@@ -741,43 +918,92 @@ impl FrameClock {
             || self.start_fallback(owner)
     }
     fn cancel_native(&self) {
-        self.native.set(false);
-        if self.watchdog.take().is_some()
-            && let Some(worker) = self.worker.get()
+        self.native.set(None);
+        self.watchdog.set(None);
+        if let Some(worker) = self
+            .requested
+            .take()
+            .and_then(|source| self.worker(source).get())
         {
             worker.select(None);
         }
     }
-    fn reject_native(&self, owner: HWND, reason: NativeDiagnostic) -> bool {
-        self.native_diagnostic.set(Some(reason));
-        self.rejected.set(self.monitor.get());
-        self.cancel_native();
-        self.stop_software(owner);
-        self.start_software(owner)
-    }
-    fn start_native(&self, device: DeviceName, delay: Duration) -> bool {
-        if self.worker_unavailable.get() {
-            return false;
+    fn worker(&self, source: NativeSource) -> &std::cell::OnceCell<Arc<Worker>> {
+        match source {
+            NativeSource::Output => &self.output_worker,
+            NativeSource::Compositor => &self.compositor_worker,
         }
-        let Some(worker) = self.worker.get().cloned().or_else(|| {
-            let worker = Worker::start()?;
-            self.worker.set(Arc::clone(&worker)).ok()?;
-            Some(worker)
-        }) else {
-            self.worker_unavailable.set(true);
-            self.native_diagnostic
-                .set(Some(NativeDiagnostic::stage("worker_unavailable")));
-            return false;
-        };
+    }
+    fn reject_native(&self, owner: HWND, source: NativeSource, reason: NativeDiagnostic) -> bool {
+        self.native_diagnostic.set(Some(reason));
+        self.cancel_native();
+        match source {
+            NativeSource::Output => {
+                self.output_diagnostic.set(Some(reason));
+                self.output_rejected.set(Some(Rejection {
+                    monitor: self.monitor.get(),
+                    reason,
+                    retry_at: None,
+                }));
+                // If the output thread itself hung in its driver, its
+                // cancellation cannot delay the independent compositor wait.
+                self.start_compositor(Duration::ZERO);
+            }
+            NativeSource::Compositor => self.reject_compositor(reason),
+        }
+        // Keep an already armed software deadline rather than defer the first
+        // frame (or reset its phase) while checking native availability.
+        self.start_software(owner) || self.requested.get().is_some()
+    }
+    fn reject_compositor(&self, reason: NativeDiagnostic) {
+        self.native_diagnostic.set(Some(reason));
+        self.compositor_rejected.set(Some(Rejection {
+            monitor: self.monitor.get(),
+            reason,
+            // Wake again only on a future active burst/monitor change, not
+            // from a periodic retry while idle. Older OS export failures
+            // stay cached in the worker itself.
+            retry_at: Some(Instant::now() + COMPOSITOR_RETRY),
+        }));
+    }
+    fn start_compositor(&self, delay: Duration) {
+        if let Some(reason) = self
+            .compositor_rejected
+            .get()
+            .and_then(|failure| failure.screening(self.monitor.get(), Instant::now()))
+        {
+            self.native_diagnostic.set(Some(reason));
+        } else if let Err(reason) = self.start_native(NativeSource::Compositor, None, delay) {
+            self.reject_compositor(reason);
+        }
+    }
+    fn start_native(
+        &self,
+        source: NativeSource,
+        device: Option<DeviceName>,
+        delay: Duration,
+    ) -> Result<(), NativeDiagnostic> {
+        let access = self.worker(source);
+        let worker = access
+            .get()
+            .cloned()
+            .or_else(|| {
+                let worker = Worker::start(source)?;
+                access.set(Arc::clone(&worker)).ok()?;
+                Some(worker)
+            })
+            .ok_or(source.stage("output_worker_unavailable", "compositor_worker_unavailable"))?;
         let start = Instant::now() + delay;
         worker.select(Some((device, start)));
+        self.requested.set(Some(source));
         self.watchdog.set(Some(start + UI_WATCHDOG));
-        true
+        Ok(())
     }
 
     pub(super) fn output_changed(&self, owner: HWND, force: bool) {
         if force {
-            self.rejected.set(null_mut());
+            self.output_rejected.set(None);
+            self.compositor_rejected.set(None);
         }
         if self.roles.get() == 0 || !visible(owner) {
             self.suspend(owner);
@@ -788,7 +1014,13 @@ impl FrameClock {
         }
         let current = unsafe { MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST) };
         let previous = self.monitor.replace(current);
-        if current == previous && !force {
+        if current == previous
+            && !force
+            && (!current.is_null()
+                || self.requested.get().is_some()
+                || self.due.get().is_some()
+                || self.timer_fallback.get())
+        {
             if self.watchdog.get().is_none() {
                 self.start_software(owner);
             }
@@ -798,19 +1030,27 @@ impl FrameClock {
         self.stop_software(owner);
         if force || self.nominal_monitor.get() != current {
             self.remember_rate(None);
+            self.output_diagnostic.set(None);
         }
-        if current != self.rejected.get() || force {
-            if let Some(device) = monitor_device(current) {
-                let delay = if previous.is_null() && !force {
-                    Duration::ZERO
-                } else {
-                    OUTPUT_SETTLE
-                };
-                self.start_native(device, delay);
-            } else {
-                self.native_diagnostic
-                    .set(Some(NativeDiagnostic::stage("monitor_device_unavailable")));
-            }
+        let delay = if previous.is_null() && !force {
+            Duration::ZERO
+        } else {
+            OUTPUT_SETTLE
+        };
+        let prior = self
+            .output_rejected
+            .get()
+            .and_then(|failure| failure.screening(current, Instant::now()));
+        let primary = match prior {
+            Some(reason) => Err(reason),
+            None => monitor_device(current)
+                .ok_or(NativeDiagnostic::stage("monitor_device_unavailable"))
+                .and_then(|device| self.start_native(NativeSource::Output, Some(device), delay)),
+        };
+        if let Err(reason) = primary {
+            self.output_diagnostic.set(Some(reason));
+            self.native_diagnostic.set(Some(reason));
+            self.start_compositor(delay);
         }
         self.start_software(owner);
     }
@@ -840,6 +1080,30 @@ impl FrameClock {
         self.suspend(owner);
     }
 
+    fn accept_native(
+        &self,
+        owner: HWND,
+        source: NativeSource,
+        reason: NativeDiagnostic,
+        worker: &Worker,
+    ) -> Wake {
+        self.native_diagnostic.set(Some(reason));
+        self.native.set(Some(source));
+        self.stop_software(owner);
+        self.record(source.source());
+        self.prefer_message.set(true);
+        if source == NativeSource::Compositor {
+            // The slot was just consumed. Let the worker wait for the next
+            // heartbeat while GDI renders this frame, not after it returns:
+            // painting over a heartbeat need not halve the wake rate. The
+            // one-notice slot still coalesces backlog; no catch-up burst.
+            self.compositor_rejected.set(None);
+            self.watchdog.set(Some(Instant::now() + UI_WATCHDOG));
+            worker.arm();
+        }
+        Wake::Frame
+    }
+
     /// Wait for actual output/approximate timing or native messages without
     /// polling. A nested native modal does not consume outer present notices.
     pub(super) unsafe fn next(
@@ -858,7 +1122,11 @@ impl FrameClock {
                     Wake::Message
                 };
             }
-            let worker = self.worker.get().filter(|_| self.watchdog.get().is_some());
+            let request = self
+                .requested
+                .get()
+                .and_then(|source| self.worker(source).get().map(|worker| (source, worker)));
+            let worker = request.map(|(_, worker)| worker);
             let timer = self.timer_handle().filter(|_| self.due.get().is_some());
             if worker.is_none() && timer.is_none() && actor.is_none() {
                 return match unsafe { GetMessageW(msg, null_mut(), 0, 0) } {
@@ -889,7 +1157,7 @@ impl FrameClock {
             let wait = if timeout == 0
                 && let Some(worker) = worker
             {
-                // Give an already queued vblank first choice. Otherwise the
+                // Give an already queued clock tick first choice. Otherwise the
                 // watchdog fires even during a continuous native input queue.
                 match unsafe { WaitForSingleObject(worker.ready.raw(), 0) } {
                     WAIT_OBJECT_0 => WAIT_OBJECT_0,
@@ -908,19 +1176,29 @@ impl FrameClock {
             };
             match wait {
                 WAIT_OBJECT_0 if worker.is_some() => {
-                    match worker.and_then(|worker| worker.take()) {
+                    let Some((source, worker)) = request else {
+                        return Wake::Failed;
+                    };
+                    match worker.take() {
                         Some(Notice::Blank(hz, route)) => {
-                            self.native_diagnostic.set(Some(route.diagnostic()));
+                            let reason = route.diagnostic();
+                            self.output_diagnostic.set(Some(reason));
                             self.remember_rate(hz);
-                            self.native.set(true);
-                            self.stop_software(owner);
-                            self.record(Source::OutputVBlank);
-                            self.prefer_message.set(true);
-                            return Wake::Frame;
+                            return self.accept_native(owner, source, reason, worker);
+                        }
+                        Some(Notice::Compositor) => {
+                            return self.accept_native(
+                                owner,
+                                source,
+                                NativeDiagnostic::stage("compositor_clock"),
+                                worker,
+                            );
                         }
                         Some(Notice::Fault(hz, reason)) => {
-                            self.remember_rate(hz);
-                            if !self.reject_native(owner, reason) {
+                            if source == NativeSource::Output {
+                                self.remember_rate(hz);
+                            }
+                            if !self.reject_native(owner, source, reason) {
                                 return Wake::Failed;
                             }
                         }
@@ -946,15 +1224,18 @@ impl FrameClock {
                     return Wake::Frame;
                 }
                 WAIT_TIMEOUT if worker.is_some() => {
-                    if !self.reject_native(owner, NativeDiagnostic::stage("output_watchdog")) {
+                    let Some((source, _)) = request else {
+                        return Wake::Failed;
+                    };
+                    let reason = source.stage("output_watchdog", "compositor_watchdog");
+                    if !self.reject_native(owner, source, reason) {
                         return Wake::Failed;
                     }
                 }
                 WAIT_FAILED => {
-                    if worker.is_some() {
-                        if !self
-                            .reject_native(owner, NativeDiagnostic::stage("output_message_wait"))
-                        {
+                    if let Some((source, _)) = request {
+                        let reason = source.stage("output_message_wait", "compositor_message_wait");
+                        if !self.reject_native(owner, source, reason) {
                             return Wake::Failed;
                         }
                     } else {
@@ -974,8 +1255,10 @@ impl FrameClock {
             self.suspend(owner);
             return;
         }
-        if self.native.get() {
-            if let Some(worker) = self.worker.get() {
+        if let Some(source) = self.native.get() {
+            if source == NativeSource::Output
+                && let Some(worker) = self.output_worker.get()
+            {
                 self.watchdog.set(Some(Instant::now() + UI_WATCHDOG));
                 worker.arm();
             }
@@ -989,8 +1272,10 @@ impl FrameClock {
 }
 impl Drop for FrameClock {
     fn drop(&mut self) {
-        if let Some(worker) = self.worker.get() {
-            worker.close();
+        for worker in [&self.output_worker, &self.compositor_worker] {
+            if let Some(worker) = worker.get() {
+                worker.close();
+            }
         }
     }
 }
@@ -1037,7 +1322,7 @@ mod tests {
         let now = Instant::now();
         let mut slot = Slot::default();
         assert!(!slot.arm());
-        slot.select(Some(([10; 32], now)));
+        slot.select(Some((Some([10; 32]), now)));
         let job = slot.job.unwrap();
         assert!(!slot.arm());
         assert!(slot.publish(
@@ -1061,13 +1346,13 @@ mod tests {
     fn monitor_transfer_debounces_and_drops_old_frames_and_inactive_work() {
         let now = Instant::now();
         let mut slot = Slot::default();
-        slot.select(Some(([1; 32], now)));
+        slot.select(Some((Some([1; 32]), now)));
         let first = slot.job.unwrap();
         assert!(slot.publish(
             first.generation,
             Notice::Blank(Some(60), AdapterRoute::GdiDisplayName)
         ));
-        slot.select(Some(([2; 32], now + OUTPUT_SETTLE)));
+        slot.select(Some((Some([2; 32]), now + OUTPUT_SETTLE)));
         let second = slot.job.unwrap();
         assert_ne!(first.device, second.device);
         assert_eq!(second.start_at, now + OUTPUT_SETTLE);
@@ -1093,7 +1378,7 @@ mod tests {
             second.generation,
             Notice::Blank(Some(144), AdapterRoute::GdiDisplayName)
         ));
-        slot.select(Some(([2; 32], now)));
+        slot.select(Some((Some([2; 32]), now)));
         let resumed = slot.job.unwrap();
         slot.close();
         assert!(!slot.publish(
@@ -1104,19 +1389,104 @@ mod tests {
     }
 
     #[test]
-    fn only_consumed_output_signals_count_as_vblank_evidence() {
+    fn output_and_compositor_evidence_are_distinct_from_each_other_and_software() {
         let mut proof = Evidence::default();
         assert!(proof.latest.is_none());
         proof.record(Source::HighResolutionWaitable, Some(144));
         assert_eq!(proof.vblank_frames, 0);
         proof.record(Source::OutputVBlank, Some(144));
         assert_eq!(proof.vblank_frames, 1);
+        assert_eq!(proof.compositor_wakes, 0);
+        proof.record(Source::CompositorClock, Some(144));
+        proof.record(Source::CompositorClock, Some(144));
+        assert_eq!(proof.vblank_frames, 1);
+        assert_eq!(proof.compositor_wakes, 2);
+        assert_eq!(
+            proof.latest.map(|(source, hz)| (source.name(), hz)),
+            Some(("compositor_clock", Some(144))), // nominal display mode, not clock cadence
+        );
         proof.record(Source::WindowTimer, Some(60));
         assert_eq!(proof.vblank_frames, 1);
+        assert_eq!(proof.compositor_wakes, 2);
         assert_eq!(
             proof.latest.map(|(source, hz)| (source.name(), hz)),
             Some(("window_timer_fallback", Some(60))),
         );
+    }
+
+    #[test]
+    fn dcomposition_wait_index_command_timeout_and_driver_status_are_distinct() {
+        let irrelevant = || panic!("only check the command handle if its index returned");
+        assert_eq!(
+            compositor_result(WAIT_OBJECT_0 + 1, irrelevant),
+            Some(Notice::Compositor)
+        );
+        assert_eq!(compositor_result(WAIT_OBJECT_0, || true), None);
+        for (status, stage) in [
+            (WAIT_OBJECT_0, "compositor_unexpected_command"),
+            (WAIT_TIMEOUT, "compositor_wait_timeout"),
+            (
+                STATUS_GRAPHICS_PRESENT_OCCLUDED as u32,
+                "compositor_display_occluded",
+            ),
+            (WAIT_FAILED, "wait_compositor_clock"),
+            (0xc000_00bbu32, "wait_compositor_clock"),
+        ] {
+            assert_eq!(
+                compositor_result(status, || false),
+                Some(Notice::Fault(
+                    None,
+                    NativeDiagnostic::status(stage, status as i32)
+                )),
+            );
+        }
+    }
+
+    #[test]
+    fn compositor_wake_can_prearm_one_next_frame_during_paint_but_never_queue_more() {
+        let now = Instant::now();
+        let mut slot = Slot::default();
+        slot.select(Some((None, now)));
+        let old = slot.job.unwrap().generation;
+        assert!(slot.publish(old, Notice::Compositor));
+        assert!(!slot.arm());
+        assert_eq!(slot.notice.take(), Some(Notice::Compositor));
+        assert!(slot.arm()); // arm before, not after, the following paint
+        assert!(slot.publish(old, Notice::Compositor));
+        assert!(!slot.arm());
+        assert!(!slot.publish(old, Notice::Compositor));
+        slot.select(Some((None, now + OUTPUT_SETTLE)));
+        assert!(slot.notice.is_none());
+        assert!(!slot.publish(old, Notice::Compositor));
+        assert!(slot.publish(slot.job.unwrap().generation, Notice::Compositor));
+        slot.close();
+        assert!(!slot.arm());
+        assert!(slot.notice.is_none());
+    }
+
+    #[test]
+    fn failed_clock_retries_only_on_new_output_or_after_transient_cooldown() {
+        let monitor = 1usize as HMONITOR;
+        let other = 2usize as HMONITOR;
+        let now = Instant::now();
+        let reason = NativeDiagnostic::stage("test_failure");
+        let permanent = Rejection {
+            monitor,
+            reason,
+            retry_at: None,
+        };
+        assert_eq!(
+            permanent.screening(monitor, now + COMPOSITOR_RETRY),
+            Some(reason)
+        );
+        assert_eq!(permanent.screening(other, now), None);
+        let transient = Rejection {
+            retry_at: Some(now + COMPOSITOR_RETRY),
+            ..permanent
+        };
+        assert_eq!(transient.screening(monitor, now), Some(reason));
+        assert_eq!(transient.screening(other, now), None);
+        assert_eq!(transient.screening(monitor, now + COMPOSITOR_RETRY), None);
     }
 
     #[cfg(windows)]
@@ -1133,7 +1503,7 @@ mod tests {
         assert_eq!(event(command), WAIT_TIMEOUT);
         assert_eq!(event(ready), WAIT_TIMEOUT);
         let now = Instant::now();
-        worker.select(Some(([1; 32], now)));
+        worker.select(Some((Some([1; 32]), now)));
         let first = worker.lock().job.unwrap();
         assert_eq!(event(command), WAIT_OBJECT_0);
         unsafe { ResetEvent(command) };
@@ -1154,7 +1524,7 @@ mod tests {
         worker.arm();
         assert_eq!(event(command), WAIT_OBJECT_0);
         unsafe { ResetEvent(command) };
-        worker.select(Some(([2; 32], now + OUTPUT_SETTLE)));
+        worker.select(Some((Some([2; 32]), now + OUTPUT_SETTLE)));
         assert_eq!(event(command), WAIT_OBJECT_0);
         worker.publish(
             first,
