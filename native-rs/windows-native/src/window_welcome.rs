@@ -18,6 +18,8 @@ use windows_sys::Win32::{
 };
 
 pub(super) const PRODUCT_NAME: &str = "RE-TeleDrive";
+/// All native sign-in EDITs have a padded single-line viewport at this size.
+pub(super) const INPUT_FONT_DIP: i32 = 15;
 
 /// Original Form enters over 200ms; StepDots transition over 300ms.
 /// The owning HWND supplies one monotonic sample for each real native paint.
@@ -265,7 +267,7 @@ impl Feedback {
             Self::ProfileUnavailable => l.text("Could not open the local Telegram profile.", "Не удалось открыть локальный профиль Telegram."),
             Self::SessionUnavailable => l.text("Could not open the saved Telegram session.", "Не удалось открыть сохранённый сеанс Telegram."),
             Self::AppCredentialsRejected => l.text("Telegram rejected the application's API ID or API hash.", "Telegram отклонил API ID или API hash приложения."),
-            Self::InvalidConfiguration => l.text("Enter the API ID and 32-character API hash as API ID:API hash.", "Введите API ID и API hash из 32 символов через двоеточие."),
+            Self::InvalidConfiguration => l.text("Enter a numeric API ID and its 32-character API hash in the two fields.", "Введите числовой API ID и API hash из 32 символов в отдельных полях."),
             Self::ConfigurationSaveFailed => l.text("Could not save Telegram settings securely.", "Не удалось безопасно сохранить настройки Telegram."),
             Self::SignInFailed => l.text("Telegram could not complete this sign-in step.", "Telegram не смог завершить этот шаг входа."),
             Self::StorageUnavailable => l.text("No single storage channel is available. Check your Telegram storage configuration.", "Канал хранилища не определён. Проверьте настройки хранилища Telegram."),
@@ -309,21 +311,35 @@ pub(super) enum InputKind {
     Phone,
     Code,
     Password,
-    TelegramApi,
+    TelegramId,
+    TelegramHash,
 }
 impl InputKind {
     pub(super) fn secure(self) -> bool {
-        matches!(self, Self::Password | Self::TelegramApi)
+        matches!(self, Self::Password | Self::TelegramHash)
+    }
+    pub(super) fn numeric(self) -> bool {
+        self == Self::TelegramId
+    }
+    pub(super) fn max_chars(self) -> usize {
+        match self {
+            Self::Phone => 96,
+            Self::Code => 18,
+            Self::Password => 512,
+            Self::TelegramId => 10,
+            Self::TelegramHash => 32,
+        }
     }
     pub(super) fn cue(self, l: Language) -> &'static str {
         match self {
             Self::Phone => "+1 234 567 8900",
-            Self::TelegramApi => "API ID:API hash",
+            Self::TelegramId => l.text("Digits only", "Только цифры"),
+            Self::TelegramHash => l.text("32 hex characters", "32 символа"),
             Self::Code => l.text("Code from Telegram", "Код из Telegram"),
             Self::Password => l.text("Enter your 2FA password", "Введите пароль 2FA"),
         }
     }
-    fn label(self, l: Language) -> &'static str {
+    pub(super) fn label(self, l: Language) -> &'static str {
         match self {
             Self::Phone => l.text(
                 "Phone number (+country code)",
@@ -331,7 +347,8 @@ impl InputKind {
             ),
             Self::Code => l.text("Verification code", "Код подтверждения"),
             Self::Password => l.text("Cloud password", "Облачный пароль"),
-            Self::TelegramApi => l.text("API ID:API hash (hidden)", "API ID:API hash (скрыто)"),
+            Self::TelegramId => "API ID",
+            Self::TelegramHash => l.text("API hash (hidden)", "API hash (скрыто)"),
         }
     }
 }
@@ -361,30 +378,9 @@ pub(super) fn submit(kind: InputKind, value: String) -> Result<Action, Feedback>
             }
             Ok(Action::LoginPhone(phone))
         }
-        InputKind::TelegramApi => {
-            if value.len() > 96 {
-                return Err(Feedback::InvalidConfiguration);
-            }
-            let entry = value.trim_matches(|c: char| c.is_ascii_whitespace());
-            let (id, hash) = entry
-                .split_once(':')
-                .ok_or(Feedback::InvalidConfiguration)?;
-            if id.is_empty()
-                || id.len() > 10
-                || !id.bytes().all(|b| b.is_ascii_digit())
-                || !id.parse::<i32>().is_ok_and(|id| id > 0)
-                || hash.len() != 32
-                || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return Err(Feedback::InvalidConfiguration);
-            }
-            let input = if entry.len() == value.len() {
-                value
-            } else {
-                entry.to_owned()
-            };
-            Ok(Action::ConfigureTelegram { input })
-        }
+        // Neither setup field may dispatch by itself, even if an old host
+        // accidentally invokes the single-input path for that native EDIT.
+        InputKind::TelegramId | InputKind::TelegramHash => Err(Feedback::InvalidConfiguration),
         InputKind::Code => {
             let code = value.trim_matches(' ');
             if !(1..=12).contains(&code.len()) || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -399,6 +395,27 @@ pub(super) fn submit(kind: InputKind, value: String) -> Result<Action, Feedback>
             Ok(Action::LoginPassword(value))
         }
     }
+}
+
+pub(super) fn valid_api_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= InputKind::TelegramId.max_chars()
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id.parse::<i32>().is_ok_and(|id| id > 0)
+}
+
+/// Both native fields are validated together. The actor's existing internal
+/// format is unchanged and is never rendered or retained by this UI module.
+pub(super) fn submit_setup(id: String, hash: String) -> Result<Action, Feedback> {
+    if !valid_api_id(&id)
+        || hash.len() != InputKind::TelegramHash.max_chars()
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(Feedback::InvalidConfiguration);
+    }
+    Ok(Action::ConfigureTelegram {
+        input: format!("{id}:{hash}"),
+    })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -426,6 +443,13 @@ pub(super) struct Input {
     pub kind: InputKind,
 }
 
+#[derive(Clone, Copy)]
+struct Field {
+    label: Rect,
+    border: Rect,
+    input: Input,
+}
+
 pub(super) struct StartupWitness {
     pub brand_icon: Rect,
     pub brand_title: Rect,
@@ -444,9 +468,8 @@ pub(super) struct Layout {
     subtitle: Rect,
     tabs: Option<(Rect, Rect, Rect)>,
     feedback: Option<Rect>,
-    label: Option<Rect>,
-    field: Option<Rect>,
-    native_input: Option<Input>,
+    fields: Vec<Field>,
+    native_inputs: Vec<Input>,
     qr: Option<Rect>,
     hint: Option<Rect>,
     primary: Option<(Hit, Rect)>,
@@ -520,9 +543,7 @@ impl Layout {
             }),
         );
         y += subtitle.h + p(if compact { 2 } else { 4 });
-        let mut label = None;
-        let mut field = None;
-        let mut native_input = None;
+        let mut fields = Vec::with_capacity(2);
         let mut qr = None;
         let mut hint = None;
         let (principal, additional) = actions(model);
@@ -532,23 +553,73 @@ impl Layout {
         // on short desktops too; the label itself stays the same size.
         let offline_h = p(if compact { 30 } else { 34 });
         let gap = p(if compact { 4 } else { 6 });
-        let kind = match model.page {
-            Page::Phone => Some(InputKind::Phone),
-            Page::Code => Some(InputKind::Code),
-            Page::Password => Some(InputKind::Password),
-            Page::Unconfigured if model.can_open_config => Some(InputKind::TelegramApi),
-            _ => None,
+        let kinds: &[InputKind] = match model.page {
+            Page::Phone => &[InputKind::Phone],
+            Page::Code => &[InputKind::Code],
+            Page::Password => &[InputKind::Password],
+            Page::Unconfigured if model.can_open_config => {
+                &[InputKind::TelegramId, InputKind::TelegramHash]
+            }
+            _ => &[],
         };
-        if let Some(kind) = kind {
-            label = Some(row(y, p(20)));
-            y += p(22);
-            let outer = row(y, p(42));
-            field = Some(outer);
-            native_input = Some(Input {
-                rect: outer.inset(p(12), p(10)),
-                kind,
-            });
-            y += outer.h + gap;
+        let field_caption_h = p(22);
+        let field_h = p(42);
+        let field_block_h = field_caption_h + field_h;
+        let place_field = |x, y, w, kind| {
+            let border = Rect::new(x, y + field_caption_h, w, field_h);
+            Field {
+                label: Rect::new(x, y, w, p(20)),
+                border,
+                input: Input {
+                    // The EDIT HWND is individually clipped by Win32 and kept
+                    // off the rounded corners. Keep enough vertical pixels for
+                    // the whole glyph plus its caret instead of a narrow strip.
+                    rect: border.inset(p(11), p(6)),
+                    kind,
+                },
+            }
+        };
+        let configuring = kinds.len() == 2;
+        if configuring {
+            let hint_h = p(24);
+            let tail = gap
+                + hint_h
+                + gap
+                + primary_h
+                + pad
+                + if additional.is_some() {
+                    gap + secondary_h
+                } else {
+                    0
+                }
+                + if model.can_open_offline {
+                    gap + offline_h
+                } else {
+                    0
+                };
+            // Stack at full height. On a compact window, show separate columns
+            // so both EDITs and all real actions still fit above the footer.
+            if y + 2 * field_block_h + gap + tail <= available {
+                fields.push(place_field(inner_x, y, inner_w, InputKind::TelegramId));
+                y += field_block_h + gap;
+                fields.push(place_field(inner_x, y, inner_w, InputKind::TelegramHash));
+            } else {
+                let gutter = p(9).min(inner_w);
+                let id_w = ((inner_w - gutter) / 3).min(p(110));
+                fields.push(place_field(inner_x, y, id_w, InputKind::TelegramId));
+                fields.push(place_field(
+                    inner_x + id_w + gutter,
+                    y,
+                    inner_w - id_w - gutter,
+                    InputKind::TelegramHash,
+                ));
+            }
+            y += field_block_h + gap;
+            hint = Some(row(y, hint_h));
+            y += hint_h + gap;
+        } else if let [kind] = kinds {
+            fields.push(place_field(inner_x, y, inner_w, *kind));
+            y += field_block_h + gap;
         } else if model.page == Page::Qr {
             // Keep the genuine actions visible at the Win32 minimum. The largest
             // square that fits the complete card is used, never a clipped link.
@@ -585,13 +656,9 @@ impl Layout {
             focus_rows.push(Target { hit, rect });
             (hit, rect)
         });
-        if matches!(kind, Some(InputKind::Phone | InputKind::TelegramApi)) {
+        if kinds == [InputKind::Phone] {
             y += gap;
-            let h = p(if kind == Some(InputKind::TelegramApi) {
-                28
-            } else {
-                24
-            });
+            let h = p(24);
             hint = Some(row(y, h));
             y += h;
         }
@@ -610,6 +677,27 @@ impl Layout {
         let card = Rect::new(x, group_top + brand_h, w, card_h);
         let positioned = |r: Rect| Rect::new(r.x, r.y + card.y, r.w, r.h);
         let shown = |r: Rect| (covers(client, r) && r.bottom() <= bottom).then_some(r);
+        let shown_body = |r| shown(positioned(r));
+        let mut fields = fields
+            .into_iter()
+            .filter_map(|f| {
+                Some(Field {
+                    label: shown_body(f.label)?,
+                    border: shown_body(f.border)?,
+                    input: Input {
+                        rect: shown_body(f.input.rect)?,
+                        ..f.input
+                    },
+                })
+            })
+            .collect::<Vec<_>>();
+        // Don't show or submit a half form if an externally resized client is
+        // ever smaller than the application's supported minimum window.
+        let complete_form = fields.len() == kinds.len();
+        if !complete_form {
+            fields.clear();
+        }
+        let native_inputs = fields.iter().map(|f| f.input).collect();
 
         let proxy = if model.can_proxy && client.w >= p(330) {
             Some(Rect::new(
@@ -638,11 +726,13 @@ impl Layout {
             }
             targets.extend(focus_rows.into_iter().filter_map(|mut target| {
                 target.rect = shown(positioned(target.rect))?;
-                Some(target)
+                (target.hit != Hit::Submit || complete_form).then_some(target)
             }));
         }
-        let shown_body = |r| shown(positioned(r));
-        let show_action = |(hit, r)| shown_body(r).map(|rect| (hit, rect));
+        let show_action = |(hit, r)| {
+            let rect = shown_body(r)?;
+            (hit != Hit::Submit || complete_form).then_some((hit, rect))
+        };
         Self {
             client,
             dpi,
@@ -653,10 +743,8 @@ impl Layout {
             subtitle: positioned(subtitle),
             tabs: tabs.map(|(r, a, b)| (positioned(r), positioned(a), positioned(b))),
             feedback: feedback.and_then(shown_body),
-            label: label.and_then(shown_body),
-            field: field.and_then(shown_body),
-            native_input: native_input
-                .and_then(|i| shown_body(i.rect).map(|rect| Input { rect, ..i })),
+            fields,
+            native_inputs,
             qr: qr.and_then(shown_body),
             hint: hint.and_then(shown_body),
             primary: primary.and_then(show_action),
@@ -706,7 +794,22 @@ impl Layout {
             .map(|t| t.hit)
     }
     pub(super) fn input(&self) -> Option<Input> {
-        self.native_input
+        self.inputs().first().copied()
+    }
+    pub(super) fn inputs(&self) -> &[Input] {
+        &self.native_inputs
+    }
+    pub(super) fn field_border(&self, kind: InputKind) -> Option<Rect> {
+        self.fields
+            .iter()
+            .find(|field| field.input.kind == kind)
+            .map(|field| field.border)
+    }
+    pub(super) fn field_hit(&self, x: i32, y: i32) -> Option<InputKind> {
+        self.fields
+            .iter()
+            .find(|field| field.border.contains(x, y))
+            .map(|field| field.input.kind)
     }
     pub(super) fn targets(&self) -> &[Target] {
         &self.targets
@@ -791,8 +894,8 @@ pub(super) fn page_copy(page: Page, l: Language) -> (&'static str, &'static str)
         Page::Unconfigured => (
             l.text("Set up the Telegram API", "Настройка Telegram API"),
             l.text(
-                "Register your own Telegram app at my.telegram.org and enter its API ID:API hash.",
-                "Зарегистрируйте своё приложение на my.telegram.org и введите его API ID:API hash.",
+                "Register your own Telegram app at my.telegram.org and enter its API ID and API hash.",
+                "Зарегистрируйте своё приложение на my.telegram.org и введите его API ID и API hash.",
             ),
         ),
         Page::Unavailable => (
@@ -1195,13 +1298,19 @@ pub(super) unsafe fn render(
                 true,
             );
         }
-        if let (Some(r), Some(input)) = (l.label, l.native_input) {
-            label(dc, r, input.kind.label(lang), f.0[2], fg, false, false);
-        }
-        if let Some(field) = l.field {
+        for field in &l.fields {
+            label(
+                dc,
+                field.label,
+                field.input.kind.label(lang),
+                f.0[2],
+                fg,
+                false,
+                false,
+            );
             box_fill(
                 dc,
-                field,
+                field.border,
                 p(12),
                 pal.background,
                 Some(pal.border),
@@ -1593,28 +1702,93 @@ mod tests {
     }
 
     #[test]
-    fn api_configuration_only_builds_explicit_action_for_strict_pair() {
-        let synthetic_hash = "a".repeat(32);
+    fn api_configuration_only_builds_explicit_action_for_strict_fields() {
+        let synthetic_hash = "aB".repeat(16);
         let pair = format!("1234:{synthetic_hash}");
         assert!(matches!(
-            submit(InputKind::TelegramApi, format!("  {pair} ")),
+            submit_setup("1234".into(), synthetic_hash.clone()),
             Ok(Action::ConfigureTelegram { input }) if input == pair
         ));
-        for invalid in [
-            format!("0:{synthetic_hash}"),
-            format!("-1234:{synthetic_hash}"),
-            format!("2147483648:{synthetic_hash}"),
-            format!("1234 :{synthetic_hash}"),
-            format!("1234:{synthetic_hash}:x"),
-            format!("1234:{synthetic_hash}é"),
-            format!("1234:{}", "z".repeat(32)),
-            "123412".into(),
-        ] {
+        assert!(matches!(
+            submit_setup(i32::MAX.to_string(), synthetic_hash.clone()),
+            Ok(Action::ConfigureTelegram { .. })
+        ));
+        for id in ["0", "-1", "+7", "2147483648", " 1234", "1234 ", "١٢", ""] {
             assert!(matches!(
-                submit(InputKind::TelegramApi, invalid),
+                submit_setup(id.into(), synthetic_hash.clone()),
                 Err(Feedback::InvalidConfiguration)
             ));
         }
+        for hash in [
+            format!("{synthetic_hash} "),
+            format!("{synthetic_hash}é"),
+            "z".repeat(32),
+            "a".repeat(31),
+            "a".repeat(33),
+            String::new(),
+        ] {
+            assert!(matches!(
+                submit_setup("1234".into(), hash),
+                Err(Feedback::InvalidConfiguration)
+            ));
+        }
+        assert!(matches!(
+            submit(InputKind::TelegramId, "1234".into()),
+            Err(Feedback::InvalidConfiguration)
+        ));
+        assert!(matches!(
+            submit(InputKind::TelegramHash, synthetic_hash),
+            Err(Feedback::InvalidConfiguration)
+        ));
+    }
+
+    #[test]
+    fn api_fields_never_overlap_and_leave_padded_native_glyph_space_at_each_dpi() {
+        let mut vm = view(Page::Unconfigured);
+        vm.feedback = Some(Feedback::InvalidConfiguration);
+        vm.can_open_offline = true;
+        for dpi in [96, 120, 144, 192] {
+            for (w, h, stacked) in [(340, 464, false), (756, 480, false), (1024, 720, true)] {
+                let p = |n| px(dpi, n);
+                let layout = Layout::new(Rect::new(3, 7, p(w), p(h)), dpi, &vm);
+                assert_eq!(layout.inputs().len(), 2, "{w}x{h}, {dpi} dpi");
+                let [id, hash] = layout.inputs() else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    (id.kind, hash.kind),
+                    (InputKind::TelegramId, InputKind::TelegramHash)
+                );
+                assert!(!id.kind.secure() && id.kind.numeric());
+                assert!(hash.kind.secure() && !hash.kind.numeric());
+                assert_eq!(id.kind.max_chars(), 10);
+                assert_eq!(hash.kind.max_chars(), 32);
+                assert_eq!(layout.input(), Some(*id));
+                if stacked {
+                    assert!(layout.fields[0].border.bottom() < layout.fields[1].label.y);
+                } else {
+                    assert_eq!(id.rect.y, hash.rect.y);
+                    assert!(layout.fields[0].border.right() < layout.fields[1].border.x);
+                    assert!(hash.rect.w > id.rect.w);
+                }
+                for field in &layout.fields {
+                    assert!(covers(layout.card, field.border));
+                    assert!(covers(field.border.inset(p(9), p(5)), field.input.rect));
+                    assert!(field.input.rect.h >= p(INPUT_FONT_DIP + 12));
+                    assert!(field.label.bottom() <= field.border.y);
+                }
+                for target in [Hit::Submit, Hit::RetryConnection, Hit::OpenOffline] {
+                    assert!(
+                        layout.targets().iter().any(|x| x.hit == target),
+                        "{target:?}, {w}×{h}, {dpi}"
+                    );
+                }
+                assert!(layout.card.bottom() <= layout.footer.y);
+            }
+        }
+        let tiny = Layout::new(Rect::new(0, 0, 130, 245), 96, &vm);
+        assert!(tiny.inputs().is_empty());
+        assert!(!tiny.targets().iter().any(|x| x.hit == Hit::Submit));
     }
 
     #[test]
@@ -1674,9 +1848,13 @@ mod tests {
                 );
                 let layout = Layout::new(client, dpi, &vm);
                 if page == Page::Unconfigured {
-                    let input = layout.input().expect("native credential setup field");
-                    assert_eq!(input.kind, InputKind::TelegramApi);
-                    assert!(input.kind.secure());
+                    let [id, hash] = layout.inputs() else {
+                        panic!("native credential pair")
+                    };
+                    assert_eq!(id.kind, InputKind::TelegramId);
+                    assert_eq!(hash.kind, InputKind::TelegramHash);
+                    assert!(!id.kind.secure());
+                    assert!(hash.kind.secure());
                     assert!(
                         !layout
                             .targets()

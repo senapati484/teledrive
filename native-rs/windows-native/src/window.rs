@@ -10,6 +10,8 @@ mod desktop_host;
 mod drive_popup;
 #[path = "window_drive_scroll_smoke.rs"]
 mod drive_scroll_smoke;
+#[path = "window_edit_keys.rs"]
+pub(crate) mod edit_keys;
 #[path = "window_frame_clock.rs"]
 mod frame_clock;
 #[path = "window_frame_diagnostics.rs"]
@@ -36,6 +38,8 @@ mod settings_smoke;
 mod tab_latency_smoke;
 #[path = "window_welcome_host.rs"]
 mod welcome_host;
+#[path = "window_welcome_language_menu.rs"]
+mod welcome_language_menu;
 #[path = "window_welcome_smoke.rs"]
 mod welcome_smoke;
 #[path = "window_welcome.rs"]
@@ -330,6 +334,7 @@ struct State {
     brand_startup_presented: bool,
     welcome_probe_pending: bool,
     login_probe_pending: bool,
+    login_probe_motion: Option<crate::motion::Policy>,
     login_probe_paint: Option<welcome_smoke::LoginPaint>,
     welcome_probe_landing_presented: bool,
     welcome_probe_last_paint: Option<(Rect, Rect, bool, bool)>,
@@ -405,6 +410,7 @@ impl State {
             brand_startup_presented: false,
             welcome_probe_pending: false,
             login_probe_pending: false,
+            login_probe_motion: None,
             login_probe_paint: None,
             welcome_probe_landing_presented: false,
             welcome_probe_last_paint: None,
@@ -657,6 +663,7 @@ impl State {
             && !self.smoke
             && !self.brand_startup_pending
             && !self.welcome_probe_pending
+            && !self.login_probe_pending
             && !self.ctl.has_pending()
             && !backup_panel
         {
@@ -1812,6 +1819,25 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // asynchronously committed catalog search.
             data.search_pill_dirty.set(true);
             data.queue_search(h);
+            return 0;
+        }
+        welcome_host::SHOW_LANGUAGE => {
+            let next = data.state.try_borrow_mut().ok().and_then(|mut state| {
+                let observe = state.login_probe_pending;
+                state.take_welcome_language(h).map(|args| (args, observe))
+            });
+            if let Some(((anchor, dpi, palette, language, policy, page), observe)) = next {
+                // Only copy appearance and HWND bounds. Nested popup GDI and
+                // redraw may re-enter this owner; no State borrow is retained.
+                let selected =
+                    welcome_language_menu::pick(h, anchor, dpi, palette, language, policy, observe);
+                if IsWindow(h) != 0 {
+                    let _after = FlushAfterState(data, h);
+                    if let Ok(mut state) = data.state.try_borrow_mut() {
+                        state.finish_welcome_language(h, page, selected);
+                    }
+                }
+            }
             return 0;
         }
         SEARCH_SYNC => {
@@ -3216,6 +3242,11 @@ pub fn run(
     let mut welcome_probe = onboarding
         .test_report
         .map(|path| (welcome_smoke::WelcomeSmoke::new(), path));
+    let login_probe_motion = match onboarding.login_fixture.as_ref().map(|(case, _)| case) {
+        Some(LoginStartupCase::MissingConfigFresh) => Some(crate::motion::Policy::Full),
+        Some(LoginStartupCase::InvalidConfigExistingLocal) => Some(crate::motion::Policy::Reduced),
+        _ => None,
+    };
     let mut login_probe = onboarding
         .login_fixture
         .map(|(case, path)| (welcome_smoke::LoginStartupSmoke::new(case), path));
@@ -3254,6 +3285,7 @@ pub fn run(
         app.brand_startup_pending = brand_probe.is_some();
         app.welcome_probe_pending = welcome_probe.is_some();
         app.login_probe_pending = login_probe.is_some();
+        app.login_probe_motion = login_probe_motion;
         app.desktop.set_startup_intent(if autostart {
             desktop_host::StartupIntent::Autostart
         } else {
@@ -3998,6 +4030,9 @@ unsafe fn prompt(
                 PostQuitMessage(message.wParam as i32);
             }
             break;
+        }
+        if message.hwnd == edit && edit_keys::select_all(edit, message.message, message.wParam) {
+            continue;
         }
         if message.message == WM_KEYDOWN {
             match message.wParam as u16 {

@@ -5,8 +5,8 @@ use super::window_welcome::{self as panel, Feedback, Hit as WelcomeHit, InputKin
 use super::*;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::UI::{
-    Controls::{EM_EMPTYUNDOBUFFER, EM_SETPASSWORDCHAR},
-    Input::KeyboardAndMouse::VK_SPACE,
+    Controls::{EM_EMPTYUNDOBUFFER, EM_SETMARGINS, EM_SETPASSWORDCHAR},
+    Input::KeyboardAndMouse::{VK_INSERT, VK_SPACE},
     Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
 };
 
@@ -15,6 +15,8 @@ use windows_sys::Win32::UI::{
 pub(super) const WELCOME_TIMER: usize = 0x5254_5751;
 /// Independent role on the existing per-HWND native publication clock.
 pub(super) const WELCOME_MOTION: u8 = 4;
+/// Deferred until the original owner message and pointer capture have returned.
+pub(super) const SHOW_LANGUAGE: u32 = WM_APP + 64;
 const EDIT_SUBCLASS: usize = 0x5254_5745;
 const MAX_BRUSHES: usize = 12;
 
@@ -25,11 +27,17 @@ struct EditTone {
     brush: HBRUSH,
 }
 
-/// UI-thread-only lifetime independent of `WindowData.state`. Native EDIT can
-/// synchronously ask for its brush while focus/layout holds `RefMut<State>`.
+#[derive(Clone, Copy)]
+struct EditSlot {
+    handle: HWND,
+    kind: InputKind,
+    sensitive: bool,
+}
+
+/// UI-thread-only lifetime independent of `WindowData.state`. Native EDIT
+/// can synchronously ask for its brush while layout holds `RefMut<State>`.
 pub(super) struct WelcomeEditColors {
-    child: Cell<HWND>,
-    sensitive: Cell<bool>,
+    children: [Cell<Option<EditSlot>>; 2],
     tone: Cell<EditTone>,
     brushes: RefCell<Vec<(u32, HBRUSH)>>,
 }
@@ -37,8 +45,7 @@ impl Default for WelcomeEditColors {
     fn default() -> Self {
         let p = Palette::standard(false);
         Self {
-            child: Cell::new(null_mut()),
-            sensitive: Cell::new(false),
+            children: [const { Cell::new(None) }; 2],
             tone: Cell::new(EditTone {
                 fill: p.background,
                 ink: p.text,
@@ -49,8 +56,27 @@ impl Default for WelcomeEditColors {
     }
 }
 impl WelcomeEditColors {
+    fn locate(&self, h: HWND) -> Option<usize> {
+        if h.is_null() {
+            return None;
+        }
+        self.children
+            .iter()
+            .position(|slot| slot.get().is_some_and(|s| s.handle == h))
+    }
     pub(super) fn owns(&self, h: HWND) -> bool {
-        !h.is_null() && self.child.get() == h
+        self.locate(h).is_some()
+    }
+    fn kind(&self, h: HWND) -> Option<InputKind> {
+        self.locate(h)
+            .and_then(|i| self.children[i].get().map(|slot| slot.kind))
+    }
+    fn editor_for(&self, kind: InputKind) -> HWND {
+        self.children
+            .iter()
+            .filter_map(Cell::get)
+            .find(|slot| slot.kind == kind)
+            .map_or(null_mut(), |slot| slot.handle)
     }
 
     fn palette(&self, p: Palette) {
@@ -125,14 +151,48 @@ unsafe extern "system" fn credential_edit_proc(
         return unsafe { DefSubclassProc(h, msg, w, l) };
     }
     let colors = unsafe { &*owner };
-    if colors.sensitive.get() && colors.owns(h) && matches!(msg, WM_COPY | WM_CUT | WM_CONTEXTMENU)
-    {
+    let slot = colors.locate(h);
+    if slot.is_some_and(|i| colors.children[i].get().is_some_and(|s| s.sensitive)) {
+        let control = unsafe { GetKeyState(i32::from(VK_CONTROL)) } < 0;
+        let shift = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+        let copy_or_cut = msg == WM_KEYDOWN
+            && ((control && matches!(w as u16, 0x43 | 0x58 | VK_INSERT))
+                || (shift && w as u16 == VK_DELETE));
+        if matches!(msg, WM_COPY | WM_CUT | WM_CONTEXTMENU)
+            || (msg == WM_CHAR && matches!(w, 0x03 | 0x18))
+            || copy_or_cut
+        {
+            return 0;
+        }
+    }
+    if slot.is_some() && matches!(msg, WM_PRINT | WM_PRINTCLIENT) && w != 0 {
+        let dc = w as HDC;
+        let saved = unsafe { SaveDC(dc) };
+        if saved == 0 {
+            return 0;
+        }
+        let mut client = RECT::default();
+        let has_clip = unsafe {
+            GetClientRect(h, &mut client) != 0
+                && IntersectClipRect(dc, client.left, client.top, client.right, client.bottom)
+                    > NULLREGION
+        };
+        let result = if has_clip {
+            unsafe { DefSubclassProc(h, msg, w, l) }
+        } else {
+            0
+        };
+        unsafe {
+            RestoreDC(dc, saved);
+        }
+        return result;
+    }
+    if slot.is_some() && unsafe { super::edit_keys::select_all(h, msg, w) } {
         return 0;
     }
     if msg == WM_NCDESTROY {
-        if colors.owns(h) {
-            colors.child.set(null_mut());
-            colors.sensitive.set(false);
+        if let Some(slot) = slot {
+            colors.children[slot].set(None);
         }
         unsafe {
             RemoveWindowSubclass(h, Some(credential_edit_proc), id);
@@ -149,15 +209,13 @@ unsafe extern "system" fn credential_edit_proc(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Focus {
-    Editor,
+    Editor(InputKind),
     Control(WelcomeHit),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PressTarget {
     Control(WelcomeHit),
-    Field,
-    Language(usize),
-    CloseLanguage,
+    Field(InputKind),
 }
 
 fn matching_press(
@@ -173,35 +231,15 @@ enum Attempt {
     Setup,
     Connection,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MenuKey {
-    Previous,
-    Next,
-    Select,
-    Close,
-}
-
 fn welcome_effects_enabled(full_motion: bool, high_contrast: bool, visible: bool) -> bool {
     full_motion && !high_contrast && visible
 }
 
-fn selection(current: usize, command: MenuKey, count: usize) -> Option<usize> {
-    if count == 0 {
-        return None;
-    }
-    let i = current % count;
-    match command {
-        MenuKey::Previous => Some((i + count - 1) % count),
-        MenuKey::Next => Some((i + 1) % count),
-        MenuKey::Select => Some(i),
-        MenuKey::Close => None,
-    }
-}
-
 pub(super) struct WelcomeUi {
     colors: Rc<WelcomeEditColors>,
-    input: Option<InputKind>,
     font: HFONT,
+    font_line: i32,
+    font_box: i32,
     font_dpi: u32,
     focus: Option<Focus>,
     pressed: Option<PressTarget>,
@@ -209,7 +247,7 @@ pub(super) struct WelcomeUi {
     configure_selected: bool,
     qr_timer_for: Option<u64>,
     language: Option<Language>,
-    language_menu: Option<usize>,
+    language_pending: bool,
     pending: Option<Attempt>,
     feedback: Option<Feedback>,
     last_page: Option<Page>,
@@ -220,8 +258,9 @@ impl Default for WelcomeUi {
     fn default() -> Self {
         Self {
             colors: Rc::new(WelcomeEditColors::default()),
-            input: None,
             font: null_mut(),
+            font_line: 0,
+            font_box: 0,
             font_dpi: 0,
             focus: None,
             pressed: None,
@@ -229,7 +268,7 @@ impl Default for WelcomeUi {
             configure_selected: false,
             qr_timer_for: None,
             language: None,
-            language_menu: None,
+            language_pending: false,
             pending: None,
             feedback: None,
             last_page: None,
@@ -246,11 +285,15 @@ impl WelcomeUi {
         self.colors.owns(h)
     }
     pub(super) fn editor_handle(&self) -> HWND {
-        self.colors.child.get()
+        self.colors.children[0]
+            .get()
+            .map_or(null_mut(), |slot| slot.handle)
     }
-
-    unsafe fn clear_value(&self) {
-        let child = self.colors.child.get();
+    pub(super) fn editor_for(&self, kind: InputKind) -> HWND {
+        self.colors.editor_for(kind)
+    }
+    // There is never a routed secret value outside these native EDIT handles.
+    unsafe fn clear_one(child: HWND) {
         if !child.is_null() {
             unsafe {
                 SetWindowTextW(child, [0u16].as_ptr());
@@ -258,38 +301,50 @@ impl WelcomeUi {
             }
         }
     }
-    unsafe fn destroy_edit(&mut self) {
-        let child = self.colors.child.get();
-        if !child.is_null() {
-            // Clear accessible window/control text and Undo before destroying
-            // the child. This is not a promise to wipe platform memory.
+    unsafe fn clear_value(&self) {
+        for slot in self.colors.children.iter().filter_map(Cell::get) {
             unsafe {
-                self.clear_value();
-                DestroyWindow(child);
-            }
-            if self.colors.owns(child) {
-                self.colors.child.set(null_mut());
-                self.colors.sensitive.set(false);
+                Self::clear_one(slot.handle);
             }
         }
-        self.input = None;
     }
+
+    unsafe fn destroy_slot(&mut self, index: usize) {
+        if let Some(slot) = self.colors.children[index].get() {
+            unsafe {
+                Self::clear_one(slot.handle);
+                DestroyWindow(slot.handle);
+            }
+            self.colors.children[index].set(None);
+        }
+    }
+    unsafe fn destroy_edit(&mut self) {
+        for index in 0..2 {
+            unsafe {
+                self.destroy_slot(index);
+            }
+        }
+    }
+
     fn release_font(&mut self) {
         if !self.font.is_null() {
             unsafe {
                 DeleteObject(self.font);
-            };
-            self.font = null_mut();
-            self.font_dpi = 0;
+            }
         }
+        self.font = null_mut();
+        self.font_dpi = 0;
+        self.font_box = 0;
+        self.font_line = 0;
     }
-    unsafe fn ensure_edit(&mut self, owner: HWND, input: InputKind) -> bool {
-        let child = self.colors.child.get();
-        if self.input == Some(input) && !child.is_null() {
-            return true;
+    unsafe fn ensure_edit(&mut self, owner: HWND, index: usize, input: InputKind) -> HWND {
+        if let Some(slot) = self.colors.children[index].get()
+            && slot.kind == input
+        {
+            return slot.handle;
         }
         unsafe {
-            self.destroy_edit();
+            self.destroy_slot(index);
         }
         let style = WS_CHILD
             | WS_TABSTOP
@@ -299,7 +354,8 @@ impl WelcomeUi {
                 ES_PASSWORD as u32
             } else {
                 0
-            };
+            }
+            | if input.numeric() { ES_NUMBER as u32 } else { 0 };
         let child = unsafe {
             CreateWindowExW(
                 0,
@@ -317,7 +373,7 @@ impl WelcomeUi {
             )
         };
         if child.is_null() {
-            return false;
+            return child;
         }
         let data = Rc::into_raw(Rc::clone(&self.colors));
         if unsafe {
@@ -333,77 +389,162 @@ impl WelcomeUi {
                 drop(Rc::from_raw(data));
                 DestroyWindow(child);
             }
-            return false;
+            return null_mut();
         }
-        self.colors.child.set(child);
-        self.colors
-            .sensitive
-            .set(input.secure() || input == InputKind::Code);
-        self.input = Some(input);
-        let limit = match input {
-            InputKind::Phone => 96,
-            InputKind::Code => 18,
-            InputKind::Password => 512,
-            InputKind::TelegramApi => 64,
-        };
+        self.colors.children[index].set(Some(EditSlot {
+            handle: child,
+            kind: input,
+            sensitive: input.secure() || input == InputKind::Code,
+        }));
         unsafe {
-            SendMessageW(child, EM_SETLIMITTEXT, limit, 0);
+            // The extra sentinel character lets Submit reject oversized paste
+            // instead of treating a silently truncated prefix as credentials.
+            let cap = input.max_chars()
+                + usize::from(matches!(
+                    input,
+                    InputKind::TelegramId | InputKind::TelegramHash
+                ));
+            SendMessageW(child, EM_SETLIMITTEXT, cap, 0);
             if input.secure() {
-                SendMessageW(child, EM_SETPASSWORDCHAR, 0x25cf, 0);
+                // The ordinary dot in the edit face has much less ink than
+                // the fallback-heavy black circle in the previous build.
+                SendMessageW(child, EM_SETPASSWORDCHAR, 0x2022, 0);
             }
         }
-        true
+        child
     }
+
+    unsafe fn fit_font(&mut self, h: HWND, dpi: u32, box_height: i32) {
+        if self.font_dpi == dpi && self.font_box == box_height && !self.font.is_null() {
+            return;
+        }
+        let dc = unsafe { GetDC(h) };
+        if dc.is_null() {
+            return;
+        }
+        let mut picked = None;
+        for dip in (10..=panel::INPUT_FONT_DIP - 1).rev() {
+            let font = paint::font(dpi, dip, 400);
+            if font.is_null() {
+                continue;
+            }
+            let old = unsafe { SelectObject(dc, font) };
+            let mut metric = TEXTMETRICW::default();
+            let valid = !old.is_null() && unsafe { GetTextMetricsW(dc, &mut metric) } != 0;
+            if !old.is_null() {
+                unsafe {
+                    SelectObject(dc, old);
+                }
+            }
+            let line = metric.tmHeight.saturating_add(paint::px(dpi, 2));
+            if valid && line <= box_height {
+                picked = Some((font, line));
+                break;
+            }
+            unsafe {
+                DeleteObject(font);
+            }
+        }
+        unsafe {
+            ReleaseDC(h, dc);
+        }
+        if let Some((font, line)) = picked {
+            // Rebind every already-existing EDIT before retiring the old HFONT.
+            for slot in self.colors.children.iter().filter_map(Cell::get) {
+                unsafe {
+                    SendMessageW(slot.handle, WM_SETFONT, font as usize, 0);
+                }
+            }
+            self.release_font();
+            self.font = font;
+            self.font_line = line;
+            self.font_dpi = dpi;
+            self.font_box = box_height;
+        }
+    }
+
     unsafe fn edit_layout(
         &mut self,
         h: HWND,
-        input: panel::Input,
+        inputs: &[panel::Input],
         dpi: u32,
         language: Language,
         enabled: bool,
-        show: bool,
         refocus: bool,
     ) -> bool {
-        let fresh = self.input != Some(input.kind) || self.colors.child.get().is_null();
-        if !unsafe { self.ensure_edit(h, input.kind) } {
+        if inputs.len() > 2 {
             return false;
         }
-        let edit = self.colors.child.get();
-        if self.font_dpi != dpi || self.font.is_null() {
-            let next = paint::font(dpi, 15, 400);
-            if !next.is_null() {
-                unsafe {
-                    SendMessageW(edit, WM_SETFONT, next as usize, 0);
-                }
-                self.release_font();
-                self.font = next;
-                self.font_dpi = dpi;
-            }
-        } else if fresh {
+        for index in inputs.len()..2 {
             unsafe {
-                SendMessageW(edit, WM_SETFONT, self.font as usize, 0);
+                self.destroy_slot(index);
             }
         }
-        let cue = wide(input.kind.cue(language));
+        if inputs.is_empty() {
+            return true;
+        }
+        let mut editors = [null_mut(); 2];
+        for (index, input) in inputs.iter().enumerate() {
+            editors[index] = unsafe { self.ensure_edit(h, index, input.kind) };
+            if editors[index].is_null() {
+                unsafe {
+                    self.destroy_edit();
+                }
+                return false;
+            }
+        }
+        let min_height = inputs.iter().map(|input| input.rect.h).min().unwrap_or(0);
         unsafe {
-            SendMessageW(edit, EM_SETCUEBANNER, 0, cue.as_ptr() as LPARAM);
-            if child_rect(h, edit) != Some(input.rect) {
-                SetWindowPos(
+            self.fit_font(h, dpi, min_height);
+        }
+        if self.font.is_null() || self.font_box != min_height || self.font_dpi != dpi {
+            unsafe {
+                self.destroy_edit();
+            }
+            return false;
+        }
+        for (index, input) in inputs.iter().enumerate() {
+            let edit = editors[index];
+            let cue = wide(input.kind.cue(language));
+            let height = self.font_line.clamp(1, input.rect.h);
+            let rect = Rect::new(
+                input.rect.x,
+                input.rect.y + (input.rect.h - height) / 2,
+                input.rect.w,
+                height,
+            );
+            unsafe {
+                if SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT != self.font {
+                    SendMessageW(edit, WM_SETFONT, self.font as usize, 0);
+                }
+                SendMessageW(edit, EM_SETCUEBANNER, 0, cue.as_ptr() as LPARAM);
+                let edge = paint::px(dpi, 2).max(1) as isize;
+                SendMessageW(
                     edit,
-                    null_mut(),
-                    input.rect.x,
-                    input.rect.y,
-                    input.rect.w,
-                    input.rect.h,
-                    SWP_NOACTIVATE | SWP_NOZORDER,
+                    EM_SETMARGINS,
+                    (EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize,
+                    edge | (edge << 16),
                 );
+                if child_rect(h, edit) != Some(rect) {
+                    SetWindowPos(
+                        edit,
+                        null_mut(),
+                        rect.x,
+                        rect.y,
+                        rect.w,
+                        rect.h,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
+                EnableWindow(edit, i32::from(enabled));
+                if IsWindowVisible(edit) == 0 {
+                    ShowWindow(edit, SW_SHOWNOACTIVATE);
+                }
             }
-            EnableWindow(edit, i32::from(enabled));
-            if show != (IsWindowVisible(edit) != 0) {
-                ShowWindow(edit, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
-            }
-            if refocus && show && enabled && GetForegroundWindow() == h {
-                SetFocus(edit);
+        }
+        if refocus && enabled && unsafe { GetForegroundWindow() == h } {
+            unsafe {
+                SetFocus(editors[0]);
             }
         }
         true
@@ -433,122 +574,6 @@ fn what_page(frame: &Snapshot, landing: bool, qr: bool) -> Option<Page> {
         Some(Page::Welcome)
     } else {
         None
-    }
-}
-
-struct Menu {
-    outer: Rect,
-    row_h: i32,
-}
-impl Menu {
-    fn new(client: Rect, anchor: Rect, dpi: u32) -> Option<Self> {
-        let w = paint::px(dpi, 203).min((client.w - 2 * paint::px(dpi, 8)).max(0));
-        let y = anchor.bottom() + paint::px(dpi, 4);
-        let available = client.bottom() - y - paint::px(dpi, 8);
-        let n = Language::ALL.len() as i32;
-        let row_h = (available / n).min(paint::px(dpi, 28));
-        if w < paint::px(dpi, 110) || row_h < paint::px(dpi, 19) {
-            return None;
-        }
-        let x = (anchor.right() - w).max(client.x + paint::px(dpi, 8));
-        Some(Self {
-            outer: Rect::new(x, y, w, row_h * n),
-            row_h,
-        })
-    }
-    fn row(&self, i: usize) -> Rect {
-        Rect::new(
-            self.outer.x,
-            self.outer.y + self.row_h * i as i32,
-            self.outer.w,
-            self.row_h,
-        )
-    }
-    fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.outer
-            .contains(x, y)
-            .then(|| ((y - self.outer.y) / self.row_h) as usize)
-    }
-    unsafe fn draw(&self, dc: HDC, p: Palette, dpi: u32, current: Language, highlight: usize) {
-        let saved = unsafe { SaveDC(dc) };
-        if saved == 0 {
-            return;
-        }
-        let fill = |rect: Rect, color: u32| unsafe {
-            let b = CreateSolidBrush(color);
-            if !b.is_null() {
-                FillRect(dc, &rect.win(), b);
-                DeleteObject(b);
-            }
-        };
-        fill(self.outer, p.border);
-        fill(self.outer.inset(1, 1), p.surface);
-        let inset = paint::px(dpi, 8);
-        let f = paint::font(dpi, 13, 400);
-        let old = if f.is_null() {
-            null_mut()
-        } else {
-            unsafe { SelectObject(dc, f) }
-        };
-        for (i, lang) in Language::ALL.into_iter().enumerate() {
-            let r = self.row(i);
-            if i == highlight {
-                fill(r.inset(1, 1), p.active);
-            }
-            let mut box_r = r.inset(inset, 0).win();
-            let name = wide(lang.endonym());
-            unsafe {
-                SetBkMode(dc, TRANSPARENT as i32);
-                SetTextColor(
-                    dc,
-                    if i == highlight {
-                        p.active_text
-                    } else {
-                        p.text
-                    },
-                );
-                DrawTextW(
-                    dc,
-                    name.as_ptr(),
-                    (name.len() - 1) as i32,
-                    &mut box_r,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-            }
-            if lang == current {
-                let check = Rect::new(
-                    r.right() - inset - paint::px(dpi, 20),
-                    r.y,
-                    paint::px(dpi, 20),
-                    r.h,
-                );
-                crate::icons::draw(
-                    dc,
-                    Icon::Check,
-                    check.win(),
-                    14,
-                    dpi,
-                    if i == highlight {
-                        p.active_text
-                    } else {
-                        p.primary
-                    },
-                );
-            }
-        }
-        if !old.is_null() {
-            unsafe {
-                SelectObject(dc, old);
-            }
-        }
-        unsafe {
-            RestoreDC(dc, saved);
-        }
-        if !f.is_null() {
-            unsafe {
-                DeleteObject(f);
-            }
-        }
     }
 }
 
@@ -619,14 +644,6 @@ impl State {
             &self.welcome_model()?,
         ))
     }
-    unsafe fn welcome_menu(&self, h: HWND, layout: &panel::Layout) -> Option<Menu> {
-        let anchor = layout
-            .targets()
-            .iter()
-            .find(|t| t.hit == WelcomeHit::Language)?
-            .rect;
-        Menu::new(unsafe { self.welcome_client(h) }?, anchor, self.depth)
-    }
     pub(super) unsafe fn paint_welcome(&self, h: HWND, dc: HDC) -> bool {
         let Some(model) = self.welcome_model() else {
             return false;
@@ -645,16 +662,7 @@ impl State {
             .welcome
             .motion
             .sample(Some(model.page), Instant::now(), allowed);
-        let drawn = unsafe { panel::render(dc, &layout, &model, self.colors, highlighted, visual) };
-        if drawn
-            && let Some(index) = self.welcome.language_menu
-            && let Some(menu) = unsafe { self.welcome_menu(h, &layout) }
-        {
-            unsafe {
-                menu.draw(dc, self.colors, self.depth, model.language, index);
-            }
-        }
-        drawn
+        unsafe { panel::render(dc, &layout, &model, self.colors, highlighted, visual) }
     }
 
     unsafe fn welcome_effects_allowed(&self, h: HWND) -> bool {
@@ -754,7 +762,7 @@ impl State {
         if changed {
             self.welcome.focus = None;
             self.welcome.pressed = None;
-            self.welcome.language_menu = None;
+            self.welcome.language_pending = false;
             self.welcome.last_page = page;
             if !matches!(page, Some(Page::Qr) | None) {
                 self.welcome.qr_selected = false;
@@ -801,20 +809,17 @@ impl State {
         })() else {
             return;
         };
-        if let Some(input) = layout.input() {
-            let show = self.welcome.language_menu.is_none();
-            if !unsafe {
-                self.welcome
-                    .edit_layout(h, input, self.depth, language, enabled, show, changed)
-            } {
-                self.welcome.feedback = Some(Feedback::SignInFailed);
-            } else if changed && show && enabled {
-                self.welcome.focus = Some(Focus::Editor);
-            }
-        } else {
-            unsafe {
-                self.welcome.destroy_edit();
-            };
+        let inputs = layout.inputs();
+        if !unsafe {
+            self.welcome
+                .edit_layout(h, inputs, self.depth, language, enabled, changed)
+        } {
+            self.welcome.feedback = Some(Feedback::SignInFailed);
+        } else if changed
+            && enabled
+            && let Some(first) = inputs.first()
+        {
+            self.welcome.focus = Some(Focus::Editor(first.kind));
         }
         let allowed = unsafe { self.welcome_effects_allowed(h) };
         self.welcome.motion_damage = Some(layout.motion_damage());
@@ -838,13 +843,79 @@ impl State {
         }
     }
 
-    unsafe fn welcome_select_language(&mut self, h: HWND, index: usize) {
-        if let Some(&lang) = Language::ALL.get(index) {
+    pub(super) fn welcome_focused_control(&self) -> Option<WelcomeHit> {
+        if let Some(Focus::Control(hit)) = self.welcome.focus {
+            Some(hit)
+        } else {
+            None
+        }
+    }
+
+    pub(super) unsafe fn take_welcome_language(
+        &mut self,
+        h: HWND,
+    ) -> Option<(RECT, u32, Palette, Language, crate::motion::Policy, Page)> {
+        if !std::mem::take(&mut self.welcome.language_pending)
+            || self.closing
+            || unsafe { GetForegroundWindow() != h }
+        {
+            return None;
+        }
+        let model = self.welcome_model()?;
+        let layout = unsafe { self.welcome_layout(h) }?;
+        let control = layout
+            .targets()
+            .iter()
+            .find(|target| target.hit == WelcomeHit::Language)?
+            .rect;
+        let mut a = POINT {
+            x: control.x,
+            y: control.y,
+        };
+        let mut b = POINT {
+            x: control.right(),
+            y: control.bottom(),
+        };
+        if unsafe { ClientToScreen(h, &mut a) } == 0 || unsafe { ClientToScreen(h, &mut b) } == 0 {
+            return None;
+        }
+        Some((
+            RECT {
+                left: a.x,
+                top: a.y,
+                right: b.x,
+                bottom: b.y,
+            },
+            self.depth,
+            self.colors,
+            model.language,
+            if self.colors.high_contrast {
+                crate::motion::Policy::Reduced
+            } else {
+                self.login_probe_motion
+                    .unwrap_or_else(|| self.motion_policy())
+            },
+            model.page,
+        ))
+    }
+
+    pub(super) unsafe fn finish_welcome_language(
+        &mut self,
+        h: HWND,
+        before: Page,
+        selected: Option<Language>,
+    ) {
+        if self.closing || self.welcome_page() != Some(before) {
+            return;
+        }
+        if let Some(lang) = selected {
             self.welcome.language = Some(lang);
         }
-        self.welcome.language_menu = None;
         self.welcome.focus = Some(Focus::Control(WelcomeHit::Language));
         unsafe {
+            if GetForegroundWindow() == h {
+                SetFocus(h);
+            }
             self.welcome_sync(h, false);
             self.invalidate(h);
         }
@@ -852,20 +923,10 @@ impl State {
 
     unsafe fn welcome_pointer_target(&self, h: HWND, x: i32, y: i32) -> Option<PressTarget> {
         let layout = unsafe { self.welcome_layout(h) }?;
-        if self.welcome.language_menu.is_some() {
-            return Some(
-                unsafe { self.welcome_menu(h, &layout) }
-                    .and_then(|m| m.hit(x, y))
-                    .map_or(PressTarget::CloseLanguage, PressTarget::Language),
-            );
-        }
         if let Some(hit) = layout.hit(x, y) {
             return Some(PressTarget::Control(hit));
         }
-        layout
-            .input()
-            .filter(|input| input.rect.contains(x, y))
-            .map(|_| PressTarget::Field)
+        layout.field_hit(x, y).map(PressTarget::Field)
     }
 
     pub(super) unsafe fn welcome_press(&mut self, h: HWND, x: i32, y: i32) -> bool {
@@ -889,23 +950,16 @@ impl State {
         }
         let released = unsafe { self.welcome_pointer_target(h, x, y) };
         match matching_press(pressed, released) {
-            Some(PressTarget::Language(i)) => unsafe {
-                self.welcome_select_language(h, i);
-            },
-            Some(PressTarget::CloseLanguage) => {
-                self.welcome.language_menu = None;
-                unsafe {
-                    self.welcome_sync(h, false);
-                    self.invalidate(h);
-                }
-            }
             Some(PressTarget::Control(hit)) => unsafe {
                 self.welcome_activate(h, hit);
             },
-            Some(PressTarget::Field) if !self.welcome.colors.child.get().is_null() => {
-                self.welcome.focus = Some(Focus::Editor);
-                unsafe {
-                    SetFocus(self.welcome.colors.child.get());
+            Some(PressTarget::Field(kind)) => {
+                let edit = self.welcome.editor_for(kind);
+                if !edit.is_null() {
+                    self.welcome.focus = Some(Focus::Editor(kind));
+                    unsafe {
+                        SetFocus(edit);
+                    }
                 }
             }
             _ => {}
@@ -917,37 +971,12 @@ impl State {
         if !self.welcome_visible() {
             return false;
         }
-        if let Some(i) = self.welcome.language_menu {
-            let command = match key {
-                VK_UP => MenuKey::Previous,
-                VK_DOWN | VK_TAB => {
-                    if shift {
-                        MenuKey::Previous
-                    } else {
-                        MenuKey::Next
-                    }
-                }
-                VK_RETURN | VK_SPACE => MenuKey::Select,
-                VK_ESCAPE => MenuKey::Close,
-                _ => return true,
-            };
-            if command == MenuKey::Select {
-                unsafe {
-                    self.welcome_select_language(h, i);
-                }
-            } else {
-                self.welcome.language_menu = selection(i, command, Language::ALL.len());
-                unsafe {
-                    self.welcome_sync(h, false);
-                    self.invalidate(h);
-                }
-            }
-            return true;
-        }
         let Some(layout) = (unsafe { self.welcome_layout(h) }) else {
             return false;
         };
-        let is_edit = self.welcome.is_edit(unsafe { GetFocus() });
+        let focused_hwnd = unsafe { GetFocus() };
+        let edit_kind = self.welcome.colors.kind(focused_hwnd);
+        let is_edit = edit_kind.is_some();
         match key {
             VK_TAB => {
                 let mut order: Vec<Focus> = layout
@@ -955,40 +984,56 @@ impl State {
                     .iter()
                     .map(|t| Focus::Control(t.hit))
                     .collect();
-                if layout.input().is_some()
-                    && self.welcome.pending.is_none()
-                    && !self.ctl.snapshot().busy
-                    && !self.welcome.colors.child.get().is_null()
-                {
+                if self.welcome.pending.is_none() && !self.ctl.snapshot().busy {
                     let i = order
                         .iter()
-                        .position(|x| *x == Focus::Control(WelcomeHit::Submit))
+                        .position(|f| *f == Focus::Control(WelcomeHit::Submit))
                         .unwrap_or(order.len());
-                    order.insert(i, Focus::Editor);
+                    order.splice(
+                        i..i,
+                        layout
+                            .inputs()
+                            .iter()
+                            .filter(|i| !self.welcome.editor_for(i.kind).is_null())
+                            .map(|i| Focus::Editor(i.kind)),
+                    );
                 }
                 if order.is_empty() {
                     return true;
                 }
-                let current = if is_edit {
-                    Some(Focus::Editor)
-                } else {
-                    self.welcome.focus
-                };
+                let current = edit_kind.map(Focus::Editor).or(self.welcome.focus);
                 let index = current.and_then(|f| order.iter().position(|x| *x == f));
                 let index = if shift {
                     index.map_or(order.len() - 1, |i| (i + order.len() - 1) % order.len())
                 } else {
-                    index.map_or(0, |i| (i + 1) % order.len())
+                    index.map_or_else(
+                        || {
+                            order
+                                .iter()
+                                .position(|f| matches!(f, Focus::Editor(_)))
+                                .unwrap_or(0)
+                        },
+                        |i| (i + 1) % order.len(),
+                    )
                 };
                 let next = order[index];
                 self.welcome.focus = Some(next);
                 unsafe {
-                    SetFocus(if next == Focus::Editor {
-                        self.welcome.colors.child.get()
-                    } else {
-                        h
+                    SetFocus(match next {
+                        Focus::Editor(kind) => self.welcome.editor_for(kind),
+                        Focus::Control(_) => h,
                     });
                     self.invalidate(h);
+                }
+                true
+            }
+            VK_RETURN if edit_kind == Some(InputKind::TelegramId) => {
+                let hash = self.welcome.editor_for(InputKind::TelegramHash);
+                if !hash.is_null() {
+                    self.welcome.focus = Some(Focus::Editor(InputKind::TelegramHash));
+                    unsafe {
+                        SetFocus(hash);
+                    }
                 }
                 true
             }
@@ -1025,7 +1070,7 @@ impl State {
             VK_ESCAPE => {
                 if is_edit {
                     unsafe {
-                        self.welcome.clear_value();
+                        WelcomeUi::clear_one(focused_hwnd);
                         SetFocus(h);
                     };
                     self.welcome.focus = None;
@@ -1105,50 +1150,73 @@ impl State {
                 }
             }
             WelcomeHit::Submit => {
-                let Some(kind) = self.welcome.input else {
-                    return;
+                let (outcome, focus, attempt) = if page == Page::Unconfigured {
+                    let id = self.welcome.editor_for(InputKind::TelegramId);
+                    let hash = self.welcome.editor_for(InputKind::TelegramHash);
+                    if id.is_null() || hash.is_null() {
+                        return;
+                    }
+                    let id_text = unsafe { read_edit(id, 12) };
+                    let hash_text = unsafe { read_edit(hash, 34) };
+                    let focus = if panel::valid_api_id(&id_text) {
+                        InputKind::TelegramHash
+                    } else {
+                        InputKind::TelegramId
+                    };
+                    (
+                        panel::submit_setup(id_text, hash_text),
+                        focus,
+                        Attempt::Connection,
+                    )
+                } else {
+                    let edit = self.welcome.editor_handle();
+                    let Some(kind) = self.welcome.colors.kind(edit) else {
+                        return;
+                    };
+                    (
+                        panel::submit(kind, unsafe {
+                            read_edit(edit, kind.max_chars() as usize + 1)
+                        }),
+                        kind,
+                        Attempt::Credential(kind),
+                    )
                 };
-                let edit = self.welcome.colors.child.get();
-                if edit.is_null() {
-                    return;
-                }
-                let value = unsafe { read_edit(edit, 513) };
-                match panel::submit(kind, value) {
+                match outcome {
                     Ok(action) => {
                         unsafe {
                             self.welcome.clear_value();
                             SetFocus(h);
                         }
                         self.welcome.feedback = None;
-                        self.welcome.pending = Some(if kind == InputKind::TelegramApi {
+                        if attempt == Attempt::Connection {
                             self.welcome.configure_selected = false;
-                            Attempt::Connection
-                        } else {
-                            Attempt::Credential(kind)
-                        });
+                        }
+                        self.welcome.pending = Some(attempt);
                         unsafe {
                             self.dispatch(h, action);
                         }
                     }
                     Err(reason) => {
                         self.welcome.feedback = Some(reason);
-                        self.welcome.focus = Some(Focus::Editor);
+                        self.welcome.focus = Some(Focus::Editor(focus));
                         unsafe {
-                            SetFocus(edit);
+                            SetFocus(self.welcome.editor_for(focus));
                         }
                     }
                 }
             }
             WelcomeHit::Proxy if snap.can_open_login_network_settings() => {
-                self.welcome.language_menu = None;
+                self.welcome.language_pending = false;
                 unsafe {
                     self.welcome.destroy_edit();
                     self.open_settings(h);
                 }
             }
             WelcomeHit::Language => {
-                let current = self.welcome.language.unwrap_or(snap.language);
-                self.welcome.language_menu = Language::ALL.iter().position(|l| *l == current);
+                if !self.welcome.language_pending {
+                    self.welcome.language_pending =
+                        unsafe { PostMessageW(h, SHOW_LANGUAGE, 0, 0) } != 0;
+                }
                 unsafe {
                     SetFocus(h);
                 }
@@ -1193,7 +1261,10 @@ mod tests {
         let submit = PressTarget::Control(WelcomeHit::Submit);
         let qr = PressTarget::Control(WelcomeHit::Qr);
         assert_eq!(matching_press(None, Some(submit)), None);
-        assert_eq!(matching_press(Some(PressTarget::Field), Some(submit)), None);
+        assert_eq!(
+            matching_press(Some(PressTarget::Field(InputKind::Phone)), Some(submit)),
+            None
+        );
         assert_eq!(matching_press(Some(qr), Some(submit)), None);
         assert_eq!(matching_press(Some(submit), Some(submit)), Some(submit));
     }
@@ -1203,12 +1274,5 @@ mod tests {
         assert!(!welcome_effects_enabled(false, false, true));
         assert!(!welcome_effects_enabled(true, true, true));
         assert!(!welcome_effects_enabled(true, false, false));
-    }
-    #[test]
-    fn language_dropdown_keyboard_wraps_without_other_actions() {
-        assert_eq!(selection(0, MenuKey::Previous, 11), Some(10));
-        assert_eq!(selection(10, MenuKey::Next, 11), Some(0));
-        assert_eq!(selection(3, MenuKey::Select, 11), Some(3));
-        assert_eq!(selection(3, MenuKey::Close, 11), None);
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Owned Win32/GDI popup for the Drive. It returns a command ID, never dispatches
+//! Owned Win32/GDI menu used by Drive and the welcome-language picker. It
+//! returns a command ID, never dispatches
 //! a command itself, and does not modify an owner's enabled state or focus.
 use crate::{
     icons::{self, Icon},
@@ -33,6 +34,7 @@ pub(super) enum PopupKind {
     File,
     Filter,
     Sort,
+    Language,
 }
 
 pub(super) struct PopupRow<'a> {
@@ -94,6 +96,15 @@ struct Metrics {
     gap: i32,
 }
 impl PopupKind {
+    fn sort_chrome(self) -> bool {
+        matches!(self, Self::Sort | Self::Language)
+    }
+    fn align_end(self) -> bool {
+        self == Self::File || self.sort_chrome()
+    }
+    fn checkmark(self, selected: bool) -> bool {
+        selected && self != Self::Sort
+    }
     fn metrics(self) -> Metrics {
         match self {
             Self::New => Metrics {
@@ -123,7 +134,7 @@ impl PopupKind {
                 item_radius: 12,
                 gap: 4,
             },
-            Self::Sort => Metrics {
+            Self::Sort | Self::Language => Metrics {
                 width: 192,
                 row: 32,
                 pad: 4,
@@ -172,7 +183,7 @@ impl Geometry {
         let pad = p(m.pad);
         let row_h = p(m.row);
         let div_h = p(m.div);
-        let width = if kind == PopupKind::Sort {
+        let width = if kind.sort_chrome() {
             p(m.width).min(available_w)
         } else {
             p(m.width).max(measured).min(p(385)).min(available_w)
@@ -204,7 +215,7 @@ impl Geometry {
         let above = anchor.top.saturating_sub(gap).saturating_sub(height);
         let flip =
             below.saturating_add(height) > work.bottom - border && above >= work.top + border;
-        let end = matches!(kind, PopupKind::File | PopupKind::Sort) && !point;
+        let end = kind.align_end() && !point;
         let anchor_x = if end { anchor.right } else { anchor.left };
         let start_x = if end {
             anchor_x.saturating_sub(width)
@@ -276,10 +287,25 @@ enum Outcome {
 #[derive(Default)]
 struct Input {
     hot: Option<usize>,
+    keyboard_focus: Option<usize>,
     press: Option<(u32, Option<usize>)>,
     offset: i32,
 }
 impl Input {
+    fn opened(kind: PopupKind, rows: &[PopupRow<'_>], geometry: &Geometry) -> Self {
+        if kind != PopupKind::Language {
+            return Self::default();
+        }
+        // Unlike Sort, the picker opens on the current setting, including
+        // when the chosen locale must be scrolled into a constrained menu.
+        let hot = rows.iter().position(|row| row.enabled && row.selected);
+        Self {
+            hot,
+            keyboard_focus: hot,
+            offset: hot.map_or(0, |index| geometry.reveal(index, 0)),
+            press: None,
+        }
+    }
     fn down(&mut self, button: u32, hit: Option<usize>) {
         // Only one complete press/release pair may commit a command.
         if self.press.is_none() {
@@ -304,17 +330,27 @@ impl Input {
     }
     fn next(&mut self, rows: &[PopupRow<'_>], geometry: &Geometry, direction: i32, edge: bool) {
         let n = rows.len() as i32;
-        let start = if edge || self.hot.is_none() {
+        let current = self.hot.or(self.keyboard_focus);
+        let start = if edge || current.is_none() {
             if direction > 0 { -1 } else { n }
         } else {
-            self.hot.unwrap_or(0) as i32
+            current.unwrap_or(0) as i32
         };
         self.hot = (1..=n)
             .map(|i| (start + i * direction).rem_euclid(n) as usize)
             .find(|&i| rows[i].enabled);
+        if self.keyboard_focus.is_some() {
+            self.keyboard_focus = self.hot;
+        }
         if let Some(i) = self.hot {
             self.offset = geometry.reveal(i, self.offset);
         }
+    }
+    fn mouse_move(&mut self, hit: Option<usize>) -> bool {
+        let next = hit.or(self.keyboard_focus);
+        let changed = self.hot != next;
+        self.hot = next;
+        changed
     }
     fn keyboard(
         &mut self,
@@ -329,7 +365,12 @@ impl Input {
             return (Outcome::Cancel, false);
         }
         if matches!(key, VK_RETURN | VK_SPACE) {
-            if !repeated && let Some(i) = self.hot.filter(|&i| rows[i].enabled) {
+            if !repeated
+                && let Some(i) = self
+                    .hot
+                    .or(self.keyboard_focus)
+                    .filter(|&i| rows[i].enabled)
+            {
                 return (Outcome::Pick(rows[i].id), false);
             }
         } else if matches!(key, VK_UP | VK_DOWN | VK_HOME | VK_END | VK_TAB) {
@@ -431,6 +472,15 @@ impl Layer {
                 ULW_ALPHA,
             ) != 0
         }
+    }
+    fn bgra_at(&self, x: i32, y: i32) -> Option<(u32, u8)> {
+        if !(0..self.w).contains(&x) || !(0..self.h).contains(&y) {
+            return None;
+        }
+        // The premultiplied BGRA DIB is already synchronized by apply_matte.
+        let index = (y as usize * self.w as usize + x as usize) * 4;
+        let [b, g, r, alpha] = unsafe { self.pixels.add(index).cast::<[u8; 4]>().read_unaligned() };
+        Some((u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16, alpha))
     }
 }
 impl Drop for Layer {
@@ -706,7 +756,7 @@ fn palette_roles(
     if !item.enabled {
         return (None, p.muted_label(), p.muted_label());
     }
-    if kind == PopupKind::Sort && item.selected {
+    if kind.sort_chrome() && item.selected {
         let ink = if p.high_contrast {
             p.active_text
         } else {
@@ -784,7 +834,7 @@ fn draw(
         } else {
             unsafe { SelectObject(dc, font.0) }
         };
-        let bold = (kind == PopupKind::Sort && rows.iter().any(|r| r.selected))
+        let bold = (kind.sort_chrome() && rows.iter().any(|r| r.selected))
             .then(|| Font(paint::font(dpi, 12, 700)));
         for (i, item) in rows.iter().enumerate() {
             let r = g.row(i, input.offset);
@@ -804,7 +854,7 @@ fn draw(
             let leading = item.icon.is_some() || matches!(kind, PopupKind::New | PopupKind::File);
             let inset = px(match kind {
                 PopupKind::New => 14,
-                PopupKind::File | PopupKind::Sort => 12,
+                PopupKind::File | PopupKind::Sort | PopupKind::Language => 12,
                 PopupKind::Filter => 7,
             });
             let icon_size = if kind == PopupKind::New { 18 } else { 16 };
@@ -824,13 +874,13 @@ fn draw(
                 }
                 label_x += px(icon_size + if kind == PopupKind::New { 12 } else { 10 });
             }
-            let check = item.selected && kind != PopupKind::Sort;
-            let trailing = if check || kind == PopupKind::Filter {
+            let check = kind.checkmark(item.selected);
+            let trailing = if check || matches!(kind, PopupKind::Filter | PopupKind::Language) {
                 px(24)
             } else {
                 0
             };
-            let selected_font = if kind == PopupKind::Sort && item.selected {
+            let selected_font = if kind.sort_chrome() && item.selected {
                 bold.as_ref().filter(|f| !f.0.is_null())
             } else {
                 None
@@ -1094,6 +1144,151 @@ fn still_owns_popup(owner: HWND, surface: HWND) -> bool {
     unsafe { GetForegroundWindow() == owner && IsWindow(owner) != 0 && GetCapture() == surface }
 }
 
+/// Read-only details of the actually presented layered HWND, collected only
+/// for the welcome's synthetic test. Coordinates (except dy/offset) are the
+/// final screen pose. This does not capture the screen, owner or editor.
+#[derive(Clone, Copy)]
+pub(super) struct PopupProof {
+    owner: HWND,
+    body: RECT,
+    pub hwnd: HWND,
+    pub panel: RECT,
+    pub row_count: usize,
+    pub row_height: i32,
+    pub offset: i32,
+    pub hot: Option<usize>,
+    pub selected: Option<usize>,
+    pub checkmarks: usize,
+    pub opacity: u8,
+    pub scale: f32,
+    pub dy: i32,
+    pub animated: bool,
+    pub palette: Palette,
+    pub pixels: Option<PopupPixels>,
+}
+#[derive(Clone, Copy)]
+pub(super) struct PopupPixels {
+    pub body: u32,
+    pub hot: Option<u32>,
+    pub rounded_corner_alpha: u8,
+}
+impl PopupPixels {
+    fn settled(layer: &Layer, g: &Geometry, input: &Input, pose: Pose) -> Option<Self> {
+        if pose != Pose::SHOWN {
+            return None;
+        }
+        // The padding has no text/pictogram, and the row sample at its
+        // center-right avoids the check lane, rounded edge and scrollbar.
+        let (body, _) = layer.bgra_at(g.panel.x + 2, g.panel.y + g.panel.h / 2)?;
+        let (_, rounded_corner_alpha) = layer.bgra_at(g.panel.x, g.panel.y)?;
+        let hot = input.hot.and_then(|index| {
+            let row = g.row(index, input.offset);
+            let x = row.right() - (g.row_h / 5).max(3);
+            let y = row.y + row.h / 2;
+            g.body
+                .contains(x, y)
+                .then(|| layer.bgra_at(x, y).map(|(rgb, _)| rgb))
+                .flatten()
+        });
+        Some(Self {
+            body,
+            hot,
+            rounded_corner_alpha,
+        })
+    }
+}
+impl PopupProof {
+    /// The visible portion of a row after the opening animation finishes.
+    pub(super) fn row_rect(self, index: usize) -> Option<RECT> {
+        if index >= self.row_count || self.opacity != 255 || self.scale != 1.0 || self.dy != 0 {
+            return None;
+        }
+        let y = self.body.top + index as i32 * self.row_height - self.offset;
+        let top = y.max(self.body.top);
+        let bottom = (y + self.row_height).min(self.body.bottom);
+        (top < bottom).then_some(RECT {
+            top,
+            bottom,
+            ..self.body
+        })
+    }
+}
+
+thread_local! {
+    static LANGUAGE_PROOF: Cell<Option<PopupProof>> = const { Cell::new(None) };
+}
+
+pub(super) fn language_proof(owner: HWND) -> Option<PopupProof> {
+    LANGUAGE_PROOF.with(|state| {
+        state
+            .get()
+            .filter(|proof| proof.owner == owner && still_owns_popup(owner, proof.hwnd))
+    })
+}
+
+struct ProofScope(PopupProof);
+impl ProofScope {
+    fn new(
+        owner: HWND,
+        hwnd: HWND,
+        g: &Geometry,
+        rows: &[PopupRow<'_>],
+        palette: Palette,
+        animated: bool,
+    ) -> Self {
+        let body = BoxPx::new(
+            g.placed.x + g.body.x - g.panel.x,
+            g.placed.y + g.body.y - g.panel.y,
+            g.body.w,
+            g.body.h,
+        );
+        Self(PopupProof {
+            owner,
+            hwnd,
+            panel: g.placed.rect(),
+            body: body.rect(),
+            row_count: rows.len(),
+            row_height: g.row_h,
+            offset: 0,
+            hot: None,
+            selected: rows.iter().position(|r| r.selected),
+            checkmarks: rows
+                .iter()
+                .filter(|r| PopupKind::Language.checkmark(r.selected))
+                .count(),
+            opacity: 0,
+            scale: 1.0,
+            dy: 0,
+            animated,
+            palette,
+            pixels: None,
+        })
+    }
+
+    fn show(&self, input: &Input, pose: Pose, pixels: Option<PopupPixels>) -> PopupProof {
+        let proof = PopupProof {
+            offset: input.offset,
+            hot: input.hot,
+            opacity: pose.opacity,
+            scale: pose.scale,
+            dy: pose.dy,
+            pixels,
+            ..self.0
+        };
+        LANGUAGE_PROOF.with(|state| state.set(Some(proof)));
+        proof
+    }
+}
+impl Drop for ProofScope {
+    fn drop(&mut self) {
+        LANGUAGE_PROOF.with(|state| {
+            if state.get().is_some_and(|proof| proof.hwnd == self.0.hwnd) {
+                state.set(None);
+            }
+        });
+    }
+}
+
 /// The calling owner must be active on this thread. A zero-sized screen RECT
 /// means existing context-menu coordinates, not client coordinates.
 pub(super) unsafe fn pick(
@@ -1103,6 +1298,21 @@ pub(super) unsafe fn pick(
     palette: Palette,
     kind: PopupKind,
     rows: &[PopupRow<'_>],
+) -> Option<usize> {
+    unsafe { pick_with_policy(owner, anchor, dpi, palette, kind, rows, Policy::Full, None) }
+}
+
+/// Same native popup, with the calling panel's additional motion preference.
+/// The caller may disable effects but may not override Windows or HC.
+pub(super) unsafe fn pick_with_policy(
+    owner: HWND,
+    anchor: RECT,
+    dpi: u32,
+    palette: Palette,
+    kind: PopupKind,
+    rows: &[PopupRow<'_>],
+    policy: Policy,
+    observer: Option<fn(HWND, PopupProof)>,
 ) -> Option<usize> {
     if owner.is_null()
         || rows.is_empty()
@@ -1118,10 +1328,10 @@ pub(super) unsafe fn pick(
     let dpi = dpi.clamp(72, 768);
     let font = Font(paint::font(
         dpi,
-        if kind == PopupKind::Sort { 12 } else { 13 },
+        if kind.sort_chrome() { 12 } else { 13 },
         match kind {
             PopupKind::New => 600,
-            PopupKind::Sort => 400,
+            PopupKind::Sort | PopupKind::Language => 400,
             _ => 500,
         },
     ));
@@ -1131,7 +1341,7 @@ pub(super) unsafe fn pick(
         anchor,
         work_area(&anchor, owner)?,
         dpi,
-        if kind == PopupKind::Sort {
+        if kind.sort_chrome() {
             0
         } else {
             width_for_rows(rows, &font, dpi, kind)
@@ -1144,11 +1354,11 @@ pub(super) unsafe fn pick(
     let signal = Signal(Cell::new(false));
     let popup = Popup::new(owner, &geometry, &layer, &signal)?;
     let surface = popup.0;
-    let mut input = Input::default();
+    let mut input = Input::opened(kind, rows, &geometry);
     draw(
         &mut layer, &geometry, rows, &input, kind, dpi, palette, &font,
     );
-    let animated = !palette.high_contrast && !reduce_motion();
+    let animated = policy == Policy::Full && !palette.high_contrast && !reduce_motion();
     let mut zoom = animated.then(|| Zoom::new(&layer)).flatten();
     let now = Instant::now();
     let mut started = animated.then_some(now);
@@ -1168,6 +1378,25 @@ pub(super) unsafe fn pick(
             return None;
         }
     }
+    let proof = observer
+        .filter(|_| kind == PopupKind::Language)
+        .map(|callback| {
+            (
+                ProofScope::new(owner, surface, &geometry, rows, palette, animated),
+                callback,
+            )
+        });
+    let presented = |layer: &Layer, input: &Input, pose| {
+        if let Some((proof, callback)) = &proof {
+            let frame = proof.show(
+                input,
+                pose,
+                PopupPixels::settled(layer, &geometry, input, pose),
+            );
+            callback(owner, frame);
+        }
+    };
+    presented(&layer, &input, rendered);
     let mut message = MSG::default();
     let mut postpone = None;
     let mut quit = None;
@@ -1214,6 +1443,7 @@ pub(super) unsafe fn pick(
                         break None;
                     };
                     rendered = shown;
+                    presented(&layer, &input, rendered);
                 }
                 if rendered.opacity == 0 && exit.buttons != 0 {
                     // Await the remaining complete captured click without
@@ -1258,9 +1488,7 @@ pub(super) unsafe fn pick(
                 outcome = input.up(button, at, rows);
             }
         } else if m == WM_MOUSEMOVE {
-            let next = hit().filter(|&i| rows[i].enabled);
-            redraw = input.hot != next;
-            input.hot = next;
+            redraw = input.mouse_move(hit().filter(|&i| rows[i].enabled));
         } else if m == WM_MOUSEWHEEL {
             let wheel = ((message.wParam >> 16) as u16 as i16) as i32;
             let next =
@@ -1298,6 +1526,7 @@ pub(super) unsafe fn pick(
                     break None;
                 };
                 rendered = shown;
+                presented(&layer, &input, rendered);
             }
         } else if !matches!(
             m,
@@ -1336,6 +1565,7 @@ pub(super) unsafe fn pick(
                     break None;
                 };
                 rendered = shown;
+                presented(&layer, &input, rendered);
             }
             closing = Some(exit);
             unsafe {
@@ -1354,8 +1584,10 @@ pub(super) unsafe fn pick(
                 break None;
             };
             rendered = shown;
+            presented(&layer, &input, rendered);
         }
     };
+    drop(proof);
     drop(popup);
     if let Some(m) = postpone {
         unsafe {
@@ -1405,6 +1637,7 @@ mod tests {
                 (PopupKind::File, 208, 32, 22),
                 (PopupKind::Filter, 160, 24, 17),
                 (PopupKind::Sort, 192, 32, 17),
+                (PopupKind::Language, 192, 32, 17),
             ] {
                 let anchor = RECT {
                     left: 80,
@@ -1418,14 +1651,7 @@ mod tests {
                 assert_eq!(g.row_h, p(h));
                 assert_eq!(g.radius, p(radius));
                 assert_eq!(g.placed.y, 57 + p(kind.metrics().gap));
-                assert_eq!(
-                    g.placed.x,
-                    if matches!(kind, PopupKind::File | PopupKind::Sort) {
-                        160 - p(w)
-                    } else {
-                        80
-                    }
-                );
+                assert_eq!(g.placed.x, if kind.align_end() { 160 - p(w) } else { 80 });
                 let at = g.row(1, 0);
                 assert_eq!(g.at(at.x + at.w / 2, at.y + at.h / 2, 0), Some(1));
                 assert_eq!(
@@ -1517,6 +1743,175 @@ mod tests {
                 palette_roles(p, PopupKind::Filter, &rows[0], false).0,
                 Some(expected)
             );
+        }
+    }
+
+    #[test]
+    fn language_menu_shares_sort_chrome_but_checks_only_the_current_locale() {
+        let mut rows = std::array::from_fn::<_, 11, _>(|i| row(i, true, false));
+        rows[10].selected = true;
+        let anchor = RECT {
+            left: 312,
+            right: 463,
+            top: 40,
+            bottom: 72,
+        };
+        for dpi in [96, 120, 144] {
+            let sort = Geometry::make(PopupKind::Sort, &rows, anchor, work(), dpi, 0).unwrap();
+            let lang =
+                Geometry::make(PopupKind::Language, &rows, anchor, work(), dpi, 950).unwrap();
+            assert_eq!(lang.placed, sort.placed);
+            assert_eq!(lang.panel, sort.panel);
+            assert_eq!(lang.body, sort.body);
+            assert_eq!(
+                (lang.shadow, lang.radius, lang.row_radius),
+                (sort.shadow, sort.radius, sort.row_radius)
+            );
+            for dark in [false, true] {
+                let p = Palette::standard(dark);
+                for hovered in [false, true] {
+                    for option in &rows {
+                        assert_eq!(
+                            palette_roles(p, PopupKind::Language, option, hovered),
+                            palette_roles(p, PopupKind::Sort, option, hovered)
+                        );
+                    }
+                }
+            }
+        }
+        assert!(!PopupKind::Sort.checkmark(true));
+        assert!(PopupKind::Language.checkmark(true));
+        assert!(!PopupKind::Language.checkmark(false));
+
+        let short = RECT {
+            bottom: 190,
+            ..work()
+        };
+        let geom = Geometry::make(PopupKind::Language, &rows, anchor, short, 96, 0).unwrap();
+        let mut input = Input::opened(PopupKind::Language, &rows, &geom);
+        assert_eq!(input.hot, Some(10));
+        assert!(!input.mouse_move(None)); // Pointer is still over the owner trigger.
+        assert_eq!(input.hot, Some(10));
+        assert!(input.offset > 0);
+        assert_eq!(geom.row(10, input.offset).bottom(), geom.body.bottom());
+        assert_eq!(
+            input.keyboard(&rows, &geom, VK_DOWN, false, false, false),
+            (Outcome::Keep, true)
+        );
+        assert_eq!((input.hot, input.offset), (Some(0), 0));
+        assert_eq!(
+            input.keyboard(&rows, &geom, VK_UP, false, false, false),
+            (Outcome::Keep, true)
+        );
+        assert_eq!(input.hot, Some(10));
+        assert_eq!(
+            input.keyboard(&rows, &geom, VK_RETURN, false, false, false),
+            (Outcome::Pick(10), false)
+        );
+        assert_eq!(
+            input.keyboard(&rows, &geom, VK_ESCAPE, false, false, false),
+            (Outcome::Cancel, false)
+        );
+    }
+
+    #[test]
+    fn language_fixture_proof_tracks_only_laid_out_rows_and_retires_on_close() {
+        let mut rows = std::array::from_fn::<_, 11, _>(|i| row(i, true, false));
+        rows[0].selected = true;
+        let g = Geometry::make(PopupKind::Language, &rows, RECT::default(), work(), 96, 0).unwrap();
+        let owner = 1usize as HWND;
+        let popup = 2usize as HWND;
+        let proof = ProofScope::new(owner, popup, &g, &rows, Palette::standard(true), true);
+        let input = Input::opened(PopupKind::Language, &rows, &g);
+        proof.show(
+            &input,
+            Pose {
+                opacity: 120,
+                scale: 0.97,
+                dy: 2,
+            },
+            None,
+        );
+        assert!(
+            LANGUAGE_PROOF
+                .with(Cell::get)
+                .unwrap()
+                .row_rect(0)
+                .is_none()
+        );
+        proof.show(&input, Pose::SHOWN, None);
+        let live = LANGUAGE_PROOF.with(Cell::get).unwrap();
+        assert_eq!(
+            (live.hot, live.selected, live.checkmarks),
+            (Some(0), Some(0), 1)
+        );
+        let first = live.row_rect(0).unwrap();
+        assert_eq!((first.left, first.top), (g.placed.x + 4, g.placed.y + 4));
+        assert_eq!(first.bottom - first.top, 32);
+        assert!(live.row_rect(rows.len()).is_none());
+        drop(proof);
+        assert!(LANGUAGE_PROOF.with(Cell::get).is_none());
+    }
+
+    #[test]
+    fn language_layer_has_the_sort_matte_and_paints_a_real_trailing_check() {
+        let mut rows = [row(0, true, false), row(1, true, false)];
+        rows[0].selected = true;
+        for dpi in [96, 144] {
+            for dark in [false, true] {
+                let palette = Palette::standard(dark);
+                let g = Geometry::make(PopupKind::Language, &rows, RECT::default(), work(), dpi, 0)
+                    .unwrap();
+                let surface = || {
+                    Layer::new(g.panel.w + g.shadow * 2, g.panel.h + g.shadow * 2)
+                        .expect("bounded offscreen native surface")
+                };
+                let (mut lang, mut sort) = (surface(), surface());
+                let f = Font(paint::font(dpi, 12, 400));
+                let input = Input {
+                    hot: Some(1),
+                    ..Input::default()
+                };
+                draw(
+                    &mut lang,
+                    &g,
+                    &rows,
+                    &input,
+                    PopupKind::Language,
+                    dpi,
+                    palette,
+                    &f,
+                );
+                draw(
+                    &mut sort,
+                    &g,
+                    &rows,
+                    &input,
+                    PopupKind::Sort,
+                    dpi,
+                    palette,
+                    &f,
+                );
+                let sampled = PopupPixels::settled(&lang, &g, &input, Pose::SHOWN).unwrap();
+                let baseline = PopupPixels::settled(&sort, &g, &input, Pose::SHOWN).unwrap();
+                assert_eq!(sampled.body, palette.by_theme(0xffffff, 0x141518));
+                assert_eq!(sampled.hot, Some(palette.by_theme(0xf1f1f1, 0x1f2124)));
+                assert!(sampled.rounded_corner_alpha < 255);
+                assert_eq!(
+                    (sampled.body, sampled.hot, sampled.rounded_corner_alpha),
+                    (baseline.body, baseline.hot, baseline.rounded_corner_alpha)
+                );
+
+                let selected = g.row(0, 0);
+                let right = selected.right() - paint::px(dpi, 12);
+                let left = right - paint::px(dpi, 17);
+                assert!(
+                    (selected.y..selected.bottom()).any(
+                        |y| (left..right).any(|x| { lang.bgra_at(x, y) != sort.bgra_at(x, y) })
+                    ),
+                    "the check was not present in the selected pixel lane"
+                );
+            }
         }
     }
 
