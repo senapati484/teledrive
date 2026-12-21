@@ -1023,6 +1023,43 @@ impl State {
                     self.dispatch(h, Action::Backup(BackupRequest::Exclusions(patterns)));
                 }
             }
+            SettingsHit::BackupEnterPath
+                if frame.ready
+                    && !frame.busy
+                    && frame.backup.view.is_some()
+                    && !frame.backup.running =>
+            {
+                // Allow one extra unit so an oversized paste never becomes a valid prefix.
+                // SAFETY: this UI thread owns h for the lifetime of the modal prompt.
+                let Some(value) = (unsafe {
+                    prompt(
+                        h,
+                        self.depth,
+                        lang.text("Add backup folder", "Добавить папку для копирования"),
+                        lang.text(
+                            r"Local folder, e.g. C:\Photos",
+                            r"Локальная папка, например C:\Фото",
+                        ),
+                        "",
+                        false,
+                        false,
+                        None,
+                        4097,
+                    )
+                }) else {
+                    return;
+                };
+                let Some(path) = manual_backup_path(&value) else {
+                    self.error = lang
+                        .text(
+                            "Enter an absolute path to a local folder.",
+                            "Укажите полный путь к локальной папке.",
+                        )
+                        .into();
+                    return;
+                };
+                self.dispatch(h, Action::Backup(BackupRequest::Add(path)));
+            }
             SettingsHit::BackupAddRoot if frame.backup.view.is_some() && !frame.backup.running => {
                 if let Some(path) = choose_backup_source(
                     h,
@@ -1235,6 +1272,21 @@ fn upload_drive_root(selected: &Path) -> Option<[u16; 4]> {
     ordinary_folder.then_some([u16::from(letter), b':' as u16, b'\\' as u16, 0])
 }
 
+fn manual_backup_path(value: &str) -> Option<PathBuf> {
+    if value.len() > 4096 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let value = value.trim();
+    let path = value
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(value);
+    let folder = PathBuf::from(path);
+    // The backup engine reopens and validates the drive and every component.
+    upload_drive_root(&folder)?;
+    Some(folder)
+}
+
 unsafe fn choose_backup_source(h: HWND, title: &str) -> Option<PathBuf> {
     choose_filesystem_folder(h, title, 0)
 }
@@ -1306,6 +1358,25 @@ unsafe fn copy_text(h: HWND, value: &str) -> bool {
 #[cfg(test)]
 mod folder_picker_tests {
     use super::*;
+
+    #[test]
+    fn manual_backup_accepts_explorer_quotes_but_not_partial_or_remote_paths() {
+        assert_eq!(
+            manual_backup_path(r#""D:\Мои фото\2026""#),
+            Some(PathBuf::from(r"D:\Мои фото\2026"))
+        );
+        for invalid in [
+            r"C:\",
+            r"C:folder",
+            r"..\Photos",
+            r"\\host\share\photos",
+            r"C:\a\..\b",
+            "C:\\a\nb",
+        ] {
+            assert!(manual_backup_path(invalid).is_none());
+        }
+        assert!(manual_backup_path(&format!("C:\\{}", "x".repeat(4094))).is_none());
+    }
 
     #[test]
     fn shell_cancel_or_invalid_output_never_produces_a_folder() {

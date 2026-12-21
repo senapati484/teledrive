@@ -67,6 +67,7 @@ pub enum SettingsHit {
     SetNotificationsBackgroundOnly(bool),
     TestNotification,
     BackupAddRoot,
+    BackupEnterPath,
     BackupExclusions,
     BackupRepair,
     BackupMirror(Option<i64>),
@@ -1450,7 +1451,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let row_h = p(44);
         let rows_h = row_h * backup.sources.len().max(1).min(MAX_VISIBLE_BACKUP_SOURCES) as i32;
         let body = p(86);
-        let h = body + rows_h + p(65);
+        let stacked = self.w < p(420);
+        let h = body + rows_h + p(if stacked { 107 } else { 65 });
         self.begin_card(
             settings_text(
                 lang,
@@ -1520,19 +1522,31 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.r(
                 p(24),
                 body + rows_h + p(14),
-                p(150).min(self.w - p(48)),
+                if stacked { self.w - p(48) } else { p(150) },
                 p(32),
             ),
             add,
             (editable && !at_limit).then_some(SettingsHit::BackupAddRoot),
             false,
         );
+        let second = if stacked {
+            self.r(p(24), body + rows_h + p(56), self.w - p(48), p(32))
+        } else {
+            self.r(p(182), body + rows_h + p(14), self.w - p(206), p(32))
+        };
         if at_limit {
             self.items.text(
-                self.r(p(182), body + rows_h + p(14), self.w - p(206), p(32)),
+                second,
                 lang.text("Source folder limit reached.", "Достигнут лимит папок."),
                 Type::Small,
                 Tone::Secondary,
+            );
+        } else {
+            self.action_button(
+                second,
+                lang.text("Enter path manually", "Ввести путь вручную"),
+                editable.then_some(SettingsHit::BackupEnterPath),
+                false,
             );
         }
         self.y += h + p(20);
@@ -6105,6 +6119,7 @@ mod tests {
         assert!(hits.contains(&SettingsHit::BackupRemoveRoot(15)));
         assert!(!hits.contains(&SettingsHit::BackupRemoveRoot(0)));
         assert!(hits.contains(&SettingsHit::BackupAddRoot));
+        assert!(hits.contains(&SettingsHit::BackupEnterPath));
         assert!(hits.contains(&SettingsHit::BackupOnChange));
         assert!(hits.contains(&SettingsHit::BackupExclusions));
         assert!(hits.contains(&SettingsHit::BackupRepair));
@@ -6160,6 +6175,7 @@ mod tests {
             SettingsHit::BackupRunNow
                 | SettingsHit::BackupSetSchedule(_)
                 | SettingsHit::BackupAddRoot
+                | SettingsHit::BackupEnterPath
                 | SettingsHit::BackupRemoveRoot(_)
         )));
         backup.cancelling = true;
@@ -6236,6 +6252,31 @@ mod tests {
                 "missing report field {expected}"
             );
         }
+    }
+
+    #[test]
+    fn folder_limit_blocks_both_source_entry_methods() {
+        let mut backup = example_backup();
+        backup.sources.resize(5, backup.sources[0].clone());
+        let layout = SettingsLayout::new_with_backup(
+            Rect::new(0, 0, 480, 1600),
+            96,
+            Section::Backup,
+            0,
+            &snapshot(),
+            PanelCaps::default(),
+            Some(&backup),
+        );
+        assert!(
+            layout
+                .targets()
+                .iter()
+                .any(|t| matches!(t.hit, SettingsHit::BackupRemoveRoot(_)))
+        );
+        assert!(!layout.targets().iter().any(|t| matches!(
+            t.hit,
+            SettingsHit::BackupAddRoot | SettingsHit::BackupEnterPath
+        )));
     }
 
     #[test]

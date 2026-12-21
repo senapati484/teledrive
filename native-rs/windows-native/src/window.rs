@@ -4353,7 +4353,7 @@ unsafe extern "system" fn prompt_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     if msg == WM_CLOSE || msg == WM_COMMAND && matches!(w as u16, 1 | 2) {
         if let Ok(mut a) = (&*p).try_borrow_mut() {
             if msg == WM_COMMAND && w as u16 == 1 && !a.read_only {
-                a.value = read_edit(a.edit, 1024);
+                a.value = read_edit(a.edit, 4097);
                 if a.value.trim().is_empty() {
                     return 0;
                 }
@@ -4373,7 +4373,17 @@ unsafe fn input_dialog(
     preset: &str,
     secure: bool,
 ) -> Option<String> {
-    prompt(owner, dpi, title, caption, preset, secure, false, None)
+    prompt(
+        owner,
+        dpi,
+        title,
+        caption,
+        preset,
+        secure,
+        false,
+        None,
+        if secure { 1024 } else { 255 },
+    )
 }
 type PreviewObserver = unsafe fn(HWND, HWND, HWND);
 unsafe fn prompt(
@@ -4385,6 +4395,7 @@ unsafe fn prompt(
     secure: bool,
     read_only: bool,
     observe: Option<PreviewObserver>,
+    edit_limit: usize,
 ) -> Option<String> {
     let px = |v| paint::px(dpi, v);
     let p = Box::new(RefCell::new(Prompt {
@@ -4508,7 +4519,7 @@ unsafe fn prompt(
         return None;
     }
     if !read_only {
-        SendMessageW(edit, EM_SETLIMITTEXT, if secure { 1024 } else { 255 }, 0);
+        SendMessageW(edit, EM_SETLIMITTEXT, edit_limit, 0);
     }
     EnableWindow(owner, 0);
     ShowWindow(h, SW_SHOW);
