@@ -6,15 +6,15 @@ uses HWND, native controls/dialogs and GDI rather than a browser engine.
 
 | Original settings page | Visible and usable now | Persistence / missing behavior |
 | --- | --- | --- |
-| Telegram Account | Current session, existing sign-in/out, current channel info when supplied | Existing isolated client session. No multiple saved accounts, channel discovery or rebind UI. |
-| Device Backup | Select/remove local source folders, local run/cancel, fixed output folder, counters, Off/6/12/24-hour cadence while the app runs; browse existing catalog backups separately | Configuration and journal persist in the protected per-user local profile. Unchanged files are skipped and past object bytes kept. Local copies are not encrypted, never leave this computer, and source files are never erased. No watch-on-change, remote runner, automatic restore, or exclusions editor. |
-| Security & App Lock | Original sections and explicit native availability | No device-credential/passcode lock, inactivity watcher or privacy shield. The original Windows backend also reports its biometric command unavailable; a real Windows Hello gate and an interactive Windows Hello fixture are required before enabling or claiming a native device-credential unlock. |
+| Telegram Account | Sign in/out, open another isolated profile, copy channel ID, sync and change the storage channel by ID or private link | Accounts open in separate windows. Switching verifies the target catalog; it does not migrate files. |
+| Device Backup | Source folders, exclusions, manual and scheduled runs, change detection, cancellation, counters, repair, optional Telegram mirror | Scheduling runs while the app is open. Local snapshots are not encrypted. Deleting verified originals bypasses the Recycle Bin and requires separate consent. |
+| Security & App Lock | Windows Hello, PIN or password, change passcode, idle and minimize policies, lock now and privacy shield | Per-profile window lock, not disk encryption. Hello requires device support and enrollment; interactive verification needs a real Windows session. |
 | General | Windows launch-at-login state, start in tray, notifications, background-only notifications and test button when shell can accept requests | Windows startup entry is OS-owned; the other preferences are saved per profile. A submitted toast may still be suppressed by Windows. |
-| Network & Proxy | Native anonymous SOCKS5 form (standard and Telegram SOCKS URLs), actual CONNECT test, explicit direct route, and panel available before/without successful Telegram authorization | Per-profile atomic choice under the profile lock, effective on restart. A failed test does not alter the save or silently switch to Direct. Existing `TELEDRIVE_SOCKS5` is inherited only when no native choice exists. MTProto/HTTP/native SOCKS authentication, automatic fallback, and overriding a failed test are not supported. |
+| Network & Proxy | Manual entry and link import for SOCKS5, HTTP(S) and MTProto, authenticated proxies, test and save, explicit direct route, pre-login access | Credentials use per-user Windows DPAPI. Retry or reopen to apply. A failed test retains the old route unless explicitly overridden. Direct disables inheritance from `TELEDRIVE_SOCKS5`. |
 | Appearance | System, light and dark preview tiles | Real native theme setting with Windows High Contrast override, saved in profile. |
 | Language | All 11 original language choices and original settings labels | Saved per profile. Shared original labels use pinned translations; new native-only messages may fall back to English. |
-| Storage | Live catalog counters, cloud channel ID when present, manual sync and cadence for an authenticated live profile | Interval saved and used by the native worker; offline mode never syncs. No channel migration, recovery or orphan mutation UI. |
-| About | Actual version, fixed upstream links | Opens deliberate clicks in OS default browser; no native update feed or automatic update. |
+| Storage | Catalog totals, recalculate via sync, sync cadence, channel switching and paged recovery of missing files | Offline mode never syncs. Restoring selected items requires write access and confirmation; existing files are kept. |
+| About | Actual version, project links, native change history and successful Windows builds | Opens links in the default browser. No automatic installation. |
 
 The Storage footer in the Drive sidebar is a separate, opaque card with
 reserved space; it is not the Settings > Storage page. Toolbar geometry and
@@ -38,9 +38,9 @@ The Windows CI suite uses a disposable offline profile. It does not connect
 Telegram, change registry startup entries, display test desktop
 notifications, capture the desktop, or exercise a physical DPI switch.
 
-Network-specific tests use a scripted loopback SOCKS5 peer which never
-forwards a socket or uses an API key/account. They test a real CONNECT
-handshake, rejection, time limit, configuration persistence and profile
+Network-specific tests use scripted loopback SOCKS5, HTTP and MTProto peers
+without a Telegram account. They test handshakes, authentication,
+rejection, time limits, configuration persistence and profile
 recovery, not Telegram login, a user's proxy, home DC reachability, or
 the authenticity of a gateway. The packaged GUI's offline smoke and
 these synthetic network checks are separate.
