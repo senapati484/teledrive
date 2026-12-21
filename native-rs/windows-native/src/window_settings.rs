@@ -928,6 +928,16 @@ impl State {
                     self.dispatch(h, Action::SetLanguage(lang));
                 }
             }
+            SettingsHit::RecalculateStorage
+                if self.settings.active == Section::Storage
+                    && frame.mode.is_telegram()
+                    && frame.permits("refresh")
+                    && !frame.busy
+                    && !frame.backup.running =>
+            {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::RecalculateStorage)
+            }
             SettingsHit::SyncNow
                 if frame.mode.is_telegram() && frame.permits("refresh") && !frame.busy =>
             {

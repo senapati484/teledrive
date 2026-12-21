@@ -44,6 +44,7 @@ pub enum SettingsHit {
     SetTheme(Theme),
     SetLanguage(&'static str),
     SyncNow,
+    RecalculateStorage,
     SetSyncInterval(u32),
     ShowBackups,
     TelegramSignIn,
@@ -1043,6 +1044,9 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 }
                 if section == Section::Storage {
                     self.usage();
+                    if let Some(message) = self.s.storage_notice {
+                        self.notice(message);
+                    }
                     self.recovery_results();
                 }
                 let list = rows(section);
@@ -2660,7 +2664,15 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             "copy_channel" if self.c.copy_channel => {
                 self.confirmed_channel().map(SettingsHit::CopyChannelId)
             }
-            "sync_now" | "storage_recalculate"
+            "storage_recalculate"
+                if self.c.sync_now
+                    && self.s.mode.is_telegram()
+                    && self.s.permits("sync")
+                    && !self.s.backup.running =>
+            {
+                Some(SettingsHit::RecalculateStorage)
+            }
+            "sync_now"
                 if self.c.sync_now && self.s.mode.is_telegram() && self.s.permits("sync") =>
             {
                 Some(SettingsHit::SyncNow)
@@ -2886,7 +2898,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         Some(SettingsHit::LockNow) => lang.text("Lock", "Заблокировать"),
                         Some(SettingsHit::LockMethod(_)) => lang.text("Change", "Изменить"),
                         Some(SettingsHit::TelegramSignIn) => lang.text("Connect", "Подключить"),
-                        Some(SettingsHit::SyncNow) if row.key == "storage_recalculate" => {
+                        Some(SettingsHit::RecalculateStorage) => {
                             lang.text("Recalculate", "Пересчитать")
                         }
                         Some(SettingsHit::SyncNow) => lang.text("Sync now", "Синхр."),
@@ -2897,6 +2909,16 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         Some(SettingsHit::CheckUpdates) => lang.text("Check", "Проверить"),
                         Some(SettingsHit::OpenLink(_)) => lang.text("Open", "Открыть"),
                         _ if self.s.busy => lang.text("Busy", "Занято"),
+                        _ if self.s.backup.running
+                            && matches!(
+                                row.key,
+                                "storage_recalculate"
+                                    | "change_channel"
+                                    | "telegram_account_switch"
+                            ) =>
+                        {
+                            lang.text("Backup running", "Идёт копирование")
+                        }
                         _ if row.key == "storage_recovery" => {
                             lang.text("Write access required", "Нужна запись")
                         }
@@ -5687,6 +5709,43 @@ mod tests {
         assert!(texts.contains(&"From the app environment"));
         assert!(texts.contains(&"Saved for next launch"));
         assert!(texts.contains(&"Direct"));
+    }
+
+    #[test]
+    fn storage_recalculation_is_separate_from_sync_and_never_interrupts_backup() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramReadOnly;
+        s.capabilities.refresh = true;
+        let caps = PanelCaps {
+            sync_now: true,
+            ..Default::default()
+        };
+        let hits = |s: &Snapshot| {
+            SettingsLayout::new(
+                Rect::new(0, 0, 1100, 2200),
+                96,
+                Section::Storage,
+                0,
+                s,
+                caps,
+            )
+            .targets()
+            .iter()
+            .map(|t| t.hit)
+            .collect::<Vec<_>>()
+        };
+        let actions = hits(&s);
+        assert!(actions.contains(&SettingsHit::RecalculateStorage));
+        assert!(actions.contains(&SettingsHit::SyncNow));
+        assert!(!actions.contains(&SettingsHit::ScanRecovery));
+        s.mode = Mode::TelegramWritable;
+        s.capabilities.restore = true;
+        assert!(hits(&s).contains(&SettingsHit::ScanRecovery));
+        s.backup.running = true;
+        assert!(!hits(&s).contains(&SettingsHit::RecalculateStorage));
+        s.backup.running = false;
+        s.busy = true;
+        assert!(!hits(&s).contains(&SettingsHit::RecalculateStorage));
     }
 
     #[test]

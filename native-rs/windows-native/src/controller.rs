@@ -1418,7 +1418,7 @@ async fn run_actor(
             }
         }
         let io = action.is_io();
-        let refresh = matches!(action, Action::Refresh);
+        let refresh = matches!(action, Action::Refresh | Action::RecalculateStorage);
         let transfer = match &action {
             Action::Upload(_) | Action::UploadFolder(_) => Some(TransferNotice::Uploaded),
             Action::Download { .. } | Action::DownloadSelection { .. } => {
@@ -2386,8 +2386,50 @@ async fn io_action(
             .await?;
             Ok(lang.text("Language saved", "Язык сохранён").into())
         }
-        Action::ScanRecovery => {
+        Action::RecalculateStorage | Action::ScanRecovery => {
+            let recalculate = matches!(action, Action::RecalculateStorage);
+            if recalculate {
+                permits(m, "refresh")?;
+                if !m.frame.mode.is_telegram() || m.frame.backup.running {
+                    return Err(l
+                        .text(
+                            "Wait for backup to finish and connect to Telegram.",
+                            "Дождитесь завершения копирования и подключитесь к Telegram.",
+                        )
+                        .into());
+                }
+            }
             m.frame.recovery = None;
+            m.frame.storage_notice = None;
+            if recalculate {
+                let loaded = m.frame.catalog_loaded;
+                if let Err(error) = sync_catalog(session, m).await {
+                    m.frame.catalog_loaded = loaded;
+                    m.frame.storage_notice = Some(l.text(
+                        "Could not refresh the complete catalog. Try again.",
+                        "Не удалось обновить каталог целиком. Повторите попытку.",
+                    ));
+                    return Err(error);
+                }
+                if !m.frame.capabilities.restore {
+                    m.frame.storage_notice = Some(l.text(
+                        "Totals updated. A recovery scan requires write access.",
+                        "Объём пересчитан. Для поиска пропущенных файлов нужна запись.",
+                    ));
+                    return Ok(String::new());
+                }
+            }
+            m.frame.storage_notice = Some(if recalculate {
+                l.text(
+                    "Totals updated, but the recovery scan failed. Retry the scan.",
+                    "Объём пересчитан, но поиск файлов не завершён. Повторите поиск.",
+                )
+            } else {
+                l.text(
+                    "Could not scan. Sync and check write access.",
+                    "Поиск не выполнен. Синхронизируйте каталог и проверьте право записи.",
+                )
+            });
             let mut result = session
                 .command(json!({"action":"windows_scan_recovery"}))
                 .await
@@ -2409,6 +2451,7 @@ async fn io_action(
                 .into(),
                 ..Default::default()
             });
+            m.frame.storage_notice = None;
             Ok(String::new())
         }
         Action::RestoreMissing(shown) => {
@@ -2454,6 +2497,7 @@ async fn io_action(
             Ok(String::new())
         }
         Action::SwitchChannel(target) => {
+            m.frame.storage_notice = None;
             m.frame.recovery = None;
             permits(m, "refresh")?;
             let failed = l.text("Choose your own private channel with a complete TeleDrive index. The current drive was not changed.", "Нужен ваш личный закрытый канал с полным индексом TeleDrive. Текущий диск не изменён.");

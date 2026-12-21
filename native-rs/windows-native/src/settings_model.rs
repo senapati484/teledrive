@@ -928,8 +928,8 @@ const STORAGE: &[SettingRow] = &[
         "storage.recalculate",
         "Recalculate from Telegram history",
         "Пересчитать по истории Telegram",
-        "Read the channel history again and count files in the latest complete index.",
-        "Заново прочитать историю канала и пересчитать файлы по последнему полному индексу."
+        "Refresh totals and, with write access, look for files missing from the catalog.",
+        "Обновить объём и при наличии права записи найти файлы вне каталога."
     ),
     row!(
         "storage_recovery",

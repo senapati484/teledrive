@@ -609,6 +609,7 @@ pub struct Snapshot {
     pub channel_start: usize,
     /// Localized outcome of channel discovery or selection.
     pub channel_notice: Option<&'static str>,
+    pub storage_notice: Option<&'static str>,
     /// Result of an explicit check for a successful native Windows build.
     pub latest_build: Option<Result<u64, std::io::ErrorKind>>,
     pub recovery: Option<Recovery>,
@@ -678,6 +679,7 @@ impl Snapshot {
             channel_choices: None,
             channel_start: 0,
             channel_notice: None,
+            storage_notice: None,
             latest_build: None,
             native_write_notice: None,
             backup: BackupSnapshot::default(),
@@ -793,6 +795,8 @@ pub enum Action {
     /// Read the public workflow status without modifying the installed build.
     CheckUpdates,
     ScanRecovery,
+    /// Refresh totals and offer a verified recovery preview without writing.
+    RecalculateStorage,
     SelectRecovery(usize),
     SelectRecoveryGroup(usize),
     SelectAllRecovery,
@@ -915,6 +919,7 @@ impl Action {
                 | Self::SwitchChannel(_)
                 | Self::ListChannels
                 | Self::ScanRecovery
+                | Self::RecalculateStorage
                 | Self::RestoreMissing(_)
                 | Self::SetDesktopPreference(_, _)
                 | Self::ConfigureTelegram { .. }
@@ -981,6 +986,7 @@ impl Model {
         self.frame.channel_choices = None;
         self.frame.channel_start = 0;
         self.frame.channel_notice = None;
+        self.frame.storage_notice = None;
         self.frame.scope = scope;
         self.frame.query.clear();
         self.frame.preview = None;
