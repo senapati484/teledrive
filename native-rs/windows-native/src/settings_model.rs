@@ -701,14 +701,14 @@ const GENERAL: &[SettingRow] = &[
     row!(
         "notification_permission",
         "notifications",
-        Information,
+        Action,
         Conditional,
         None,
         "general.notifications.title",
         "Windows notification permission",
         "Разрешение уведомлений Windows",
-        "OS permission is separate from an application switch.",
-        "Системное разрешение не равно переключателю приложения."
+        "Open Windows notification settings to check delivery.",
+        "Проверьте параметры уведомлений в Windows."
     ),
     row!(
         "notification_test",
@@ -1156,6 +1156,7 @@ pub fn group_label(group: &str, language: Language) -> &'static str {
 /// Fixed, non-secret URLs suitable for an explicitly clicked external link.
 pub fn link_for(key: &str) -> Option<&'static str> {
     match key {
+        "notification_permission" => Some("ms-settings:notifications"),
         "whats_new" => Some(
             "https://github.com/saymonpolicity/RE-TeleDrive/commits/folio-native/native-rs/windows-native/",
         ),

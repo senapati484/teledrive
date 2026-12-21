@@ -24,9 +24,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    desktop_platform::{
-        AutostartState, LaunchMode, NotificationAvailability, NotificationKind, NotificationOutcome,
-    },
+    desktop_platform::{AutostartState, LaunchMode, NotificationKind, NotificationOutcome},
     settings_model::{self, Section},
     settings_panel::{
         PanelCaps, PanelFeedback, ScrollWarmStep, SettingsHit, SettingsLayout,
@@ -361,10 +359,8 @@ impl State {
         let s = self.ctl.snapshot();
         let live = s.mode.is_telegram() && s.auth == Auth::Ready;
         let tray = self.desktop.tray.is_some() && !self.smoke;
-        let notify = section == Section::General
-            && tray
-            && crate::desktop_platform::notification_status()
-                != NotificationAvailability::Unavailable;
+        let notification_status = (section == Section::General && !self.smoke)
+            .then(crate::desktop_platform::notification_status);
         let storage = s.storage_summary;
         let caps = PanelCaps {
             lock_method: self.policy.method(),
@@ -397,10 +393,9 @@ impl State {
                 self.settings.auto_start
             },
             start_minimized: tray.then_some(s.desktop.start_minimized),
-            notifications_enabled: notify.then_some(s.desktop.notifications_enabled),
-            notifications_background_only: notify
-                .then_some(s.desktop.notifications_background_only),
-            notification_test: notify,
+            notifications_enabled: tray.then_some(s.desktop.notifications_enabled),
+            notifications_background_only: tray.then_some(s.desktop.notifications_background_only),
+            notification_status,
         };
         let synthetic_backup = self.smoke_settings_scroll_only && section == Section::Backup;
         let backup = s
@@ -1038,8 +1033,8 @@ impl State {
                             "Windows сейчас скрывает уведомления",
                         ),
                         _ => lang.text(
-                            "Windows notifications are unavailable",
-                            "Уведомления Windows недоступны",
+                            "Could not submit the test. Check Windows notification settings.",
+                            "Не удалось отправить тест. Проверьте параметры уведомлений Windows.",
                         ),
                     }
                     .into();

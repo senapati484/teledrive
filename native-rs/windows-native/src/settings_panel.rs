@@ -1,6 +1,7 @@
 //! Native rendering of the pinned upstream SettingsPage (GPL-3.0).
 //! Geometry, painting and hit targets are shared; effects belong to the host.
 use crate::{
+    desktop_platform::NotificationAvailability,
     icons::Icon,
     paint::{Rect, px},
     settings_model::{
@@ -110,7 +111,7 @@ pub struct PanelCaps {
     pub start_minimized: Option<bool>,
     pub notifications_enabled: Option<bool>,
     pub notifications_background_only: Option<bool>,
-    pub notification_test: bool,
+    pub notification_status: Option<NotificationAvailability>,
 }
 impl Default for PanelCaps {
     fn default() -> Self {
@@ -137,7 +138,7 @@ impl Default for PanelCaps {
             start_minimized: None,
             notifications_enabled: None,
             notifications_background_only: None,
-            notification_test: false,
+            notification_status: None,
         }
     }
 }
@@ -2403,7 +2404,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 .c
                 .lock_method
                 .map(|method| SettingsHit::LockMethod(Some(method))),
-            "notification_test" if self.c.notification_test && self.s.ready => {
+            "notification_test" if self.c.notifications_enabled.is_some() && self.s.ready => {
                 Some(SettingsHit::TestNotification)
             }
             "copy_channel" if self.c.copy_channel => {
@@ -2463,7 +2464,24 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 }
             };
             let title = present(row.title.get(lang));
-            let current = if row.key == "active_channel" {
+            let current = if row.key == "notification_permission" {
+                self.c.notification_status.map(|status| {
+                    match status {
+                    NotificationAvailability::Available => lang.text(
+                        "Windows is accepting notifications. Check app permissions in Settings.",
+                        "Windows принимает уведомления. Проверьте разрешения в параметрах системы.",
+                    ),
+                    NotificationAvailability::Suppressed => lang.text(
+                        "Windows is currently suppressing notifications.",
+                        "Windows сейчас скрывает уведомления.",
+                    ),
+                    NotificationAvailability::Unavailable => lang.text(
+                        "Could not read the notification status. Check Windows Settings.",
+                        "Не удалось узнать статус. Проверьте параметры Windows.",
+                    ),
+                }.to_owned()
+                })
+            } else if row.key == "active_channel" {
                 self.confirmed_channel().map(|id| {
                     format!(
                         "{}: {id}",
@@ -5699,7 +5717,7 @@ mod tests {
             start_minimized: Some(true),
             notifications_enabled: Some(false),
             notifications_background_only: Some(false),
-            notification_test: true,
+            notification_status: Some(NotificationAvailability::Available),
             ..Default::default()
         };
         let l = SettingsLayout::new(rect, 96, Section::General, 0, &s, c);
@@ -5751,6 +5769,59 @@ mod tests {
                 .any(|t| matches!(t.hit, SettingsHit::SetAutostart(_)))
         );
     }
+    #[cfg(windows)]
+    #[test]
+    fn general_shows_shell_state_and_opens_windows_settings_even_if_delivery_is_suppressed() {
+        let mut s = snapshot();
+        s.language = Language::Russian;
+        for (status, text) in [
+            (
+                NotificationAvailability::Available,
+                "Windows принимает уведомления",
+            ),
+            (
+                NotificationAvailability::Suppressed,
+                "Windows сейчас скрывает уведомления",
+            ),
+            (
+                NotificationAvailability::Unavailable,
+                "Проверьте параметры Windows",
+            ),
+        ] {
+            let caps = PanelCaps {
+                visit_source: true,
+                notification_status: Some(status),
+                ..Default::default()
+            };
+            let panel = SettingsLayout::new(
+                Rect::new(0, 0, 1100, 950),
+                96,
+                Section::General,
+                0,
+                &s,
+                caps,
+            );
+            assert!(
+                panel
+                    .body_items
+                    .iter()
+                    .any(|item| matches!(item, Item::Text(_, value, ..) if value.contains(text)))
+            );
+            assert!(
+                panel
+                    .targets()
+                    .iter()
+                    .any(|t| t.hit == SettingsHit::OpenLink("ms-settings:notifications"))
+            );
+            assert!(
+                !panel
+                    .targets()
+                    .iter()
+                    .any(|t| t.hit == SettingsHit::TestNotification)
+            );
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn gdi_draws_all_sections_without_painting_outside_the_settings_client() {
