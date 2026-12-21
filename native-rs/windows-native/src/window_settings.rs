@@ -1000,26 +1000,39 @@ impl State {
             SettingsHit::BackupRepair if frame.backup.view.is_some() && !frame.backup.running => {
                 self.dispatch(h, Action::Backup(BackupRequest::Repair));
             }
-            SettingsHit::BackupExclusions if !frame.backup.running => {
+            SettingsHit::BackupRemoveExclusion(i) if !frame.busy && !frame.backup.running => {
                 if let Some(view) = frame.backup.view.as_ref()
-                    && let Some(rules) = input_dialog(
+                    && i < view.exclusions.len()
+                {
+                    let mut patterns = view.exclusions.clone();
+                    patterns.remove(i);
+                    self.dispatch(h, Action::Backup(BackupRequest::Exclusions(patterns)));
+                }
+            }
+            SettingsHit::BackupExclusions if !frame.busy && !frame.backup.running => {
+                if let Some(view) = frame.backup.view.as_ref()
+                    && view.exclusions.len() < 20
+                    && let Some(rule) = input_dialog(
                         h,
                         self.depth,
                         lang.text("Backup exclusions", "Исключения"),
                         lang.text(
-                            "Up to 20 patterns: *.tmp; cache; logs/**",
-                            "До 20 шаблонов: *.tmp; cache; logs/**",
+                            "One pattern, e.g. *.tmp or logs/**",
+                            "Один шаблон, например *.tmp или logs/**",
                         ),
-                        &view.exclusions.join("; "),
+                        "",
                         false,
                     )
                 {
-                    let patterns = rules
-                        .split(';')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .collect();
+                    let rule = rule.trim();
+                    if view.exclusions.iter().any(|existing| existing == rule) {
+                        self.error = lang
+                            .text("Pattern already added.", "Шаблон уже добавлен.")
+                            .into();
+                        return;
+                    }
+                    let mut patterns = view.exclusions.clone();
+                    patterns.push(rule.to_owned());
                     self.dispatch(h, Action::Backup(BackupRequest::Exclusions(patterns)));
                 }
             }

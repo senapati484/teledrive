@@ -1280,6 +1280,20 @@ mod tests {
     }
 
     #[test]
+    fn clearing_the_last_exclusion_restores_matching_files_on_the_next_run() {
+        let (_tmp, engine, source) = setup();
+        fs::write(source.join("report.tmp"), b"test").unwrap();
+        engine.add_source(&source).unwrap();
+        engine.set_exclusions(vec!["*.tmp".into()]).unwrap();
+        let cancel = AtomicBool::new(false);
+        assert_eq!(engine.run(&cancel).unwrap().last_run.unwrap().copied, 0);
+
+        engine.set_exclusions(Vec::new()).unwrap();
+        assert!(engine.view().unwrap().exclusions.is_empty());
+        assert_eq!(engine.run(&cancel).unwrap().last_run.unwrap().copied, 1);
+    }
+
+    #[test]
     fn change_scan_respects_globs_skips_unchanged_runs_and_repairs_bad_bytes() {
         let (_tmp, engine, source) = setup();
         fs::write(source.join("keep"), b"good").unwrap();

@@ -69,6 +69,7 @@ pub enum SettingsHit {
     BackupAddRoot,
     BackupEnterPath,
     BackupExclusions,
+    BackupRemoveExclusion(usize),
     BackupRepair,
     BackupMirror(Option<i64>),
     BackupCleanup(bool),
@@ -1380,37 +1381,56 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             self.backup_activity(backup);
             let p = self.p;
             let editable = self.backup_editable(backup);
+            let count = backup.exclusions.len();
+            let rows = i32::try_from(count).unwrap_or(20).clamp(1, 20);
+            let buttons = p(50) + rows * p(40);
+            let height = buttons + p(98);
             self.begin_card(
-                lang.text("Exclusions and repair", "Исключения и проверка"),
+                &format!(
+                    "{} · {count}/20",
+                    lang.text("Exclusions and repair", "Исключения и проверка")
+                ),
                 "",
-                p(177),
+                height,
             );
-            let detail = if backup.exclusions.is_empty() {
-                lang.text("No custom exclusions", "Нет своих исключений")
-                    .to_owned()
-            } else {
-                backup.exclusions.join("; ")
-            };
-            self.items.text(
-                self.r(p(24), p(50), self.w - p(48), p(22)),
-                detail,
-                Type::Small,
-                Tone::Secondary,
-            );
+            if count == 0 {
+                self.items.text(
+                    self.r(p(24), p(50), self.w - p(48), p(30)),
+                    lang.text("No custom exclusions", "Нет своих исключений"),
+                    Type::Small,
+                    Tone::Secondary,
+                );
+            }
+            let mut y = p(50);
+            for (i, pattern) in backup.exclusions.iter().take(20).enumerate() {
+                self.items.text(
+                    self.r(p(24), y, self.w - p(144), p(30)),
+                    pattern,
+                    Type::Body,
+                    Tone::Text,
+                );
+                self.action_button(
+                    self.r(self.w - p(110), y, p(86), p(30)),
+                    lang.text("Remove", "Убрать"),
+                    editable.then_some(SettingsHit::BackupRemoveExclusion(i)),
+                    false,
+                );
+                y += p(40);
+            }
             self.action_button(
-                self.r(p(24), p(80), self.w - p(48), p(32)),
-                lang.text("Edit exclusions", "Изменить исключения"),
-                editable.then_some(SettingsHit::BackupExclusions),
+                self.r(p(24), buttons, self.w - p(48), p(32)),
+                lang.text("Add exclusion", "Добавить исключение"),
+                (editable && count < 20).then_some(SettingsHit::BackupExclusions),
                 false,
             );
             self.action_button(
-                self.r(p(24), p(123), self.w - p(48), p(32)),
+                self.r(p(24), buttons + p(43), self.w - p(48), p(32)),
                 lang.text("Verify and repair copies", "Проверить и восстановить копии"),
                 (editable && backup.can_run && !backup.sources.is_empty())
                     .then_some(SettingsHit::BackupRepair),
                 false,
             );
-            self.y += p(197);
+            self.y += height + p(20);
         } else {
             self.notice(lang.text(
                 "Open a writable profile to manage local backups.",
@@ -6252,6 +6272,37 @@ mod tests {
                 "missing report field {expected}"
             );
         }
+    }
+
+    #[test]
+    fn exclusion_rows_keep_their_own_remove_targets_at_the_limit() {
+        let mut backup = example_backup();
+        backup.exclusions = (0..20).map(|i| format!("folder-{i}")).collect();
+        let hits = |backup: &BackupPanelStatus| {
+            SettingsLayout::new_with_backup(
+                Rect::new(0, 0, 1100, 3600),
+                96,
+                Section::Backup,
+                0,
+                &snapshot(),
+                PanelCaps::default(),
+                Some(backup),
+            )
+            .targets()
+            .iter()
+            .map(|t| t.hit)
+            .collect::<Vec<_>>()
+        };
+        let full = hits(&backup);
+        assert!(full.contains(&SettingsHit::BackupRemoveExclusion(19)));
+        assert!(!full.contains(&SettingsHit::BackupExclusions));
+        backup.exclusions.truncate(1);
+        assert!(hits(&backup).contains(&SettingsHit::BackupRemoveExclusion(0)));
+        backup.running = true;
+        assert!(!hits(&backup).iter().any(|t| matches!(
+            t,
+            SettingsHit::BackupRemoveExclusion(_) | SettingsHit::BackupExclusions
+        )));
     }
 
     #[test]
