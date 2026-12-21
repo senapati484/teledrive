@@ -355,6 +355,18 @@ const LOCK_INTERVALS: &[Choice] = &[
     opt!("60", "1 hour idle", "1 час бездействия", true),
     opt!("-1", "Manual only", "Только вручную", true),
 ];
+const LIST_CHANNELS: SettingRow = row!(
+    "list_channels",
+    "channel",
+    Action,
+    Telegram,
+    None,
+    "",
+    "My private channels",
+    "Мои закрытые каналы",
+    "List channels you own. The drive index is checked before switching.",
+    "Найти ваши каналы. Перед переключением приложение проверит индекс диска."
+);
 const ACCOUNT: &[SettingRow] = &[
     row!(
         "account_status",
@@ -440,6 +452,7 @@ const ACCOUNT: &[SettingRow] = &[
         "Read the current catalog from the connected Telegram channel.",
         "Прочитать текущий каталог из подключённого канала."
     ),
+    LIST_CHANNELS,
     row!(
         "change_channel",
         "channel",
@@ -966,6 +979,7 @@ const STORAGE: &[SettingRow] = &[
         "Shows the actual channel after successful catalog loading.",
         "Показывает реальный канал после загрузки каталога."
     ),
+    LIST_CHANNELS,
     row!(
         "change_channel",
         "channel",

@@ -6,7 +6,7 @@ uses HWND, native controls/dialogs and GDI rather than a browser engine.
 
 | Original settings page | Visible and usable now | Persistence / missing behavior |
 | --- | --- | --- |
-| Telegram Account | Sign in/out, open another isolated profile, copy channel ID, sync and change the storage channel by ID or private link | Accounts open in separate windows. Switching verifies the target catalog; it does not migrate files. |
+| Telegram Account | Sign in/out, open another isolated profile, copy channel ID, sync and select a storage channel from a paged list, by ID or private link | Accounts open in separate windows. Only the owner's private broadcast channels are offered. Switching verifies the target catalog; it does not migrate files. |
 | Device Backup | Source folders, exclusions, manual and scheduled runs, change detection, cancellation, counters, repair, optional Telegram mirror | Scheduling runs while the app is open. Local snapshots are not encrypted. Deleting verified originals bypasses the Recycle Bin and requires separate consent. |
 | Security & App Lock | Windows Hello, PIN or password, change passcode, idle and minimize policies, lock now and privacy shield | Per-profile window lock, not disk encryption. Hello requires device support and enrollment; interactive verification needs a real Windows session. |
 | General | Windows launch-at-login state, start in tray, notifications, background-only notifications and test button when shell can accept requests | Windows startup entry is OS-owned; the other preferences are saved per profile. A submitted toast may still be suppressed by Windows. |

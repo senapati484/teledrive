@@ -639,8 +639,60 @@ impl State {
                     self.dispatch(h, Action::RestoreMissing);
                 }
             }
+            SettingsHit::ListChannels
+                if frame.mode.is_telegram()
+                    && frame.permits("refresh")
+                    && !frame.busy
+                    && !self.smoke =>
+            {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::ListChannels);
+            }
+            SettingsHit::PageChannels(start) if !frame.busy => {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::PageChannels(start));
+            }
+            SettingsHit::ChooseChannel(id)
+                if frame.mode.is_telegram()
+                    && frame.permits("refresh")
+                    && !frame.busy
+                    && !frame.backup.running
+                    && !self.smoke =>
+            {
+                let Some((_, title)) = frame
+                    .channel_choices
+                    .as_deref()
+                    .and_then(|items| items.iter().find(|(key, _)| *key == id))
+                else {
+                    return;
+                };
+                let prompt = format!(
+                    "{}\n\n{id}\n{title}",
+                    lang.text(
+                        "Switch to this private channel? Existing files will not be moved.",
+                        "Переключиться на этот закрытый канал? Файлы не будут перенесены."
+                    )
+                );
+                // SAFETY: the owner is live and both UTF-16 buffers span the synchronous call.
+                if unsafe {
+                    MessageBoxW(
+                        h,
+                        wide(&prompt).as_ptr(),
+                        wide(lang.text("Storage channel", "Канал хранения")).as_ptr(),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    self.dispatch(h, Action::SwitchChannel(id.to_string()));
+                    self.reset_settings_scroll();
+                }
+            }
             SettingsHit::SwitchChannel
-                if frame.mode.is_telegram() && frame.permits("refresh") && !frame.busy =>
+                if frame.mode.is_telegram()
+                    && frame.permits("refresh")
+                    && !frame.busy
+                    && !frame.backup.running
+                    && !self.smoke =>
             {
                 if let Some(target) = input_dialog(
                     h,

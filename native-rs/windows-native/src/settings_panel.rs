@@ -50,6 +50,9 @@ pub enum SettingsHit {
     OpenTelegram,
     SwitchAccount,
     SwitchChannel,
+    ListChannels,
+    PageChannels(usize),
+    ChooseChannel(i64),
     ScanRecovery,
     SelectRecovery(usize),
     PageRecovery(usize),
@@ -1019,6 +1022,12 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             Section::Backup => self.backup_view(backup),
             Section::Network => self.proxy_view(proxy),
             _ => {
+                if matches!(section, Section::Account | Section::Storage)
+                    && self.s.mode.is_telegram()
+                    && self.s.auth == Auth::Ready
+                {
+                    self.channel_picker();
+                }
                 if section == Section::Account {
                     self.account_status();
                     self.open_telegram_row();
@@ -1090,6 +1099,70 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             }
         }
     }
+    fn channel_picker(&mut self) {
+        if let Some(message) = self.s.channel_notice {
+            self.notice(message);
+        }
+        let Some(channels) = self.s.channel_choices.as_deref().filter(|c| !c.is_empty()) else {
+            return;
+        };
+        let p = self.p;
+        let lang = self.s.language;
+        let editable = self.s.permits("refresh") && !self.s.busy && !self.s.backup.running;
+        let start = self.s.channel_start.min(channels.len() - 1);
+        let end = start.saturating_add(5).min(channels.len());
+        let page = &channels[start..end];
+        let h = p(108) + i32::try_from(page.len()).unwrap_or_default() * p(42);
+        let title = format!(
+            "{} · {}–{} / {}",
+            lang.text("Private channels", "Закрытые каналы"),
+            start + 1,
+            end,
+            channels.len()
+        );
+        self.begin_card(&title, "", h);
+        let mut y = p(48);
+        for (id, name) in page {
+            let r = self.r(p(20), y, self.w - p(40), p(36));
+            let current = self.c.channel_id == Some(*id);
+            let mark = if current { "✓ " } else { "" };
+            let label = format!("{mark}{id} · {name}");
+            self.items.shape(
+                r,
+                p(9),
+                if current {
+                    Tone::Selected
+                } else {
+                    Tone::NeutralWell
+                },
+                Some(Tone::Border),
+            );
+            self.items
+                .text(r.inset(p(10), 0), &label, Type::Small, Tone::Text);
+            self.items.target(
+                (editable && !current).then_some(SettingsHit::ChooseChannel(*id)),
+                r,
+                label,
+            );
+            y += p(42);
+        }
+        let half = (self.w - p(60)) / 2;
+        self.action_button(
+            self.r(p(24), y, half, p(34)),
+            lang.text("Previous", "Назад"),
+            (!self.s.busy && start > 0)
+                .then_some(SettingsHit::PageChannels(start.saturating_sub(5))),
+            false,
+        );
+        self.action_button(
+            self.r(p(36) + half, y, half, p(34)),
+            lang.text("Next", "Далее"),
+            (!self.s.busy && end < channels.len()).then_some(SettingsHit::PageChannels(end)),
+            false,
+        );
+        self.y += h + p(20);
+    }
+
     fn recovery_results(&mut self) {
         let Some(view) = self.s.recovery.as_ref() else {
             return;
@@ -2400,7 +2473,14 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             {
                 Some(SettingsHit::ScanRecovery)
             }
-            "change_channel" if self.s.mode.is_telegram() && self.s.permits("refresh") => {
+            "list_channels" if self.s.mode.is_telegram() && self.s.permits("refresh") => {
+                Some(SettingsHit::ListChannels)
+            }
+            "change_channel"
+                if self.s.mode.is_telegram()
+                    && self.s.permits("refresh")
+                    && !self.s.backup.running =>
+            {
                 Some(SettingsHit::SwitchChannel)
             }
             "telegram_account_switch" if self.s.ready && !self.s.backup.running => {
@@ -2636,6 +2716,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     let hit = self.action(row.key);
                     let label = match hit {
                         Some(SettingsHit::ScanRecovery) => lang.text("Scan", "Найти"),
+                        Some(SettingsHit::ListChannels) => lang.text("Show list", "Показать"),
                         Some(SettingsHit::SwitchAccount | SettingsHit::SwitchChannel) => {
                             lang.text("Switch", "Выбрать")
                         }
@@ -5443,6 +5524,43 @@ mod tests {
         assert!(texts.contains(&"From the app environment"));
         assert!(texts.contains(&"Saved for next launch"));
         assert!(texts.contains(&"Direct"));
+    }
+
+    #[test]
+    fn channel_picker_pages_by_id_in_account_and_storage_and_blocks_changes_during_backup() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramReadOnly;
+        s.capabilities.refresh = true;
+        s.channel_choices = Some((1..=6).map(|n| (-n, "Same title".to_owned())).collect());
+        let caps = PanelCaps {
+            channel_id: Some(-1),
+            ..Default::default()
+        };
+        for section in [Section::Account, Section::Storage] {
+            let hits = |s: &Snapshot| {
+                let layout =
+                    SettingsLayout::new(Rect::new(0, 0, 1100, 2200), 96, section, 0, s, caps);
+                layout.targets().iter().map(|t| t.hit).collect::<Vec<_>>()
+            };
+            s.channel_start = 0;
+            s.backup.running = false;
+            let first = hits(&s);
+            assert!(first.contains(&SettingsHit::ListChannels));
+            assert!(first.contains(&SettingsHit::SwitchChannel));
+            assert!(first.contains(&SettingsHit::PageChannels(5)));
+            assert!(first.contains(&SettingsHit::ChooseChannel(-2)));
+            assert!(!first.contains(&SettingsHit::ChooseChannel(-1)));
+            assert!(!first.contains(&SettingsHit::ChooseChannel(-6)));
+            s.channel_start = 5;
+            let last = hits(&s);
+            assert!(last.contains(&SettingsHit::PageChannels(0)));
+            assert!(last.contains(&SettingsHit::ChooseChannel(-6)));
+            s.backup.running = true;
+            assert!(!hits(&s).iter().any(|hit| matches!(
+                hit,
+                SettingsHit::ChooseChannel(_) | SettingsHit::SwitchChannel
+            )));
+        }
     }
 
     #[test]
