@@ -492,6 +492,8 @@ pub enum ProxyFeedback {
 
 #[derive(Clone, Debug, Default)]
 pub struct ProxySnapshot {
+    /// Elapsed test time, only for a successfully tested and saved route.
+    pub latency: Option<std::time::Duration>,
     /// Only set when the current process opened an SDK session successfully.
     pub running: Option<ProxyRoute>,
     /// An explicit direct or custom route is saved for the *next* launch.

@@ -1014,6 +1014,8 @@ async fn change_proxy(
         return Err(ProxyFeedback::BadRoute);
     }
     let failed = m.failed_proxy.take();
+    m.frame.proxy.latency = None;
+    let mut latency = None;
     let route = match change {
         ProxyChange::SaveFailedCandidate
             if m.frame.proxy.feedback == Some(ProxyFeedback::ProbeFailed) =>
@@ -1023,10 +1025,11 @@ async fn change_proxy(
         ProxyChange::SaveFailedCandidate => return Err(ProxyFeedback::BadRoute),
         ProxyChange::Direct => ProxyRoute::Direct,
         ProxyChange::TestAndSave(endpoint) => {
-            if crate::proxy_probe::probe(&endpoint).await.is_err() {
+            let Ok(elapsed) = crate::proxy_probe::probe(&endpoint).await else {
                 m.failed_proxy = Some(endpoint);
                 return Err(ProxyFeedback::ProbeFailed);
-            }
+            };
+            latency = Some(elapsed);
             ProxyRoute::Custom(endpoint)
         }
     };
@@ -1037,6 +1040,7 @@ async fn change_proxy(
         .map_err(|_| ProxyFeedback::SaveFailed)?
         .map_err(|_| ProxyFeedback::SaveFailed)?;
     m.frame.proxy.saved = Some(route);
+    m.frame.proxy.latency = latency;
     Ok(())
 }
 const CURRENT_ACCOUNT_LIMIT: Duration = Duration::from_secs(9);
@@ -3149,16 +3153,19 @@ mod tests {
                     .unwrap();
                 if outcome == 0 {
                     assert_eq!(got, Ok(()));
+                    assert!(model.frame.proxy.latency.is_some());
                     assert_eq!(model.frame.proxy.saved.as_ref(), Some(&expected));
                     assert_eq!(ProxyRoute::load(profile).unwrap(), expected);
                 } else {
                     assert_eq!(got, Err(ProxyFeedback::ProbeFailed));
+                    assert!(model.frame.proxy.latency.is_none());
                     assert_eq!(model.frame.proxy.saved.as_ref(), Some(&sentinel));
                     assert_eq!(ProxyRoute::load(profile).unwrap(), sentinel);
                     model.frame.proxy.feedback = Some(ProxyFeedback::ProbeFailed);
                     change_proxy(profile, &mut model, ProxyChange::SaveFailedCandidate)
                         .await
                         .unwrap();
+                    assert!(model.frame.proxy.latency.is_none());
                     assert_eq!(ProxyRoute::load(profile).unwrap(), expected);
                     assert_eq!(
                         change_proxy(profile, &mut model, ProxyChange::SaveFailedCandidate).await,
@@ -3171,6 +3178,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(ProxyRoute::load(profile).unwrap(), ProxyRoute::Direct);
+            assert!(model.frame.proxy.latency.is_none());
             assert_eq!(model.frame.proxy.running.as_ref(), Some(&sentinel));
             let mut offline = Model::new(Mode::Offline);
             offline.frame.proxy.editable = true; // defense in depth against a bad UI capability

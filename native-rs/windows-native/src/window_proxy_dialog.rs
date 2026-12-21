@@ -31,6 +31,7 @@ const PORT: u16 = 104;
 const USER: u16 = 105;
 const PASS: u16 = 106;
 const PASS_LABEL: u16 = 107;
+const PASTE: u16 = 108;
 const EDITS: [u16; 5] = [EDIT, HOST, PORT, USER, PASS];
 const KINDS: [ProxyKind; 4] = [
     ProxyKind::Socks5,
@@ -120,7 +121,7 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     );
     b.dword(WS_EX_CONTROLPARENT);
     // cdit, x, y, cx, cy, no menu, default dialog class.
-    b.0.extend([18, 0, 0, 350, 221, 0, 0]);
+    b.0.extend([19, 0, 0, 350, 221, 0, 0]);
     b.text(
         language
             .settings_key("network.dialogTitle")
@@ -133,10 +134,20 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.item(
         WS_TABSTOP | WS_CLIPSIBLINGS | (ES_AUTOHSCROLL | ES_PASSWORD) as u32,
         0,
-        [14, 48, 322, 11],
+        [14, 48, 210, 11],
         EDIT,
         CLASS_EDIT,
         "",
+    );
+    b.item(
+        WS_TABSTOP | BS_PUSHBUTTON as u32,
+        0,
+        [232, 45, 106, 17],
+        PASTE,
+        CLASS_BUTTON,
+        language
+            .settings_key("network.actions.paste")
+            .unwrap_or("Paste proxy link"),
     );
     b.label([12, 69, 326, 12], u16::MAX, copy.test);
     b.label(
@@ -437,11 +448,17 @@ unsafe fn update_kind(hwnd: HWND, lang: Language) {
             i32::from(PASS_LABEL),
             wide(lang.settings_key(key).unwrap_or(key)).as_ptr(),
         );
-        SetDlgItemTextW(
-            hwnd,
-            i32::from(PORT),
-            wide(&kind.default_port().to_string()).as_ptr(),
-        );
+        // Preserve non-standard ports just as the original proxy form does.
+        let mut port = [0u16; 7];
+        let len = GetDlgItemTextW(hwnd, i32::from(PORT), port.as_mut_ptr(), 7);
+        let value = String::from_utf16_lossy(&port[..len as usize]);
+        if matches!(value.as_str(), "" | "443" | "1080" | "8080") {
+            SetDlgItemTextW(
+                hwnd,
+                i32::from(PORT),
+                wide(&kind.default_port().to_string()).as_ptr(),
+            );
+        }
         for id in [USER, PASS] {
             SetDlgItemTextW(hwnd, i32::from(id), [0u16].as_ptr());
         }
@@ -635,6 +652,24 @@ unsafe extern "system" fn modal_proc(
         unsafe { update_kind(hwnd, dialog.language) };
         return 1;
     }
+    if message == WM_COMMAND && id == i32::from(PASTE) {
+        // SAFETY: only an explicit click sends WM_PASTE to the live masked edit.
+        // The user can review the draft before any network request or save.
+        unsafe {
+            let link = GetDlgItem(hwnd, i32::from(EDIT));
+            SetFocus(link);
+            SendMessageW(link, EM_SETSEL, 0, -1);
+            SendMessageW(link, WM_PASTE, 0, 0);
+            if GetWindowTextLengthW(link) == 0 {
+                let hint = dialog
+                    .language
+                    .settings_key("network.toasts.clipboardEmpty")
+                    .unwrap_or("Paste a proxy link into the field.");
+                SetDlgItemTextW(hwnd, i32::from(STATUS), wide(hint).as_ptr());
+            }
+        }
+        return 1;
+    }
     if message == WM_COMMAND && id == IDOK {
         let edit = unsafe { GetDlgItem(hwnd, i32::from(EDIT)) };
         if let Some(endpoint) = unsafe { candidate(hwnd) } {
@@ -815,7 +850,8 @@ unsafe fn exercise_modal(hwnd: HWND, dialog: &Dialog, probe: &Probe) {
             set(PASS, "00112233445566778899aabbccddeeff");
             // SAFETY: candidate only reads the live synthetic controls.
             let valid = unsafe { candidate(hwnd) }
-                .is_some_and(|ep| ep.kind() == ProxyKind::MtProto && ep.port() == 443);
+                .is_some_and(|ep| ep.kind() == ProxyKind::MtProto && ep.port() == 1234);
+            set(PORT, "443");
             select(1);
             // SAFETY: the fields still belong to this dialog on its owner thread.
             let http = unsafe {
@@ -1053,7 +1089,7 @@ mod tests {
                 .into_iter()
                 .flat_map(|word| [word as u16, (word >> 16) as u16])
                 .collect();
-            assert_eq!(words[4], 18);
+            assert_eq!(words[4], 19);
             assert_eq!(&words[9..11], &[0, 0]);
             let mut at = 11;
             read_text(&words, &mut at);
@@ -1095,6 +1131,7 @@ mod tests {
                 tab_ids,
                 vec![
                     EDIT,
+                    PASTE,
                     KIND,
                     HOST,
                     PORT,

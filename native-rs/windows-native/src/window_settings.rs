@@ -453,10 +453,18 @@ impl State {
             can_edit: s.proxy.editable && !self.smoke,
             failed_test: s.proxy.feedback == Some(ProxyFeedback::ProbeFailed),
             busy: s.busy,
-            feedback: s
-                .proxy
-                .feedback
-                .map(|v| proxy_feedback(s.language, v).into()),
+            feedback: s.proxy.feedback.map(|v| {
+                let message = proxy_feedback(s.language, v);
+                match (v, s.proxy.latency) {
+                    (ProxyFeedback::SavedForRestart, Some(duration)) => format!(
+                        "{}: {} {}. {message}",
+                        s.language.text("Proxy test", "Проверка прокси"),
+                        duration.as_millis(),
+                        s.language.text("ms", "мс")
+                    ),
+                    _ => message.into(),
+                }
+            }),
         });
         SettingsLayout::new_with_feedback(
             client,
