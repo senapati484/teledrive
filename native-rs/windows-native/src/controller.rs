@@ -881,15 +881,20 @@ fn select_login(
     loaded: &mut Option<ProxyRoute>,
 ) -> Result<NativeTelegramSettings, NativeConnectIssue> {
     let route = ProxyRoute::load(path).map_err(|_| NativeConnectIssue::RouteUnavailable)?;
-    let selected = match &route {
-        ProxyRoute::Environment => OwnedConnectionRoute::Environment,
-        ProxyRoute::Direct => OwnedConnectionRoute::Direct,
-        ProxyRoute::Custom(endpoint) => OwnedConnectionRoute::Socks5(endpoint.url()),
-    };
+    let (selected, connector): (_, Option<Arc<dyn re_teledrive::native_session::Connector>>) =
+        match &route {
+            ProxyRoute::Environment => (OwnedConnectionRoute::Environment, None),
+            ProxyRoute::Direct => (OwnedConnectionRoute::Direct, None),
+            // Custom connectors take precedence in the host; never consult legacy environment settings.
+            ProxyRoute::Custom(endpoint) => (
+                OwnedConnectionRoute::Direct,
+                Some(Arc::new(endpoint.clone())),
+            ),
+        };
     *loaded = Some(route);
     let application = crate::telegram_setup::load(path)?;
     Ok(NativeTelegramSettings {
-        connector: None,
+        connector,
         route: selected,
         application,
     })
@@ -1011,7 +1016,7 @@ async fn change_proxy(
     let route = match change {
         ProxyChange::Direct => ProxyRoute::Direct,
         ProxyChange::TestAndSave(endpoint) => {
-            crate::proxy_probe::probe_socks5(&endpoint)
+            crate::proxy_probe::probe(&endpoint)
                 .await
                 .map_err(|_| ProxyFeedback::ProbeFailed)?;
             ProxyRoute::Custom(endpoint)
