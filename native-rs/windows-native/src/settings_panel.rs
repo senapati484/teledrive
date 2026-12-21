@@ -5259,6 +5259,59 @@ mod tests {
     }
 
     #[test]
+    fn save_anyway_is_a_separate_target_only_for_an_editable_failed_test() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramReadOnly;
+        s.language = Language::Russian;
+        for (dpi, width) in [(96, 1110), (144, 560)] {
+            for (failed_test, busy, can_edit, visible) in [
+                (true, false, true, true),
+                (false, false, true, false),
+                (true, true, true, false),
+                (true, false, false, false),
+            ] {
+                let status = ProxyPanelStatus {
+                    failed_test,
+                    busy,
+                    can_edit,
+                    ..Default::default()
+                };
+                let layout = SettingsLayout::new_with_status(
+                    Rect::new(0, 0, width, 1300),
+                    dpi,
+                    Section::Network,
+                    0,
+                    &s,
+                    PanelCaps::default(),
+                    None,
+                    Some(&status),
+                );
+                let button = layout
+                    .targets()
+                    .iter()
+                    .find(|t| t.hit == SettingsHit::SaveFailedProxy);
+                assert_eq!(button.is_some(), visible);
+                assert_eq!(
+                    proxy_texts(&layout).contains(&"Сохранить всё равно"),
+                    visible
+                );
+                if let Some(button) = button {
+                    let r = button.rect;
+                    assert_eq!(
+                        layout.hit(r.x + r.w / 2, r.y + r.h / 2),
+                        Some(SettingsHit::SaveFailedProxy)
+                    );
+                    for other in layout.targets().iter().filter(|t| {
+                        matches!(t.hit, SettingsHit::EditProxy | SettingsHit::UseDirectProxy)
+                    }) {
+                        assert_eq!(intersection(other.rect, r), None);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unavailable_proxy_routes_never_get_hit_targets_in_offline_busy_or_absent_state() {
         let mut s = snapshot();
         s.language = Language::English;

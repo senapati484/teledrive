@@ -741,6 +741,7 @@ enum Script {
     Cancel,
     Submit,
     Reject,
+    Manual,
 }
 #[cfg(test)]
 struct Probe {
@@ -749,6 +750,7 @@ struct Probe {
     disabled: Cell<bool>,
     prefilled: Cell<bool>,
     rejected: Cell<bool>,
+    manual_state: Cell<bool>,
     commands: Cell<u8>,
     hover: std::cell::RefCell<Option<Result<(), String>>>,
 }
@@ -779,6 +781,61 @@ unsafe fn exercise_modal(hwnd: HWND, dialog: &Dialog, probe: &Probe) {
     };
     match probe.script {
         Script::Cancel => click(IDCANCEL),
+        Script::Manual => {
+            // SAFETY: this runs synchronously on the owning dialog thread. All
+            // fields and temporary NUL-terminated strings live through each call.
+            let set = |id: u16, text: &str| unsafe {
+                SetDlgItemTextW(hwnd, i32::from(id), wide(text).as_ptr())
+            };
+            // SAFETY: the combo and modal stay alive until the final button click.
+            let select = |index| unsafe {
+                let combo = GetDlgItem(hwnd, i32::from(KIND));
+                SendMessageW(combo, CB_SETCURSEL, index, 0);
+                SendMessageW(
+                    hwnd,
+                    WM_COMMAND,
+                    usize::from(KIND) | ((CBN_SELCHANGE as usize) << 16),
+                    combo as LPARAM,
+                );
+            };
+            set(EDIT, "");
+            set(HOST, "proxy.example");
+            set(USER, "demo");
+            set(PASS, "fixture");
+            set(PORT, "1234");
+            // SAFETY: all queried controls belong to the still-open test modal.
+            let cleared = unsafe { GetWindowTextLengthW(GetDlgItem(hwnd, i32::from(PASS))) == 0 };
+            select(3);
+            // SAFETY: the script has not submitted or destroyed its dialog.
+            let mt = unsafe {
+                IsWindowEnabled(GetDlgItem(hwnd, i32::from(USER))) == 0
+                    && GetWindowTextLengthW(GetDlgItem(hwnd, i32::from(USER))) == 0
+                    && candidate(hwnd).is_none()
+            };
+            set(PASS, "00112233445566778899aabbccddeeff");
+            // SAFETY: candidate only reads the live synthetic controls.
+            let valid = unsafe { candidate(hwnd) }
+                .is_some_and(|ep| ep.kind() == ProxyKind::MtProto && ep.port() == 443);
+            select(1);
+            // SAFETY: the fields still belong to this dialog on its owner thread.
+            let http = unsafe {
+                IsWindowEnabled(GetDlgItem(hwnd, i32::from(USER))) != 0
+                    && GetWindowTextLengthW(GetDlgItem(hwnd, i32::from(PASS))) == 0
+                    && candidate(hwnd)
+                        .is_some_and(|ep| ep.kind() == ProxyKind::Http && ep.port() == 8080)
+            };
+            select(2);
+            set(USER, "demo");
+            set(PASS, "fixture");
+            set(EDIT, "not-a-link");
+            // SAFETY: read without submitting, so a failure cannot close the modal.
+            let rejects_paste = unsafe { candidate(hwnd) }.is_none();
+            set(EDIT, "");
+            probe
+                .manual_state
+                .set(cleared && mt && valid && http && rejects_paste);
+            click(IDOK);
+        }
         Script::Submit => {
             let link = wide("tg://socks?server=127.0.0.1&port=1081");
             unsafe { SetWindowTextW(edit, link.as_ptr()) };
@@ -1083,6 +1140,7 @@ mod tests {
             (Script::Cancel, false),
             (Script::Submit, true),
             (Script::Reject, true),
+            (Script::Manual, false),
         ] {
             let mut dialog = Dialog::new(
                 Some("socks5://127.0.0.1:1080".into()),
@@ -1095,6 +1153,7 @@ mod tests {
                 disabled: Cell::new(false),
                 prefilled: Cell::new(false),
                 rejected: Cell::new(false),
+                manual_state: Cell::new(false),
                 commands: Cell::new(0),
                 hover: Default::default(),
             });
@@ -1122,7 +1181,7 @@ mod tests {
             assert_eq!(
                 probe.commands.get(),
                 match script {
-                    Script::Submit => 1,
+                    Script::Submit | Script::Manual => 1,
                     Script::Cancel => 2,
                     Script::Reject => 3,
                 },
@@ -1133,6 +1192,17 @@ mod tests {
                     assert!(result.is_some_and(|p| p.url() == "socks5://127.0.0.1:1081"))
                 }
                 Script::Reject => assert!(probe.rejected.get() && result.is_none()),
+                Script::Manual => {
+                    assert!(
+                        probe.manual_state.get(),
+                        "manual proxy controls lost their state"
+                    );
+                    assert!(result.is_some_and(|ep| ep.kind() == ProxyKind::Https
+                        && ep.host() == "proxy.example"
+                        && ep.port() == 443
+                        && ep.username() == "demo"
+                        && ep.password() == "fixture"));
+                }
                 Script::Cancel => assert!(result.is_none()),
             }
         }
