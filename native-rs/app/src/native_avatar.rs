@@ -58,6 +58,10 @@ impl CurrentAccount {
     pub fn display_name(&self) -> &str {
         &self.identity.display_name
     }
+    /// Returns the verified account's optional Telegram handle without the leading @.
+    pub fn username(&self) -> Option<&str> {
+        self.identity.username.as_deref()
+    }
     pub fn portrait(&self) -> Option<&AvatarRaster> {
         self.portrait.as_ref()
     }

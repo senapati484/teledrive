@@ -2073,6 +2073,27 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     fn account_status(&mut self) {
         let lang = self.s.language;
         let logged = self.s.mode.is_telegram() && self.s.auth == Auth::Ready;
+        if logged
+            && self.s.ready
+            && let Some(account) = &self.s.account
+        {
+            let active = settings_text(
+                lang,
+                "account.activeSession",
+                "Active session",
+                "Активная сессия",
+            );
+            let caption = account
+                .0
+                .username()
+                .map(|handle| format!("@{handle} · {active}"));
+            self.hero(
+                Some(Icon::Smartphone),
+                account.0.display_name(),
+                caption.as_deref().unwrap_or(active),
+            );
+            return;
+        }
         let pending = self.s.mode.is_telegram()
             && matches!(self.s.auth, Auth::Starting | Auth::Code | Auth::Password);
         let (label, desc) = if logged {
