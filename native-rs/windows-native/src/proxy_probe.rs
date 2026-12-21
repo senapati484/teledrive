@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Use the same per-DC connector for explicit tests and real Telegram sessions.
+mod greeting;
+mod mt;
 use crate::proxy_config::{ProxyEndpoint, ProxyKind};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use grammers_session::SessionData;
@@ -67,7 +69,7 @@ impl Connector for ProxyEndpoint {
 
 async fn dial(
     ep: &ProxyEndpoint,
-    _dc: i32,
+    dc: i32,
     target: SocketAddr,
 ) -> Result<Box<dyn Stream>, ProbeError> {
     let proxy = resolve(ep).await?;
@@ -116,7 +118,7 @@ async fn dial(
                 .await
                 .map_err(|_| ProbeError::Unreachable)
         }
-        ProxyKind::MtProto => Err(ProbeError::Unreachable),
+        ProxyKind::MtProto => mt::connect(tcp, ep, dc).await,
     }
 }
 
@@ -192,7 +194,12 @@ async fn probe_target(
 ) -> Result<Duration, ProbeError> {
     let start = Instant::now();
     timeout(limit, async {
-        let _stream = dial(endpoint, SessionData::default().home_dc, target).await?;
+        let stream = dial(endpoint, SessionData::default().home_dc, target).await?;
+        if endpoint.kind() == ProxyKind::MtProto {
+            mt::probe(stream)
+                .await
+                .map_err(|_| ProbeError::Unreachable)?;
+        }
         Ok(start.elapsed())
     })
     .await
