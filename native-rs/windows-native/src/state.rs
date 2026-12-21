@@ -521,10 +521,23 @@ impl std::fmt::Debug for AccountPresentation {
     }
 }
 
+/// Display metadata in the exact order of the session's restore candidates.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct RecoveryEntry {
+    /// Original catalog path, used only as display text.
+    pub path: String,
+    /// Original file size in bytes.
+    pub bytes: u64,
+    /// Snapshot time in milliseconds, or None for an unindexed channel document.
+    pub snapshot: Option<u64>,
+    /// The newest complete snapshot recorded this file in the trash.
+    pub trashed: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Recovery {
     pub(crate) token: String,
-    pub labels: std::sync::Arc<[String]>,
+    pub entries: std::sync::Arc<[RecoveryEntry]>,
     pub selected: std::collections::BTreeSet<usize>,
     pub start: usize,
 }

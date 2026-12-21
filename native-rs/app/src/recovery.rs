@@ -5,7 +5,23 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Preview {
     token: String,
     base: Vec<cat::IndexMessage>,
-    candidates: Vec<cat::TeleFile>,
+    candidates: Vec<Candidate>,
+}
+
+struct Candidate {
+    file: cat::TeleFile,
+    snapshot: Option<u64>,
+}
+
+impl Candidate {
+    fn entry(&self) -> Value {
+        json!({
+            "path": self.file.full_path(),
+            "bytes": self.file.number("size"),
+            "snapshot": self.snapshot,
+            "trashed": self.file.flag("trashed"),
+        })
+    }
 }
 
 fn same_head(left: &[cat::IndexMessage], right: &[cat::IndexMessage]) -> bool {
@@ -30,7 +46,7 @@ fn candidates(
     current: &[cat::TeleFile],
     mut documents: Vec<cat::TeleFile>,
     channel: &str,
-) -> Vec<cat::TeleFile> {
+) -> Vec<Candidate> {
     let by_id: HashMap<_, _> = history.iter().map(|r| (r.msg_id, r)).collect();
     let mut used: HashSet<_> = current
         .iter()
@@ -94,7 +110,10 @@ fn candidates(
                 continue;
             }
             used.extend(messages);
-            out.push(f.clone());
+            out.push(Candidate {
+                file: f.clone(),
+                snapshot: Some(anchor.chunk.saved_at.unwrap_or(anchor.edited_at)),
+            });
         }
     }
     documents.retain(|d| {
@@ -103,7 +122,13 @@ fn candidates(
             && ordinary_name(d.name())
             && !d.is_dir()
     });
-    out.extend(documents);
+    out.extend(documents.into_iter().map(|file| Candidate {
+        file,
+        snapshot: None,
+    }));
+    // Keep the optional, previously trashed group last. The UI can then hide
+    // it without changing any indices in the one-use restore request.
+    out.sort_by_key(|candidate| candidate.file.flag("trashed"));
     out
 }
 
@@ -184,11 +209,8 @@ impl App {
         }
         let candidates = candidates(&history, &self.files, docs, &channel_id);
         let token = uuid::Uuid::new_v4().to_string();
-        let labels: Vec<_> = candidates
-            .iter()
-            .map(|f| format!("{} · {} B", f.full_path(), f.number("size")))
-            .collect();
-        let result = json!({"token":token,"labels":labels});
+        let entries = Value::Array(candidates.iter().map(Candidate::entry).collect());
+        let result = json!({"token":token,"entries":entries});
         self.recovery = Some(Preview {
             token,
             base,
@@ -219,10 +241,11 @@ impl App {
         if selected.is_empty() || selected.iter().any(|i| *i >= preview.candidates.len()) {
             return Err("invalid selection".into());
         }
-        for (index, f) in preview.candidates.into_iter().enumerate() {
+        for (index, candidate) in preview.candidates.into_iter().enumerate() {
             if !selected.contains(&index) {
                 continue;
             }
+            let f = candidate.file;
             for (id, size) in f.segments() {
                 let message = tg.message(&channel, i32::try_from(id)?).await?;
                 if message.and_then(|m| m.file).is_none_or(|d| d.size != size) {
@@ -263,10 +286,43 @@ mod tests {
         assert_eq!(
             found
                 .iter()
-                .map(|f| f.number("messageId"))
+                .map(|c| c.file.number("messageId"))
                 .collect::<Vec<_>>(),
             [2, 4]
         );
+        assert_eq!(
+            found[0].entry(),
+            json!({
+                "path": "/same.txt", "bytes": 20, "snapshot": 1, "trashed": false
+            })
+        );
+        assert_eq!(found[1].snapshot, None);
+    }
+    #[test]
+    fn newest_complete_snapshot_wins_and_trashed_files_follow_channel_documents() {
+        let mut trashed = file(2);
+        trashed.set("trashed", true);
+        let mut recent = cat::IndexChunk::new(0, 1, vec![trashed, file(1)]);
+        recent.saved_at = Some(500);
+        let history = [
+            cat::IndexMessage {
+                msg_id: 10,
+                edited_at: 100,
+                chunk: cat::IndexChunk::new(0, 1, vec![file(2)]),
+            },
+            cat::IndexMessage {
+                msg_id: 11,
+                edited_at: 200,
+                chunk: recent,
+            },
+        ];
+        let found = candidates(&history, &[], (1..=3).map(file).collect(), "42");
+
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].snapshot, Some(500));
+        assert_eq!(found[1].file.number("messageId"), 3);
+        assert!(found[2].file.flag("trashed"));
+        assert_eq!(found[2].snapshot, Some(500));
     }
     #[test]
     fn restore_keeps_current_file_and_extension_on_conflict() {

@@ -1171,7 +1171,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         };
         let p = self.p;
         let l = self.s.language;
-        let count = view.labels.len();
+        let count = view.entries.len();
         if count == 0 {
             self.notice(l.text("No missing files found.", "Пропавших файлов не найдено."));
             return;
@@ -1189,14 +1189,18 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         );
         self.begin_card(&title, "", h);
         let mut y = p(48);
-        for (i, label) in view.labels.iter().enumerate().take(end).skip(view.start) {
+        for (i, entry) in view.entries.iter().enumerate().take(end).skip(view.start) {
             let rect = self.r(p(20), y, self.w - p(40), p(36));
             let mark = if view.selected.contains(&i) {
                 "☑"
             } else {
                 "☐"
             };
-            let text = format!("{mark}  {label}");
+            let text = format!(
+                "{mark}  {} · {}",
+                crate::paint::size(entry.bytes),
+                entry.path
+            );
             self.items.text(rect, text.clone(), Type::Small, Tone::Text);
             self.items.target(
                 (!self.s.busy).then_some(SettingsHit::SelectRecovery(i)),

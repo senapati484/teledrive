@@ -1679,7 +1679,7 @@ fn view_action(action: Action, m: &mut Model) -> Result<bool, String> {
                 .frame
                 .recovery
                 .as_mut()
-                .filter(|r| index < r.labels.len())
+                .filter(|r| index < r.entries.len())
                 .ok_or("Scan again")?;
             if matches!(action, Action::PageRecovery(_)) {
                 view.start = index;
@@ -2362,7 +2362,7 @@ async fn io_action(
         }
         Action::ScanRecovery => {
             m.frame.recovery = None;
-            let result = session
+            let mut result = session
                 .command(json!({"action":"windows_scan_recovery"}))
                 .await
                 .map_err(|_| {
@@ -2376,9 +2376,11 @@ async fn io_action(
                     .as_str()
                     .ok_or("Missing scan ID")?
                     .to_owned(),
-                labels: serde_json::from_value::<Vec<String>>(result["labels"].clone())
-                    .map_err(|_| "Invalid scan")?
-                    .into(),
+                entries: serde_json::from_value::<Vec<crate::state::RecoveryEntry>>(
+                    result["entries"].take(),
+                )
+                .map_err(|_| "Invalid scan")?
+                .into(),
                 ..Default::default()
             });
             Ok(String::new())
