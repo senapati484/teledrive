@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A real native modal that validates an anonymous SOCKS endpoint. It owns no
+//! A real native modal that validates proxy links and manual fields. It owns no
 //! networking or persistence; only the caller can start Test & Save.
 use crate::{
     state::Language,
     theme::{self, Palette},
 };
-use re_teledrive_native::proxy_config::ProxyEndpoint;
+use re_teledrive_native::proxy_config::{ProxyEndpoint, ProxyKind};
 use std::{
     cell::Cell,
     ptr::{null, null_mut},
@@ -16,14 +16,29 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{EM_SETLIMITTEXT, EM_SETMARGINS, EM_SETSEL, SetWindowTheme},
-        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled, SetFocus},
+        Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
+use zeroize::Zeroizing;
 
 const EDIT: u16 = 100;
 const STATUS: u16 = 101;
+const KIND: u16 = 102;
+const HOST: u16 = 103;
+const PORT: u16 = 104;
+const USER: u16 = 105;
+const PASS: u16 = 106;
+const PASS_LABEL: u16 = 107;
+const EDITS: [u16; 5] = [EDIT, HOST, PORT, USER, PASS];
+const KINDS: [ProxyKind; 4] = [
+    ProxyKind::Socks5,
+    ProxyKind::Http,
+    ProxyKind::Https,
+    ProxyKind::MtProto,
+];
+const COMBO: u16 = 0x0085;
 const MAX_INPUT_UNITS: usize = 2048;
 const FLAT_EDIT: usize = 1;
 // Predefined window class ordinals in a standard DLGTEMPLATE item.
@@ -39,79 +54,19 @@ struct Labels {
     invalid: &'static str,
 }
 fn labels(language: Language) -> Labels {
-    let (notice, field, test, invalid) = match language {
-        Language::English => (
-            "Anonymous SOCKS5 only. Do not enter a username, password, or secret.",
-            "SOCKS5 URL or Telegram SOCKS link",
-            "Only a successful test saves the proxy for the next launch.",
-            "Enter a valid anonymous SOCKS5 link.",
-        ),
-        Language::BrazilianPortuguese => (
-            "Somente SOCKS5 anônimo. Não informe usuário, senha ou segredo.",
-            "URL SOCKS5 ou link SOCKS do Telegram",
-            "O proxy só é salvo para a próxima abertura se o teste for bem-sucedido.",
-            "Insira um link SOCKS5 anônimo válido.",
-        ),
-        Language::Spanish => (
-            "Solo SOCKS5 anónimo. No introduzcas un usuario, contraseña ni secreto.",
-            "URL SOCKS5 o enlace SOCKS de Telegram",
-            "El proxy solo se guarda para el próximo inicio si la prueba tiene éxito.",
-            "Introduce un enlace SOCKS5 anónimo válido.",
-        ),
-        Language::TraditionalChinese => (
-            "只支援匿名 SOCKS5。請勿輸入使用者名稱、密碼或密鑰。",
-            "SOCKS5 網址或 Telegram SOCKS 連結",
-            "測試成功後才會儲存代理設定，並於下次啟動時生效。",
-            "請輸入有效的匿名 SOCKS5 連結。",
-        ),
-        Language::SimplifiedChinese => (
-            "仅支持匿名 SOCKS5。请勿输入用户名、密码或密钥。",
-            "SOCKS5 网址或 Telegram SOCKS 链接",
-            "测试成功后才会保存代理设置，并在下次启动时生效。",
-            "请输入有效的匿名 SOCKS5 链接。",
-        ),
-        Language::Hindi => (
-            "केवल बिना प्रमाणीकरण वाला SOCKS5। यूज़रनेम, पासवर्ड या सीक्रेट न डालें।",
-            "SOCKS5 URL या Telegram SOCKS लिंक",
-            "प्रॉक्सी केवल सफल जाँच के बाद अगले लॉन्च के लिए सहेजी जाती है।",
-            "बिना प्रमाणीकरण वाला मान्य SOCKS5 लिंक डालें।",
-        ),
-        Language::French => (
-            "SOCKS5 anonyme uniquement. Ne saisissez ni identifiant, ni mot de passe, ni secret.",
-            "URL SOCKS5 ou lien SOCKS Telegram",
-            "Le proxy est enregistré pour le prochain lancement uniquement si le test réussit.",
-            "Saisissez un lien SOCKS5 anonyme valide.",
-        ),
-        Language::Indonesian => (
-            "Hanya SOCKS5 tanpa autentikasi. Jangan masukkan nama pengguna, kata sandi, atau kunci rahasia.",
-            "URL SOCKS5 atau tautan SOCKS Telegram",
-            "Proksi hanya disimpan untuk peluncuran berikutnya jika pengujian berhasil.",
-            "Masukkan tautan SOCKS5 tanpa autentikasi yang valid.",
-        ),
-        Language::Japanese => (
-            "認証なしの SOCKS5 のみ対応します。ユーザー名、パスワード、シークレットは入力しないでください。",
-            "SOCKS5 URL または Telegram SOCKS リンク",
-            "テストに成功した場合のみ、次回起動用にプロキシ設定を保存します。",
-            "認証なしの有効な SOCKS5 リンクを入力してください。",
-        ),
-        Language::German => (
-            "Nur anonymes SOCKS5. Keinen Benutzernamen, kein Passwort und keinen geheimen Schlüssel eingeben.",
-            "SOCKS5-URL oder Telegram-SOCKS-Link",
-            "Der Proxy wird nur nach einem erfolgreichen Test für den nächsten Start gespeichert.",
-            "Geben Sie einen gültigen anonymen SOCKS5-Link ein.",
-        ),
-        Language::Russian => (
-            "Только SOCKS5 без авторизации. Не вводите логин, пароль или секретный ключ.",
-            "Адрес SOCKS5 или ссылка Telegram SOCKS",
-            "Прокси сохраняется для следующего запуска только после успешной проверки.",
-            "Введите действительную ссылку SOCKS5 без авторизации.",
-        ),
-    };
     Labels {
-        notice,
-        field,
-        test,
-        invalid,
+        notice: language
+            .settings_key("network.linkInput.hint")
+            .unwrap_or("SOCKS5, HTTP(S), MTProto"),
+        field: language
+            .settings_key("network.linkInput.label")
+            .unwrap_or("Proxy link"),
+        test: language
+            .settings_key("network.manual.toggle")
+            .unwrap_or("Manual configuration"),
+        invalid: language
+            .settings_key("network.errors.invalidFields")
+            .unwrap_or("Check proxy settings"),
     }
 }
 
@@ -165,7 +120,7 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     );
     b.dword(WS_EX_CONTROLPARENT);
     // cdit, x, y, cx, cy, no menu, default dialog class.
-    b.0.extend([8, 0, 0, 350, 145, 0, 0]);
+    b.0.extend([18, 0, 0, 350, 221, 0, 0]);
     b.text(
         language
             .settings_key("network.dialogTitle")
@@ -176,20 +131,65 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.label([12, 10, 326, 19], u16::MAX, copy.notice);
     b.label([12, 34, 326, 11], u16::MAX, copy.field);
     b.item(
-        WS_TABSTOP | WS_CLIPSIBLINGS | ES_AUTOHSCROLL as u32,
+        WS_TABSTOP | WS_CLIPSIBLINGS | (ES_AUTOHSCROLL | ES_PASSWORD) as u32,
         0,
         [14, 48, 322, 11],
         EDIT,
         CLASS_EDIT,
         "",
     );
+    b.label([12, 69, 326, 12], u16::MAX, copy.test);
     b.label(
-        [12, 65, 326, 19],
+        [12, 84, 82, 12],
         u16::MAX,
-        "socks5://host:1080    •    https://t.me/socks?server=host&port=1080",
+        language
+            .settings_key("network.manual.protocol")
+            .unwrap_or("Type"),
     );
-    b.label([12, 87, 326, 18], u16::MAX, copy.test);
-    b.label([12, 105, 326, 13], STATUS, "");
+    b.item(
+        WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+        0,
+        [12, 98, 80, 80],
+        KIND,
+        COMBO,
+        "",
+    );
+    for (id, key, x, y, w) in [
+        (HOST, "network.manual.host", 102, 84, 166),
+        (PORT, "network.manual.port", 278, 84, 60),
+        (USER, "network.manual.username", 12, 122, 156),
+        (PASS, "network.manual.password", 178, 122, 160),
+    ] {
+        b.label(
+            [x, y, w, 12],
+            if id == PASS { PASS_LABEL } else { u16::MAX },
+            language.settings_key(key).unwrap_or(key),
+        );
+        let extra = if id == PASS {
+            ES_PASSWORD
+        } else if id == PORT {
+            ES_NUMBER
+        } else {
+            0
+        };
+        b.item(
+            WS_TABSTOP | WS_CLIPSIBLINGS | (ES_AUTOHSCROLL | extra) as u32,
+            0,
+            [x + 2, y + 16, w - 4, 11],
+            id,
+            CLASS_EDIT,
+            "",
+        );
+    }
+    b.label(
+        [12, 157, 326, 20],
+        u16::MAX,
+        language.text(
+            "A pasted link takes priority. Only HTTPS encrypts proxy passwords in transit.",
+            "Вставленная ссылка имеет приоритет. Для шифрования пароля прокси выберите HTTPS.",
+        ),
+    );
+    b.label([12, 179, 326, 13], STATUS, "");
     let submit = language
         .settings_key("network.actions.testAndSave")
         .unwrap_or("Test & Save Proxy")
@@ -197,7 +197,7 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.item(
         WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
         0,
-        [120, 122, 133, 15],
+        [120, 197, 133, 15],
         IDOK as u16,
         CLASS_BUTTON,
         &submit,
@@ -205,7 +205,7 @@ fn template(language: Language, copy: &Labels) -> Vec<u32> {
     b.item(
         WS_TABSTOP | BS_PUSHBUTTON as u32,
         0,
-        [260, 122, 78, 15],
+        [260, 197, 78, 15],
         IDCANCEL as u16,
         CLASS_BUTTON,
         language
@@ -302,6 +302,8 @@ impl Drop for Solid {
 
 struct Dialog {
     initial: Option<String>,
+    existing: Option<ProxyEndpoint>,
+    language: Language,
     invalid: Vec<u16>,
     result: Cell<Option<ProxyEndpoint>>,
     palette: Palette,
@@ -315,6 +317,8 @@ impl Dialog {
     fn new(initial: Option<String>, language: Language, palette: Palette) -> Self {
         Self {
             initial,
+            existing: None,
+            language,
             invalid: wide(labels(language).invalid),
             result: Cell::new(None),
             palette,
@@ -356,19 +360,21 @@ unsafe fn draw_surface(hwnd: HWND, dc: HDC, dialog: &Dialog) {
         GetClientRect(hwnd, &mut client);
         let brush = opaque_control_color(dc, p.text, p.surface, dialog.sheet_brush.0);
         FillRect(dc, &client, brush as HBRUSH);
-        let edit = GetDlgItem(hwnd, i32::from(EDIT));
-        if let Some(field) = field_rect(hwnd, edit) {
-            let brush = opaque_control_color(dc, p.text, p.background, dialog.field_brush.0);
-            FillRect(dc, &field, brush as HBRUSH);
-            SetDCBrushColor(
-                dc,
-                if GetFocus() == edit {
-                    p.primary
-                } else {
-                    p.border
-                },
-            );
-            FrameRect(dc, &field, GetStockObject(DC_BRUSH) as HBRUSH);
+        for id in EDITS {
+            let edit = GetDlgItem(hwnd, i32::from(id));
+            if let Some(field) = field_rect(hwnd, edit) {
+                let brush = opaque_control_color(dc, p.text, p.background, dialog.field_brush.0);
+                FillRect(dc, &field, brush as HBRUSH);
+                SetDCBrushColor(
+                    dc,
+                    if GetFocus() == edit {
+                        p.primary
+                    } else {
+                        p.border
+                    },
+                );
+                FrameRect(dc, &field, GetStockObject(DC_BRUSH) as HBRUSH);
+            }
         }
     }
 }
@@ -403,10 +409,86 @@ unsafe fn read_edit(edit: HWND) -> Option<ProxyEndpoint> {
     parse_utf16(&mut text, copied as usize)
 }
 
+/// # Safety
+/// The handle must identify the live proxy dialog on its owning thread.
+unsafe fn selected_kind(hwnd: HWND) -> Option<ProxyKind> {
+    // SAFETY: the template owns a non-editable protocol combo.
+    let idx = unsafe { SendDlgItemMessageW(hwnd, i32::from(KIND), CB_GETCURSEL, 0, 0) };
+    KINDS.get(usize::try_from(idx).ok()?).copied()
+}
+
+/// # Safety
+/// The dialog and its synchronous child controls must still exist.
+unsafe fn update_kind(hwnd: HWND, lang: Language) {
+    // SAFETY: called from the live modal; the text buffers outlive each synchronous message.
+    unsafe {
+        let Some(kind) = selected_kind(hwnd) else {
+            return;
+        };
+        let mt = kind == ProxyKind::MtProto;
+        EnableWindow(GetDlgItem(hwnd, i32::from(USER)), i32::from(!mt));
+        let key = if mt {
+            "network.manual.secret"
+        } else {
+            "network.manual.password"
+        };
+        SetDlgItemTextW(
+            hwnd,
+            i32::from(PASS_LABEL),
+            wide(lang.settings_key(key).unwrap_or(key)).as_ptr(),
+        );
+        SetDlgItemTextW(
+            hwnd,
+            i32::from(PORT),
+            wide(&kind.default_port().to_string()).as_ptr(),
+        );
+        for id in [USER, PASS] {
+            SetDlgItemTextW(hwnd, i32::from(id), [0u16].as_ptr());
+        }
+    }
+}
+
+/// # Safety
+/// The dialog must own the expected single-line edit controls.
+unsafe fn candidate(hwnd: HWND) -> Option<ProxyEndpoint> {
+    // SAFETY: each ID comes from this template. Reject overlong and truncated reads.
+    let field = |id: u16| unsafe {
+        let h = GetDlgItem(hwnd, i32::from(id));
+        if h.is_null() {
+            return None;
+        }
+        let n = usize::try_from(GetWindowTextLengthW(h)).ok()?;
+        if n > MAX_INPUT_UNITS {
+            return None;
+        }
+        let mut buf = Zeroizing::new(vec![0; n + 1]);
+        if GetWindowTextW(h, buf.as_mut_ptr(), i32::try_from(buf.len()).ok()?) as usize != n {
+            return None;
+        }
+        Some(Zeroizing::new(String::from_utf16(&buf[..n]).ok()?))
+    };
+    // SAFETY: these controls belong to the live modal.
+    let link = unsafe { GetDlgItem(hwnd, i32::from(EDIT)) };
+    // SAFETY: read the link only when nonempty; an invalid paste never uses the manual fields.
+    if unsafe { GetWindowTextLengthW(link) } > 0 {
+        return unsafe { read_edit(link) };
+    }
+    // SAFETY: the modal and protocol combo remain alive until submission finishes.
+    let kind = unsafe { selected_kind(hwnd) }?;
+    ProxyEndpoint::manual(
+        kind,
+        field(HOST)?.trim(),
+        field(PORT)?.trim(),
+        &field(USER)?,
+        &field(PASS)?,
+    )
+    .ok()
+}
+
 unsafe fn finish(hwnd: HWND, result: isize) {
-    let edit = unsafe { GetDlgItem(hwnd, i32::from(EDIT)) };
-    if !edit.is_null() {
-        unsafe { SetWindowTextW(edit, [0u16].as_ptr()) };
+    for id in EDITS {
+        // SAFETY: clear owned fields before ending this modal.
+        unsafe { SetDlgItemTextW(hwnd, i32::from(id), [0u16].as_ptr()) };
     }
     unsafe { EndDialog(hwnd, result) };
 }
@@ -432,9 +514,41 @@ unsafe extern "system" fn modal_proc(
         }
         unsafe {
             theme::native_frame(hwnd, dialog.palette.dark);
-            flat_edit(edit);
-            SendMessageW(edit, EM_SETLIMITTEXT, MAX_INPUT_UNITS, 0);
-            SendMessageW(edit, EM_SETMARGINS, 3, 0);
+            for id in EDITS {
+                let field = GetDlgItem(hwnd, i32::from(id));
+                flat_edit(field);
+                SendMessageW(field, EM_SETLIMITTEXT, MAX_INPUT_UNITS + 1, 0);
+                SendMessageW(field, EM_SETMARGINS, 3, 0);
+            }
+            let selected = dialog
+                .existing
+                .as_ref()
+                .map_or(ProxyKind::Socks5, ProxyEndpoint::kind);
+            for (idx, kind) in KINDS.iter().enumerate() {
+                SendDlgItemMessageW(
+                    hwnd,
+                    i32::from(KIND),
+                    CB_ADDSTRING,
+                    0,
+                    wide(kind.label()).as_ptr() as LPARAM,
+                );
+                if *kind == selected {
+                    SendDlgItemMessageW(hwnd, i32::from(KIND), CB_SETCURSEL, idx, 0);
+                }
+            }
+            update_kind(hwnd, dialog.language);
+            if let Some(ep) = &dialog.existing {
+                let port = ep.port().to_string();
+                for (id, value) in [
+                    (HOST, ep.host()),
+                    (PORT, port.as_str()),
+                    (USER, ep.username()),
+                    (PASS, ep.password()),
+                ] {
+                    let buf = Zeroizing::new(wide(value));
+                    SetDlgItemTextW(hwnd, i32::from(id), buf.as_ptr());
+                }
+            }
             if let Some(initial) = dialog.initial.as_ref() {
                 SetWindowTextW(edit, wide(initial).as_ptr());
             }
@@ -516,9 +630,14 @@ unsafe extern "system" fn modal_proc(
         unsafe { finish(hwnd, 0) };
         return 1;
     }
+    if message == WM_COMMAND && id == i32::from(KIND) && (word >> 16) as u32 == CBN_SELCHANGE {
+        // SAFETY: the combo dispatches synchronously inside its live parent dialog.
+        unsafe { update_kind(hwnd, dialog.language) };
+        return 1;
+    }
     if message == WM_COMMAND && id == IDOK {
         let edit = unsafe { GetDlgItem(hwnd, i32::from(EDIT)) };
-        if let Some(endpoint) = unsafe { read_edit(edit) } {
+        if let Some(endpoint) = unsafe { candidate(hwnd) } {
             dialog.result.set(Some(endpoint));
             unsafe { finish(hwnd, 1) };
         } else {
@@ -530,9 +649,13 @@ unsafe extern "system" fn modal_proc(
         }
         return 1;
     }
-    if message == WM_COMMAND && id == i32::from(EDIT) {
+    if message == WM_COMMAND && EDITS.iter().any(|field| i32::from(*field) == id) {
         let notice = (word >> 16) as u32;
         if notice == EN_CHANGE {
+            if id == i32::from(HOST) || id == i32::from(PORT) {
+                // SAFETY: do not forward an existing secret to a changed address.
+                unsafe { SetDlgItemTextW(hwnd, i32::from(PASS), [0u16].as_ptr()) };
+            }
             unsafe { SetDlgItemTextW(hwnd, i32::from(STATUS), [0u16].as_ptr()) };
         } else if matches!(notice, EN_SETFOCUS | EN_KILLFOCUS)
             && let Some(field) = unsafe { field_rect(hwnd, data as HWND) }
@@ -601,7 +724,8 @@ pub(super) unsafe fn prompt(
     _dpi: u32,
     palette: Palette,
 ) -> Option<ProxyEndpoint> {
-    let dialog = Dialog::new(existing.map(ProxyEndpoint::url), language, palette);
+    let mut dialog = Dialog::new(None, language, palette);
+    dialog.existing = existing.cloned();
     unsafe { show(owner, language, &dialog) }
 }
 
@@ -840,10 +964,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn malformed_or_non_anonymous_input_is_not_a_dialog_output() {
+    fn malformed_link_is_not_a_dialog_output() {
         for invalid in [
             "",
-            "http://127.0.0.1:1080",
+            "http://127.0.0.1:0",
             "\r\nsocks5://127.0.0.1:1080",
             "socks5://placeholder@127.0.0.1:1080",
             "https://t.me/socks?server=127.0.0.1&port=1080&secret=not-an-endpoint",
@@ -872,7 +996,7 @@ mod tests {
                 .into_iter()
                 .flat_map(|word| [word as u16, (word >> 16) as u16])
                 .collect();
-            assert_eq!(words[4], 8);
+            assert_eq!(words[4], 18);
             assert_eq!(&words[9..11], &[0, 0]);
             let mut at = 11;
             read_text(&words, &mut at);
@@ -880,7 +1004,7 @@ mod tests {
             at += 1;
             read_text(&words, &mut at);
             let mut tab_ids = Vec::new();
-            for _ in 0..8 {
+            for _ in 0..words[4] {
                 at = (at + 1) & !1;
                 let style = u32::from(words[at]) | (u32::from(words[at + 1]) << 16);
                 let id = words[at + 8];
@@ -890,7 +1014,10 @@ mod tests {
                 let class = words[at + 10];
                 if style & WS_TABSTOP != 0 {
                     tab_ids.push(id);
-                    assert!(matches!(class, CLASS_BUTTON | CLASS_EDIT));
+                    assert!(matches!(class, CLASS_BUTTON | CLASS_EDIT | COMBO));
+                }
+                if matches!(id, EDIT | PASS) {
+                    assert_ne!(style & ES_PASSWORD as u32, 0);
                 }
                 if id == EDIT {
                     let ex = u32::from(words[at + 2]) | (u32::from(words[at + 3]) << 16);
@@ -907,7 +1034,19 @@ mod tests {
                 assert_eq!(words[at], 0);
                 at += 1;
             }
-            assert_eq!(tab_ids, vec![EDIT, IDOK as u16, IDCANCEL as u16]);
+            assert_eq!(
+                tab_ids,
+                vec![
+                    EDIT,
+                    KIND,
+                    HOST,
+                    PORT,
+                    USER,
+                    PASS,
+                    IDOK as u16,
+                    IDCANCEL as u16
+                ]
+            );
             assert!(words.len() - at <= 1);
         }
     }
