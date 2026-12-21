@@ -792,7 +792,7 @@ const NETWORK: &[SettingRow] = &[
         None,
         "network.dialogTitle",
         "Configure proxy",
-        "Настроить прокси",
+        "Настройка прокси Telegram",
         "Choose a protocol, server, port and credentials.",
         "Выберите протокол, сервер, порт и данные авторизации."
     ),
@@ -816,7 +816,7 @@ const NETWORK: &[SettingRow] = &[
         None,
         "network.actions.useDirect",
         "Use Direct",
-        "Подключаться напрямую",
+        "Отключить прокси",
         "Use a direct Telegram connection when Telegram mode next starts.",
         "Подключаться напрямую при следующем запуске режима Telegram."
     ),
@@ -863,8 +863,8 @@ const NETWORK: &[SettingRow] = &[
         Conditional,
         None,
         "network.actions.saveAnyway",
-        "Save a proxy after a failed test",
-        "Сохранить прокси после неудачной проверки",
+        "Save anyway",
+        "Сохранить всё равно",
         "A failed test does not change the saved route.",
         "Неудачная проверка не меняет сохранённый маршрут."
     ),
