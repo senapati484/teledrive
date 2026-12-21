@@ -860,6 +860,35 @@ impl App {
         }
         Ok(())
     }
+    /// Return only owned private broadcast channels. Choosing one still
+    /// requires a fresh ownership and catalog check before changing the binding.
+    pub(crate) async fn native_channel_choices(&self) -> Result<Value, E> {
+        self.check_ready()?;
+        if !self.native_login_configured {
+            return Err("channel selection requires a native Telegram profile".into());
+        }
+        let telegram = self.telegram.as_deref().ok_or("not connected")?;
+        let channels = telegram.eligible_channels().await?;
+        Ok(Value::Array(
+            channels
+                .into_iter()
+                .filter(|c| c.is_creator() && c.is_private_broadcast())
+                .map(|c| {
+                    let title: String = c
+                        .title
+                        .chars()
+                        .filter(|ch| {
+                            !ch.is_control()
+                                && !matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        })
+                        .take(128)
+                        .collect();
+                    json!([c.id, title])
+                })
+                .collect(),
+        ))
+    }
+
     pub(crate) async fn switch_native_channel(&mut self, target: &str) -> Result<Value, E> {
         self.check_ready()?;
         if !self.native_login_configured || (self.writable && self.native_write_binding.is_none()) {

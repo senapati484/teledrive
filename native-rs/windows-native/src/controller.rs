@@ -1658,6 +1658,18 @@ fn ready_text(m: &Model) -> String {
 }
 fn view_action(action: Action, m: &mut Model) -> Result<bool, String> {
     match action {
+        Action::PageChannels(start) => {
+            if !m
+                .frame
+                .channel_choices
+                .as_ref()
+                .is_some_and(|list| start < list.len())
+            {
+                return Err("Refresh the channel list".into());
+            }
+            m.frame.channel_start = start;
+            Ok(false)
+        }
         Action::SelectRecovery(index) | Action::PageRecovery(index) => {
             let view = m
                 .frame
@@ -2374,19 +2386,48 @@ async fn io_action(
             storage_summary(session, m).await;
             Ok(l.text("Files restored", "Файлы восстановлены").into())
         }
+        Action::ListChannels => {
+            permits(m, "refresh")?;
+            m.frame.channel_choices = None;
+            m.frame.channel_start = 0;
+            let failed = l.text(
+                "Could not load channels. Retry or enter the ID manually.",
+                "Не удалось загрузить каналы. Повторите попытку или введите ID вручную.",
+            );
+            m.frame.channel_notice = Some(failed);
+            let result = session
+                .command(json!({"action":"windows_list_channels"}))
+                .await
+                .map_err(|_| failed)?;
+            let channels: Vec<(i64, String)> =
+                serde_json::from_value(result).map_err(|_| failed)?;
+            m.frame.channel_notice = channels.is_empty().then_some(l.text(
+                "No private broadcast channels owned by this account were found.",
+                "У этого аккаунта не найдено собственных закрытых каналов.",
+            ));
+            m.frame.channel_choices = Some(channels.into());
+            Ok(String::new())
+        }
         Action::SwitchChannel(target) => {
             m.frame.recovery = None;
             permits(m, "refresh")?;
-            session.command(json!({"action":"windows_switch_channel","target":target})).await
-                .map_err(|_| l.text("Choose your own private channel with a complete TeleDrive index. The current drive was not changed.", "Нужен ваш личный закрытый канал с полным индексом TeleDrive. Текущий диск не изменён.").to_owned())?;
+            let failed = l.text("Choose your own private channel with a complete TeleDrive index. The current drive was not changed.", "Нужен ваш личный закрытый канал с полным индексом TeleDrive. Текущий диск не изменён.");
+            m.frame.channel_notice = Some(failed);
+            session
+                .command(json!({"action":"windows_switch_channel","target":target}))
+                .await
+                .map_err(|_| failed)?;
             m.navigate(Scope::Settings);
             m.frame.catalog_loaded = true;
             m.frame.native_write_notice = None;
             storage_summary(session, m).await;
             // Reload is read-only until the new channel passes the normal write checks.
             if let Err(issue) = verify_drive(session, &m.frame).await {
+                m.frame.channel_notice = Some(native_write_feedback(l, issue));
                 return Ok(native_write_feedback(l, issue).into());
             }
+            m.frame.channel_notice =
+                Some(l.text("Storage channel changed", "Канал хранения изменён"));
             Ok(l.text("Storage channel changed", "Канал хранения изменён")
                 .into())
         }
@@ -2476,6 +2517,20 @@ mod folder_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn channel_pages_reject_stale_offsets_and_disappear_on_navigation() {
+        let mut model = Model::new(Mode::TelegramReadOnly);
+        model.navigate(Scope::Settings);
+        model.frame.channel_choices =
+            Some(Arc::from([(-10, "First".into()), (-20, "Second".into())]));
+        view_action(Action::PageChannels(1), &mut model).unwrap();
+        assert!(view_action(Action::PageChannels(usize::MAX), &mut model).is_err());
+        assert_eq!(model.frame.channel_start, 1);
+        model.navigate(Scope::Drive);
+        assert!(model.frame.channel_choices.is_none());
+        assert!(view_action(Action::PageChannels(0), &mut model).is_err());
+    }
+
     #[tokio::test]
     async fn late_phone_code_actions_never_reach_another_challenge() {
         // Passive local Session is deliberately used so no SDK account or

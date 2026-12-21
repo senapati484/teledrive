@@ -528,6 +528,12 @@ pub struct Recovery {
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {
+    /// Read-only choices from the current Telegram account, never persisted.
+    pub channel_choices: Option<std::sync::Arc<[(i64, String)]>>,
+    /// First displayed channel in the current page.
+    pub channel_start: usize,
+    /// Localized outcome of channel discovery or selection.
+    pub channel_notice: Option<&'static str>,
     /// Result of an explicit check for a successful native Windows build.
     pub latest_build: Option<Result<u64, std::io::ErrorKind>>,
     pub recovery: Option<Recovery>,
@@ -594,6 +600,9 @@ impl Snapshot {
             sync_interval: SyncInterval::default(),
             storage_summary: None,
             recovery: None,
+            channel_choices: None,
+            channel_start: 0,
+            channel_notice: None,
             latest_build: None,
             native_write_notice: None,
             backup: BackupSnapshot::default(),
@@ -702,6 +711,10 @@ impl Snapshot {
 
 // Intentionally not Debug: login actions contain sensitive input.
 pub enum Action {
+    /// Request existing private channels for explicit selection.
+    ListChannels,
+    /// Show another part of the current channel list.
+    PageChannels(usize),
     /// Read the public workflow status without modifying the installed build.
     CheckUpdates,
     ScanRecovery,
@@ -821,6 +834,7 @@ impl Action {
                 | Self::SetLanguage(_)
                 | Self::SetSyncInterval(_)
                 | Self::SwitchChannel(_)
+                | Self::ListChannels
                 | Self::ScanRecovery
                 | Self::RestoreMissing
                 | Self::SetDesktopPreference(_, _)
@@ -884,6 +898,9 @@ impl Model {
         }
     }
     pub(crate) fn navigate(&mut self, scope: Scope) {
+        self.frame.channel_choices = None;
+        self.frame.channel_start = 0;
+        self.frame.channel_notice = None;
         self.frame.scope = scope;
         self.frame.query.clear();
         self.frame.preview = None;

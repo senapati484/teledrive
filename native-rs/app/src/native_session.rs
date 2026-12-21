@@ -459,6 +459,13 @@ impl Session {
                 .await?;
             }
             Some("windows_restore_missing") => return self.app.restore_missing(&request).await,
+            Some("windows_list_channels") => {
+                return tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    self.app.native_channel_choices(),
+                )
+                .await?;
+            }
             Some("windows_switch_channel") => {
                 let target = request["target"]
                     .as_str()
@@ -994,6 +1001,11 @@ mod route_tests {
         let state = a.command(json!({"action":"state"})).await.unwrap();
         assert_eq!(state["mode"], "local");
         assert_eq!(state["auth"], "ready");
+        assert!(
+            a.command(json!({"action":"windows_list_channels"}))
+                .await
+                .is_err()
+        );
         assert!(!target.join("account").exists());
         assert!(target.join("catalog.json").is_file());
         drop(a);
