@@ -569,6 +569,10 @@ impl State {
         }
         let saved = profiles.len();
         profiles.extend(free);
+        let edit_label = self.ctl.snapshot().mode.is_telegram() && self.policy.method().is_none();
+        let current_label = edit_label
+            .then(|| crate::profile_label::visible(&self.profile))
+            .flatten();
         // SAFETY: menu and its copied UTF-16 labels live through the synchronous
         // selection. The owner is the current UI thread's top-level window.
         let selected = unsafe {
@@ -579,6 +583,12 @@ impl State {
             for (index, (n, path)) in profiles.iter().enumerate() {
                 let title = if index == saved {
                     lang.text("Add account", "Добавить аккаунт").to_owned()
+                } else if let Some(name) = crate::profile_label::visible(path) {
+                    format!(
+                        "{} {n} — {}",
+                        lang.text("Telegram profile", "Профиль Telegram"),
+                        name.replace('&', "&&")
+                    )
                 } else {
                     format!("{} {n}", lang.text("Telegram profile", "Профиль Telegram"))
                 };
@@ -588,6 +598,20 @@ impl State {
                     MF_STRING
                 };
                 AppendMenuW(menu, flags, index + 1, wide(&title).as_ptr());
+            }
+            if edit_label {
+                let title = lang.text(
+                    "Rename this local profile…",
+                    "Переименовать текущий профиль…",
+                );
+                AppendMenuW(menu, MF_STRING, profiles.len() + 1, wide(title).as_ptr());
+                if current_label.is_some() {
+                    let clear = lang.text(
+                        "Clear this profile label",
+                        "Убрать подпись текущего профиля",
+                    );
+                    AppendMenuW(menu, MF_STRING, profiles.len() + 2, wide(clear).as_ptr());
+                }
             }
             let mut rect = RECT::default();
             GetWindowRect(h, &mut rect);
@@ -603,6 +627,41 @@ impl State {
             DestroyMenu(menu);
             usize::try_from(choice).ok().and_then(|i| i.checked_sub(1))
         };
+        if current_label.is_some() && selected == Some(profiles.len() + 1) {
+            if crate::profile_label::save(&self.profile, "").is_err() {
+                self.error = lang
+                    .text("Could not clear the label.", "Не удалось убрать подпись.")
+                    .into();
+            }
+            return;
+        }
+        if edit_label && selected == Some(profiles.len()) {
+            // SAFETY: the menu is closed and this UI thread owns the modal's parent.
+            let Some(name) = (unsafe {
+                input_dialog(
+                    h,
+                    self.depth,
+                    lang.text("Local profile label", "Подпись профиля на этом ПК"),
+                    lang.text(
+                        "Local name only, up to 40 characters.",
+                        "Только на этом ПК, до 40 символов.",
+                    ),
+                    current_label.as_deref().unwrap_or_default(),
+                    false,
+                )
+            }) else {
+                return;
+            };
+            if crate::profile_label::save(&self.profile, &name).is_err() {
+                self.error = lang
+                    .text(
+                        "Could not save the label. Check the text and folder access.",
+                        "Не удалось сохранить подпись. Проверьте текст и доступ к папке.",
+                    )
+                    .into();
+            }
+            return;
+        }
         let Some((_, path)) = selected.and_then(|i| profiles.get(i)) else {
             return;
         };

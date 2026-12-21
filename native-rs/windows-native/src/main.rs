@@ -2,6 +2,8 @@
 
 #[cfg(any(windows, test))]
 mod app_lock;
+#[cfg(any(windows, test))]
+mod profile_label;
 
 #[cfg(windows)]
 use re_teledrive_native::{controller, state};
