@@ -10,3 +10,4 @@ mod proxy_probe;
 pub mod state;
 mod telegram_setup;
 mod thumbnail_cache;
+mod updates;

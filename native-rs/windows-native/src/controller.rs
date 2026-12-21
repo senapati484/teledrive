@@ -1360,6 +1360,16 @@ async fn run_actor(
                 publish(out, m.frame.clone(), true, 0);
                 continue;
             }
+            Action::CheckUpdates => {
+                let result = tokio::select! {
+                    _ = stop.changed() => break,
+                    latest = crate::updates::latest_build() => latest,
+                };
+                m.frame.latest_build = Some(result.map_err(|error| error.kind()));
+                m.frame.busy = false;
+                publish(out, m.frame.clone(), true, 0);
+                continue;
+            }
             Action::SetProxy(change) => {
                 // Testing does not replace or close the current SDK session.
                 // A proxy rejection must leave the previous choice unchanged.

@@ -1085,6 +1085,18 @@ const ABOUT: &[SettingRow] = &[
         "about.checkUpdates",
         "Check for updates",
         "Проверить обновления",
+        "Compare this build with the latest successful Windows run on GitHub.",
+        "Сравнить эту сборку с последней успешной сборкой Windows на GitHub."
+    ),
+    row!(
+        "windows_builds",
+        "updates",
+        Action,
+        Ready,
+        None,
+        "",
+        "Download a build",
+        "Скачать сборку",
         "View successful Windows builds for folio-native on GitHub Actions.",
         "Открыть успешные сборки Windows для folio-native в GitHub Actions."
     ),
@@ -1160,7 +1172,7 @@ pub fn link_for(key: &str) -> Option<&'static str> {
         "whats_new" => Some(
             "https://github.com/saymonpolicity/RE-TeleDrive/commits/folio-native/native-rs/windows-native/",
         ),
-        "check_updates" => Some(
+        "windows_builds" => Some(
             "https://github.com/saymonpolicity/RE-TeleDrive/actions/workflows/re-teledrive-windows-native.yml?query=branch%3Afolio-native+is%3Asuccess",
         ),
         "project_source" | "project_star" => Some("https://github.com/saymonpolicity/RE-TeleDrive"),

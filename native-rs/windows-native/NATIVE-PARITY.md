@@ -14,7 +14,7 @@ uses HWND, native controls/dialogs and GDI rather than a browser engine.
 | Appearance | System, light and dark preview tiles | Real native theme setting with Windows High Contrast override, saved in profile. |
 | Language | All 11 original language choices and original settings labels | Saved per profile. Shared original labels use pinned translations; new native-only messages may fall back to English. |
 | Storage | Catalog totals, recalculate via sync, sync cadence, channel switching and paged recovery of missing files | Offline mode never syncs. Restoring selected items requires write access and confirmation; existing files are kept. |
-| About | Actual version, project links, native change history and successful Windows builds | Opens links in the default browser. No automatic installation. |
+| About | Version, build number, project links, history and an explicit GitHub update check | Compares successful folio-native Windows workflow numbers. Local builds only show the latest number. Downloads open in the browser; no automatic installation. |
 
 The Storage footer in the Drive sidebar is a separate, opaque card with
 reserved space; it is not the Settings > Storage page. Toolbar geometry and

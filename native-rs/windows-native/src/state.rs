@@ -528,6 +528,8 @@ pub struct Recovery {
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {
+    /// Result of an explicit check for a successful native Windows build.
+    pub latest_build: Option<Result<u64, std::io::ErrorKind>>,
     pub recovery: Option<Recovery>,
     pub scope: Scope,
     pub rows: Vec<Row>,
@@ -592,6 +594,7 @@ impl Snapshot {
             sync_interval: SyncInterval::default(),
             storage_summary: None,
             recovery: None,
+            latest_build: None,
             native_write_notice: None,
             backup: BackupSnapshot::default(),
             proxy: ProxySnapshot::default(),
@@ -699,6 +702,8 @@ impl Snapshot {
 
 // Intentionally not Debug: login actions contain sensitive input.
 pub enum Action {
+    /// Read the public workflow status without modifying the installed build.
+    CheckUpdates,
     ScanRecovery,
     SelectRecovery(usize),
     PageRecovery(usize),
@@ -796,6 +801,7 @@ impl Action {
         matches!(
             self,
             Self::Refresh
+                | Self::CheckUpdates
                 | Self::SetProxy(_)
                 | Self::CreateFolder(_)
                 | Self::PrepareRemoteWrites

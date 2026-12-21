@@ -57,6 +57,7 @@ pub enum SettingsHit {
     CopyChannelId(i64),
     LogoutConfirm,
     OpenLink(&'static str),
+    CheckUpdates,
     SetAutostart(bool),
     SetStartMinimized(bool),
     SetNotificationsEnabled(bool),
@@ -1942,14 +1943,19 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
     fn identity(&mut self) {
         let lang = self.s.language;
         let version = env!("CARGO_PKG_VERSION");
+        let build = option_env!("GITHUB_RUN_NUMBER").and_then(|n| n.parse::<u64>().ok());
+        let suffix = build.map_or_else(String::new, |n| format!(" · #{n}"));
         self.hero(
             None,
             "RE-TeleDrive",
             &format!(
-                "{} · v{version}",
+                "{} · v{version}{suffix}",
                 lang.text("Native Windows client", "Нативный клиент Windows")
             ),
         );
+        if let Some(result) = self.s.latest_build {
+            self.notice(&build_status(lang, build, result));
+        }
     }
     fn usage(&mut self) {
         let lang = self.s.language;
@@ -2386,6 +2392,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             return None;
         }
         match key {
+            "check_updates" if self.c.visit_source => Some(SettingsHit::CheckUpdates),
             "storage_recovery"
                 if self.s.mode.is_telegram()
                     && self.s.catalog_loaded
@@ -2643,6 +2650,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         Some(SettingsHit::LogoutConfirm) => lang.text("Log Out", "Выйти"),
                         Some(SettingsHit::CopyChannelId(_)) => lang.text("Copy", "Копировать"),
                         Some(SettingsHit::TestNotification) => lang.text("Send test", "Проверить"),
+                        Some(SettingsHit::CheckUpdates) => lang.text("Check", "Проверить"),
                         Some(SettingsHit::OpenLink(_)) => lang.text("Open", "Открыть"),
                         _ if self.s.busy => lang.text("Busy", "Занято"),
                         _ if row.key == "storage_recovery" => {
@@ -2687,6 +2695,30 @@ impl RectHeight for Rect {
         Rect::new(self.x, self.y, self.w, h)
     }
 }
+fn build_status(
+    lang: Language,
+    current: Option<u64>,
+    result: Result<u64, std::io::ErrorKind>,
+) -> String {
+    let Ok(latest) = result else {
+        return lang
+            .text(
+                "GitHub check failed. Retry or open the Windows builds below.",
+                "Не удалось проверить GitHub. Повторите попытку или откройте список сборок ниже.",
+            )
+            .into();
+    };
+    let message = match current {
+        None => lang.text("Latest successful build", "Последняя успешная сборка"),
+        Some(n) if n < latest => lang.text("New build available", "Доступна новая сборка"),
+        Some(_) => lang.text(
+            "No newer build. Latest successful build",
+            "Новых сборок нет. Последняя успешная сборка",
+        ),
+    };
+    format!("{message}: #{latest}")
+}
+
 fn grid_columns(width: i32, n: usize, gap: i32) -> i32 {
     (width - gap * (n.saturating_sub(1) as i32)).max(0) / (n.max(1) as i32)
 }
@@ -5411,6 +5443,41 @@ mod tests {
         assert!(texts.contains(&"From the app environment"));
         assert!(texts.contains(&"Saved for next launch"));
         assert!(texts.contains(&"Direct"));
+    }
+
+    #[test]
+    fn about_distinguishes_newer_current_local_and_failed_checks() {
+        let lang = Language::English;
+        assert_eq!(
+            build_status(lang, Some(60), Ok(61)),
+            "New build available: #61"
+        );
+        assert!(build_status(lang, Some(61), Ok(61)).starts_with("No newer build"));
+        assert_eq!(
+            build_status(lang, None, Ok(61)),
+            "Latest successful build: #61"
+        );
+        assert!(build_status(lang, Some(60), Err(std::io::ErrorKind::TimedOut)).contains("failed"));
+        let layout = SettingsLayout::new(
+            Rect::new(0, 0, 1100, 1900),
+            96,
+            Section::About,
+            0,
+            &snapshot(),
+            PanelCaps {
+                visit_source: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            layout
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::CheckUpdates)
+        );
+        assert!(layout.targets().iter().any(
+            |t| matches!(t.hit, SettingsHit::OpenLink(url) if url.contains("/actions/workflows/"))
+        ));
     }
 
     #[test]

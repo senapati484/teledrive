@@ -812,6 +812,12 @@ impl State {
                         .into();
                 }
             }
+            SettingsHit::CheckUpdates
+                if !self.smoke && !frame.busy && self.settings.active == Section::About =>
+            {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::CheckUpdates);
+            }
             SettingsHit::OpenLink(url) => {
                 let safe = settings_model::SECTIONS.iter().any(|section| {
                     settings_model::rows(*section)
