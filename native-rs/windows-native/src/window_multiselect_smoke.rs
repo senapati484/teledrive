@@ -47,6 +47,7 @@ enum Step {
     Select(usize),
     SelectPaint(usize),
     Context,
+    KeyboardContext,
     ContextPaint,
     VerifyHidden,
     HiddenPaint,
@@ -205,6 +206,7 @@ pub(super) struct MultiselectSmoke {
     posted_pairs: usize,
     pixels: usize,
     context_opened: bool,
+    keyboard_context_opened: bool,
     context_selection_preserved: bool,
     hidden_unchanged: bool,
 }
@@ -227,6 +229,7 @@ impl MultiselectSmoke {
             "stable_row_layout": self.step == Step::Done,
             "row_pixel_checks": self.pixels,
             "context_popup_opened": self.context_opened,
+            "keyboard_context_popup_opened": self.keyboard_context_opened,
             "context_escape_preserved_selection": self.context_selection_preserved,
             "hidden_item_unchanged": self.hidden_unchanged,
             "queued_button_pairs": self.posted_pairs,
@@ -672,6 +675,22 @@ pub(super) unsafe fn advance(h: HWND, s: &mut State) -> Result<bool, String> {
             }
             s.smoke_multiselect.watch.take();
             s.smoke_multiselect.context_opened = true;
+            // The context-menu key sends (-1,-1), regardless of pointer location.
+            // SAFETY: only the disposable owner receives this non-mutating menu
+            // request; its observer dismisses the actual owned popup with Escape.
+            s.smoke_multiselect.watch = Some(unsafe { ContextWatch::arm(h)? });
+            if unsafe { PostMessageW(h, WM_CONTEXTMENU, h as usize, -1) } == 0 {
+                return Err("Could not queue the keyboard selection menu.".into());
+            }
+            s.smoke_multiselect.transition(Step::KeyboardContext, serial, now);
+        }
+        Step::KeyboardContext => {
+            let proof = CONTEXT_PROOF.with(Cell::get);
+            if !proof.escape_posted || unsafe { IsWindow(proof.popup as HWND) } != 0 {
+                return Ok(false);
+            }
+            s.smoke_multiselect.watch.take();
+            s.smoke_multiselect.keyboard_context_opened = true;
             s.smoke_multiselect
                 .transition(Step::ContextPaint, serial, now);
             unsafe { repaint(h)? };

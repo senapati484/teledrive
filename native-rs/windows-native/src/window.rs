@@ -1454,6 +1454,27 @@ impl State {
         }
     }
 
+    /// Open the selection, not the first row's individual action menu. Keyboard
+    /// input has no mouse anchor: a pointer over Search must not retarget it.
+    fn keyboard_selection_menu(&mut self, h: HWND) {
+        let frame = self.ctl.snapshot();
+        let Some(id) = frame.selected.first() else { return };
+        let Some(i) = frame.rows.iter().position(|row| &row.id == id) else { return };
+        // SAFETY: called by the owner UI thread for its live Drive window.
+        let layout = unsafe { self.layout(h) };
+        let visible = layout.cell(i).overlap(layout.list).unwrap_or(layout.list);
+        let mut at = POINT {
+            x: visible.x + visible.w / 2,
+            y: visible.y + visible.h / 2,
+        };
+        // SAFETY: at is a valid client point and h belongs to this UI thread.
+        if unsafe { ClientToScreen(h, &mut at) } != 0 {
+            // SAFETY: the same live owner anchors the popup. selection_menu
+            // snapshots and rechecks the entire selected ID set after it closes.
+            unsafe { self.selection_menu(h, at) };
+        }
+    }
+
     unsafe fn selection_menu(&mut self, h: HWND, pos: POINT) {
         let frame = self.ctl.snapshot();
         let ids = frame.selected.clone();
@@ -1718,18 +1739,7 @@ impl State {
                     }
                 }
             }
-            VK_F10 if shift => {
-                if let Some((i, _)) = a
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .find(|(_, r)| a.selected.contains(&r.id))
-                {
-                    self.row_menu(h, i, cursor(), false);
-                } else {
-                    self.selection_menu(h, cursor());
-                }
-            }
+            VK_F10 if shift => self.keyboard_selection_menu(h),
             VK_PRIOR | VK_NEXT => {
                 let m = self.layout(h).list.h;
                 self.move_scroll(h, if k == VK_NEXT { m } else { -m });
@@ -3030,11 +3040,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_CONTEXTMENU if a.ctl.snapshot().scope == Scope::Settings => return 0,
         WM_CONTEXTMENU => {
             let (sx, sy) = coords(l);
-            let p = if sx == -1 && sy == -1 {
-                cursor()
-            } else {
-                POINT { x: sx, y: sy }
-            };
+            if sx == -1 && sy == -1 {
+                a.keyboard_selection_menu(h);
+                return 0;
+            }
+            let p = POINT { x: sx, y: sy };
             let mut c = p;
             ScreenToClient(h, &mut c);
             if a.suggestion_pointer(h, c.x, c.y, Instant::now()).0 {
@@ -3042,24 +3052,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             let d = a.content_hit(h, c.x, c.y);
             let frame = a.ctl.snapshot();
-            if sx == -1 && sy == -1 && !frame.selected.is_empty() {
-                // Shift+F10 / context-menu key targets the first selected item
-                // at its actual row position instead of the mouse's location.
-                if let Some(i) = frame
-                    .rows
-                    .iter()
-                    .position(|row| frame.selected.contains(&row.id))
-                {
-                    let layout = a.layout(h);
-                    let r = layout.cell(i).overlap(layout.list).unwrap_or(layout.list);
-                    let mut at = POINT {
-                        x: r.x + r.w / 2,
-                        y: r.y + r.h / 2,
-                    };
-                    ClientToScreen(h, &mut at);
-                    a.selection_menu(h, at);
-                }
-            } else if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
+            if let Hit::Cell(i) | Hit::Check(i) | Hit::RowMenu(i) = d {
                 if frame.selected.len() > 1
                     && frame
                         .rows
