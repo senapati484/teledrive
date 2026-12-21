@@ -55,6 +55,10 @@ pub enum SettingsHit {
     ChooseChannel(i64),
     ScanRecovery,
     SelectRecovery(usize),
+    SelectRecoveryGroup(usize),
+    SelectAllRecovery,
+    ToggleRecoveryTrash,
+    CancelRecovery,
     PageRecovery(usize),
     RestoreMissing,
     CopyChannelId(i64),
@@ -1171,62 +1175,162 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         };
         let p = self.p;
         let l = self.s.language;
-        let count = view.entries.len();
-        if count == 0 {
-            self.notice(l.text("No missing files found.", "Пропавших файлов не найдено."));
-            return;
+        let visible = view.visible();
+        let count = visible.len();
+        let start = view.start.min(count);
+        let end = start.saturating_add(10).min(count);
+        let has_trash = view.ordinary_count() < view.entries.len();
+        let active = !self.s.busy && self.s.capabilities.restore;
+        let mut groups = 0;
+        let mut cursor = start;
+        while let Some(range) = view.group(cursor).filter(|_| cursor < end) {
+            groups += 1;
+            cursor = range.end;
         }
-        let end = (view.start + 10).min(count);
-        let h = p(152) + i32::try_from(end - view.start).unwrap_or_default() * p(40);
+        let rows = i32::try_from(end - start).unwrap_or_default();
+        let h = p(190)
+            + rows * p(40)
+            + groups * p(44)
+            + if has_trash { p(44) } else { 0 }
+            + if count > 10 { p(44) } else { 0 };
         let title = format!(
-            "{} {}–{} / {} · {}: {}",
-            l.text("Files", "Файлы"),
-            view.start + 1,
-            end,
-            count,
+            "{}: {} / {} · {}",
             l.text("Selected", "Выбрано"),
-            view.selected.len()
+            view.selected.len(),
+            count,
+            format_usage(view.selected_bytes(), l)
         );
-        self.begin_card(&title, "", h);
-        let mut y = p(48);
-        for (i, entry) in view.entries.iter().enumerate().take(end).skip(view.start) {
+        let detail = if count == 0 {
+            settings_text(
+                l,
+                "storage.recovery.empty",
+                "No recoverable files.",
+                "Файлы для восстановления не найдены.",
+            )
+            .to_owned()
+        } else {
+            format!(
+                "{} {}–{} · {}",
+                l.text("Files", "Файлы"),
+                start + 1,
+                end,
+                l.text(
+                    "Click a heading to select its entire group.",
+                    "Нажмите заголовок для выбора всей группы."
+                )
+            )
+        };
+        self.begin_card(&title, &detail, h);
+        let mut y = p(86);
+        let half = (self.w - p(60)) / 2;
+        self.action_button(
+            self.r(p(24), y, half, p(34)),
+            if count > 0 && view.selected.len() == count {
+                settings_text(
+                    l,
+                    "storage.recovery.selectNone",
+                    "Deselect all",
+                    "Снять выбор",
+                )
+            } else {
+                settings_text(l, "storage.recovery.selectAll", "Select all", "Выбрать все")
+            },
+            (active && count > 0).then_some(SettingsHit::SelectAllRecovery),
+            false,
+        );
+        self.action_button(
+            self.r(p(36) + half, y, half, p(34)),
+            settings_text(l, "storage.recovery.cancel", "Cancel", "Отмена"),
+            (!self.s.busy).then_some(SettingsHit::CancelRecovery),
+            false,
+        );
+        y += p(44);
+        if has_trash {
+            self.action_button(
+                self.r(p(24), y, self.w - p(48), p(34)),
+                if view.show_trashed {
+                    l.text("Hide deleted", "Скрыть удалённые")
+                } else {
+                    l.text("Show previously deleted", "Показать удалённые")
+                },
+                active.then_some(SettingsHit::ToggleRecoveryTrash),
+                false,
+            );
+            y += p(44);
+        }
+        let mut next_group = start;
+        for (i, entry) in visible.iter().enumerate().take(end).skip(start) {
+            if i == next_group
+                && let Some(range) = view.group(i)
+            {
+                next_group = range.end;
+                let selected = view.selected.range(range.clone()).count();
+                let source = if entry.trashed {
+                    l.text("Previously deleted", "Ранее удалённые").to_owned()
+                } else {
+                    match entry.snapshot {
+                        None => l.text("Channel history", "История канала").to_owned(),
+                        Some(0) => settings_text(
+                            l,
+                            "storage.recovery.epochUnknown",
+                            "Unknown date",
+                            "Дата неизвестна",
+                        )
+                        .to_owned(),
+                        Some(ms) => format!(
+                            "{} {:02}:{:02}:{:02} UTC",
+                            crate::paint::date(ms),
+                            ms / 3_600_000 % 24,
+                            ms / 60_000 % 60,
+                            ms / 1000 % 60
+                        ),
+                    }
+                };
+                let rect = self.r(p(20), y, self.w - p(40), p(36));
+                let text = format!("{selected}/{}  ·  {source}", range.len());
+                self.items
+                    .shape(rect, p(8), Tone::NeutralWell, Some(Tone::Border));
+                self.items
+                    .text(rect.inset(p(8), 0), &text, Type::Small, Tone::Text);
+                self.items.target(
+                    active.then_some(SettingsHit::SelectRecoveryGroup(i)),
+                    rect,
+                    text,
+                );
+                y += p(44);
+            }
             let rect = self.r(p(20), y, self.w - p(40), p(36));
             let mark = if view.selected.contains(&i) {
                 "☑"
             } else {
                 "☐"
             };
-            let text = format!(
-                "{mark}  {} · {}",
-                crate::paint::size(entry.bytes),
-                entry.path
-            );
+            let text = format!("{mark}  {} · {}", format_usage(entry.bytes, l), entry.path);
             self.items.text(rect, text.clone(), Type::Small, Tone::Text);
-            self.items.target(
-                (!self.s.busy).then_some(SettingsHit::SelectRecovery(i)),
-                rect,
-                text,
-            );
+            self.items
+                .target(active.then_some(SettingsHit::SelectRecovery(i)), rect, text);
             y += p(40);
         }
-        let half = (self.w - p(60)) / 2;
+        if count > 10 {
+            self.action_button(
+                self.r(p(24), y, half, p(34)),
+                l.text("Previous", "Назад"),
+                (!self.s.busy && view.start > 0)
+                    .then_some(SettingsHit::PageRecovery(view.start.saturating_sub(10))),
+                false,
+            );
+            self.action_button(
+                self.r(p(36) + half, y, half, p(34)),
+                l.text("Next", "Далее"),
+                (!self.s.busy && end < count).then_some(SettingsHit::PageRecovery(end)),
+                false,
+            );
+            y += p(44);
+        }
         self.action_button(
-            self.r(p(24), y, half, p(34)),
-            l.text("Previous", "Назад"),
-            (!self.s.busy && view.start > 0)
-                .then_some(SettingsHit::PageRecovery(view.start.saturating_sub(10))),
-            false,
-        );
-        self.action_button(
-            self.r(p(36) + half, y, half, p(34)),
-            l.text("Next", "Далее"),
-            (!self.s.busy && end < count).then_some(SettingsHit::PageRecovery(end)),
-            false,
-        );
-        self.action_button(
-            self.r(p(24), y + p(44), self.w - p(48), p(36)),
+            self.r(p(24), y, self.w - p(48), p(36)),
             l.text("Restore selected", "Восстановить выбранные"),
-            (!self.s.busy && !view.selected.is_empty()).then_some(SettingsHit::RestoreMissing),
+            (active && !view.selected.is_empty()).then_some(SettingsHit::RestoreMissing),
             true,
         );
         self.y += h + p(20);
@@ -2888,7 +2992,7 @@ fn check_radio(l: &mut Layer, r: Rect, yes: bool, p: impl Fn(i32) -> i32) {
         l.glyph(r, Icon::Check, 10, Tone::SelectedAccent);
     }
 }
-fn format_usage(n: u64, lang: Language) -> String {
+pub(crate) fn format_usage(n: u64, lang: Language) -> String {
     let suffix = if lang == Language::Russian {
         ["Б", "КиБ", "МиБ", "ГиБ", "ТиБ", "ПиБ", "ЭиБ"]
     } else {
@@ -6275,6 +6379,61 @@ mod tests {
                     .any(|i| matches!(i,Item::Text(_,v,..) if v==expected)),
                 "missing report field {expected}"
             );
+        }
+    }
+
+    #[test]
+    fn recovery_controls_follow_visible_groups_and_write_access_at_both_scales() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramWritable;
+        s.scope = crate::state::Scope::Settings;
+        s.capabilities.restore = true;
+        let mut view = crate::state::Recovery::default();
+        view.entries = (0..12)
+            .map(|i| crate::state::RecoveryEntry {
+                path: format!("/{i}.txt"),
+                bytes: 128,
+                snapshot: (i < 8).then_some(5000),
+                trashed: i == 11,
+            })
+            .collect();
+        view.selected = std::sync::Arc::new([0, 1].into_iter().collect());
+        s.recovery = Some(view);
+        for (dpi, width) in [(96, 480), (144, 1100)] {
+            let layout = |s: &Snapshot| {
+                SettingsLayout::new(
+                    Rect::new(0, 0, px(dpi, width), px(dpi, 2400)),
+                    dpi,
+                    Section::Storage,
+                    0,
+                    s,
+                    PanelCaps::default(),
+                )
+            };
+            let panel = layout(&s);
+            for hit in [
+                SettingsHit::SelectAllRecovery,
+                SettingsHit::ToggleRecoveryTrash,
+                SettingsHit::CancelRecovery,
+                SettingsHit::SelectRecoveryGroup(0),
+                SettingsHit::SelectRecoveryGroup(8),
+                SettingsHit::PageRecovery(10),
+                SettingsHit::RestoreMissing,
+            ] {
+                let rect = panel.targets().iter().find(|t| t.hit == hit).unwrap().rect;
+                assert_eq!(
+                    panel.hit(rect.x + rect.w / 2, rect.y + rect.h / 2),
+                    Some(hit)
+                );
+            }
+            let mut blocked = s.clone();
+            blocked.capabilities.restore = false;
+            assert!(!layout(&blocked).targets().iter().any(|t| matches!(
+                t.hit,
+                SettingsHit::SelectRecovery(_)
+                    | SettingsHit::SelectAllRecovery
+                    | SettingsHit::RestoreMissing
+            )));
         }
     }
 

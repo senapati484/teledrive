@@ -1674,17 +1674,43 @@ fn view_action(action: Action, m: &mut Model) -> Result<bool, String> {
             m.frame.channel_start = start;
             Ok(false)
         }
+        Action::CancelRecovery => {
+            m.frame.recovery = None;
+            Ok(false)
+        }
+        Action::SelectAllRecovery => {
+            let view = m.frame.recovery.as_mut().ok_or("Scan again")?;
+            view.toggle(0..view.visible().len());
+            Ok(false)
+        }
+        Action::ToggleRecoveryTrash => {
+            let view = m.frame.recovery.as_mut().ok_or("Scan again")?;
+            view.show_trashed = !view.show_trashed;
+            let count = view.visible().len();
+            Arc::make_mut(&mut view.selected).retain(|&i| i < count);
+            view.start = if view.show_trashed && count > view.ordinary_count() {
+                view.ordinary_count() / 10 * 10
+            } else {
+                0
+            };
+            Ok(false)
+        }
+        Action::SelectRecoveryGroup(index) => {
+            let view = m.frame.recovery.as_mut().ok_or("Scan again")?;
+            view.toggle(view.group(index).ok_or("Scan again")?);
+            Ok(false)
+        }
         Action::SelectRecovery(index) | Action::PageRecovery(index) => {
             let view = m
                 .frame
                 .recovery
                 .as_mut()
-                .filter(|r| index < r.entries.len())
+                .filter(|r| index < r.visible().len())
                 .ok_or("Scan again")?;
             if matches!(action, Action::PageRecovery(_)) {
                 view.start = index;
-            } else if !view.selected.remove(&index) {
-                view.selected.insert(index);
+            } else {
+                view.toggle(index..index + 1);
             }
             Ok(false)
         }
@@ -2385,9 +2411,22 @@ async fn io_action(
             });
             Ok(String::new())
         }
-        Action::RestoreMissing => {
-            let view = m.frame.recovery.take().ok_or("Scan again")?;
-            session.command(json!({"action":"windows_restore_missing","token":view.token,"selected":view.selected})).await
+        Action::RestoreMissing(shown) => {
+            if !m
+                .frame
+                .recovery
+                .as_ref()
+                .is_some_and(|view| view.confirms(&shown))
+            {
+                return Err(l
+                    .text(
+                        "Selection changed. Review the files again.",
+                        "Выбор изменился. Проверьте файлы ещё раз.",
+                    )
+                    .into());
+            }
+            m.frame.recovery = None;
+            session.command(json!({"action":"windows_restore_missing","token":shown.token,"selected":shown.selected.as_ref()})).await
                 .map_err(|_| l.text("Could not confirm restore. Sync and scan again.", "Восстановление не подтверждено. Повторите синхронизацию и поиск."))?;
             storage_summary(session, m).await;
             Ok(l.text("Files restored", "Файлы восстановлены").into())
@@ -2523,6 +2562,50 @@ mod folder_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_groups_cross_pages_without_confirming_hidden_or_stale_selections() {
+        let mut model = Model::new(Mode::TelegramReadOnly);
+        model.navigate(Scope::Settings);
+        model.frame.recovery = Some(crate::state::Recovery {
+            entries: (0..14)
+                .map(|i| crate::state::RecoveryEntry {
+                    path: format!("/{i}"),
+                    bytes: i + 1,
+                    snapshot: match i {
+                        0..=10 => Some(500),
+                        11 | 13 => Some(200),
+                        _ => None,
+                    },
+                    trashed: i == 13,
+                })
+                .collect(),
+            ..Default::default()
+        });
+        let view = |m: &Model| m.frame.recovery.clone().unwrap();
+        view_action(Action::PageRecovery(10), &mut model).unwrap();
+        view_action(Action::SelectRecoveryGroup(10), &mut model).unwrap();
+        let shown = view(&model);
+        assert_eq!(shown.selected.len(), 11);
+        assert_eq!(shown.selected_bytes(), 66);
+        assert!(shown.confirms(&shown));
+        assert!(view_action(Action::SelectRecovery(13), &mut model).is_err());
+        assert!(view_action(Action::SelectRecoveryGroup(usize::MAX), &mut model).is_err());
+        view_action(Action::SelectRecovery(0), &mut model).unwrap();
+        assert!(!view(&model).confirms(&shown));
+        view_action(Action::SelectAllRecovery, &mut model).unwrap();
+        assert_eq!(view(&model).selected_bytes(), 91);
+        view_action(Action::ToggleRecoveryTrash, &mut model).unwrap();
+        view_action(Action::SelectRecoveryGroup(13), &mut model).unwrap();
+        assert_eq!(view(&model).selected_bytes(), 105);
+        view_action(Action::ToggleRecoveryTrash, &mut model).unwrap();
+        assert_eq!(view(&model).selected_bytes(), 91);
+        view_action(Action::SelectAllRecovery, &mut model).unwrap();
+        assert!(view(&model).selected.is_empty());
+        view_action(Action::CancelRecovery, &mut model).unwrap();
+        assert!(model.frame.recovery.is_none());
+        assert!(view_action(Action::SelectAllRecovery, &mut model).is_err());
+    }
+
     #[test]
     fn channel_pages_reject_stale_offsets_and_disappear_on_navigation() {
         let mut model = Model::new(Mode::TelegramReadOnly);

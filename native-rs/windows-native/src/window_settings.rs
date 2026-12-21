@@ -488,6 +488,13 @@ impl State {
 
     pub(super) unsafe fn settings_key(&mut self, h: HWND, key: u16) -> bool {
         if key == VK_ESCAPE {
+            if self.settings.active == Section::Storage
+                && self.ctl.snapshot().recovery.is_some()
+                && !self.ctl.snapshot().busy
+            {
+                self.settings_action(h, SettingsHit::CancelRecovery);
+                return true;
+            }
             let l = self.settings_layout(h);
             self.settings_action(
                 h,
@@ -630,21 +637,50 @@ impl State {
                 self.reset_settings_scroll();
                 self.dispatch(h, Action::ScanRecovery);
             }
-            SettingsHit::SelectRecovery(i) => self.dispatch(h, Action::SelectRecovery(i)),
-            SettingsHit::PageRecovery(i) => self.dispatch(h, Action::PageRecovery(i)),
+            SettingsHit::SelectRecovery(i) if !frame.busy => {
+                self.dispatch(h, Action::SelectRecovery(i))
+            }
+            SettingsHit::SelectRecoveryGroup(i) if !frame.busy => {
+                self.dispatch(h, Action::SelectRecoveryGroup(i))
+            }
+            SettingsHit::SelectAllRecovery if !frame.busy => {
+                self.dispatch(h, Action::SelectAllRecovery)
+            }
+            SettingsHit::ToggleRecoveryTrash if !frame.busy => {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::ToggleRecoveryTrash);
+            }
+            SettingsHit::CancelRecovery if !frame.busy => {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::CancelRecovery);
+            }
+            SettingsHit::PageRecovery(i) if !frame.busy => {
+                self.reset_settings_scroll();
+                self.dispatch(h, Action::PageRecovery(i));
+            }
             SettingsHit::RestoreMissing if !frame.busy && frame.capabilities.restore => {
-                let text=lang.text("Add selected files to the drive? Older snapshots may include intentionally deleted files. Existing files are kept.","Добавить выбранные файлы на диск? В старых копиях могут быть намеренно удалённые файлы. Текущие файлы сохранятся.");
+                let Some(shown) = frame
+                    .recovery
+                    .as_ref()
+                    .filter(|r| !r.selected.is_empty())
+                    .cloned()
+                else {
+                    return;
+                };
+                let text = format!("{}: {} · {}\n\n{}", lang.text("Selected", "Выбрано"),
+                    shown.selected.len(), crate::settings_panel::format_usage(shown.selected_bytes(), lang),
+                    lang.text("Add selected files to the drive? Older snapshots may include intentionally deleted files. Existing files are kept.","Добавить выбранные файлы на диск? В старых копиях могут быть намеренно удалённые файлы. Текущие файлы сохранятся."));
                 // SAFETY: the synchronous dialog borrows the live owner and terminated strings.
                 if unsafe {
                     MessageBoxW(
                         h,
-                        wide(text).as_ptr(),
+                        wide(&text).as_ptr(),
                         wide(lang.text("Restore files", "Восстановление файлов")).as_ptr(),
                         MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
                     )
                 } == IDYES
                 {
-                    self.dispatch(h, Action::RestoreMissing);
+                    self.dispatch(h, Action::RestoreMissing(shown));
                 }
             }
             SettingsHit::ListChannels

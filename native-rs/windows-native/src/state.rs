@@ -538,8 +538,68 @@ pub struct RecoveryEntry {
 pub struct Recovery {
     pub(crate) token: String,
     pub entries: std::sync::Arc<[RecoveryEntry]>,
-    pub selected: std::collections::BTreeSet<usize>,
+    pub selected: std::sync::Arc<std::collections::BTreeSet<usize>>,
+    /// Trashed entries require explicit opt-in and are never selected implicitly.
+    pub show_trashed: bool,
     pub start: usize,
+}
+impl Recovery {
+    /// Number of ordinary candidates preceding the hidden trash group.
+    pub fn ordinary_count(&self) -> usize {
+        self.entries.partition_point(|entry| !entry.trashed)
+    }
+
+    /// Visible prefix, retaining the session's original candidate indices.
+    pub fn visible(&self) -> &[RecoveryEntry] {
+        if self.show_trashed {
+            &self.entries
+        } else {
+            &self.entries[..self.ordinary_count()]
+        }
+    }
+
+    /// Entire snapshot, even when the displayed page cuts through it.
+    pub fn group(&self, index: usize) -> Option<std::ops::Range<usize>> {
+        let entries = self.visible();
+        let entry = entries.get(index)?;
+        if entry.trashed {
+            return Some(self.ordinary_count()..entries.len());
+        }
+        let ordinary = &entries[..self.ordinary_count()];
+        let start = ordinary.partition_point(|f| f.snapshot > entry.snapshot);
+        let end = ordinary.partition_point(|f| f.snapshot >= entry.snapshot);
+        Some(start..end)
+    }
+
+    /// Total selected bytes across all pages.
+    pub fn selected_bytes(&self) -> u64 {
+        let entries = self.visible();
+        self.selected
+            .iter()
+            .filter_map(|&i| entries.get(i))
+            .fold(0, |sum, entry| sum.saturating_add(entry.bytes))
+    }
+
+    pub(crate) fn toggle(&mut self, range: std::ops::Range<usize>) {
+        let selected = std::sync::Arc::make_mut(&mut self.selected);
+        if range.clone().all(|i| selected.contains(&i)) {
+            for i in range {
+                selected.remove(&i);
+            }
+        } else {
+            selected.extend(range);
+        }
+    }
+
+    pub(crate) fn confirms(&self, shown: &Self) -> bool {
+        self.token == shown.token
+            && !self.selected.is_empty()
+            && self.selected == shown.selected
+            && self
+                .selected
+                .last()
+                .is_some_and(|&i| i < self.visible().len())
+    }
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -734,8 +794,12 @@ pub enum Action {
     CheckUpdates,
     ScanRecovery,
     SelectRecovery(usize),
+    SelectRecoveryGroup(usize),
+    SelectAllRecovery,
+    ToggleRecoveryTrash,
+    CancelRecovery,
     PageRecovery(usize),
-    RestoreMissing,
+    RestoreMissing(Recovery),
     Backup(BackupRequest),
     SetProxy(ProxyChange),
     RequestThumbnails {
@@ -851,7 +915,7 @@ impl Action {
                 | Self::SwitchChannel(_)
                 | Self::ListChannels
                 | Self::ScanRecovery
-                | Self::RestoreMissing
+                | Self::RestoreMissing(_)
                 | Self::SetDesktopPreference(_, _)
                 | Self::ConfigureTelegram { .. }
                 | Self::RetryTelegram
@@ -913,6 +977,7 @@ impl Model {
         }
     }
     pub(crate) fn navigate(&mut self, scope: Scope) {
+        self.frame.recovery = None;
         self.frame.channel_choices = None;
         self.frame.channel_start = 0;
         self.frame.channel_notice = None;
