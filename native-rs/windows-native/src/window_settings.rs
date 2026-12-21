@@ -1178,6 +1178,10 @@ impl State {
                 };
                 self.dispatch(h, Action::Backup(BackupRequest::Add(path)));
             }
+            SettingsHit::BackupEditFolders if self.settings.active == Section::Backup => {
+                self.reset_settings_scroll();
+                self.settings.focus = None;
+            }
             SettingsHit::BackupAddRoot if frame.backup.view.is_some() && !frame.backup.running => {
                 if let Some(path) = choose_backup_source(
                     h,

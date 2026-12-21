@@ -13,8 +13,12 @@ uses HWND, native controls/dialogs and GDI rather than a browser engine.
 | Network & Proxy | Manual entry and link import for SOCKS5, HTTP(S) and MTProto, authenticated proxies, test and save, explicit direct route, pre-login access | Credentials use per-user Windows DPAPI. Retry or reopen to apply. A failed test retains the old route unless explicitly overridden. Direct disables inheritance from `TELEDRIVE_SOCKS5`. |
 | Appearance | System, light and dark preview tiles | Real native theme setting with Windows High Contrast override, saved in profile. |
 | Language | All 11 original language choices and original settings labels | Saved per profile. Shared original labels use pinned translations; new native-only messages may fall back to English. |
-| Storage | Catalog totals, recalculate via sync, sync cadence, channel switching and paged recovery of missing files | Offline mode never syncs. Restoring selected items requires write access and confirmation; existing files are kept. |
+| Storage | Catalog totals, separate recalculation with a recovery preview, sync cadence, channel switching and paged recovery of missing files | Offline mode never syncs. Read-only sessions refresh totals only. Restoring selected items requires write access and confirmation; existing files are kept. |
 | About | Version, build number, project links, history and an explicit GitHub update check | Compares successful folio-native Windows workflow numbers. Local builds only show the latest number. Downloads open in the browser; no automatic installation. |
+
+The account menu can rename or clear the current local profile label. Only
+user-entered labels are stored here, in plain text. The switcher hides labels
+when the profile lock is enabled or its configuration cannot be read.
 
 The Storage footer in the Drive sidebar is a separate, opaque card with
 reserved space; it is not the Settings > Storage page. Toolbar geometry and

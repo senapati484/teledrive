@@ -72,6 +72,7 @@ pub enum SettingsHit {
     SetNotificationsBackgroundOnly(bool),
     TestNotification,
     BackupAddRoot,
+    BackupEditFolders,
     BackupEnterPath,
     BackupExclusions,
     BackupRemoveExclusion(usize),
@@ -1944,7 +1945,11 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let has_warning = result
             .and_then(|r| r.warning.as_ref())
             .is_some_and(|s| !s.trim().is_empty());
-        let h = p(143 + if result.is_some() { 79 } else { 0 } + if has_warning { 53 } else { 0 });
+        let missing = result.is_some_and(|last| last.missing_roots > 0);
+        let h = p(143
+            + if result.is_some() { 79 } else { 0 }
+            + if has_warning { 53 } else { 0 }
+            + if missing { 52 } else { 0 });
         self.begin_card(lang.text("Backup activity", "Резервное копирование"), "", h);
         let status = if backup.cancelling {
             lang.text("Cancellation requested…", "Запрошена остановка…")
@@ -2008,7 +2013,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     Tone::Secondary,
                 );
             }
-            if last.missing_roots > 0 {
+            if missing {
                 self.items.text(
                     self.r(p(24), p(157), self.w - p(48), p(21)),
                     format!(
@@ -2019,6 +2024,17 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     Type::Small,
                     Tone::Secondary,
                 );
+                self.action_button(
+                    self.r(p(24), p(181), self.w - p(48), p(32)),
+                    settings_text(
+                        lang,
+                        "backup.editFolders",
+                        "Edit folders",
+                        "Изменить список папок",
+                    ),
+                    Some(SettingsHit::BackupEditFolders),
+                    false,
+                );
             }
             if let Some(warning) = last.warning.as_ref().filter(|s| !s.trim().is_empty()) {
                 let safe: String = warning
@@ -2027,7 +2043,12 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                     .take(240)
                     .collect();
                 self.items.wrap(
-                    self.r(p(24), p(181), self.w - p(48), p(36)),
+                    self.r(
+                        p(24),
+                        p(if missing { 222 } else { 181 }),
+                        self.w - p(48),
+                        p(36),
+                    ),
                     safe,
                     Type::Small,
                     Tone::Danger,
@@ -5149,6 +5170,70 @@ mod tests {
     }
 
     #[test]
+    fn connected_settings_have_real_actions_in_all_nine_sections() {
+        let mut s = snapshot();
+        s.mode = Mode::TelegramWritable;
+        s.scope = crate::state::Scope::Settings;
+        s.capabilities.refresh = true;
+        s.capabilities.restore = true;
+        s.capabilities.logout = true;
+        let caps = PanelCaps {
+            preferences: true,
+            sign_out: true,
+            sync_now: true,
+            sync_interval_ms: Some(30000),
+            change_sync: true,
+            visit_source: true,
+            show_backups: true,
+            network: true,
+            channel_id: Some(-42),
+            copy_channel: true,
+            auto_start: Some(false),
+            start_minimized: Some(false),
+            notifications_enabled: Some(true),
+            notifications_background_only: Some(true),
+            notification_status: Some(NotificationAvailability::Available),
+            lock_method: Some(crate::app_lock::Method::Pin),
+            ..Default::default()
+        };
+        let backup = example_backup();
+        let proxy = ProxyPanelStatus {
+            can_edit: true,
+            ..Default::default()
+        };
+        for lang in [Language::English, Language::Russian] {
+            s.language = lang;
+            for &section in SECTIONS {
+                let layout = SettingsLayout::new_with_status(
+                    Rect::new(0, 0, 1200, 3000),
+                    96,
+                    section,
+                    0,
+                    &s,
+                    caps,
+                    Some(&backup),
+                    Some(&proxy),
+                );
+                assert!(
+                    layout.targets.len() > layout.static_target_count,
+                    "{section:?}"
+                );
+                for item in &layout.body_items {
+                    if let Item::Text(_, text, ..) = item {
+                        assert!(
+                            !matches!(
+                                text.trim(),
+                                "Недоступно" | "Unavailable" | "Проверьте доступ" | "Check access"
+                            ),
+                            "{section:?}: {text}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn all_original_settings_sections_have_a_real_natural_motion_box() {
         let s = snapshot();
         assert_eq!(SECTIONS.len(), 9);
@@ -6451,6 +6536,18 @@ mod tests {
         });
         let report =
             SettingsLayout::new_with_backup(client, 96, Section::Backup, 0, &s, c, Some(&backup));
+        assert!(
+            report
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::BackupEditFolders)
+        );
+        assert!(
+            !empty
+                .targets()
+                .iter()
+                .any(|t| t.hit == SettingsHit::BackupEditFolders)
+        );
         for expected in ["4", "9", "2", "Missing folders: 1", "Source unavailable"] {
             assert!(
                 report
