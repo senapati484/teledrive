@@ -1013,12 +1013,20 @@ async fn change_proxy(
     if !m.frame.mode.is_telegram() || !m.frame.proxy.editable {
         return Err(ProxyFeedback::BadRoute);
     }
+    let failed = m.failed_proxy.take();
     let route = match change {
+        ProxyChange::SaveFailedCandidate
+            if m.frame.proxy.feedback == Some(ProxyFeedback::ProbeFailed) =>
+        {
+            ProxyRoute::Custom(failed.ok_or(ProxyFeedback::BadRoute)?)
+        }
+        ProxyChange::SaveFailedCandidate => return Err(ProxyFeedback::BadRoute),
         ProxyChange::Direct => ProxyRoute::Direct,
         ProxyChange::TestAndSave(endpoint) => {
-            crate::proxy_probe::probe(&endpoint)
-                .await
-                .map_err(|_| ProxyFeedback::ProbeFailed)?;
+            if crate::proxy_probe::probe(&endpoint).await.is_err() {
+                m.failed_proxy = Some(endpoint);
+                return Err(ProxyFeedback::ProbeFailed);
+            }
             ProxyRoute::Custom(endpoint)
         }
     };
@@ -3082,6 +3090,15 @@ mod tests {
                     assert_eq!(got, Err(ProxyFeedback::ProbeFailed));
                     assert_eq!(model.frame.proxy.saved.as_ref(), Some(&sentinel));
                     assert_eq!(ProxyRoute::load(profile).unwrap(), sentinel);
+                    model.frame.proxy.feedback = Some(ProxyFeedback::ProbeFailed);
+                    change_proxy(profile, &mut model, ProxyChange::SaveFailedCandidate)
+                        .await
+                        .unwrap();
+                    assert_eq!(ProxyRoute::load(profile).unwrap(), expected);
+                    assert_eq!(
+                        change_proxy(profile, &mut model, ProxyChange::SaveFailedCandidate).await,
+                        Err(ProxyFeedback::BadRoute)
+                    );
                 }
                 assert_eq!(model.frame.proxy.running.as_ref(), Some(&sentinel));
             }

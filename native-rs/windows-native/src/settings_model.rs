@@ -133,8 +133,6 @@ pub enum Availability {
     Telegram,
     /// Visible only as actionable after its consuming integration confirms support.
     Conditional,
-    /// An upstream control without a safe native Windows consumer here.
-    Unavailable,
     /// Explicitly belongs to a different platform in the upstream UI.
     OtherPlatform,
 }
@@ -792,11 +790,11 @@ const NETWORK: &[SettingRow] = &[
         Action,
         Conditional,
         None,
-        "",
-        "Configure SOCKS5",
-        "Настроить SOCKS5",
-        "Enter a server and port. The native transport tests the anonymous proxy before saving.",
-        "Укажите сервер и порт. Нативный транспорт проверит прокси без авторизации перед сохранением."
+        "network.dialogTitle",
+        "Configure proxy",
+        "Настроить прокси",
+        "Choose a protocol, server, port and credentials.",
+        "Выберите протокол, сервер, порт и данные авторизации."
     ),
     row!(
         "proxy_link",
@@ -804,11 +802,11 @@ const NETWORK: &[SettingRow] = &[
         Action,
         Conditional,
         None,
-        "",
-        "Anonymous SOCKS5 link",
-        "Ссылка на SOCKS5 без авторизации",
-        "Enter host and port or paste an anonymous SOCKS5 link.",
-        "Укажите сервер и порт или вставьте ссылку на SOCKS5 без авторизации."
+        "network.linkInput.label",
+        "Proxy link",
+        "Ссылка на прокси",
+        "SOCKS5, HTTP, HTTPS or MTProto · Paste a link or enter settings manually.",
+        "SOCKS5, HTTP, HTTPS или MTProto · Вставьте ссылку или введите настройки вручную."
     ),
     row!(
         "proxy_use_direct",
@@ -824,45 +822,45 @@ const NETWORK: &[SettingRow] = &[
     ),
     row!(
         "proxy_mtproto",
-        "proxy_unavailable",
+        "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "",
         "MTProto proxy",
         "Прокси MTProto",
-        "This native transport supports anonymous SOCKS5, not MTProto proxy servers.",
-        "Нативный транспорт поддерживает SOCKS5 без авторизации, но не прокси-серверы MTProto."
+        "Use a Telegram proxy link or a hex or Base64 secret.",
+        "Укажите ссылку Telegram или секрет в hex или Base64."
     ),
     row!(
         "proxy_http",
-        "proxy_unavailable",
+        "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "",
         "HTTP proxy",
         "Прокси HTTP",
-        "HTTP proxy tunneling is not implemented by this native transport.",
-        "Нативный транспорт не поддерживает туннели через HTTP-прокси."
+        "Connect through an HTTP or HTTPS proxy.",
+        "Подключение через HTTP- или HTTPS-прокси."
     ),
     row!(
         "proxy_auth",
-        "proxy_unavailable",
+        "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "",
         "SOCKS5 with authentication",
         "SOCKS5 с авторизацией",
-        "Proxy usernames and passwords are not accepted or saved.",
-        "Имена пользователей и пароли прокси не вводятся и не сохраняются."
+        "Protect proxy credentials with Windows DPAPI.",
+        "Защитить данные прокси с помощью Windows DPAPI."
     ),
     row!(
         "proxy_failed_override",
-        "proxy_unavailable",
+        "proxy",
         Action,
-        Unavailable,
+        Conditional,
         None,
         "network.actions.saveAnyway",
         "Save a proxy after a failed test",
@@ -1178,7 +1176,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
     #[test]
-    fn inventory_has_explicit_real_or_unavailable_semantics() {
+    fn inventory_has_only_native_or_platform_specific_settings() {
         assert_eq!(SECTIONS.len(), 9);
         for section in SECTIONS {
             let mut used = HashSet::new();

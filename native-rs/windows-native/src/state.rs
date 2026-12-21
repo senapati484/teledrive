@@ -494,7 +494,7 @@ pub enum ProxyFeedback {
 pub struct ProxySnapshot {
     /// Only set when the current process opened an SDK session successfully.
     pub running: Option<ProxyRoute>,
-    /// An explicit Direct or SOCKS5 choice is saved for the *next* launch.
+    /// An explicit direct or custom route is saved for the *next* launch.
     pub saved: Option<ProxyRoute>,
     pub editable: bool,
     pub feedback: Option<ProxyFeedback>,
@@ -502,6 +502,8 @@ pub struct ProxySnapshot {
 
 pub enum ProxyChange {
     TestAndSave(ProxyEndpoint),
+    /// Accept only the actor-owned candidate from the most recent failed test.
+    SaveFailedCandidate,
     Direct,
 }
 
@@ -828,6 +830,7 @@ impl Action {
     }
 }
 pub(crate) struct Model {
+    pub(crate) failed_proxy: Option<ProxyEndpoint>,
     pub(crate) frame: Snapshot,
     anchor: Option<String>,
     phone_challenge_cursor: u64,
@@ -837,6 +840,7 @@ impl Model {
     pub(crate) fn new(mode: Mode) -> Self {
         Self {
             frame: Snapshot::starting(mode),
+            failed_proxy: None,
             anchor: None,
             phone_challenge_cursor: 0,
             selected: BTreeSet::new(),

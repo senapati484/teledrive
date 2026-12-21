@@ -98,7 +98,8 @@ fn proxy_route_display(route: &ProxyRoute) -> ProxyRouteStatus {
     match route {
         ProxyRoute::Environment => ProxyRouteStatus::Environment,
         ProxyRoute::Direct => ProxyRouteStatus::Direct,
-        ProxyRoute::Custom(endpoint) => ProxyRouteStatus::Socks5 {
+        ProxyRoute::Custom(endpoint) => ProxyRouteStatus::Custom {
+            protocol: endpoint.kind().label(),
             host: endpoint.host().to_owned(),
             port: endpoint.port(),
         },
@@ -120,8 +121,8 @@ fn proxy_feedback(lang: Language, feedback: ProxyFeedback) -> &'static str {
             "В этом профиле нельзя изменить маршрут.",
         ),
         ProxyFeedback::ProbeFailed => lang.text(
-            "SOCKS5 did not open a tunnel to Telegram. The saved route is unchanged.",
-            "SOCKS5 не открыл туннель к Telegram. Сохранённый маршрут не изменён.",
+            "The proxy test failed. The saved route is unchanged.",
+            "Проверка прокси не пройдена. Сохранённый маршрут не изменён.",
         ),
         ProxyFeedback::SaveFailed => lang.text(
             "The new route was not saved. The existing setting was not reset.",
@@ -455,6 +456,7 @@ impl State {
             active: s.proxy.running.as_ref().map(proxy_route_display),
             saved: s.proxy.saved.as_ref().map(proxy_route_display),
             can_edit: s.proxy.editable && !self.smoke,
+            failed_test: s.proxy.feedback == Some(ProxyFeedback::ProbeFailed),
             busy: s.busy,
             feedback: s
                 .proxy
@@ -710,6 +712,24 @@ impl State {
                     super::proxy_dialog::prompt(h, lang, suggestion.as_ref(), dpi, self.colors)
                 {
                     self.dispatch(h, Action::SetProxy(ProxyChange::TestAndSave(endpoint)));
+                }
+            }
+            SettingsHit::SaveFailedProxy
+                if frame.mode.is_telegram()
+                    && frame.proxy.editable
+                    && !frame.busy
+                    && !self.smoke
+                    && frame.proxy.feedback == Some(ProxyFeedback::ProbeFailed) =>
+            {
+                let warning=lang.text("The last proxy test failed. Save those settings anyway? Telegram may not connect until you change the route.","Последняя проверка прокси не прошла. Всё равно сохранить эти настройки? Для входа в Telegram может потребоваться сменить маршрут.");
+                if MessageBoxW(
+                    h,
+                    wide(warning).as_ptr(),
+                    wide(lang.text("Network & Proxy", "Сеть и прокси")).as_ptr(),
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                ) == IDYES
+                {
+                    self.dispatch(h, Action::SetProxy(ProxyChange::SaveFailedCandidate));
                 }
             }
             SettingsHit::UseDirectProxy

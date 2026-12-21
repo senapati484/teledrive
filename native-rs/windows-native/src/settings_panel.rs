@@ -73,6 +73,7 @@ pub enum SettingsHit {
     BackupCancel,
     BackupOpenFolder,
     EditProxy,
+    SaveFailedProxy,
     UseDirectProxy,
 }
 
@@ -189,7 +190,8 @@ pub enum ProxyRouteStatus {
     /// Inherited launch environment, with no local override. Never show
     /// environment variable values in the Settings view.
     Environment,
-    Socks5 {
+    Custom {
+        protocol: &'static str,
         host: String,
         port: u16,
     },
@@ -202,6 +204,8 @@ pub struct ProxyPanelStatus {
     pub saved: Option<ProxyRouteStatus>,
     /// Explicit host capability; deliberately independent of login success.
     pub can_edit: bool,
+    /// A previous connection test failed and the actor holds that exact candidate.
+    pub failed_test: bool,
     /// The host is performing network settings work; neither action is enabled.
     pub busy: bool,
     /// Localized, sanitized outcome supplied by the host. No raw transport
@@ -1155,7 +1159,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         let busy = live && proxy.is_some_and(|state| state.busy);
         let editable = live && proxy.is_some_and(|state| state.can_edit && !state.busy);
         let stacked = self.w < p(435);
-        let h = p(if stacked { 295 } else { 248 });
+        let retry = editable && proxy.is_some_and(|state| state.failed_test);
+        let h = p(if stacked { 295 } else { 248 }) + if retry { p(47) } else { 0 };
         let setup = rows(Section::Network);
         let label_for = |key, fallback| {
             setup
@@ -1187,7 +1192,8 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
             ),
             None => (
                 lang.text("Saved Telegram route", "Сохранённый маршрут Telegram"),
-                lang.text("Not available", "Недоступен").to_owned(),
+                lang.text("No saved route", "Нет сохранённого маршрута")
+                    .to_owned(),
             ),
         };
         self.proxy_status_line(
@@ -1221,7 +1227,7 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         };
         self.action_button(
             first,
-            label_for("proxy_manual", "SOCKS5"),
+            label_for("proxy_manual", "Proxy"),
             editable.then_some(SettingsHit::EditProxy),
             true,
         );
@@ -1232,6 +1238,14 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                 .then_some(SettingsHit::UseDirectProxy),
             false,
         );
+        if retry {
+            self.action_button(
+                self.r(pad, h - p(51), width, p(36)),
+                label_for("proxy_failed_override", "Save anyway"),
+                Some(SettingsHit::SaveFailedProxy),
+                false,
+            );
+        }
         self.y += h + p(20);
         if let Some(feedback) = proxy.and_then(|state| state.feedback.as_deref()) {
             let feedback: String = feedback
@@ -1253,19 +1267,14 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
         } else if !editable {
             lang.text(
                 "The native transport has not enabled changes for this session.",
-                "Изменение маршрута недоступно для этого сеанса.",
+                "Проверьте файл настроек маршрута этого профиля.",
             )
         } else {
             lang.text(
-                "A proxy must pass the test before it is saved for the next launch. The app never bypasses a configured proxy.",
-                "Прокси сохраняется для следующего запуска только после проверки. Приложение не обходит настроенный прокси.",
+                "A failed test keeps the previous settings unless you confirm Save anyway. Reopen the profile to apply changes.",
+                "Если проверка не прошла, подтвердите «Сохранить всё равно» или исправьте настройки. Для применения откройте профиль заново.",
             )
         });
-        let unsupported: Vec<_> = rows(Section::Network)
-            .iter()
-            .filter(|row| row.group == "proxy_unavailable")
-            .collect();
-        self.group(Section::Network, "proxy_unavailable", &unsupported);
     }
 
     fn proxy_status_line(&mut self, y: i32, heading: &str, value: String) {
@@ -2617,7 +2626,16 @@ impl<P: Fn(i32) -> i32 + Copy> Flow<'_, P> {
                         Some(SettingsHit::CopyChannelId(_)) => lang.text("Copy", "Копировать"),
                         Some(SettingsHit::TestNotification) => lang.text("Send test", "Проверить"),
                         Some(SettingsHit::OpenLink(_)) => lang.text("Open", "Открыть"),
-                        _ => lang.text("Unavailable", "Недоступно"),
+                        _ if self.s.busy => lang.text("Busy", "Занято"),
+                        _ if row.key == "storage_recovery" => {
+                            lang.text("Write access required", "Нужна запись")
+                        }
+                        _ if row.key == "copy_channel" => lang.text("No channel", "Нет канала"),
+                        _ if !self.s.ready => lang.text("Sign in first", "Нужен вход"),
+                        _ if row.kind == SettingKind::Toggle => {
+                            lang.text("Check Windows", "См. Windows")
+                        }
+                        _ => lang.text("Check access", "Проверьте доступ"),
                     };
                     let (fill, ink) = action_tones(hit.is_some(), false);
                     self.items.shape(dest, p(15), fill, Some(Tone::Border));
@@ -2660,15 +2678,19 @@ fn proxy_route_label(route: &ProxyRouteStatus, l: Language) -> String {
         ProxyRouteStatus::Environment => l
             .text("From the app environment", "Из окружения приложения")
             .to_owned(),
-        ProxyRouteStatus::Socks5 { host, port } => {
+        ProxyRouteStatus::Custom {
+            protocol,
+            host,
+            port,
+        } => {
             // Host only passes a validated host name or address, not a URL,
             // and the UI bounds/strips controls just like other status text.
             let host: String = host.chars().filter(|c| !c.is_control()).take(253).collect();
             let host = host.trim_matches(['[', ']']);
             if host.contains(':') {
-                format!("SOCKS5 · [{host}]:{port}")
+                format!("{protocol} · [{host}]:{port}")
             } else {
-                format!("SOCKS5 · {host}:{port}")
+                format!("{protocol} · {host}:{port}")
             }
         }
     }
@@ -2766,8 +2788,8 @@ fn description(s: Section, l: Language) -> &'static str {
         // Upstream's translated descriptions advertise MTProto, HTTP and
         // automatic fallback; the native client must not promise those.
         return l.text(
-            "Choose a direct Telegram connection or an anonymous SOCKS5 proxy.",
-            "Выберите прямое подключение к Telegram или прокси SOCKS5 без авторизации.",
+            "Choose a direct connection, SOCKS5, HTTP(S) or MTProto.",
+            "Выберите прямое подключение, SOCKS5, HTTP(S) или MTProto.",
         );
     }
     if let Some(t) = l.settings_key(&format!("{}.description", s.key())) {
@@ -2833,10 +2855,6 @@ fn group_heading(s: Section, key: &str, l: Language) -> &'static str {
         }
         (Section::Network, "transport") => l.text("Connection", "Подключение"),
         (Section::Network, "proxy") => l.text("Proxy settings", "Настройки прокси"),
-        (Section::Network, "proxy_unavailable") => l.text(
-            "Unavailable in this build",
-            "Не поддерживается в этой сборке",
-        ),
         (Section::Storage, "usage") => l.text("Storage overview", "Обзор хранилища"),
         (Section::Storage, "sync") => {
             l.text("Multi-Device Sync Frequency", "Частота синхронизации")
@@ -5185,7 +5203,8 @@ mod tests {
     fn proxy_actions_in_failed_telegram_session_work_at_normal_and_high_dpi() {
         let proxy = ProxyPanelStatus {
             active: None,
-            saved: Some(ProxyRouteStatus::Socks5 {
+            saved: Some(ProxyRouteStatus::Custom {
+                protocol: "SOCKS5",
                 host: "2001:db8::42".into(),
                 port: 1080,
             }),
@@ -5217,7 +5236,7 @@ mod tests {
                 "Saved for next launch",
                 "SOCKS5 · [2001:db8::42]:1080",
                 "Telegram connection has not started.",
-                "Enter host and port or paste an anonymous SOCKS5 link.",
+                "SOCKS5, HTTP, HTTPS or MTProto · Paste a link or enter settings manually.",
             ] {
                 assert!(words.contains(&expected), "missing {expected}");
             }
@@ -5275,10 +5294,7 @@ mod tests {
         for expected in [
             "Offline mode",
             "From the app environment",
-            "MTProto proxy",
-            "HTTP proxy",
-            "SOCKS5 with authentication",
-            "A failed test does not change the saved route.",
+            "SOCKS5, HTTP, HTTPS or MTProto · Paste a link or enter settings manually.",
         ] {
             assert!(texts.contains(&expected), "missing {expected}");
         }
