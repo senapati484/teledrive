@@ -11,7 +11,7 @@ Sem custos de servidor. Sem assinaturas mensais. Criptografia MTProto direta par
 
 [![Total Downloads](https://img.shields.io/sourceforge/dt/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
 [![Monthly Downloads](https://img.shields.io/sourceforge/dm/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
-[![Versão](https://img.shields.io/badge/release-v0.1.5-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.5/)
+[![Versão](https://img.shields.io/badge/release-v0.1.7-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.7/)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Featured-FF6154.svg?style=flat-square&logo=producthunt&logoColor=white)](https://www.producthunt.com/products/teledrive-3)
 [![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Video%20Demo-red.svg?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/4AiMn7HSlFg)
 [![Licença: GPL v3](https://img.shields.io/badge/license-GPLv3-gray.svg?style=flat-square)](../LICENSE)
@@ -55,14 +55,14 @@ Sem custos de servidor. Sem assinaturas mensais. Criptografia MTProto direta par
 
 <br/><br/>
 
-[**Site Oficial**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**Downloads**](#-downloads) • [**Documentação de Arquitetura 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**Novidades na v0.1.5 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) • [**Enquete Beta Testing 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**Vídeo Demonstrativo**](#-vídeo-demonstrativo) • [**Reportar um Erro**](https://github.com/senapati484/teledrive/issues/new/choose) • [**Sugerir Funcionalidade**](https://github.com/senapati484/teledrive/issues/new/choose)
+[**Site Oficial**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**Downloads**](#-downloads) • [**Documentação de Arquitetura 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**Novidades na v0.1.7 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) • [**Enquete Beta Testing 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**Vídeo Demonstrativo**](#-vídeo-demonstrativo) • [**Reportar um Erro**](https://github.com/senapati484/teledrive/issues/new/choose) • [**Sugerir Funcionalidade**](https://github.com/senapati484/teledrive/issues/new/choose)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.5 está oficialmente disponível!** Apresentando autenticação biométrica de hardware nativa (Touch ID, Windows Hello, biometria Android), segurança por PIN dinâmico de 4 a 6 dígitos, proteção de privacidade no alternador de apps do sistema, verificador de atualizações em tempo real integrado e refinamentos meticulosos de interface Impeccable UI. Veja as [**Notas de versão v0.1.5**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) ou baixe os instaladores verificados abaixo.
+> 🚀 **TeleDrive v0.1.7 está oficialmente disponível!** Trazendo troca de múltiplas contas com cache isolado por canal, seletor pesquisável «Mover para», arrastar e soltar recursivo nativo de pastas, transferências em segundo plano resilientes no Android com notificações multiplataforma, barra de busca centralizada estilo Google Drive e melhorias no editor CodeMirror AMOLED nos 11 idiomas suportados. Leia as [**Notas de Lançamento v0.1.7**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) ou baixe os instaladores verificados abaixo.
 
 ---
 
@@ -96,33 +96,33 @@ O Telegram oferece armazenamento em nuvem virtualmente ilimitado em canais priva
 
 ## 📥 Downloads
 
-Versão mais recente: **v0.1.5** · Instaladores nativos pré-compilados para as 5 plataformas:
+Versão mais recente: **v0.1.7** · Instaladores nativos pré-compilados para as 5 plataformas:
 
 | Sistema Operacional | Formato do Pacote | Link Direto de Download | Arquitetura / Compatibilidade | Tamanho |
 |:---|:---|:---|:---|---:|
-| **Windows** | Instalador Setup (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.0 MB |
-| **Windows** | Pacote MSI (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.msi/download) | Instalador Corporativo (Win 10 / 11) | 7.5 MB |
-| **macOS** | Imagem de Disco Universal (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.dmg/download) | Apple Silicon (M1–M4) e Intel x64 | 15.0 MB |
-| **Linux** | AppImage Universal (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.AppImage/download) | Portátil e Independente (glibc 2.31+) | 82.4 MB |
-| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.deb/download) | x86_64 / amd64 | 7.8 MB |
-| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.rpm/download) | x86_64 / amd64 | 7.8 MB |
-| **Android** | APK Universal (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 46.8 MB |
-| **iOS** | Pacote Sideload (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.1 MB |
+| **Windows** | Instalador Setup (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.2 MB |
+| **Windows** | Pacote MSI (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.msi/download) | Instalador Corporativo (Win 10 / 11) | 7.8 MB |
+| **macOS** | Imagem de Disco Universal (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.dmg/download) | Apple Silicon (M1–M4) e Intel x64 | 15.2 MB |
+| **Linux** | AppImage Universal (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.AppImage/download) | Portátil e Independente (glibc 2.31+) | 83.1 MB |
+| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.deb/download) | x86_64 / amd64 | 8.7 MB |
+| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.rpm/download) | x86_64 / amd64 | 8.7 MB |
+| **Android** | APK Universal (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
+| **iOS** | Pacote Sideload (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 Catálogo completo de pacotes, links espelho e checksums criptográficos estão disponíveis no [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.5/) ou em [**teledrive.space**](https://teledrive.space).
+> 🌐 Catálogo completo de pacotes, links espelho e checksums criptográficos estão disponíveis no [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) ou em [**teledrive.space**](https://teledrive.space).
 
 <details>
-<summary>🔐 <b>Verificar checksums criptográficos SHA-256 (v0.1.5)</b></summary>
+<summary>🔐 <b>Verificar checksums criptográficos SHA-256 (v0.1.7)</b></summary>
 
 ```
-ccd312b929778edc7d3f9969eac29e89c013464e9f8fe60dc77143aff289776e  teledrive-setup.exe
-77473cd7e9c2a62fe91953cce18f3a848f48ac099a6521c2372b8be6165949c7  teledrive.AppImage
-523db94bb82d55433e74364380ef292d8ac42c79b1d31740cb4222f4071ad5f0  teledrive.apk
-14a982f9784fd03ff1cce64d1830c281957493edc1a979fdaeb20be7f21b0304  teledrive.deb
-9c81dece56a58a535ba238dd840f097eedc4b5cda4d64a40abc224e9a90e557a  teledrive.dmg
-89d428a70ef005fbc12d6ea48456546562ddb76576f60466c5b9a51d05934549  teledrive.ipa
-c6f6c3a6c88104527ee3d88ee159f425b4fb91b03846cd9f31c201f0590d342e  teledrive.msi
-5ffa74bd2e50bd841bba2cdbc4470ed0f15dfcbc382d91e1b83b2e46464a9a68  teledrive.rpm
+49c0f205f97919902a729ba91e8874d0d4f8a45c1ac39d310559fc13a31b9d8f  teledrive-setup.exe
+05936cab995dd20f733e5c7f1405e6fcbe871b11a3d5cf325bd5c1ee5cd8eaf3  teledrive.AppImage
+f3aa82fd9b67a5165a8df93f953ae80e7a08e4ebc2caeb6d87880aa1534c90ee  teledrive.apk
+6852faf0087ea489d11880ff6a3f3c0f91a470ca766702e6daa39a41a8a15798  teledrive.deb
+ed2e89553e3816dac3eafcbd4d788c93ddefb9d208c5739cd28eb6e2cb6af310  teledrive.dmg
+c3677fa1cfd53ceee681003fe67e6f751c5c4cc3efc5abfd417645b22eafac6d  teledrive.ipa
+a95667f7e7a6b881d30baa1c87ed111f0495925bd051f8323299194b30c70d54  teledrive.msi
+19a056fac9a2bf096ca55ea82b2e5d1a9a746a3fcbbcbb05f0b9acb3377c7a2d  teledrive.rpm
 ```
 
 Verifique a integridade binária no terminal:
@@ -135,6 +135,9 @@ shasum -a 256 <arquivo>
 
 ## ✨ Recursos
 
+- **Troca de Múltiplas Contas e Isolamento por Canal (v0.1.7)**: Entre em várias contas do Telegram, alterne facilmente em **Configurações → Conta do Telegram** e mantenha os caches IndexedDB/`localStorage` isolados por canal sem interromper transferências ativas.
+- **Gerenciamento de Pastas, Mover e Arrastar Recursivo (v0.1.7)**: Organize arquivos com a árvore pesquisável **Mover para**, ações rápidas de **Nova pasta**, arrastar e soltar recursivo nativo de pastas, novas tentativas em lote e paginação completa em pastas grandes.
+- **Transferências em Segundo Plano no Android e Notificações (v0.1.7)**: Mantenha uploads, downloads e backups ativos com o serviço em primeiro plano do Android (`WakeLock` / `WifiLock`), notificações nativas unificadas e maior resiliência para arquivos grandes.
 - **Biometria por Hardware e Bloqueio do App (v0.1.5)**: Proteja seus arquivos com Touch ID, Windows Hello e Biometria Android, segurança com PIN dinâmico de 4 a 6 dígitos, escudo de privacidade em alternadores de janelas do SO e temporizadores de bloqueio automático por inatividade.
 - **Verificador de Atualizações Integrado (v0.1.5)**: Verificação semântica automatizada de versões em segundo plano e sob demanda em relação aos lançamentos oficiais, com alertas de novidades e download direto de instaladores no SourceForge.
 - **Nuvem Realmente Ilimitada**: Utiliza seu canal privado do Telegram como camada de armazenamento com 0 taxas recorrentes, detecção de duplicatas SHA-256 (`<= 2 GiB` clonagem de mensagens sem reenvio) e pontos de restauração.
@@ -224,7 +227,7 @@ Certifique-se de que seu ambiente atenda aos seguintes requisitos mínimos antes
 
 | Requisito | Versão Suportada | Notas |
 |:---|:---|:---|
-| **Node.js** | `>= 18.0.0` (recomendado `v20+` LTS) | Runtime JavaScript/TypeScript e gerenciador de pacotes |
+| **Node.js** | `>= 20.19.0` (recomendado `v22+` LTS) | Runtime JavaScript/TypeScript e gerenciador de pacotes |
 | **Rust** | Versão estável mais recente (`rustup default stable`) | Necessário para compilar o núcleo Rust do Tauri |
 | **Toolchain do Sistema** | Específico por plataforma (veja abaixo) | Compilador C/C++ e bibliotecas de execução do webview |
 

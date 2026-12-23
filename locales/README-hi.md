@@ -11,7 +11,7 @@
 
 [![Total Downloads](https://img.shields.io/sourceforge/dt/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
 [![Monthly Downloads](https://img.shields.io/sourceforge/dm/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
-[![रिलीज़](https://img.shields.io/badge/release-v0.1.5-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.5/)
+[![रिलीज़](https://img.shields.io/badge/release-v0.1.7-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.7/)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Featured-FF6154.svg?style=flat-square&logo=producthunt&logoColor=white)](https://www.producthunt.com/products/teledrive-3)
 [![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Video%20Demo-red.svg?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/4AiMn7HSlFg)
 [![लाइसेंस: GPL v3](https://img.shields.io/badge/license-GPLv3-gray.svg?style=flat-square)](../LICENSE)
@@ -55,14 +55,14 @@
 
 <br/><br/>
 
-[**वेबसाइट**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**डाउनलोड**](#-डाउनलोड) • [**आर्किटेक्चर दस्तावेज़ 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.5 में क्या नया है 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) • [**बीटा टेस्टिंग पोल 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**वीडियो डेमो**](#-वीडियो-वॉकथ्रू-और-डेमो) • [**बग रिपोर्ट करें**](https://github.com/senapati484/teledrive/issues/new/choose) • [**सुविधा का अनुरोध करें**](https://github.com/senapati484/teledrive/issues/new/choose)
+[**वेबसाइट**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**डाउनलोड**](#-डाउनलोड) • [**आर्किटेक्चर दस्तावेज़ 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.7 में क्या नया है 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) • [**बीटा टेस्टिंग पोल 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**वीडियो डेमो**](#-वीडियो-वॉकथ्रू-और-डेमो) • [**बग रिपोर्ट करें**](https://github.com/senapati484/teledrive/issues/new/choose) • [**सुविधा का अनुरोध करें**](https://github.com/senapati484/teledrive/issues/new/choose)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.5 आधिकारिक तौर पर लाइव है!** हार्डवेयर बायोमेट्रिक्स प्रमाणीकरण (Touch ID, Windows Hello, Android Biometrics), 4-6 अंकों का गतिशील पिन, ऐप स्विचर प्राइवेसी शील्ड, लाइव इन-ऐप अपडेट चेकर और परिष्कृत UI/UX शिल्प। [**v0.1.5 रिलीज़ नोट्स**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) देखें या नीचे सत्यापित इंस्टॉलर डाउनलोड करें।
+> 🚀 **TeleDrive v0.1.7 आधिकारिक तौर पर लाइव है!** इसमें चैनल-स्कोप्ड कैशिंग के साथ मल्टी-अकाउंट स्विचिंग, खोजने योग्य `Move to` फ़ोल्डर पिकर, नेटिव रिकर्सिव फ़ोल्डर ड्रैग-एंड-ड्रॉप, क्रॉस-OS नोटिफ़िकेशन के साथ विश्वसनीय Android बैकग्राउंड ट्रांसफ़र, Google Drive जैसा सेंटर्ड सर्च हेडर और सभी 11 समर्थित भाषाओं में AMOLED CodeMirror एडिटर सुधार शामिल हैं। पूरे [**v0.1.7 रिलीज़ नोट्स**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) पढ़ें या नीचे से सत्यापित इंस्टॉलर डाउनलोड करें।
 
 ---
 
@@ -96,33 +96,33 @@
 
 ## 📥 डाउनलोड
 
-नवीनतम रिलीज़: **v0.1.5** · सभी 5 प्लेटफ़ॉर्म के लिए पूर्व-संकलित मूल बाइनरी:
+नवीनतम रिलीज़: **v0.1.7** · सभी 5 प्लेटफ़ॉर्म के लिए पूर्व-संकलित मूल बाइनरी:
 
 | ऑपरेटिंग सिस्टम | पैकेज प्रारूप | सीधा डाउनलोड लिंक | आर्किटेक्चर / संगतता | आकार |
 |:---|:---|:---|:---|---:|
-| **Windows** | सेटअप इंस्टॉलर (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.0 MB |
-| **Windows** | MSI पैकेज (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.msi/download) | एंटरप्राइज़ इंस्टॉलर (Win 10 / 11) | 7.5 MB |
-| **macOS** | यूनिवर्सल डिस्क इमेज (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.dmg/download) | Apple Silicon (M1–M4) और Intel x64 | 15.0 MB |
-| **Linux** | यूनिवर्सल AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.AppImage/download) | स्टैंडअलोन पोर्टेबल (glibc 2.31+) | 82.4 MB |
-| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.deb/download) | x86_64 / amd64 | 7.8 MB |
-| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.rpm/download) | x86_64 / amd64 | 7.8 MB |
-| **Android** | यूनिवर्सल APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 46.8 MB |
-| **iOS** | साइडलोड पैकेज (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.1 MB |
+| **Windows** | सेटअप इंस्टॉलर (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.2 MB |
+| **Windows** | MSI पैकेज (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.msi/download) | एंटरप्राइज़ इंस्टॉलर (Win 10 / 11) | 7.8 MB |
+| **macOS** | यूनिवर्सल डिस्क इमेज (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.dmg/download) | Apple Silicon (M1–M4) और Intel x64 | 15.2 MB |
+| **Linux** | यूनिवर्सल AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.AppImage/download) | स्टैंडअलोन पोर्टेबल (glibc 2.31+) | 83.1 MB |
+| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.deb/download) | x86_64 / amd64 | 8.7 MB |
+| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.rpm/download) | x86_64 / amd64 | 8.7 MB |
+| **Android** | यूनिवर्सल APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
+| **iOS** | साइडलोड पैकेज (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 संपूर्ण पैकेज कैटलॉग, मिरर लिंक और चेकसम [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.5/) या [**teledrive.space**](https://teledrive.space) पर उपलब्ध हैं।
+> 🌐 संपूर्ण पैकेज कैटलॉग, मिरर लिंक और चेकसम [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) या [**teledrive.space**](https://teledrive.space) पर उपलब्ध हैं।
 
 <details>
-<summary>🔐 <b>SHA-256 क्रिप्टोग्राफ़िक चेकसम सत्यापित करें (v0.1.5)</b></summary>
+<summary>🔐 <b>SHA-256 क्रिप्टोग्राफ़िक चेकसम सत्यापित करें (v0.1.7)</b></summary>
 
 ```
-ccd312b929778edc7d3f9969eac29e89c013464e9f8fe60dc77143aff289776e  teledrive-setup.exe
-77473cd7e9c2a62fe91953cce18f3a848f48ac099a6521c2372b8be6165949c7  teledrive.AppImage
-523db94bb82d55433e74364380ef292d8ac42c79b1d31740cb4222f4071ad5f0  teledrive.apk
-14a982f9784fd03ff1cce64d1830c281957493edc1a979fdaeb20be7f21b0304  teledrive.deb
-9c81dece56a58a535ba238dd840f097eedc4b5cda4d64a40abc224e9a90e557a  teledrive.dmg
-89d428a70ef005fbc12d6ea48456546562ddb76576f60466c5b9a51d05934549  teledrive.ipa
-c6f6c3a6c88104527ee3d88ee159f425b4fb91b03846cd9f31c201f0590d342e  teledrive.msi
-5ffa74bd2e50bd841bba2cdbc4470ed0f15dfcbc382d91e1b83b2e46464a9a68  teledrive.rpm
+49c0f205f97919902a729ba91e8874d0d4f8a45c1ac39d310559fc13a31b9d8f  teledrive-setup.exe
+05936cab995dd20f733e5c7f1405e6fcbe871b11a3d5cf325bd5c1ee5cd8eaf3  teledrive.AppImage
+f3aa82fd9b67a5165a8df93f953ae80e7a08e4ebc2caeb6d87880aa1534c90ee  teledrive.apk
+6852faf0087ea489d11880ff6a3f3c0f91a470ca766702e6daa39a41a8a15798  teledrive.deb
+ed2e89553e3816dac3eafcbd4d788c93ddefb9d208c5739cd28eb6e2cb6af310  teledrive.dmg
+c3677fa1cfd53ceee681003fe67e6f751c5c4cc3efc5abfd417645b22eafac6d  teledrive.ipa
+a95667f7e7a6b881d30baa1c87ed111f0495925bd051f8323299194b30c70d54  teledrive.msi
+19a056fac9a2bf096ca55ea82b2e5d1a9a746a3fcbbcbb05f0b9acb3377c7a2d  teledrive.rpm
 ```
 
 टर्मिनल में बाइनरी अखंडता की पुष्टि करें:
@@ -135,6 +135,9 @@ shasum -a 256 <फ़ाइल_का_नाम>
 
 ## ✨ मुख्य विशेषताएं
 
+- **मल्टी-अकाउंट स्विचिंग और चैनल आइसोलेशन (v0.1.7)**: कई Telegram खातों में साइन इन करें, **सेटिंग्स → Telegram खाता** से सीधे स्विच करें, और सक्रिय ट्रांसफ़र को रोके बिना प्रत्येक चैनल के लिए IndexedDB/`localStorage` कैश को अलग रखें।
+- **फ़ोल्डर प्रबंधन, Move पिकर और रिकर्सिव ड्रैग-एंड-ड्रॉप (v0.1.7)**: खोजने योग्य **Move to** फ़ोल्डर ट्री डायलॉग, त्वरित **नया फ़ोल्डर** टूलबार बटन, नेटिव रिकर्सिव फ़ोल्डर ड्रैग-एंड-ड्रॉप, बैच रीट्राई और बड़े फ़ोल्डरों के लिए पूरी पेजिनेशन के साथ फ़ाइलें व्यवस्थित करें।
+- **Android बैकग्राउंड ट्रांसफ़र और क्रॉस-OS नोटिफ़िकेशन (v0.1.7)**: Android फ़ोरग्राउंड सेवा (`WakeLock` / `WifiLock`) से बैकग्राउंड में भी अपलोड, डाउनलोड और बैकअप चालू रखें, एकीकृत नेटिव OS नोटिफ़िकेशन और बड़ी फ़ाइलों के स्थिर अपलोड के साथ।
 - **हार्डवेयर बायोमेट्रिक्स और ऐप लॉक (v0.1.5)**: Touch ID, Windows Hello और Android बायोमेट्रिक्स, अनुकूलन योग्य 4–6 अंकों के डायनामिक पिन, ऐप स्विचर प्राइवेसी शील्ड और निष्क्रियता ऑटो-लॉक टाइमर के साथ अपने ड्राइव को सुरक्षित करें।
 - **लाइव इन-ऐप अपडेट चेकर (v0.1.5)**: आधिकारिक रिलीज़ के लिए स्वचालित पृष्ठभूमि और ऑन-डिमांड संस्करण जांच, इन-ऐप रिलीज़ अलर्ट और सीधे SourceForge इंस्टॉलर डाउनलोड लिंक के साथ।
 - **वास्तव में असीमित क्लाउड**: शून्य आवर्ती शुल्क, SHA-256 डुप्लिकेट पहचान (`<= 2 GiB` शून्य-अपलोड संदेश क्लोनिंग) और रिज़्यूमेबल चेकपॉइंट के साथ आपके निजी टेलीग्राम चैनल का उपयोग।
@@ -224,7 +227,7 @@ npm run dev
 
 | आवश्यकता | समर्थित संस्करण | टिप्पणियाँ |
 |:---|:---|:---|
-| **Node.js** | `>= 18.0.0` (`v20+` LTS अनुशंसित) | JavaScript/TypeScript रनटाइम और पैकेज टूलींग |
+| **Node.js** | `>= 20.19.0` (`v22+` LTS अनुशंसित) | JavaScript/TypeScript रनटाइम और पैकेज टूलींग |
 | **Rust** | नवीनतम स्थिर (`rustup default stable`) | नेटिव Tauri रस्ट कोर को संकलित करने के लिए आवश्यक |
 | **सिस्टम टूलचेन** | प्लेटफ़ॉर्म विशिष्ट (नीचे देखें) | C/C++ कंपाइलर और वेबव्यू रनटाइम लाइब्रेरी |
 
