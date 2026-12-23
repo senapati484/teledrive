@@ -98,5 +98,9 @@
     "vite": "^7.3.8",
     "vite-plugin-node-polyfills": "^0.28.0",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "htmlparser2": "^12.0.0",
+    "domutils": "^4.1.2"
   }
 }
