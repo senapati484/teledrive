@@ -87,14 +87,14 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/dompurify": "^3.2.0",
     "@types/node": "^26.6.12",
     "@types/qrcode": "^1.5.6",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.6.0",
-    "typescript": "~7.0.2",
+    "typescript": "~7.1.2",
     "vite": "^7.3.8",
     "vite-plugin-node-polyfills": "^0.28.0",
     "vitest": "^5.1.2"
