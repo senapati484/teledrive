@@ -20,6 +20,8 @@ import {
   loadIndexIncremental,
   loadIndexOutcome,
 } from "../storage/metadataStore";
+import { hasUncommittedIndexWork } from "../storage/indexQueue";
+import { readPendingMarker } from "../storage/pendingIndex";
 import { logger } from "@/lib/logger";
 import { withTelegramRetry } from "../telegram/rateLimit";
 import { useFileStore } from "../../stores/fileStore";
@@ -27,6 +29,7 @@ import { useBackupProgressStore } from "../../stores/backupProgressStore";
 import { logEvent } from "../events";
 import { isIndexReady } from "../telegram/indexReadiness";
 import { filterDeletedMessages } from "../storage/tombstones";
+import type { TeleFile } from "../types";
 
 export const DEFAULT_POLL_INTERVAL_MS = 30_000;
 export const MIN_POLL_INTERVAL_MS = 10_000;
@@ -67,7 +70,65 @@ function isCurrent(channelId: string, generation: number): boolean {
   );
 }
 
-function canReplaceLocalState(): boolean {
+function fileSyncSignature(f: TeleFile): string {
+  const segLen = Array.isArray(f.segments) ? f.segments.length : 0;
+  return JSON.stringify([
+    f.id,
+    f.name,
+    f.folderPath,
+    f.size,
+    f.messageId,
+    f.channelId,
+    f.mime,
+    Boolean(f.trashed),
+    Boolean(f.starred),
+    Boolean(f.archived),
+    f.uploadedAt,
+    f.hash ?? "",
+    segLen,
+    f.enc?.s ?? null,
+    f.enc?.plainSize ?? null,
+  ]);
+}
+
+export interface FileListDiff {
+  changed: boolean;
+  addedOrUpdated: number;
+  removed: number;
+}
+
+/**
+ * Compares two file lists by structural fields (not array identity) so sync
+ * callers accurately report whether remote state changed local entries.
+ */
+export function diffFileLists(before: TeleFile[], after: TeleFile[]): FileListDiff {
+  const beforeMap = new Map<string, string>();
+  for (const f of before) {
+    beforeMap.set(f.id, fileSyncSignature(f));
+  }
+  let addedOrUpdated = 0;
+  const afterIds = new Set<string>();
+  for (const f of after) {
+    afterIds.add(f.id);
+    const prev = beforeMap.get(f.id);
+    if (prev !== fileSyncSignature(f)) {
+      addedOrUpdated++;
+    }
+  }
+  let removed = 0;
+  for (const id of beforeMap.keys()) {
+    if (!afterIds.has(id)) {
+      removed++;
+    }
+  }
+  return {
+    changed: addedOrUpdated > 0 || removed > 0,
+    addedOrUpdated,
+    removed,
+  };
+}
+
+function canReplaceLocalState(channelId?: string): boolean {
   const store = useFileStore.getState();
   // Never replace a snapshot while local writes are pending or stuck: those
   // files are intentionally optimistic and would otherwise vanish until the
@@ -84,6 +145,12 @@ function canReplaceLocalState(): boolean {
   ) {
     return false;
   }
+  if (
+    channelId &&
+    (hasUncommittedIndexWork(channelId) || Boolean(readPendingMarker(channelId)))
+  ) {
+    return false;
+  }
   const queueState = store.indexQueueState;
   return queueState === "idle" || queueState === "syncing-remote";
 }
@@ -91,17 +158,20 @@ function canReplaceLocalState(): boolean {
 async function reloadAuthoritativeSnapshot(
   channelId: string,
   expectedGeneration?: number,
-): Promise<boolean> {
+): Promise<{ applied: boolean; changed: boolean }> {
   const filesBefore = useFileStore.getState().files;
   const outcome = await loadIndexOutcome(channelId, {
     preserveReadyOnIncomplete: true,
   });
-  if (outcome.status !== "ready") return false;
-  if (!canReplaceLocalState()) return false;
+  if (outcome.status !== "ready") return { applied: false, changed: false };
+  if (!canReplaceLocalState(channelId)) return { applied: false, changed: false };
   // Stop/switch may have happened while we awaited Telegram. Never apply the
   // old channel's snapshot to the new session.
   if (expectedGeneration !== undefined && !isCurrent(channelId, expectedGeneration)) {
-    return false;
+    return { applied: false, changed: false };
+  }
+  if (useFileStore.getState().files !== filesBefore) {
+    return { applied: false, changed: false };
   }
   // A local action may have landed while the snapshot was loading. The
   // expected-array guard makes that action win instead of being clobbered
@@ -109,7 +179,8 @@ async function reloadAuthoritativeSnapshot(
   await useFileStore
     .getState()
     .setRemoteSnapshot(filterDeletedMessages(channelId, outcome.files), filesBefore);
-  return useFileStore.getState().files !== filesBefore;
+  const diff = diffFileLists(filesBefore, useFileStore.getState().files);
+  return { applied: true, changed: diff.changed };
 }
 
 /**
@@ -138,11 +209,12 @@ async function runOneTick(
     const revisionChanged = await hasIndexRevisionChanged(channelId);
     if (!stillCurrent()) return false;
     if (revisionChanged) {
-      if (!canReplaceLocalState()) return false;
-      mergedAny = await reloadAuthoritativeSnapshot(
+      if (!canReplaceLocalState(channelId)) return false;
+      const reload = await reloadAuthoritativeSnapshot(
         channelId,
         requireCurrentLoop ? generation : undefined,
       );
+      mergedAny = reload.changed;
       if (!stillCurrent()) return false;
       if (mergedAny) {
         logEvent({
@@ -158,15 +230,18 @@ async function runOneTick(
       );
       if (!stillCurrent()) return false;
 
+      let canAdvanceCursor = true;
       if (result.files.length > 0) {
-        if (!canReplaceLocalState()) return false;
+        if (!canReplaceLocalState(channelId)) return false;
         // New chunks mean a new epoch. Reloading the complete authoritative
         // set (instead of union-merging the slice) is what propagates
         // deletions; an additive merge would keep removed files forever.
-        mergedAny = await reloadAuthoritativeSnapshot(
+        const reload = await reloadAuthoritativeSnapshot(
           channelId,
           requireCurrentLoop ? generation : undefined,
         );
+        canAdvanceCursor = reload.applied;
+        mergedAny = reload.changed;
         if (!stillCurrent()) return false;
         if (mergedAny) {
           logEvent({
@@ -179,7 +254,7 @@ async function runOneTick(
         }
       }
 
-      if (result.highestMsgId > lastMsgId) {
+      if (canAdvanceCursor && result.highestMsgId > lastMsgId) {
         if (!stillCurrent()) return false;
         useFileStore.getState().setLastIndexMsgId(result.highestMsgId);
       }
@@ -206,7 +281,7 @@ async function runOneTick(
   return mergedAny;
 }
 
-function flashSyncIndicator(
+export function flashSyncIndicator(
   channelId?: string,
   generation?: number,
 ): void {

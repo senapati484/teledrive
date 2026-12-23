@@ -2292,11 +2292,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <button
                 type="button"
                 onClick={expandRenderBatch}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-full border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
+                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-lg border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
               >
-                {t("browser.sections.filesPartial", {
+                {t("browser.sections.loadMore", {
+                  remaining: totalDisplayCount - Math.min(renderLimit, totalDisplayCount),
                   shown: Math.min(renderLimit, totalDisplayCount),
                   total: totalDisplayCount,
+                  defaultValue: "Show {{remaining}} more ({{shown}} of {{total}})",
                 })}
               </button>
             </div>
@@ -2385,11 +2387,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <button
                 type="button"
                 onClick={expandRenderBatch}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-full border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
+                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-lg border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
               >
-                {t("browser.sections.filesPartial", {
+                {t("browser.sections.loadMore", {
+                  remaining: totalDisplayCount - Math.min(renderLimit, totalDisplayCount),
                   shown: Math.min(renderLimit, totalDisplayCount),
                   total: totalDisplayCount,
+                  defaultValue: "Show {{remaining}} more ({{shown}} of {{total}})",
                 })}
               </button>
             </div>

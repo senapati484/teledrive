@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getIndexQueue, resetQueuesForTests } from "../storage/indexQueue";
-import { hasIndexRevisionChanged } from "../storage/metadataStore";
+import { hasIndexRevisionChanged, loadIndexIncremental } from "../storage/metadataStore";
 
 const h = vi.hoisted(() => ({
   messages: [] as any[],
@@ -42,5 +42,29 @@ describe("index revision detection", () => {
     h.messages = [];
 
     await expect(hasIndexRevisionChanged(CHANNEL)).resolves.toBe(true);
+  });
+});
+
+describe("incremental index cursor safety", () => {
+  it("does not advance cursor past an incomplete teledrive_index chunk", async () => {
+    h.messages = [
+      {
+        id: 205,
+        text: 'teledrive_index_v2:{"version":2,"chunkIndex":1,"totalChunks":2,"savedAt":1000,"files":[]}',
+      },
+      { id: 206, text: "regular upload caption" },
+    ];
+
+    const res = await loadIndexIncremental(CHANNEL, 200);
+    expect(res.files).toEqual([]);
+    expect(res.highestMsgId).toBe(200);
+  });
+
+  it("advances cursor when no index chunk is present in the slice", async () => {
+    h.messages = [{ id: 210, text: "teledrive_file:photo.png" }];
+
+    const res = await loadIndexIncremental(CHANNEL, 200);
+    expect(res.files).toEqual([]);
+    expect(res.highestMsgId).toBe(210);
   });
 });

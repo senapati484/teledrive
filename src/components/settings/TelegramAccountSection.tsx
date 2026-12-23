@@ -20,14 +20,11 @@ import {
 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import {
-  getSecret,
-  VAULT_KEY_CHANNEL_ID,
-  channelIdKey,
-} from "@/lib/secure/vault";
-import {
+  getStorageChannelId,
   listEligibleStorageChannels,
   type EligibleChannel,
 } from "@/lib/telegram/channelManager";
+import { runManualSync } from "@/lib/sync/manualSync";
 import {
   formatAccountInitials,
   formatAccountLabel,
@@ -83,15 +80,7 @@ export default function TelegramAccountSection() {
   }, []);
 
   const refreshActiveChannel = useCallback(async () => {
-    if (!phoneNumber) {
-      setChannelId(null);
-      return;
-    }
-    const phoneKey = channelIdKey(phoneNumber);
-    let savedChannel = await getSecret(phoneKey);
-    if (!savedChannel) {
-      savedChannel = await getSecret(VAULT_KEY_CHANNEL_ID);
-    }
+    const savedChannel = await getStorageChannelId(phoneNumber);
     setChannelId(savedChannel ?? null);
   }, [phoneNumber]);
 
@@ -119,18 +108,38 @@ export default function TelegramAccountSection() {
   };
 
   const handleSyncNow = async () => {
-    if (!channelId || isSyncing) return;
+    if (isSyncing) return;
     setIsSyncing(true);
     try {
-      const { runSyncTickOnce } = await import("@/lib/sync/remoteSync");
-      const changed = await runSyncTickOnce(channelId);
-      if (changed) {
+      const result = await runManualSync({ channelId, phoneNumber });
+      setChannelId(result.channelId);
+      if (result.status === "synced") {
         toast.success(t("account.toasts.syncSuccess"));
-      } else {
+      } else if (result.status === "up-to-date") {
         toast.info(t("account.toasts.alreadyUpToDate"));
+      } else if (result.status === "busy") {
+        toast.info(
+          result.reason === "transfers-active" || result.reason === "backup-active"
+            ? t(
+                "account.toasts.syncBusyTransfers",
+                "Sync deferred while active uploads or a backup are in progress.",
+              )
+            : t(
+                "account.toasts.syncBusySaving",
+                "Another sync or save is already running. Try again in a moment.",
+              ),
+        );
+      } else {
+        toast.warning(
+          t(
+            "account.toasts.syncIncomplete",
+            "Couldn't load the full index from Telegram. Check your connection and try again.",
+          ),
+        );
       }
-    } catch (err: any) {
-      toast.error(err?.message || t("account.toasts.syncFailed"));
+    } catch (err: unknown) {
+      logger.error("[TelegramAccountSection] Manual sync failed:", err);
+      toast.error(getErrorMessage(err, t("account.toasts.syncFailed")));
     } finally {
       setIsSyncing(false);
     }
@@ -165,7 +174,7 @@ export default function TelegramAccountSection() {
     try {
       const switched = await switchToAccount(target.id);
       await refreshAccounts();
-      const nextChannel = await getSecret(channelIdKey(switched.phone));
+      const nextChannel = await getStorageChannelId(switched.phone);
       setChannelId(nextChannel ?? null);
       toast.success(
         t("account.toasts.switchedAccount", "Switched to {{account}}", {
@@ -509,7 +518,8 @@ export default function TelegramAccountSection() {
                 size="sm"
                 className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer flex items-center gap-1.5 h-9 px-4"
                 disabled={isSyncing}
-                onClick={handleSyncNow}
+                aria-busy={isSyncing}
+                onClick={() => void handleSyncNow()}
               >
                 <RefreshCw className={cn("h-3.5 w-3.5", isSyncing && "animate-spin")} />
                 {isSyncing ? t("account.syncing") : t("account.syncNow")}

@@ -214,4 +214,17 @@ describe("remote sync tick", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps lastIndexMsgId when authoritative reload after a new epoch is incomplete", async () => {
+    const fresh = makeTeleFile("fresh", {
+      messageId: 70,
+      channelId: CHANNEL,
+      folderPath: "/Docs",
+    });
+    h.incremental = { files: [fresh], highestMsgId: 70 };
+    h.outcome = { status: "incomplete", reason: "network", files: [] } as any;
+
+    await expect(runSyncTickOnce(CHANNEL)).resolves.toBe(false);
+    expect(useFileStore.getState().lastIndexMsgId).toBe(5);
+  });
 });

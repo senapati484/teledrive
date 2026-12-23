@@ -1,11 +1,35 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* TeleDrive Privacy Shield for OS Task Switchers / Alt-Tab */
-html.teledrive-privacy-shield #root {
-  filter: blur(28px);
+/* TeleDrive Privacy Shield for OS Task Switchers / Alt-Tab.
+   Replaces the full-viewport `filter: blur(28px)` shader (which forces
+   continuous GPU Gaussian blur passes on integrated GPUs whenever any child
+   animates or repaints) with a zero-blur opaque cover and paused animations. */
+html.teledrive-privacy-shield body {
+  opacity: 0;
   pointer-events: none;
-  transition: filter 0.15s ease-out;
+}
+
+html.teledrive-privacy-shield::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: var(--background) url("/teledrive.png") center / 64px 64px no-repeat;
+  pointer-events: none;
+}
+
+/* Pause CSS animations/transitions while minimized, hidden in the system tray,
+   or covered by the privacy shield so WebView2/WebKit stops rasterizing idle
+   spinners and progress bars (JS uploads, sync, and backups keep running). */
+html.teledrive-window-hidden *,
+html.teledrive-window-hidden *::before,
+html.teledrive-window-hidden *::after,
+html.teledrive-privacy-shield *,
+html.teledrive-privacy-shield *::before,
+html.teledrive-privacy-shield *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
 }
 
 @custom-variant dark (&:is(.dark *));

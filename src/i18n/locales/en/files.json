@@ -121,7 +121,8 @@
       "folders": "Folders",
       "foldersPartial": "Folders ({{shown}} of {{total}})",
       "files": "Files",
-      "filesPartial": "Files ({{shown}} of {{total}})"
+      "filesPartial": "Files ({{shown}} of {{total}})",
+      "loadMore": "Show {{remaining}} more ({{shown}} of {{total}})"
     },
     "columns": {
       "name": "Name",

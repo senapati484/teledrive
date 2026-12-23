@@ -111,6 +111,8 @@ export default function RemoteSyncOrchestrator(): null {
         if (cancelled) return;
         if (channelId) {
           startRemoteSync(channelId, useUIStore.getState().syncIntervalMs);
+        } else {
+          retryHandle = setTimeout(tryStart, 5000);
         }
       } catch (err) {
         logger.warn(

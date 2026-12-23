@@ -2201,6 +2201,7 @@ fn show_main_window(app: &AppHandle) {
             let _ = window.unminimize();
         }
         let _ = window.set_focus();
+        let _ = window.emit("teledrive://window-visibility", true);
     }
 }
 
@@ -2242,11 +2243,36 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
 
     if let Some(window) = app.get_webview_window("TeleDrive") {
         let handle = window.clone();
-        window.on_window_event(move |event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        let was_hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let was_hidden_for_events = was_hidden.clone();
+        window.on_window_event(move |event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
+                was_hidden_for_events.store(true, std::sync::atomic::Ordering::Relaxed);
+                let _ = handle.emit("teledrive://window-visibility", false);
                 let _ = handle.hide();
             }
+            tauri::WindowEvent::Resized(_) => {
+                let minimized = handle.is_minimized().unwrap_or(false);
+                if minimized {
+                    if !was_hidden_for_events.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let _ = handle.emit("teledrive://window-visibility", false);
+                    }
+                } else if handle.is_visible().unwrap_or(true)
+                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    let _ = handle.emit("teledrive://window-visibility", true);
+                }
+            }
+            tauri::WindowEvent::Focused(true) => {
+                if handle.is_visible().unwrap_or(true)
+                    && !handle.is_minimized().unwrap_or(false)
+                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    let _ = handle.emit("teledrive://window-visibility", true);
+                }
+            }
+            _ => {}
         });
     }
 

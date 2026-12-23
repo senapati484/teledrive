@@ -6,7 +6,7 @@ import { useFileStore } from "@/stores/fileStore";
 import { useUIStore, type SyncIntervalMs } from "@/stores/uiStore";
 import { recalculateChannelStorage } from "@/lib/storage/recalculateStorage";
 import { isFolderMime } from "@/lib/storage/indexFormat";
-import { runSyncTickOnce } from "@/lib/sync/remoteSync";
+import { runManualSync } from "@/lib/sync/manualSync";
 import { retryIndexDiscovery } from "@/lib/telegram/bootstrap";
 import { useRecoveryStore } from "@/stores/recoveryStore";
 import {
@@ -123,25 +123,37 @@ export default function StorageSection() {
   const handleSyncNow = useCallback(async () => {
     setIsSyncingNow(true);
     try {
-      const channelId = await getStorageChannelId(phoneNumber);
-      if (!channelId) {
-        toast.error(t("storage.toasts.channelNotInitialised"));
-        return;
+      const result = await runManualSync({ phoneNumber });
+      setActiveChannelId(result.channelId);
+      if (result.status === "synced") {
+        toast.success(
+          t("storage.sync.syncedChanges", "Synced remote changes"),
+        );
+      } else if (result.status === "up-to-date") {
+        toast.info(t("storage.sync.upToDate", "Already up to date"));
+      } else if (result.status === "busy") {
+        toast.info(
+          result.reason === "transfers-active" || result.reason === "backup-active"
+            ? t(
+                "storage.sync.busyTransfers",
+                "Sync deferred while active uploads or a backup are in progress.",
+              )
+            : t(
+                "storage.sync.busySaving",
+                "Another sync or save is already running. Try again in a moment.",
+              ),
+        );
+      } else {
+        toast.warning(
+          t(
+            "storage.sync.incomplete",
+            "Couldn't load the full index from Telegram. Check your connection and try again.",
+          ),
+        );
       }
-      setActiveChannelId(channelId);
-      const changed = await runSyncTickOnce(channelId);
-      toast.success(
-        changed
-          ? t("storage.sync.syncedChanges", "Synced remote changes")
-          : t("storage.sync.upToDate", "Already up to date"),
-      );
     } catch (err: unknown) {
       logger.error("[StorageSection] Manual sync failed:", err);
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : t("storage.toasts.refreshFailed"),
-      );
+      toast.error(getErrorMessage(err, t("storage.toasts.refreshFailed")));
     } finally {
       setIsSyncingNow(false);
     }
@@ -358,7 +370,8 @@ export default function StorageSection() {
             variant="outline"
             size="sm"
             disabled={isSyncingNow}
-            onClick={handleSyncNow}
+            aria-busy={isSyncingNow}
+            onClick={() => void handleSyncNow()}
             className="rounded-full text-xs font-medium gap-1.5 h-8 px-3.5 border border-slate-300 dark:border-white/[0.08] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer self-start sm:self-auto shrink-0"
           >
             {isSyncingNow ? (
@@ -366,7 +379,9 @@ export default function StorageSection() {
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            {t("storage.sync.syncNow", "Sync now")}
+            {isSyncingNow
+              ? t("account.syncing", "Syncing...")
+              : t("storage.sync.syncNow", "Sync now")}
           </Button>
         </div>
 
