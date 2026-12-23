@@ -203,8 +203,10 @@ function App() {
             } catch (err) {
               logger.error("Background session restoration/bootstrap failed:", err);
             } finally {
+              // Always clear isSyncing even if this effect unmounted (e.g.
+              // React StrictMode double-mount), or remote sync stays blocked.
+              useFileStore.getState().setSyncing(false);
               if (active) {
-                useFileStore.getState().setSyncing(false);
                 setSplashProgress(100);
                 setIsRestoring(false);
               }

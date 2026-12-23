@@ -65,6 +65,9 @@
       "channelIdCopied": "Channel ID copied to clipboard",
       "syncSuccess": "Files synchronized successfully!",
       "alreadyUpToDate": "Your drive is already up to date.",
+      "syncBusyTransfers": "Sync deferred while active uploads or a backup are in progress.",
+      "syncBusySaving": "Another sync or save is already running. Try again in a moment.",
+      "syncIncomplete": "Couldn't load the full index from Telegram. Check your connection and try again.",
       "syncFailed": "Sync failed",
       "disconnected": "Disconnected Telegram account successfully.",
       "disconnectFailed": "Failed to disconnect account.",
@@ -278,6 +281,16 @@
       "cancel": "Cancel",
       "scanningHint": "Looking for unindexed files and older catalog snapshots in your storage channel…",
       "rateLimited": "Telegram rate limit reached — retrying in {{seconds}}s…"
+    },
+    "sync": {
+      "title": "Multi-Device Sync Frequency",
+      "description": "How often TeleDrive checks your Telegram channel for updates from other devices.",
+      "syncNow": "Sync now",
+      "syncedChanges": "Synced remote changes",
+      "upToDate": "Already up to date",
+      "busyTransfers": "Sync deferred while active uploads or a backup are in progress.",
+      "busySaving": "Another sync or save is already running. Try again in a moment.",
+      "incomplete": "Couldn't load the full index from Telegram. Check your connection and try again."
     },
     "channel": {
       "title": "Telegram Storage Channel",

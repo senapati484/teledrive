@@ -1251,10 +1251,16 @@ export async function loadIndexIncremental(
 
   const chosenSet = pickCoherentIndexSet(fresh);
   if (!chosenSet) {
-    // No coherent epoch in the new slice — could be a partial save. The
-    // caller will re-poll; we don't try to reconstruct. Returning an empty
-    // file list keeps the caller out of any partial-state territory.
-    return { files: [], highestMsgId };
+    // If the slice contains any index chunk (e.g. a partial multi-chunk save
+    // or a newly added chunk whose chunk 0 was edited in place), keep the
+    // cursor behind it so the next poll does not skip past unread metadata.
+    const sawIndexChunk = fresh.some((m: any) =>
+      messageTextOf(m).includes("teledrive_index")
+    );
+    return {
+      files: [],
+      highestMsgId: sawIndexChunk ? sinceMsgId : highestMsgId,
+    };
   }
 
   const byId = new Map<string, TeleFile>();
