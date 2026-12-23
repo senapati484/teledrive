@@ -11,7 +11,7 @@
 
 [![Total Downloads](https://img.shields.io/sourceforge/dt/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
 [![Monthly Downloads](https://img.shields.io/sourceforge/dm/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
-[![最新版本](https://img.shields.io/badge/release-v0.1.5-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.5/)
+[![最新版本](https://img.shields.io/badge/release-v0.1.7-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.7/)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Featured-FF6154.svg?style=flat-square&logo=producthunt&logoColor=white)](https://www.producthunt.com/products/teledrive-3)
 [![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Video%20Demo-red.svg?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/4AiMn7HSlFg)
 [![开源协议: GPL v3](https://img.shields.io/badge/license-GPLv3-gray.svg?style=flat-square)](../LICENSE)
@@ -55,14 +55,14 @@
 
 <br/><br/>
 
-[**官方网站**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**安装包下载**](#-下载) • [**架构设计文档 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.5 更新日志 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) • [**Beta 测试投票 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**视频演示**](#-视频演示与讲解) • [**提交问题**](https://github.com/senapati484/teledrive/issues/new/choose) • [**建议新功能**](https://github.com/senapati484/teledrive/issues/new/choose)
+[**官方网站**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**安装包下载**](#-下载) • [**架构设计文档 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.7 更新日志 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) • [**Beta 测试投票 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**视频演示**](#-视频演示与讲解) • [**提交问题**](https://github.com/senapati484/teledrive/issues/new/choose) • [**建议新功能**](https://github.com/senapati484/teledrive/issues/new/choose)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.5 正式发布！** 引入原生硬件生物识别验证（Touch ID、Windows Hello、Android 生物识别）、4–6 位动态安全 PIN 码、操作系统窗口切换隐私防窥遮罩、应用内实时版本更新检查器以及极致打磨的 UI/UX 体验。查看完整 [**v0.1.5 发行说明**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) 或在下方下载经过验证的原生安装程序。
+> 🚀 **TeleDrive v0.1.7 正式发布！** 带来支持按频道隔离缓存的多账号切换、可搜索的「移动到」文件夹选择器、原生递归文件夹拖放、配合跨系统通知的稳定 Android 后台传输、Google Drive 风格居中搜索栏，以及覆盖全部 11 种语言的 AMOLED CodeMirror 编辑器优化。查看完整 [**v0.1.7 发布说明**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) 或在下方下载经校验的原生安装包。
 
 ---
 
@@ -96,33 +96,33 @@ Telegram 在私有频道中提供了近乎无限的云端存储容量，但缺�
 
 ## 📥 下载
 
-当前最新版本：**v0.1.5** · 支持 5 大平台的预编译原生安装包：
+当前最新版本：**v0.1.7** · 支持 5 大平台的预编译原生安装包：
 
 | 操作系统 | 安装包格式 | 直接下载链接 | 架构 / 兼容性 | 大小 |
 |:---|:---|:---|:---|---:|
-| **Windows** | 安装程序 (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive-setup.exe/download) | x64 64位 (Windows 10 / 11) | 6.0 MB |
-| **Windows** | MSI 安装包 (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.msi/download) | 企业级安装包 (Win 10 / 11) | 7.5 MB |
-| **macOS** | 通用镜像 (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.dmg/download) | Apple Silicon (M1–M4) 与 Intel x64 | 15.0 MB |
-| **Linux** | 通用 AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.AppImage/download) | 独立便携版 (glibc 2.31+) | 82.4 MB |
-| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.deb/download) | x86_64 / amd64 | 7.8 MB |
-| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.rpm/download) | x86_64 / amd64 | 7.8 MB |
-| **Android** | 通用 APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 46.8 MB |
-| **iOS** | 侧载安装包 (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.1 MB |
+| **Windows** | 安装程序 (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive-setup.exe/download) | x64 64位 (Windows 10 / 11) | 6.2 MB |
+| **Windows** | MSI 安装包 (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.msi/download) | 企业级安装包 (Win 10 / 11) | 7.8 MB |
+| **macOS** | 通用镜像 (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.dmg/download) | Apple Silicon (M1–M4) 与 Intel x64 | 15.2 MB |
+| **Linux** | 通用 AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.AppImage/download) | 独立便携版 (glibc 2.31+) | 83.1 MB |
+| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.deb/download) | x86_64 / amd64 | 8.7 MB |
+| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.rpm/download) | x86_64 / amd64 | 8.7 MB |
+| **Android** | 通用 APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
+| **iOS** | 侧载安装包 (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 所有软件包、镜像下载地址及加密校验码均可在 [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.5/) 或 [**teledrive.space**](https://teledrive.space) 获取。
+> 🌐 所有软件包、镜像下载地址及加密校验码均可在 [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) 或 [**teledrive.space**](https://teledrive.space) 获取。
 
 <details>
-<summary>🔐 <b>校验 SHA-256 加密散列校验码 (v0.1.5)</b></summary>
+<summary>🔐 <b>校验 SHA-256 加密散列校验码 (v0.1.7)</b></summary>
 
 ```
-ccd312b929778edc7d3f9969eac29e89c013464e9f8fe60dc77143aff289776e  teledrive-setup.exe
-77473cd7e9c2a62fe91953cce18f3a848f48ac099a6521c2372b8be6165949c7  teledrive.AppImage
-523db94bb82d55433e74364380ef292d8ac42c79b1d31740cb4222f4071ad5f0  teledrive.apk
-14a982f9784fd03ff1cce64d1830c281957493edc1a979fdaeb20be7f21b0304  teledrive.deb
-9c81dece56a58a535ba238dd840f097eedc4b5cda4d64a40abc224e9a90e557a  teledrive.dmg
-89d428a70ef005fbc12d6ea48456546562ddb76576f60466c5b9a51d05934549  teledrive.ipa
-c6f6c3a6c88104527ee3d88ee159f425b4fb91b03846cd9f31c201f0590d342e  teledrive.msi
-5ffa74bd2e50bd841bba2cdbc4470ed0f15dfcbc382d91e1b83b2e46464a9a68  teledrive.rpm
+49c0f205f97919902a729ba91e8874d0d4f8a45c1ac39d310559fc13a31b9d8f  teledrive-setup.exe
+05936cab995dd20f733e5c7f1405e6fcbe871b11a3d5cf325bd5c1ee5cd8eaf3  teledrive.AppImage
+f3aa82fd9b67a5165a8df93f953ae80e7a08e4ebc2caeb6d87880aa1534c90ee  teledrive.apk
+6852faf0087ea489d11880ff6a3f3c0f91a470ca766702e6daa39a41a8a15798  teledrive.deb
+ed2e89553e3816dac3eafcbd4d788c93ddefb9d208c5739cd28eb6e2cb6af310  teledrive.dmg
+c3677fa1cfd53ceee681003fe67e6f751c5c4cc3efc5abfd417645b22eafac6d  teledrive.ipa
+a95667f7e7a6b881d30baa1c87ed111f0495925bd051f8323299194b30c70d54  teledrive.msi
+19a056fac9a2bf096ca55ea82b2e5d1a9a746a3fcbbcbb05f0b9acb3377c7a2d  teledrive.rpm
 ```
 
 在终端中验证安装包完整性：
@@ -135,6 +135,9 @@ shasum -a 256 <文件名>
 
 ## ✨ 核心特性
 
+- **多账号切换与频道缓存隔离 (v0.1.7)**：登录多个 Telegram 账号，在 **设置 → Telegram 账号** 中一键切换，并按存储频道隔离 IndexedDB/`localStorage` 缓存，且不中断正在进行的传输。
+- **文件夹管理、移动选择器与递归拖放 (v0.1.7)**：通过可搜索的 **移动到** 目录树对话框、快捷 **新建文件夹** 按钮、原生递归文件夹拖放、批量重试以及大目录完整分页轻松整理文件。
+- **Android 后台传输与跨系统通知 (v0.1.7)**：借助 Android 前台服务（`WakeLock` / `WifiLock`）在后台或锁屏时保持上传、下载和备份持续运行，并提供统一原生系统通知与大文件上传稳定性强化。
 - **硬件生物识别与应用锁 (v0.1.5)**：通过 Touch ID、Windows Hello 和 Android 生物识别保护网盘，支持 4–6 位动态安全 PIN 码、系统多任务切换防窥隐私遮罩以及超时自动锁屏计时器。
 - **应用内在线更新检查 (v0.1.5)**：基于官方发布的自动后台与即时语义版本检查，具备应用内更新弹窗提醒与直达 SourceForge 安装包下载能力。
 - **真·无限制云存储**：以私人 Telegram 频道作为永久后端，无任何持续订阅费用；具备 SHA-256 重复文件秒传识别（`<= 2 GiB` 零上传秒级消息克隆）与断点续传检查点机制。
@@ -224,7 +227,7 @@ npm run dev
 
 | 配置项 | 最低版本要求 | 说明 |
 |:---|:---|:---|
-| **Node.js** | `>= 18.0.0` (推荐 `v20+` LTS) | JavaScript/TypeScript 运行时及包管理器 |
+| **Node.js** | `>= 20.19.0` (推荐 `v22+` LTS) | JavaScript/TypeScript 运行时及包管理器 |
 | **Rust** | 最新稳定版 (`rustup default stable`) | 编译 Tauri 本地 Rust 核心必需 |
 | **系统编译工具链** | 依据操作系统而定 (见下方) | C/C++ 编译器及 WebView 底层支持库 |
 

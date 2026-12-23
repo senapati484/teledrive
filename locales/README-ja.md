@@ -11,7 +11,7 @@
 
 [![Total Downloads](https://img.shields.io/sourceforge/dt/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
 [![Monthly Downloads](https://img.shields.io/sourceforge/dm/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
-[![リリース](https://img.shields.io/badge/release-v0.1.5-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.5/)
+[![リリース](https://img.shields.io/badge/release-v0.1.7-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.7/)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Featured-FF6154.svg?style=flat-square&logo=producthunt&logoColor=white)](https://www.producthunt.com/products/teledrive-3)
 [![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Video%20Demo-red.svg?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/4AiMn7HSlFg)
 [![ライセンス: GPL v3](https://img.shields.io/badge/license-GPLv3-gray.svg?style=flat-square)](../LICENSE)
@@ -55,14 +55,14 @@
 
 <br/><br/>
 
-[**公式サイト**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**ダウンロード**](#-ダウンロード) • [**アーキテクチャ設計書 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.5 の新機能 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5) • [**ベータテスト投票 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**デモ動画**](#-デモ動画) • [**バグ報告**](https://github.com/senapati484/teledrive/issues/new/choose) • [**機能リクエスト**](https://github.com/senapati484/teledrive/issues/new/choose)
+[**公式サイト**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**ダウンロード**](#-ダウンロード) • [**アーキテクチャ設計書 🏗️**](../docs/ARCHITECTURE.md) • [**Star History ⭐**](#star-history) • [**v0.1.7 の新機能 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) • [**ベータテスト投票 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**デモ動画**](#-デモ動画) • [**バグ報告**](https://github.com/senapati484/teledrive/issues/new/choose) • [**機能リクエスト**](https://github.com/senapati484/teledrive/issues/new/choose)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.5 が正式リリースされました！** ハードウェア生体認証（Touch ID、Windows Hello、Android 生体認証）、4〜6桁の動的PIN保護、OSアプリスイッチャー用のプライバシー保護シールド、アプリ内リアルタイム更新チェッカー、洗練されたUI/UXを搭載。[**v0.1.5 リリースノート**](https://github.com/senapati484/teledrive/releases/tag/v0.1.5)をご覧いただくか、以下の検証済みインストーラーをダウンロードしてください。
+> 🚀 **TeleDrive v0.1.7 が正式リリースされました！** チャンネル単位のキャッシュ分離を備えたマルチアカウント切り替え、検索可能な「移動先」フォルダピッカー、ネイティブの再帰的フォルダドラッグ＆ドロップ、クロスOS通知対応の安定したAndroidバックグラウンド転送、Google Drive風の中央検索ヘッダー、AMOLED対応CodeMirrorエディタの改善を全11言語で提供します。[**v0.1.7 リリースノート**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7)を読むか、以下から検証済みインストーラーをダウンロードしてください。
 
 ---
 
@@ -96,33 +96,33 @@ Telegram はプライベートチャンネルで実質無制限のクラウド�
 
 ## 📥 ダウンロード
 
-最新リリース: **v0.1.5** · 全5プラットフォーム対応ビルド済みネイティブインストーラー：
+最新リリース: **v0.1.7** · 全5プラットフォーム対応ビルド済みネイティブインストーラー：
 
 | OS | パッケージ形式 | 直接ダウンロードリンク | アーキテクチャ / 互換性 | ファイルサイズ |
 |:---|:---|:---|:---|---:|
-| **Windows** | セットアップインストーラー (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.0 MB |
-| **Windows** | MSI パッケージ (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.msi/download) | エンタープライズ版 (Win 10 / 11) | 7.5 MB |
-| **macOS** | ユニバーサルディスクイメージ (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.dmg/download) | Apple Silicon (M1–M4) & Intel x64 | 15.0 MB |
-| **Linux** | ユニバーサル AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.AppImage/download) | スタンドアロンポータブル版 (glibc 2.31+) | 82.4 MB |
-| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.deb/download) | x86_64 / amd64 | 7.8 MB |
-| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.rpm/download) | x86_64 / amd64 | 7.8 MB |
-| **Android** | ユニバーサル APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 46.8 MB |
-| **iOS** | サイドロードパッケージ (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.5/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.1 MB |
+| **Windows** | セットアップインストーラー (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.2 MB |
+| **Windows** | MSI パッケージ (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.msi/download) | エンタープライズ版 (Win 10 / 11) | 7.8 MB |
+| **macOS** | ユニバーサルディスクイメージ (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.dmg/download) | Apple Silicon (M1–M4) & Intel x64 | 15.2 MB |
+| **Linux** | ユニバーサル AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.AppImage/download) | スタンドアロンポータブル版 (glibc 2.31+) | 83.1 MB |
+| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.deb/download) | x86_64 / amd64 | 8.7 MB |
+| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.rpm/download) | x86_64 / amd64 | 8.7 MB |
+| **Android** | ユニバーサル APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
+| **iOS** | サイドロードパッケージ (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 全パッケージ、ミラーリンク、暗号化チェックサムは [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.5/) または [**teledrive.space**](https://teledrive.space) でご確認いただけます。
+> 🌐 全パッケージ、ミラーリンク、暗号化チェックサムは [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) または [**teledrive.space**](https://teledrive.space) でご確認いただけます。
 
 <details>
-<summary>🔐 <b>SHA-256 暗号化チェックサムの検証 (v0.1.5)</b></summary>
+<summary>🔐 <b>SHA-256 暗号化チェックサムの検証 (v0.1.7)</b></summary>
 
 ```
-ccd312b929778edc7d3f9969eac29e89c013464e9f8fe60dc77143aff289776e  teledrive-setup.exe
-77473cd7e9c2a62fe91953cce18f3a848f48ac099a6521c2372b8be6165949c7  teledrive.AppImage
-523db94bb82d55433e74364380ef292d8ac42c79b1d31740cb4222f4071ad5f0  teledrive.apk
-14a982f9784fd03ff1cce64d1830c281957493edc1a979fdaeb20be7f21b0304  teledrive.deb
-9c81dece56a58a535ba238dd840f097eedc4b5cda4d64a40abc224e9a90e557a  teledrive.dmg
-89d428a70ef005fbc12d6ea48456546562ddb76576f60466c5b9a51d05934549  teledrive.ipa
-c6f6c3a6c88104527ee3d88ee159f425b4fb91b03846cd9f31c201f0590d342e  teledrive.msi
-5ffa74bd2e50bd841bba2cdbc4470ed0f15dfcbc382d91e1b83b2e46464a9a68  teledrive.rpm
+49c0f205f97919902a729ba91e8874d0d4f8a45c1ac39d310559fc13a31b9d8f  teledrive-setup.exe
+05936cab995dd20f733e5c7f1405e6fcbe871b11a3d5cf325bd5c1ee5cd8eaf3  teledrive.AppImage
+f3aa82fd9b67a5165a8df93f953ae80e7a08e4ebc2caeb6d87880aa1534c90ee  teledrive.apk
+6852faf0087ea489d11880ff6a3f3c0f91a470ca766702e6daa39a41a8a15798  teledrive.deb
+ed2e89553e3816dac3eafcbd4d788c93ddefb9d208c5739cd28eb6e2cb6af310  teledrive.dmg
+c3677fa1cfd53ceee681003fe67e6f751c5c4cc3efc5abfd417645b22eafac6d  teledrive.ipa
+a95667f7e7a6b881d30baa1c87ed111f0495925bd051f8323299194b30c70d54  teledrive.msi
+19a056fac9a2bf096ca55ea82b2e5d1a9a746a3fcbbcbb05f0b9acb3377c7a2d  teledrive.rpm
 ```
 
 ターミナルでバイナリの整合性を確認：
@@ -135,6 +135,9 @@ shasum -a 256 <ファイル名>
 
 ## ✨ 主な機能
 
+- **マルチアカウント切り替えとチャンネル分離 (v0.1.7)**：複数の Telegram アカウントにサインインし、**設定 → Telegram アカウント**から即座に切り替え可能。進行中の転送を中断せず、チャンネルごとの IndexedDB/`localStorage` キャッシュを完全に分離します。
+- **フォルダ管理・移動ピッカー・再帰的ドラッグ＆ドロップ (v0.1.7)**：検索可能な **移動** フォルダツリーダイアログ、**新規フォルダ**ツールバー操作、ネイティブの再帰的フォルダドラッグ＆ドロップ、一括リトライ、大規模フォルダのページネーション修正に対応。
+- **Android バックグラウンド転送＆クロスOS通知 (v0.1.7)**：Android フォアグラウンドサービス（`WakeLock` / `WifiLock`）でバックグラウンド中もアップロード・ダウンロード・バックアップを継続し、統一されたネイティブOS通知と大容量ファイルアップロードの安定性を強化。
 - **ハードウェア生体認証＆アプリロック (v0.1.5)**：Touch ID、Windows Hello、Android 生体認証による安全なロック解除、4〜6桁のカスタマイズ可能な動的PIN、OSアプリスイッチャー用のプライバシー保護シールド、無操作自動ロックタイマーを搭載。
 - **アプリ内リアルタイムアップデート確認 (v0.1.5)**：バックグラウンドおよび手動でのセマンティックバージョン自動確認、アプリ内アップデート通知、SourceForge からの直接インストーラーダウンロードに対応。
 - **真の無制限クラウド**：非公開 Telegram チャンネルをバックエンドストレージとして活用し、月額費用は永年ゼロ。SHA-256 重複検出（`<= 2 GiB` ゼロアップロード即時複製）と再開可能なアップロードチェックポイント。
@@ -224,7 +227,7 @@ npm run dev
 
 | 要件 | 対応バージョン | 備考 |
 |:---|:---|:---|
-| **Node.js** | `>= 18.0.0` (`v20+` LTS 推奨) | JavaScript/TypeScript 実行環境およびパッケージマネージャー |
+| **Node.js** | `>= 20.19.0` (`v22+` LTS 推奨) | JavaScript/TypeScript 実行環境およびパッケージマネージャー |
 | **Rust** | 最新安定版 (`rustup default stable`) | Tauri ネイティブ Rust コアのコンパイルに必須 |
 | **システムツール** | 各 OS 固有（下記参照） | C/C++ コンパイラーおよび WebView ランタイムライブラリ |
 
