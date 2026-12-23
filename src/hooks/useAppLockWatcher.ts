@@ -1,5 +1,16 @@
 import { useEffect, useRef } from "react";
 import { useAppLockStore } from "@/stores/appLockStore";
+import { isTauriRuntime } from "@/lib/runtime/bridge";
+
+export const PRIVACY_SHIELD_CLASS = "teledrive-privacy-shield";
+export const WINDOW_HIDDEN_CLASS = "teledrive-window-hidden";
+
+export function shouldEnablePrivacyShield(
+  appLockEnabled: boolean,
+  privacyShield: boolean
+): boolean {
+  return Boolean(appLockEnabled && privacyShield);
+}
 
 /**
  * Global lifecycle and idle timer watcher for TeleDrive App Lock.
@@ -77,19 +88,22 @@ export function useAppLockWatcher() {
     return () => window.removeEventListener("blur", handleBlur);
   }, [enabled, isLocked, lockOnMinimize, autoLockMinutes, lockNow]);
 
-  // Window privacy shield (anti-task-switcher content scraping)
+  // Window privacy shield (anti-task-switcher content scraping).
+  // Only active when App Lock itself is enabled so users who have not turned
+  // on App Lock never have their window blanked or obscured on blur.
   useEffect(() => {
-    if (!privacyShield) {
-      document.documentElement.classList.remove("teledrive-privacy-shield");
+    const rootEl = document.documentElement;
+    if (!shouldEnablePrivacyShield(enabled, privacyShield)) {
+      rootEl.classList.remove(PRIVACY_SHIELD_CLASS);
       return;
     }
 
     const handleBlur = () => {
-      document.documentElement.classList.add("teledrive-privacy-shield");
+      rootEl.classList.add(PRIVACY_SHIELD_CLASS);
     };
 
     const handleFocus = () => {
-      document.documentElement.classList.remove("teledrive-privacy-shield");
+      rootEl.classList.remove(PRIVACY_SHIELD_CLASS);
     };
 
     window.addEventListener("blur", handleBlur);
@@ -98,9 +112,75 @@ export function useAppLockWatcher() {
     return () => {
       window.removeEventListener("blur", handleBlur);
       window.removeEventListener("focus", handleFocus);
-      document.documentElement.classList.remove("teledrive-privacy-shield");
+      rootEl.classList.remove(PRIVACY_SHIELD_CLASS);
     };
-  }, [privacyShield]);
+  }, [enabled, privacyShield]);
+
+  // Pause CSS rendering/animations while minimized or hidden in the system tray
+  // (JS uploads, downloads, sync, and scheduled backups continue unaffected).
+  useEffect(() => {
+    const rootEl = document.documentElement;
+    let cancelled = false;
+    let unlistenVisibility: (() => void) | null = null;
+
+    const setHidden = (hidden: boolean) => {
+      if (cancelled) return;
+      rootEl.classList.toggle(WINDOW_HIDDEN_CLASS, hidden);
+    };
+
+    setHidden(typeof document !== "undefined" ? document.hidden : false);
+
+    const handleVisibilityChange = () => {
+      setHidden(document.hidden);
+    };
+
+    const handleFocus = () => {
+      if (!document.hidden) {
+        setHidden(false);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
+
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/window")
+        .then(async ({ getCurrentWindow }) => {
+          const win = getCurrentWindow();
+          const [visible, minimized] = await Promise.all([
+            win.isVisible().catch(() => true),
+            win.isMinimized().catch(() => false),
+          ]);
+          if (!visible || minimized) {
+            setHidden(true);
+          }
+        })
+        .catch(() => {});
+
+      void import("@tauri-apps/api/event")
+        .then(({ listen }) =>
+          listen<boolean>("teledrive://window-visibility", (event) => {
+            setHidden(!event.payload);
+          })
+        )
+        .then((unlisten) => {
+          if (cancelled) {
+            unlisten();
+          } else {
+            unlistenVisibility = unlisten;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
+      if (unlistenVisibility) unlistenVisibility();
+      rootEl.classList.remove(WINDOW_HIDDEN_CLASS);
+    };
+  }, []);
 
   // Global keyboard shortcut: Cmd+L (Mac) / Ctrl+L (Win/Linux)
   useEffect(() => {

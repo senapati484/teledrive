@@ -262,7 +262,7 @@ export function LockScreen() {
       : t("security.lockScreen.deviceCreds", "Unlock with Device Password");
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-[max(1rem,var(--safe-area-top,0px))] pb-[max(1rem,var(--safe-area-bottom,0px))] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] sm:p-10 select-none bg-white/95 dark:bg-[#090A0D]/95 backdrop-blur-3xl animate-in fade-in duration-200 overflow-y-auto overscroll-contain">
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-between pt-[max(1rem,var(--safe-area-top,0px))] pb-[max(1rem,var(--safe-area-bottom,0px))] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] sm:p-10 select-none bg-white dark:bg-[#090A0D] animate-in fade-in duration-200 overflow-y-auto overscroll-contain">
       {/* Top TeleDrive emblem & header */}
       <div className="w-full flex items-center justify-between max-w-sm sm:max-w-md shrink-0 mb-2">
         <div className="flex items-center gap-2.5">
