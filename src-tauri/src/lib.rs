@@ -10,6 +10,7 @@ pub mod biometrics;
 use biometrics::{authenticate_device_owner, check_biometrics_available};
 mod desktop_settings;
 mod drag_out;
+mod media_stream;
 mod proxy;
 
 #[tauri::command]
@@ -2366,6 +2367,10 @@ pub fn run() {
             cleanup_preview_cache,
             drag_out::stage_file_for_drag,
             drag_out::start_native_file_drag,
+            media_stream::register_media_stream,
+            media_stream::unregister_media_stream,
+            media_stream::push_media_stream_chunk,
+            media_stream::push_media_stream_error,
             open_file_in_system_viewer,
             open_telegram_app,
             check_biometrics_available,

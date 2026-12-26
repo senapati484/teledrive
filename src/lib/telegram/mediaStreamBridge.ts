@@ -1,0 +1,204 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { logger } from "@/lib/logger";
+import { isTauriRuntime } from "../runtime/bridge";
+import { resolveChannelInputPeer } from "../storage/metadataStore";
+import type { TeleFile } from "../types";
+import { getClient } from "./client";
+import { iteratePipelinedDownloadParts } from "./pipelinedDownload";
+
+export interface RegisteredMediaStream {
+  streamId: string;
+  url: string;
+}
+
+export interface LoopbackMediaStreamHandle {
+  streamId: string;
+  url: string;
+  dispose: () => Promise<void>;
+}
+
+interface RangeRequestEvent {
+  requestId: string;
+  streamId: string;
+  start: number;
+  end: number;
+}
+
+interface RangeCancelEvent {
+  requestId: string;
+}
+
+interface ActiveStreamMeta {
+  file: TeleFile;
+  cachedMedia?: any;
+  cachedPeer?: any;
+}
+
+const activeStreams = new Map<string, ActiveStreamMeta>();
+const activeRequests = new Map<string, AbortController>();
+let listenersPromise: Promise<void> | null = null;
+let unlistenRequest: UnlistenFn | null = null;
+let unlistenCancel: UnlistenFn | null = null;
+
+/**
+ * Returns true when a file can be streamed directly over the local loopback
+ * HTTP `206 Partial Content` server without downloading the full file first.
+ *
+ * Encrypted and multi-segment files stay on the existing disk-cache streaming
+ * path so AES-CTR decryption and segment stitching remain exact.
+ */
+export function canUseLoopbackMediaStream(
+  file: Pick<TeleFile, "size" | "messageId" | "enc" | "segments">,
+  isTauri = isTauriRuntime()
+): boolean {
+  if (!isTauri) return false;
+  if (!Number.isFinite(file.size) || file.size <= 0) return false;
+  if (!Number.isFinite(file.messageId) || file.messageId <= 0) return false;
+  if (file.enc) return false;
+  if (Array.isArray(file.segments) && file.segments.length > 1) return false;
+  return true;
+}
+
+async function sendChunk(
+  requestId: string,
+  bytes: Uint8Array,
+  done: boolean
+): Promise<void> {
+  await invoke("push_media_stream_chunk", bytes, {
+    headers: {
+      "x-request-id": requestId,
+      "x-done": done ? "1" : "0",
+    },
+  });
+}
+
+async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
+  const { requestId, streamId, start, end } = payload;
+  const meta = activeStreams.get(streamId);
+  if (!meta) return;
+
+  const controller = new AbortController();
+  activeRequests.set(requestId, controller);
+
+  try {
+    const client = getClient();
+    if (!meta.cachedPeer || !meta.cachedMedia) {
+      const peer = await resolveChannelInputPeer(meta.file.channelId);
+      const msgs = await client.getMessages(peer, {
+        ids: [meta.file.messageId],
+      });
+      const msg = Array.isArray(msgs) ? msgs[0] : null;
+      if (!msg?.media) {
+        throw new Error("Telegram media message not found.");
+      }
+      meta.cachedPeer = peer;
+      meta.cachedMedia = msg.media;
+    }
+
+    if (controller.signal.aborted) return;
+
+    for await (const chunk of iteratePipelinedDownloadParts({
+      client,
+      media: meta.cachedMedia,
+      peer: meta.cachedPeer,
+      messageId: meta.file.messageId,
+      fileSize: meta.file.size,
+      startOffset: start,
+      endOffset: end,
+      concurrency: 3,
+      signal: controller.signal,
+    })) {
+      if (controller.signal.aborted) return;
+      const copy =
+        chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength
+          ? chunk
+          : chunk.slice();
+      await sendChunk(requestId, copy, false);
+    }
+
+    if (!controller.signal.aborted) {
+      await sendChunk(requestId, new Uint8Array(0), true);
+    }
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    const message = err instanceof Error ? err.message : String(err);
+    logger.warn("[mediaStreamBridge] range stream failed:", message);
+    try {
+      await invoke("push_media_stream_error", { requestId, message });
+    } catch {
+      // Stream already closed on Rust side.
+    }
+  } finally {
+    if (activeRequests.get(requestId) === controller) {
+      activeRequests.delete(requestId);
+    }
+  }
+}
+
+async function ensureListeners(): Promise<void> {
+  if (listenersPromise) return listenersPromise;
+  listenersPromise = (async () => {
+    unlistenRequest = await listen<RangeRequestEvent>(
+      "teledrive-media-range-request",
+      (event) => {
+        void handleRangeRequest(event.payload);
+      }
+    );
+    unlistenCancel = await listen<RangeCancelEvent>(
+      "teledrive-media-range-cancel",
+      (event) => {
+        const controller = activeRequests.get(event.payload.requestId);
+        if (controller) {
+          controller.abort();
+          activeRequests.delete(event.payload.requestId);
+        }
+      }
+    );
+  })();
+  try {
+    await listenersPromise;
+  } catch (err) {
+    listenersPromise = null;
+    throw err;
+  }
+}
+
+export async function startLoopbackMediaStream(
+  file: TeleFile,
+  mime: string
+): Promise<LoopbackMediaStreamHandle> {
+  await ensureListeners();
+  const reg = await invoke<RegisteredMediaStream>("register_media_stream", {
+    totalSize: file.size,
+    mime,
+    fileName: file.name,
+  });
+
+  activeStreams.set(reg.streamId, { file });
+
+  let disposed = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    activeStreams.delete(reg.streamId);
+    try {
+      await invoke("unregister_media_stream", { streamId: reg.streamId });
+    } catch {
+      // Best-effort cleanup during unmount.
+    }
+  };
+
+  return { streamId: reg.streamId, url: reg.url, dispose };
+}
+
+export function resetMediaStreamListenersForTests(): void {
+  activeStreams.clear();
+  for (const ac of activeRequests.values()) ac.abort();
+  activeRequests.clear();
+  unlistenRequest?.();
+  unlistenCancel?.();
+  unlistenRequest = null;
+  unlistenCancel = null;
+  listenersPromise = null;
+}
