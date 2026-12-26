@@ -602,7 +602,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
       {/* ── Toolbar ── */}
       <div
         ref={toolbarRef}
-        className="flex-none h-11 px-3 bg-[#0a0a0a]/98 backdrop-blur border-b border-white/[0.04] flex items-center justify-between z-20 text-slate-200 text-xs gap-2"
+        className="flex-none h-11 px-3 bg-[#0a0a0a] border-b border-white/[0.04] flex items-center justify-between z-20 text-slate-200 text-xs gap-2"
       >
         {/* Left: navigation */}
         <div className="flex items-center gap-1.5">
