@@ -481,6 +481,22 @@
     "dialogTitle": "Telegram プロキシ設定",
     "description": "Telegram への直接接続が制限されている地域では、MTProto、SOCKS5、または HTTP プロキシを設定してください。",
     "autoFallbackNote": "カスタムプロキシ未設定時、TeleDrive は Telegram WebSocket、直接 MTProto TCP、システム SOCKS5/HTTP プロキシ間で自動的にフォールバックします。",
+    "parallelUploads": {
+      "title": "並列アップロード",
+      "description": "アップロード速度と Telegram のレート制限のバランスを調整します。どのモードでも FLOOD_WAIT の自動バックオフは有効です。",
+      "conservative": {
+        "label": "控えめ",
+        "description": "大容量 1 / 小容量 2 ファイル · 2 チャンク"
+      },
+      "balanced": {
+        "label": "バランス",
+        "description": "大容量 1 / 小容量 4 ファイル · 4 チャンク（デフォルト）"
+      },
+      "fast": {
+        "label": "高速",
+        "description": "大容量 2 / 小容量 6 ファイル · 8 チャンク"
+      }
+    },
     "desktopOnlyHint": "カスタムプロキシはネイティブの TeleDrive アプリ（Desktop / Android / iOS）で利用できます。",
     "status": {
       "direct": "直接 / 自動ルート",

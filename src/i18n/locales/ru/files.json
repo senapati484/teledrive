@@ -106,6 +106,20 @@
     "emptyTrashButton": "Очистить корзину",
     "switchToListView": "Переключить на список",
     "switchToGridView": "Переключить на сетку",
+    "switchToTreeView": "Переключить на дерево",
+    "trashTree": {
+      "originalLocation": "Исходная папка",
+      "backupBadge": "Резервная копия",
+      "expandAll": "Развернуть все",
+      "collapseAll": "Свернуть все",
+      "expandFolder": "Развернуть {{name}}",
+      "collapseFolder": "Свернуть {{name}}",
+      "itemCount_one": "{{count}} элемент",
+      "itemCount_other": "{{count}} элементов",
+      "restoreAll": "Восстановить все",
+      "deleteAll": "Удалить все навсегда",
+      "emptyFolder": "В корзине нет элементов"
+    },
     "backupsBanner": {
       "title": "Резервные копии доступны только для чтения.",
       "description": "Чтобы изменить папки для копирования, откройте <settingsPath>Настройки → Резервное копирование</settingsPath>."

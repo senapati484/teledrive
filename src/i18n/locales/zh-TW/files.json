@@ -106,6 +106,20 @@
     "emptyTrashButton": "清空垃圾桶",
     "switchToListView": "切換到列表檢視",
     "switchToGridView": "切換到網格檢視",
+    "switchToTreeView": "切換到樹狀檢視",
+    "trashTree": {
+      "originalLocation": "原始資料夾",
+      "backupBadge": "備份",
+      "expandAll": "全部展開",
+      "collapseAll": "全部摺疊",
+      "expandFolder": "展開 {{name}}",
+      "collapseFolder": "摺疊 {{name}}",
+      "itemCount_one": "{{count}} 個項目",
+      "itemCount_other": "{{count}} 個項目",
+      "restoreAll": "全部還原",
+      "deleteAll": "全部永久刪除",
+      "emptyFolder": "垃圾桶中沒有項目"
+    },
     "backupsBanner": {
       "title": "備份是隻讀的。",
       "description": "要更改備份的資料夾，請開啟 <settingsPath>設定 → 裝置備份</settingsPath>。"

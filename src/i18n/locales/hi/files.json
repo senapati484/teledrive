@@ -185,6 +185,20 @@
     "emptyTrashButton": "कचरा खाली करें",
     "switchToListView": "सूची दृश्य पर स्विच करें",
     "switchToGridView": "ग्रिड दृश्य पर स्विच करें",
+    "switchToTreeView": "ट्री दृश्य पर स्विच करें",
+    "trashTree": {
+      "originalLocation": "मूल फ़ोल्डर",
+      "backupBadge": "बैकअप",
+      "expandAll": "सभी फैलाएं",
+      "collapseAll": "सभी समेटें",
+      "expandFolder": "{{name}} फैलाएं",
+      "collapseFolder": "{{name}} समेटें",
+      "itemCount_one": "{{count}} आइटम",
+      "itemCount_other": "{{count}} आइटम",
+      "restoreAll": "सभी पुनर्स्थापित करें",
+      "deleteAll": "सभी स्थायी रूप से हटाएं",
+      "emptyFolder": "ट्रैश में कोई आइटम नहीं"
+    },
     "backupsBanner": {
       "title": "बैकअप केवल पढ़ने के लिए हैं।",
       "description": "किन फ़ोल्डरों का बैकअप लिया जाए यह बदलने के लिए, <settingsPath>सेटिंग्स → डिवाइस बैकअप</settingsPath> खोलें।"

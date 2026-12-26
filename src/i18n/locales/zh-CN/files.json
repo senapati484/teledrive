@@ -106,6 +106,20 @@
     "emptyTrashButton": "清空垃圾箱",
     "switchToListView": "切换到列表视图",
     "switchToGridView": "切换到网格视图",
+    "switchToTreeView": "切换到树形视图",
+    "trashTree": {
+      "originalLocation": "原始文件夹",
+      "backupBadge": "备份",
+      "expandAll": "全部展开",
+      "collapseAll": "全部折叠",
+      "expandFolder": "展开 {{name}}",
+      "collapseFolder": "折叠 {{name}}",
+      "itemCount_one": "{{count}} 项",
+      "itemCount_other": "{{count}} 项",
+      "restoreAll": "全部恢复",
+      "deleteAll": "全部永久删除",
+      "emptyFolder": "回收站中没有项目"
+    },
     "backupsBanner": {
       "title": "备份是只读的。",
       "description": "要更改备份的文件夹，请打开 <settingsPath>设置 → 设备备份</settingsPath>。"

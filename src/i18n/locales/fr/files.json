@@ -185,6 +185,20 @@
     "emptyTrashButton": "Vider la corbeille",
     "switchToListView": "Passer à la vue liste",
     "switchToGridView": "Passer à la vue grille",
+    "switchToTreeView": "Passer à la vue arborescente",
+    "trashTree": {
+      "originalLocation": "Dossier d’origine",
+      "backupBadge": "Sauvegarde",
+      "expandAll": "Tout développer",
+      "collapseAll": "Tout réduire",
+      "expandFolder": "Développer {{name}}",
+      "collapseFolder": "Réduire {{name}}",
+      "itemCount_one": "{{count}} élément",
+      "itemCount_other": "{{count}} éléments",
+      "restoreAll": "Tout restaurer",
+      "deleteAll": "Tout supprimer définitivement",
+      "emptyFolder": "Aucun élément dans la corbeille"
+    },
     "backupsBanner": {
       "title": "Les sauvegardes sont en lecture seule.",
       "description": "Pour modifier les dossiers sauvegardés, ouvrez <settingsPath>Paramètres → Sauvegarde de l'appareil</settingsPath>."

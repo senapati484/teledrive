@@ -106,6 +106,20 @@
     "emptyTrashButton": "Leeren Sie den Papierkorb",
     "switchToListView": "Wechseln Sie zur Listenansicht",
     "switchToGridView": "Wechseln Sie zur Rasteransicht",
+    "switchToTreeView": "Zur Baumansicht wechseln",
+    "trashTree": {
+      "originalLocation": "Ursprünglicher Ordner",
+      "backupBadge": "Backup",
+      "expandAll": "Alle ausklappen",
+      "collapseAll": "Alle einklappen",
+      "expandFolder": "{{name}} ausklappen",
+      "collapseFolder": "{{name}} einklappen",
+      "itemCount_one": "{{count}} Element",
+      "itemCount_other": "{{count}} Elemente",
+      "restoreAll": "Alle wiederherstellen",
+      "deleteAll": "Alle dauerhaft löschen",
+      "emptyFolder": "Keine Elemente im Papierkorb"
+    },
     "backupsBanner": {
       "title": "Backups sind schreibgeschützt.",
       "description": "Um zu ändern, welche Ordner gesichert werden, öffnen Sie <settingsPath>Einstellungen → Gerätesicherung</settingsPath>."

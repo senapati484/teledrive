@@ -526,6 +526,22 @@
     "dialogTitle": "Telegram प्रॉक्सी सेटअप",
     "description": "यदि आपके क्षेत्र में Telegram का सीधा कनेक्शन प्रतिबंधित है, तो MTProto, SOCKS5 या HTTP प्रॉक्सी कॉन्फ़िगर करें।",
     "autoFallbackNote": "कोई कस्टम प्रॉक्सी न होने पर, TeleDrive अपने आप Telegram WebSocket, सीधे MTProto TCP और सिस्टम SOCKS5/HTTP प्रॉक्सी के बीच स्विच करता है।",
+    "parallelUploads": {
+      "title": "समानांतर अपलोड",
+      "description": "टेलीग्राम दर सीमाओं के साथ अपलोड गति को संतुलित करें। सभी मोड में अनुकूली FLOOD_WAIT प्रतीक्षा सक्रिय रहती है।",
+      "conservative": {
+        "label": "संयमित",
+        "description": "1 बड़ी / 2 छोटी फ़ाइलें · 2 चंक"
+      },
+      "balanced": {
+        "label": "संतुलित",
+        "description": "1 बड़ी / 4 छोटी फ़ाइलें · 4 चंक (डिफ़ॉल्ट)"
+      },
+      "fast": {
+        "label": "तेज़",
+        "description": "2 बड़ी / 6 छोटी फ़ाइलें · 8 चंक"
+      }
+    },
     "desktopOnlyHint": "कस्टम प्रॉक्सी टनल के लिए नेटिव TeleDrive ऐप (Desktop, Android, या iOS) आवश्यक है।",
     "status": {
       "direct": "डायरेक्ट / स्वचालित रूट",
