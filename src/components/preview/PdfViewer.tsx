@@ -722,7 +722,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             onClick={fitPage}
             title={t("pdf.toolbar.fitPage")}
             aria-label={t("pdf.toolbar.fitPage")}
-            className="px-2 py-0.5 rounded text-[10px] font-semibold hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
+            className="px-2 py-0.5 rounded text-[11px] font-semibold hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             {t("pdf.toolbar.fit")}
           </button>

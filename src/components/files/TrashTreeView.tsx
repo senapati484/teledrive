@@ -231,7 +231,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                             defaultValue: `Expand ${node.name}`,
                           })
                     }
-                    className="h-6 w-6 rounded-md flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:bg-slate-200/70 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+                    className="h-9 w-9 sm:h-6 sm:w-6 rounded-md flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:bg-slate-200/70 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                   >
                     {expanded ? (
                       <ChevronDown className="h-3.5 w-3.5" />
@@ -240,7 +240,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                     )}
                   </button>
                 ) : (
-                  <span className="w-6 shrink-0" aria-hidden="true" />
+                  <span className="w-9 sm:w-6 shrink-0" aria-hidden="true" />
                 )}
 
                 {node.kind === "file" ? (
@@ -278,7 +278,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                     )}
 
                     {node.isBackup && (depth === 0 || node.kind === "file") && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[10px] font-medium shrink-0">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium shrink-0">
                         <Shield className="h-2.5 w-2.5" />
                         <span className="hidden sm:inline">
                           {t("browser.trashTree.backupBadge", "Backup")}
@@ -287,14 +287,14 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                     )}
 
                     {node.isVirtual && (
-                      <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-[#747775] dark:text-[#8e918f] text-[10px] font-medium shrink-0">
+                      <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-white/[0.06] text-[#747775] dark:text-[#8e918f] text-[11px] font-medium shrink-0">
                         {t("browser.trashTree.originalLocation", "Original folder")}
                       </span>
                     )}
                   </div>
 
                   {isContainer && (
-                    <div className="text-[10px] text-[#747775] dark:text-[#8e918f] truncate tabular-nums">
+                    <div className="text-[11px] text-[#747775] dark:text-[#8e918f] truncate tabular-nums">
                       {t("browser.trashTree.itemCount", {
                         count: node.fileCount,
                         defaultValue:

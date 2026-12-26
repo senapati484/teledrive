@@ -1672,7 +1672,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
           {langInfo.displayName && !isImage && !isVideo && !isAudio && !isPdf && (
             <span
-              className="shrink-0 text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider"
+              className="shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded-md uppercase tracking-wider"
               style={{
                 background: colors.badgeBg,
                 color: colors.badgeText,
@@ -1685,7 +1685,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
           {isEditMode && (
             <span
-              className="shrink-0 text-[9px] sm:text-[10px] font-extrabold px-1.5 sm:px-2 py-0.5 rounded-md uppercase tracking-widest"
+              className="shrink-0 text-[11px] font-extrabold px-1.5 sm:px-2 py-0.5 rounded-md uppercase tracking-widest"
               style={{
                 background: colors.editBadgeBg,
                 color: colors.editBadgeText,
@@ -1698,7 +1698,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
           {saveStatus === "saved" && !isEditMode && (
             <span
-              className="shrink-0 flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-emerald-500"
+              className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-emerald-500"
             >
               <CheckCircle2 className="h-3 w-3" />
               <span className="hidden xs:inline">{t("topbar.saved")}</span>
@@ -2127,7 +2127,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                             <WrapText className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                             {wrapLines ? t("topbar.disableWrap") : t("topbar.enableWrap")}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                             {wrapLines ? t("status.wrapOn") : t("status.wrapOff")}
                           </span>
                         </DropdownMenuItem>
@@ -2140,7 +2140,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                             <Type className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                             {t("topbar.fontSizeTitle", { size: codeFontSize })}
                           </span>
-                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{codeFontSize}px</span>
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{codeFontSize}px</span>
                         </DropdownMenuItem>
                       </>
                     )}
@@ -2223,7 +2223,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             <Loader2 className="h-7 w-7 animate-spin text-blue-500" />
             <div className="flex flex-col items-center gap-2">
               <span
-                className="text-[10px] font-bold font-mono uppercase tracking-widest"
+                className="text-[11px] font-bold font-mono uppercase tracking-widest"
                 style={{ color: colors.muted }}
               >
                 {progress > 0 ? t("loading") : (t("connecting", "Connecting...") || "Connecting...")}
@@ -2496,29 +2496,29 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     </div>
                     <div className="p-4 flex flex-col gap-4 overflow-y-auto text-[12px]">
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.name")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.name")}</div>
                         <div className="font-semibold break-all text-slate-700 dark:text-slate-300">{currentFile.name}</div>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.dimensions")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.dimensions")}</div>
                         <div className="font-semibold text-slate-700 dark:text-slate-300">
                           {dimensions ? `${dimensions.width} × ${dimensions.height} px` : t("details.loadingDimensions")}
                         </div>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.fileSize")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.fileSize")}</div>
                         <div className="font-semibold text-slate-700 dark:text-slate-300">{formatSize(currentFile.size)}</div>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.mimeType")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.mimeType")}</div>
                         <div className="font-mono text-slate-750 dark:text-slate-400">{currentFile.mime}</div>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.path")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.path")}</div>
                         <div className="font-semibold text-slate-700 dark:text-slate-300 font-mono text-[11px] bg-slate-100 dark:bg-[#161719] px-1.5 py-0.5 rounded border border-slate-200/50 dark:border-white/[0.04] inline-block">{currentFile.folderPath}</div>
                       </div>
                       <div>
-                        <div className="text-slate-400 text-[10px] font-bold uppercase tracking-wider mb-1">{t("details.uploadedAt")}</div>
+                        <div className="text-slate-400 text-[11px] font-bold uppercase tracking-wider mb-1">{t("details.uploadedAt")}</div>
                         <div className="font-semibold text-slate-700 dark:text-slate-300">
                           {new Date(currentFile.uploadedAt).toLocaleString(i18n.language)}
                         </div>
@@ -2610,7 +2610,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     !isVideoPlaying || showVideoControls ? "opacity-100" : "opacity-0"
                   }`}
                 >
-                  <button className="h-16 w-16 flex items-center justify-center rounded-full bg-black/50 border border-white/20 text-white backdrop-blur-md cursor-pointer hover:scale-110 active:scale-95 transition-all pointer-events-auto duration-200 shadow-lg">
+                  <button
+                    type="button"
+                    aria-label={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                    title={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                    className="h-16 w-16 flex items-center justify-center rounded-full bg-black/50 border border-white/20 text-white backdrop-blur-md cursor-pointer hover:scale-110 active:scale-95 transition-all pointer-events-auto duration-200 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                  >
                     {isVideoPlaying ? (
                       <Pause className="h-6 w-6 fill-white" />
                     ) : (
@@ -2627,7 +2632,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 >
                   {/* Progress Timeline Slider */}
                   <div className="flex items-center gap-2.5 sm:gap-3 w-full">
-                    <span className="text-[10px] font-mono text-white/70 min-w-[35px] text-right">
+                    <span className="text-[11px] font-mono text-white/70 min-w-[35px] text-right">
                       {formatTime(videoCurrentTime)}
                     </span>
                     <input
@@ -2640,7 +2645,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("media.seek", "Seek")}
                       className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                     />
-                    <span className="text-[10px] font-mono text-white/70 min-w-[35px]">
+                    <span className="text-[11px] font-mono text-white/70 min-w-[35px]">
                       {formatTime(videoDuration)}
                     </span>
                   </div>
@@ -2650,24 +2655,31 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     {/* Left: Play/Pause, Skip Back, Skip Forward, Volume */}
                     <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
                       <button
+                        type="button"
                         onClick={togglePlayVideo}
-                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/90 hover:text-white"
+                        aria-label={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                        title={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
                         {isVideoPlaying ? <Pause className="h-4.5 w-4.5" /> : <Play className="h-4.5 w-4.5" />}
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => skipVideo(-10)}
                         title={t("media.skipBack")}
-                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                        aria-label={t("media.skipBack")}
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
                         <SkipBack className="h-4 w-4" />
                       </button>
 
                       <button
+                        type="button"
                         onClick={() => skipVideo(10)}
                         title={t("media.skipForward")}
-                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                        aria-label={t("media.skipForward")}
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
                         <SkipForward className="h-4 w-4" />
                       </button>
@@ -2677,8 +2689,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       {/* Volume controls */}
                       <div className="flex items-center gap-1.5 group/volume">
                         <button
+                          type="button"
                           onClick={toggleVideoMute}
-                          className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                          aria-label={isVideoMuted || videoVolume === 0 ? t("media.unmute", "Unmute") : t("media.mute", "Mute")}
+                          title={isVideoMuted || videoVolume === 0 ? t("media.unmute", "Unmute") : t("media.mute", "Mute")}
+                          className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                         >
                           {isVideoMuted || videoVolume === 0 ? (
                             <VolumeX className="h-4.5 w-4.5" />
@@ -2704,8 +2719,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       {/* Playback Speed selector */}
                       <div className="relative">
                         <button
+                          type="button"
                           onClick={() => setShowSpeedMenu(!showSpeedMenu)}
-                          className="text-[11px] font-mono font-bold px-2 py-1 bg-white/10 hover:bg-white/20 border border-white/5 rounded-lg cursor-pointer transition-colors"
+                          aria-label={t("media.playbackSpeed", "Playback speed")}
+                          aria-expanded={showSpeedMenu}
+                          className="text-[11px] font-mono font-bold px-2 py-1 bg-white/10 hover:bg-white/20 border border-white/5 rounded-lg cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                         >
                           {videoSpeed === 1 ? "1.0x" : `${videoSpeed}x`}
                         </button>
@@ -2728,8 +2746,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       </div>
 
                       <button
+                        type="button"
                         onClick={handleVideoFullscreen}
-                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white"
+                        aria-label={isVideoFullscreen ? t("media.exitFullscreen", "Exit fullscreen") : t("media.fullscreen", "Enter fullscreen")}
+                        title={isVideoFullscreen ? t("media.exitFullscreen", "Exit fullscreen") : t("media.fullscreen", "Enter fullscreen")}
+                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
                         {isVideoFullscreen ? <Minimize className="h-4.5 w-4.5" /> : <Maximize className="h-4.5 w-4.5" />}
                       </button>
@@ -2855,7 +2876,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("media.seek", "Seek")}
                       className="w-full h-1 bg-slate-200 dark:bg-[#161719] rounded-lg appearance-none cursor-pointer accent-teal-500 dark:accent-teal-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                     />
-                    <div className="flex items-center justify-between text-[10px] font-mono" style={{ color: colors.muted }}>
+                    <div className="flex items-center justify-between text-[11px] font-mono" style={{ color: colors.muted }}>
                       <span>{formatTime(audioCurrentTime)}</span>
                       <span>{formatTime(audioDuration)}</span>
                     </div>
@@ -2864,17 +2885,22 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   {/* Primary Playback controls */}
                   <div className="flex items-center justify-center gap-5 w-full">
                     <button
+                      type="button"
                       onClick={() => skipAudio(-10)}
                       title={t("media.skipBack")}
-                      className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer"
+                      aria-label={t("media.skipBack")}
+                      className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                       style={{ color: colors.muted }}
                     >
                       <SkipBack className="h-5 w-5" />
                     </button>
 
                     <button
+                      type="button"
                       onClick={togglePlayAudio}
-                      className="h-14 w-14 flex items-center justify-center rounded-full bg-teal-500 hover:bg-teal-400 hover:scale-105 active:scale-95 text-white cursor-pointer shadow-lg transition-all duration-200"
+                      aria-label={isAudioPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                      title={isAudioPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
+                      className="h-14 w-14 flex items-center justify-center rounded-full bg-teal-500 hover:bg-teal-400 hover:scale-105 active:scale-95 text-white cursor-pointer shadow-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/80 focus-visible:ring-offset-2"
                     >
                       {isAudioPlaying ? (
                         <Pause className="h-5.5 w-5.5 fill-white" />
@@ -2884,9 +2910,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     </button>
 
                     <button
+                      type="button"
                       onClick={() => skipAudio(10)}
                       title={t("media.skipForward")}
-                      className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer"
+                      aria-label={t("media.skipForward")}
+                      className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                       style={{ color: colors.muted }}
                     >
                       <SkipForward className="h-5 w-5" />
@@ -2898,8 +2926,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     {/* Volume */}
                     <div className="flex items-center gap-1.5">
                       <button
+                        type="button"
                         onClick={toggleAudioMute}
-                        className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                        aria-label={isAudioMuted || audioVolume === 0 ? t("media.unmute", "Unmute") : t("media.mute", "Mute")}
+                        title={isAudioMuted || audioVolume === 0 ? t("media.unmute", "Unmute") : t("media.mute", "Mute")}
+                        className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                         style={{ color: colors.muted }}
                       >
                         {isAudioMuted || audioVolume === 0 ? (
@@ -2923,8 +2954,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     {/* Speed dropdown */}
                     <div className="relative">
                       <button
+                        type="button"
                         onClick={() => setShowAudioSpeedMenu(!showAudioSpeedMenu)}
-                        className="text-[10px] font-mono font-bold px-2.5 py-1 bg-slate-100 dark:bg-[#161719] border border-slate-200/50 dark:border-white/[0.06] rounded-lg cursor-pointer transition-colors hover:dark:bg-[#1f2124]"
+                        aria-label={t("media.playbackSpeed", "Playback speed")}
+                        aria-expanded={showAudioSpeedMenu}
+                        className="text-[11px] font-mono font-bold px-2.5 py-1 bg-slate-100 dark:bg-[#161719] border border-slate-200/50 dark:border-white/[0.06] rounded-lg cursor-pointer transition-colors hover:dark:bg-[#1f2124] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                         style={{ color: colors.text }}
                       >
                         {audioSpeed === 1 ? "1.0x" : `${audioSpeed}x`}
@@ -3187,13 +3221,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         >
           <div className="flex items-center gap-2 sm:gap-3 whitespace-nowrap">
             {statusParts.map((part, i) => (
-              <span key={i} className="text-[10px] sm:text-[11px] font-mono tracking-tight" style={{ color: colors.muted }}>
+              <span key={i} className="text-[11px] font-mono tracking-tight" style={{ color: colors.muted }}>
                 {part}
               </span>
             ))}
           </div>
           {isEditMode && (
-            <span className="text-[10px] sm:text-[11px] font-mono whitespace-nowrap pl-2 hidden xs:inline" style={{ color: isDark ? "#8e918f" : "#64748b" }}>
+            <span className="text-[11px] font-mono whitespace-nowrap pl-2 hidden xs:inline" style={{ color: isDark ? "#8e918f" : "#64748b" }}>
               {t("status.editorInfo")}
             </span>
           )}

@@ -167,7 +167,7 @@ export default function SecuritySection() {
                 </div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <span>{t("security.methods.biometricTitle", "Device Password & Biometrics")}</span>
-                  <span className="text-[10px] font-semibold text-[#0B57D0] dark:text-[#8ab4f8] bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 px-1.5 py-0.5 rounded-full">
+                  <span className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#8ab4f8] bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 px-1.5 py-0.5 rounded-full">
                     {t("security.methods.biometricRecommended", "Recommended")}
                   </span>
                 </div>

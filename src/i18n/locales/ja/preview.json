@@ -68,6 +68,15 @@
     "uploadedAt": "アップロード先"
   },
   "media": {
+    "play": "再生",
+    "pause": "一時停止",
+    "mute": "ミュート",
+    "unmute": "ミュート解除",
+    "fullscreen": "全画面表示",
+    "exitFullscreen": "全画面表示を終了",
+    "playbackSpeed": "再生速度",
+    "seek": "シーク",
+    "volume": "音量",
     "skipBack": "10 秒前にスキップ",
     "skipForward": "10 秒スキップ",
     "audioTrack": "オーディオトラック",

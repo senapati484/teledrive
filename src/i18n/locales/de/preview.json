@@ -68,6 +68,15 @@
     "uploadedAt": "Hochgeladen unter"
   },
   "media": {
+    "play": "Abspielen",
+    "pause": "Pausieren",
+    "mute": "Stummschalten",
+    "unmute": "Ton einschalten",
+    "fullscreen": "Vollbild aktivieren",
+    "exitFullscreen": "Vollbild beenden",
+    "playbackSpeed": "Wiedergabegeschwindigkeit",
+    "seek": "Suchen",
+    "volume": "Lautstärke",
     "skipBack": "Springe 10 Sekunden zurück",
     "skipForward": "10 Sekunden vorwärts springen",
     "audioTrack": "Audiospur",
