@@ -268,7 +268,7 @@ export function BackupProgressOverlay() {
             </div>
             <div className="flex items-center justify-between mt-1.5">
               {state.total > 0 ? (
-                <p className="text-[10px] font-medium uppercase tracking-wider text-[#747775]">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[#747775]">
                   {percent}%
                 </p>
               ) : (
@@ -277,7 +277,7 @@ export function BackupProgressOverlay() {
               <button
                 type="button"
                 onClick={() => cancelBackup()}
-                className="text-[10px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                className="text-[11px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
               >
                 {t("backup.cancel")}
               </button>

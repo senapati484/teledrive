@@ -68,6 +68,15 @@
     "uploadedAt": "Uploaded At"
   },
   "media": {
+    "play": "Play",
+    "pause": "Pause",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "fullscreen": "Enter fullscreen",
+    "exitFullscreen": "Exit fullscreen",
+    "playbackSpeed": "Playback speed",
+    "seek": "Seek",
+    "volume": "Volume",
     "skipBack": "Skip back 10s",
     "skipForward": "Skip forward 10s",
     "audioTrack": "Audio Track",

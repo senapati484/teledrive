@@ -756,7 +756,7 @@ const FileListRow = React.memo(function FileListRow({
                   <CheckCircle className="h-3.5 w-3.5 text-emerald-500 fill-emerald-500/20 shrink-0 ml-0.5" />
                 )}
               </div>
-              <div className="sm:hidden text-[10px] text-[#444746] dark:text-[#8e918f] font-normal flex items-center gap-1.5 mt-0.5">
+              <div className="sm:hidden text-[11px] text-[#444746] dark:text-[#8e918f] font-normal flex items-center gap-1.5 mt-0.5">
                 <span>{formattedSize}</span>
                 <span>•</span>
                 <span>{formattedDateShort}</span>
@@ -2560,7 +2560,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                   {internalDrag.previewFile.name}
                 </p>
-                <p className="text-[10px] text-muted-foreground truncate">
+                <p className="text-[11px] text-muted-foreground truncate">
                   {internalDrag.ids.length > 1 ? t("browser.dragPreview.items", { count: internalDrag.ids.length }) : formatFileSize(internalDrag.previewFile.size)}
                 </p>
               </div>
@@ -2575,7 +2575,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                   {internalDrag.previewFile.name}
                 </p>
-                <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
+                <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
                   {internalDrag.ids.length > 1 ? t("browser.dragPreview.items", { count: internalDrag.ids.length }) : formatFileSize(internalDrag.previewFile.size)}
                 </p>
               </div>
@@ -2745,7 +2745,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     <p className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">
                       {mobileContextFile.name}
                     </p>
-                    <p className="text-[10px] text-muted-foreground">
+                    <p className="text-[11px] text-muted-foreground">
                       {mobileContextFile.mime === "inode/directory" || mobileContextFile.mime === "application/x-directory"
                         ? t("browser.fileType.folder")
                         : formatFileSize(mobileContextFile.size)}

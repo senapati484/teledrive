@@ -68,6 +68,15 @@
     "uploadedAt": "अपलोड तिथि"
   },
   "media": {
+    "play": "चलाएं",
+    "pause": "रोकें",
+    "mute": "म्यूट करें",
+    "unmute": "अनम्यूट करें",
+    "fullscreen": "फ़ुलस्क्रीन करें",
+    "exitFullscreen": "फ़ुलस्क्रीन से बाहर निकलें",
+    "playbackSpeed": "प्लेबैक गति",
+    "seek": "सीक करें",
+    "volume": "वॉल्यूम",
     "skipBack": "10s पीछे जाएं",
     "skipForward": "10s आगे जाएं",
     "audioTrack": "ऑडियो ट्रैक",

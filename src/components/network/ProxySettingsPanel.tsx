@@ -418,10 +418,14 @@ export default function ProxySettingsPanel({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="sm:col-span-2 space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground block">
+                <label
+                  htmlFor="proxy-manual-host"
+                  className="text-[11px] font-medium text-muted-foreground block"
+                >
                   {t("network.manual.host", "Server / Hostname")}
                 </label>
                 <input
+                  id="proxy-manual-host"
                   type="text"
                   value={formValues.host}
                   disabled={!supported || isBusy}
@@ -433,10 +437,14 @@ export default function ProxySettingsPanel({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground block">
+                <label
+                  htmlFor="proxy-manual-port"
+                  className="text-[11px] font-medium text-muted-foreground block"
+                >
                   {t("network.manual.port", "Port")}
                 </label>
                 <input
+                  id="proxy-manual-port"
                   type="number"
                   min={1}
                   max={65535}
@@ -454,10 +462,14 @@ export default function ProxySettingsPanel({
 
             {formValues.proxyType === "mtproxy" ? (
               <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground block">
+                <label
+                  htmlFor="proxy-manual-secret"
+                  className="text-[11px] font-medium text-muted-foreground block"
+                >
                   {t("network.manual.secret", "MTProto Secret")}
                 </label>
                 <input
+                  id="proxy-manual-secret"
                   type="text"
                   value={formValues.secret}
                   disabled={!supported || isBusy}
@@ -471,10 +483,14 @@ export default function ProxySettingsPanel({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
+                  <label
+                    htmlFor="proxy-manual-username"
+                    className="text-[11px] font-medium text-muted-foreground block"
+                  >
                     {t("network.manual.username", "Username (optional)")}
                   </label>
                   <input
+                    id="proxy-manual-username"
                     type="text"
                     value={formValues.username}
                     disabled={!supported || isBusy}
@@ -485,10 +501,14 @@ export default function ProxySettingsPanel({
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground block">
+                  <label
+                    htmlFor="proxy-manual-password"
+                    className="text-[11px] font-medium text-muted-foreground block"
+                  >
                     {t("network.manual.password", "Password (optional)")}
                   </label>
                   <input
+                    id="proxy-manual-password"
                     type="password"
                     value={formValues.password}
                     disabled={!supported || isBusy}

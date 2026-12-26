@@ -78,6 +78,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
           id="main-search-input"
           type="text"
           placeholder={t("search.placeholder")}
+          aria-label={t("search.placeholder")}
           value={query}
           autoFocus={autoFocus}
           onChange={(e) => setQuery(e.target.value)}
@@ -97,7 +98,8 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
             variant="ghost"
             size="icon"
             onClick={handleClear}
-            className="h-7 w-7 rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer"
+            aria-label={t("search.clear", "Clear search")}
+            className="h-9 w-9 sm:h-7 sm:w-7 rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
           >
             <X className="h-4 w-4" />
           </Button>
@@ -127,7 +129,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
                       <div className="text-xs font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
                         {file.name}
                       </div>
-                      <div className="text-[10px] text-[#444746] dark:text-[#c4c7c5] truncate">
+                      <div className="text-[11px] text-[#444746] dark:text-[#c4c7c5] truncate">
                         {isDir ? t("search.folder") : t("search.fileIn", { location: file.folderPath === "/" ? t("nav.myDrive") : file.folderPath })}
                       </div>
                     </div>

@@ -68,6 +68,15 @@
     "uploadedAt": "上傳於"
   },
   "media": {
+    "play": "播放",
+    "pause": "暫停",
+    "mute": "靜音",
+    "unmute": "取消靜音",
+    "fullscreen": "進入全螢幕",
+    "exitFullscreen": "退出全螢幕",
+    "playbackSpeed": "播放速度",
+    "seek": "跳轉進度",
+    "volume": "音量",
     "skipBack": "向後跳 10 秒",
     "skipForward": "快進 10 秒",
     "audioTrack": "音軌",

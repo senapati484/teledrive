@@ -68,6 +68,15 @@
     "uploadedAt": "Téléversé le"
   },
   "media": {
+    "play": "Lecture",
+    "pause": "Pause",
+    "mute": "Couper le son",
+    "unmute": "Rétablir le son",
+    "fullscreen": "Plein écran",
+    "exitFullscreen": "Quitter le plein écran",
+    "playbackSpeed": "Vitesse de lecture",
+    "seek": "Rechercher",
+    "volume": "Volume",
     "skipBack": "Reculer de 10s",
     "skipForward": "Avancer de 10s",
     "audioTrack": "Piste audio",

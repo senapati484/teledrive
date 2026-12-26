@@ -286,7 +286,7 @@ export function UploadProgressPanel() {
             </div>
           )}
           {downloads.length > 0 && (
-            <div className="px-3.5 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
+            <div className="px-3.5 pt-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
               {t("transfers.downloads")}
             </div>
           )}
@@ -422,7 +422,7 @@ export function UploadProgressPanel() {
                     )}
                   </span>
                   {item.status === "downloading" && (
-                    <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[10px] font-medium">
+                    <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[11px] font-medium">
                       {item.speed !== undefined && (
                         <span>{formatBytes(item.speed)}/s</span>
                       )}
@@ -466,7 +466,7 @@ export function UploadProgressPanel() {
             return (
               <>
                 <div className="px-3.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
                     {uploadQueue.length > 1
                       ? t("transfers.uploadsBatchHeader", {
                           done: uploadDone,
@@ -539,7 +539,7 @@ export function UploadProgressPanel() {
                               {item.name}
                             </span>
                             {item.folderPath && item.folderPath !== "/" && (
-                              <span className="block text-[10px] text-[#747775] dark:text-[#8e918f] truncate pr-2">
+                              <span className="block text-[11px] text-[#747775] dark:text-[#8e918f] truncate pr-2">
                                 {item.folderPath}
                               </span>
                             )}
@@ -564,7 +564,7 @@ export function UploadProgressPanel() {
                             </span>
                           )}
                           {item.status === "pending" && (
-                            <span className="text-[10px] text-[#444746] dark:text-[#c4c7c5] font-medium bg-[#f0f4f9] dark:bg-[#161719] border dark:border-white/[0.04] px-2 py-0.5 rounded-full mr-1">
+                            <span className="text-[11px] text-[#444746] dark:text-[#c4c7c5] font-medium bg-[#f0f4f9] dark:bg-[#161719] border dark:border-white/[0.04] px-2 py-0.5 rounded-full mr-1">
                               {t("upload.queued")}
                             </span>
                           )}
@@ -646,12 +646,12 @@ export function UploadProgressPanel() {
                           <span>{formatBytes(item.size)}</span>
                         )}
                         {item.status === "paused" && (
-                          <span className="text-[10px] font-medium text-[#747775] dark:text-[#8e918f]">
+                          <span className="text-[11px] font-medium text-[#747775] dark:text-[#8e918f]">
                             {t("upload.paused", "Paused")}
                           </span>
                         )}
                         {item.status === "uploading" && (
-                          <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[10px] font-medium">
+                          <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[11px] font-medium">
                             {item.speed !== undefined && (
                               <span>{formatBytes(item.speed)}/s</span>
                             )}

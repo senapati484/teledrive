@@ -1848,7 +1848,7 @@ export default function AuthPage() {
                     disabled={loading || !phone.trim()}
                   />
 
-                  <p className="text-center text-[10px] text-muted-foreground/80 leading-relaxed pt-0.5">
+                  <p className="text-center text-[11px] text-muted-foreground/80 leading-relaxed pt-0.5">
                     <Trans
                       t={t}
                       i18nKey="phone.terms"
@@ -1984,7 +1984,7 @@ export default function AuthPage() {
                         <span className="text-xs font-bold text-sky-950 dark:text-sky-100">
                           {t("otp.delivery.appTitle")}
                         </span>
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-800 dark:text-sky-300">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-800 dark:text-sky-300">
                           {t("otp.delivery.appBadge")}
                         </span>
                       </div>
@@ -2020,7 +2020,7 @@ export default function AuthPage() {
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.smsTitle")}
                       </span>
-                      <p className="text-[10px] text-muted-foreground leading-tight">
+                      <p className="text-[11px] text-muted-foreground leading-tight">
                         {t("otp.delivery.smsDesc", {
                           phone: maskPhone(pending?.phone || sanitizePhone(phone)),
                         })}
@@ -2036,7 +2036,7 @@ export default function AuthPage() {
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.emailTitle")}
                       </span>
-                      <p className="text-[10px] text-muted-foreground leading-tight">
+                      <p className="text-[11px] text-muted-foreground leading-tight">
                         {t("otp.delivery.emailDesc", {
                           email: maskEmail(emailPattern),
                         })}
@@ -2047,7 +2047,7 @@ export default function AuthPage() {
                     type="button"
                     disabled={emailBusy || loading}
                     onClick={handleResetLoginEmail}
-                    className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-purple-700 dark:text-purple-300 hover:underline disabled:opacity-50 cursor-pointer"
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 dark:text-purple-300 hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     <RefreshCw className="h-3 w-3" />
                     <span>{t("otp.delivery.emailReset")}</span>
@@ -2061,7 +2061,7 @@ export default function AuthPage() {
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.callTitle")}
                       </span>
-                      <p className="text-[10px] text-muted-foreground leading-tight">
+                      <p className="text-[11px] text-muted-foreground leading-tight">
                         {t("otp.delivery.callDesc", {
                           phone: maskPhone(pending?.phone || sanitizePhone(phone)),
                         })}
@@ -2077,7 +2077,7 @@ export default function AuthPage() {
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.fragmentTitle")}
                       </span>
-                      <p className="text-[10px] text-muted-foreground leading-tight">
+                      <p className="text-[11px] text-muted-foreground leading-tight">
                         {t("otp.delivery.fragmentDesc")}
                       </p>
                     </div>
@@ -2086,7 +2086,7 @@ export default function AuthPage() {
                     <button
                       type="button"
                       onClick={() => void runtimeOpenUrl(pending.fragmentUrl!)}
-                      className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
                     >
                       <ExternalLink className="h-3 w-3" />
                       <span>{t("otp.delivery.fragmentOpen")}</span>
@@ -2433,6 +2433,7 @@ export default function AuthPage() {
                                   value={customChannelInput}
                                   onChange={(e) => setCustomChannelInput(e.target.value)}
                                   placeholder={t("bootstrap.restriction.enterChannelPlaceholder")}
+                                  aria-label={t("bootstrap.restriction.enterChannelPlaceholder")}
                                   className="flex-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-input bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                                 />
                                 <button
@@ -2448,12 +2449,12 @@ export default function AuthPage() {
                               </div>
 
                               {loadingChannels ? (
-                                <p className="text-[10px] text-muted-foreground text-center py-1">
+                                <p className="text-[11px] text-muted-foreground text-center py-1">
                                   {t("bootstrap.connecting")}
                                 </p>
                               ) : eligibleChannels.length > 0 ? (
                                 <div className="max-h-32 overflow-y-auto space-y-1 pr-1">
-                                  <span className="text-[10px] text-muted-foreground font-medium block">
+                                  <span className="text-[11px] text-muted-foreground font-medium block">
                                     {t("bootstrap.restriction.selectChannel")}
                                   </span>
                                   {eligibleChannels.map((c) => (
@@ -2464,7 +2465,7 @@ export default function AuthPage() {
                                       className="w-full text-left text-[11px] px-2.5 py-1.5 rounded-md hover:bg-muted/80 border border-transparent hover:border-border/60 transition-colors flex items-center justify-between cursor-pointer"
                                     >
                                       <span className="truncate font-medium text-foreground">{c.title}</span>
-                                      <span className="text-[10px] text-muted-foreground shrink-0 ml-2">
+                                      <span className="text-[11px] text-muted-foreground shrink-0 ml-2">
                                         {c.isCreator ? "Owner" : "Admin"}
                                       </span>
                                     </button>
@@ -2477,7 +2478,7 @@ export default function AuthPage() {
                           <button
                             type="button"
                             onClick={() => void handleOpenTelegram("https://t.me/spambot")}
-                            className="text-[10px] text-muted-foreground hover:text-foreground text-center py-0.5 transition-colors flex items-center justify-center gap-1 cursor-pointer"
+                            className="text-[11px] text-muted-foreground hover:text-foreground text-center py-0.5 transition-colors flex items-center justify-center gap-1 cursor-pointer"
                           >
                             <ExternalLink className="w-3 h-3" />
                             {t("bootstrap.restriction.checkSpamBot")}
@@ -2545,7 +2546,7 @@ export default function AuthPage() {
               <button
                 type="button"
                 onClick={handleCopyDiagnostics}
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer"
               >
                 <Copy className="h-3 w-3" />
                 <span>{t("diagnostics.copy")}</span>
@@ -2563,7 +2564,7 @@ export default function AuthPage() {
       </div>
 
       <footer className="w-full text-center z-10 shrink-0 pt-2">
-        <p className="text-[10px] text-muted-foreground/60">
+        <p className="text-[11px] text-muted-foreground/60">
           {t("footer", { version: APP_VERSION })}
         </p>
       </footer>

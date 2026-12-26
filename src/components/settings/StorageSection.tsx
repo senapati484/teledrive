@@ -471,6 +471,10 @@ export default function StorageSection() {
                   "storage.channel.inputPlaceholder",
                   "Paste link, @username, or -100 ID"
                 )}
+                aria-label={t(
+                  "storage.channel.inputPlaceholder",
+                  "Paste link, @username, or -100 ID"
+                )}
                 className="flex-1 min-w-0 h-9 text-xs px-3 rounded-xl border border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-foreground focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#a8c7fa] focus:ring-2 focus:ring-[#0b57d0]/18 dark:focus:ring-[#a8c7fa]/20"
               />
               <Button

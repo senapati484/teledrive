@@ -387,13 +387,13 @@ export default function TelegramAccountSection() {
                             {primaryLabel}
                           </span>
                           {acc.isPremium && (
-                            <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium text-[10px] px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium text-[11px] px-2 py-0.5 rounded-full">
                               <Crown className="h-2.5 w-2.5" />
                               Premium
                             </span>
                           )}
                           {isActive && (
-                            <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[10px] px-2 py-0.5 rounded-full border border-emerald-500/20">
+                            <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[11px] px-2 py-0.5 rounded-full border border-emerald-500/20">
                               <ShieldCheck className="h-2.5 w-2.5" />
                               {t("account.activeSession")}
                             </span>
@@ -498,7 +498,7 @@ export default function TelegramAccountSection() {
                     <button
                       type="button"
                       onClick={handleCopyChannelId}
-                      className="h-7 w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
+                      className="h-10 w-10 sm:h-7 sm:w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
                       title={t("account.channel.copyId")}
                       aria-label={t("account.channel.copyId")}
                     >

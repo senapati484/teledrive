@@ -192,7 +192,7 @@ export function FileInfoDialog({
                         className={`h-2 w-2 rounded-full shrink-0 ${CATEGORY_COLORS[seg.category] ?? "bg-slate-400"}`}
                       />
                       <span className="truncate">{seg.category}</span>
-                      <span className="text-[10px] text-[#747775] dark:text-[#8e918f]">({seg.count})</span>
+                      <span className="text-[11px] text-[#747775] dark:text-[#8e918f]">({seg.count})</span>
                     </span>
                     <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3] shrink-0">
                       {formatBytes(seg.bytes)}

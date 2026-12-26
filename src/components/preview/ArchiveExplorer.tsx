@@ -257,11 +257,14 @@ export function ArchiveExplorer({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t("archive.searchPlaceholder", "Filter archive files…")}
+                aria-label={t("archive.searchPlaceholder", "Filter archive files…")}
                 className="pl-8 pr-7 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#161719] text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500 w-44 sm:w-56"
               />
               {query && (
                 <button
+                  type="button"
                   onClick={() => setQuery("")}
+                  aria-label={t("archive.clearFilter", "Clear filter")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="h-3 w-3" />

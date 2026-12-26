@@ -196,7 +196,7 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
               );
             }
           }}
-          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-[10px] font-semibold uppercase tracking-wide cursor-pointer"
+          className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-[11px] font-semibold uppercase tracking-wide cursor-pointer"
         >
           <RefreshCw className="h-3 w-3" />
           {t("indexQueue.retry")}
@@ -1048,7 +1048,7 @@ export default function DriveLayout() {
                 >
                   <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
                 </div>
-                <span className="text-[10px] sm:text-[11px] font-medium tracking-tight truncate max-w-[72px] text-center">
+                <span className="text-[11px] font-medium tracking-tight truncate max-w-[72px] text-center">
                   {item.label}
                 </span>
               </Link>
@@ -1090,23 +1090,23 @@ export default function DriveLayout() {
               <div className="space-y-3">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.focusSearch")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{t("shortcuts.focusSearchKeys", { modKey })}</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{t("shortcuts.focusSearchKeys", { modKey })}</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.clearSelection")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">Esc</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">Esc</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.scrollToTop")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">g g</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">g g</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.scrollToBottom")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">g l</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">g l</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.showHelp")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">?</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">?</kbd>
                 </div>
               </div>
             </div>
@@ -1116,19 +1116,19 @@ export default function DriveLayout() {
               <div className="space-y-3">
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.selectAll")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{modKey}A</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{modKey}A</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.moveToTrash")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">Del / Backspace</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">Del / Backspace</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.rename")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">F2</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">F2</kbd>
                 </div>
                 <div className="flex justify-between items-center text-xs">
                   <span className="text-slate-700 dark:text-slate-300">{t("shortcuts.download")}</span>
-                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[10px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{modKey}D</kbd>
+                  <kbd className="px-2 py-0.5 bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] rounded-md text-[11px] font-mono font-semibold text-slate-800 dark:text-slate-200 shadow-xs">{modKey}D</kbd>
                 </div>
               </div>
             </div>

@@ -68,6 +68,15 @@
     "uploadedAt": "Enviado em"
   },
   "media": {
+    "play": "Reproduzir",
+    "pause": "Pausar",
+    "mute": "Silenciar",
+    "unmute": "Ativar som",
+    "fullscreen": "Tela cheia",
+    "exitFullscreen": "Sair da tela cheia",
+    "playbackSpeed": "Velocidade de reprodução",
+    "seek": "Avançar ou retroceder",
+    "volume": "Volume",
     "skipBack": "Voltar 10 s",
     "skipForward": "Avançar 10 s",
     "audioTrack": "Faixa de áudio",

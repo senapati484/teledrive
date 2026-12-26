@@ -362,7 +362,7 @@ export function UpdateAvailableDialog({
                     <span>v{updateInfo.currentVersion} → v{updateInfo.latestVersion}</span>
                   </span>
 
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-400/15 border border-emerald-500/20 dark:border-emerald-400/25 px-2 py-0.5 rounded-full">
+                  <span className="text-[11px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 dark:bg-emerald-400/15 border border-emerald-500/20 dark:border-emerald-400/25 px-2 py-0.5 rounded-full">
                     {t("about.updateDialog.readyBadge", "Update Available")}
                   </span>
 

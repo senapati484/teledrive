@@ -75,7 +75,7 @@ export function PinKeypad({
             {digit}
           </span>
           {letters && (
-            <span className="text-[9px] sm:text-[10px] [@media(max-height:560px)]:hidden font-semibold tracking-wider text-slate-400 dark:text-slate-500 mt-0.5 leading-none">
+            <span className="text-[11px] [@media(max-height:560px)]:hidden font-semibold tracking-wider text-slate-400 dark:text-slate-500 mt-0.5 leading-none">
               {letters}
             </span>
           )}
