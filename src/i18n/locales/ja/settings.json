@@ -266,6 +266,10 @@
       "adminBadge": "管理者",
       "switchedToast": "ストレージチャンネルを切り替え、ファイルを同期しました。",
       "switchFailed": "ストレージチャンネルを切り替えられませんでした。"
+    },
+    "sync": {
+      "importTelegramTitle": "Telegram 経由でアップロードされたファイルを表示",
+      "importTelegramDescription": "Telegram からストレージチャンネルへ直接送信されたファイル・動画・写真を自動で From Telegram フォルダに取り込みます。"
     }
   },
   "about": {

@@ -271,6 +271,10 @@
       "adminBadge": "Admin",
       "switchedToast": "Canal alterado e arquivos sincronizados.",
       "switchFailed": "Não foi possível trocar o canal de armazenamento."
+    },
+    "sync": {
+      "importTelegramTitle": "Mostrar arquivos enviados pelo Telegram",
+      "importTelegramDescription": "Importa automaticamente arquivos, vídeos e fotos enviados diretamente ao seu canal de armazenamento pelo Telegram para a pasta From Telegram."
     }
   },
   "about": {

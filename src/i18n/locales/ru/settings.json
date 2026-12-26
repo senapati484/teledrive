@@ -266,6 +266,10 @@
       "adminBadge": "Админ",
       "switchedToast": "Канал переключён, файлы синхронизированы.",
       "switchFailed": "Не удалось переключить канал хранения."
+    },
+    "sync": {
+      "importTelegramTitle": "Показывать файлы, загруженные через Telegram",
+      "importTelegramDescription": "Автоматически импортирует файлы, видео и фото, отправленные в канал хранилища напрямую из Telegram, в папку From Telegram."
     }
   },
   "about": {

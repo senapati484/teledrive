@@ -266,6 +266,10 @@
       "adminBadge": "管理員",
       "switchedToast": "已切換儲存頻道並同步檔案。",
       "switchFailed": "無法切換儲存頻道。"
+    },
+    "sync": {
+      "importTelegramTitle": "顯示透過 Telegram 上傳的檔案",
+      "importTelegramDescription": "自動將從 Telegram 直接傳送到儲存頻道的檔案、影片與相片匯入到 From Telegram 資料夾。"
     }
   },
   "about": {

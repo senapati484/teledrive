@@ -45,6 +45,10 @@ export default function StorageSection() {
   const phoneNumber = useAuthStore((state) => state.phoneNumber);
   const syncIntervalMs = useUIStore((state) => state.syncIntervalMs);
   const setSyncIntervalMs = useUIStore((state) => state.setSyncIntervalMs);
+  const syncTelegramUploads = useUIStore((state) => state.syncTelegramUploads);
+  const setSyncTelegramUploads = useUIStore(
+    (state) => state.setSyncTelegramUploads
+  );
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSyncingNow, setIsSyncingNow] = useState(false);
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
@@ -417,6 +421,44 @@ export default function StorageSection() {
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center justify-between gap-4 pt-3.5 border-t border-slate-100 dark:border-white/[0.06]">
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              {t(
+                "storage.sync.importTelegramTitle",
+                "Show files uploaded via Telegram"
+              )}
+            </div>
+            <p className="text-xs text-[#747775] dark:text-[#8E918F] mt-0.5 leading-relaxed">
+              {t(
+                "storage.sync.importTelegramDescription",
+                "Automatically import files, videos, and photos sent directly to your storage channel from Telegram into a From Telegram folder."
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={syncTelegramUploads}
+            aria-label={t(
+              "storage.sync.importTelegramTitle",
+              "Show files uploaded via Telegram"
+            )}
+            onClick={() => setSyncTelegramUploads(!syncTelegramUploads)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f] ${
+              syncTelegramUploads
+                ? "bg-[#0B57D0]"
+                : "bg-slate-300 dark:bg-white/20"
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                syncTelegramUploads ? "translate-x-5" : "translate-x-0"
+              }`}
+            />
+          </button>
         </div>
       </div>
 

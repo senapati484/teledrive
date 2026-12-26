@@ -266,6 +266,10 @@
       "adminBadge": "Admin",
       "switchedToast": "Speicherkanal gewechselt und Dateien synchronisiert.",
       "switchFailed": "Speicherkanal konnte nicht gewechselt werden."
+    },
+    "sync": {
+      "importTelegramTitle": "Über Telegram hochgeladene Dateien anzeigen",
+      "importTelegramDescription": "Importiert Dateien, Videos und Fotos, die direkt über Telegram an Ihren Speicherkanal gesendet wurden, automatisch in einen Ordner „From Telegram“."
     }
   },
   "about": {
