@@ -486,15 +486,15 @@
       "description": "Gleicht Upload-Geschwindigkeit und Telegram-Ratenlimits aus. Das adaptive FLOOD_WAIT-Backoff bleibt in allen Modi aktiv.",
       "conservative": {
         "label": "Konservativ",
-        "description": "1 große / 2 kleine Dateien · 2 Blöcke"
+        "description": "1 groß / 2 klein · 2 Blöcke · 1 Verb."
       },
       "balanced": {
         "label": "Ausgewogen",
-        "description": "1 große / 4 kleine Dateien · 4 Blöcke (Standard)"
+        "description": "1 groß / 4 klein · 4 Blöcke · 2 Verb. (Standard)"
       },
       "fast": {
         "label": "Schnell",
-        "description": "2 große / 6 kleine Dateien · 8 Blöcke"
+        "description": "2 groß / 6 klein · 8 Blöcke · 4 Verb."
       }
     },
     "desktopOnlyHint": "Benutzerdefinierte Proxy-Tunnel erfordern die native TeleDrive-App.",

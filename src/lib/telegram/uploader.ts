@@ -2,6 +2,10 @@ import { Api } from "telegram";
 import { logger } from "@/lib/logger";
 import { getClient } from "./client";
 import { canonicalChannelId } from "./peerId";
+import {
+  acquireUploadWorkerPool,
+  type UploadWorkerPoolHandle,
+} from "./uploadWorkerPool";
 // NOTE: we deliberately do NOT import @tauri-apps/plugin-fs here. Its
 // `open()` is gated by capability scopes (`fs:allow-open` etc.) — those
 // scopes are baked at build time and can't accept the user's arbitrary
@@ -259,6 +263,8 @@ export interface UploadAdvancedOptions {
   anonymizedFileName?: string;
   /** Override per-file pipelined chunk concurrency (clamped to 1..16). */
   partConcurrency?: number;
+  /** Target MTProto worker connections (1 = primary only, up to 4 total). */
+  workerConnections?: number;
   /** AbortSignal used to pause or cancel an in-flight upload immediately. */
   signal?: AbortSignal;
   /** Distinguishes pause (keep checkpoint) from cancel (clear checkpoint). */
@@ -330,7 +336,16 @@ export async function uploadFileToTelegram(
   }
 
   await acquireWakeLock();
+  const targetWorkerConnections =
+    typeof advanced?.workerConnections === "number" &&
+    Number.isFinite(advanced.workerConnections)
+      ? Math.max(1, Math.min(4, Math.round(advanced.workerConnections)))
+      : 1;
+  let workerPool: UploadWorkerPoolHandle | null = null;
   try {
+    if (targetWorkerConnections > 1) {
+      workerPool = await acquireUploadWorkerPool(targetWorkerConnections);
+    }
     const allowMultiSegment = advanced?.allowMultiSegment ?? true;
   const isEncrypted = Boolean(advanced?.encryptionKey);
   const effectiveWireTotalEstimate = isEncrypted
@@ -564,27 +579,24 @@ export async function uploadFileToTelegram(
         let task!: Promise<void>;
         task = (async () => {
           await withTelegramRetry(
-            () =>
-              withTimeout(
-                isBigSeg
-                  ? client.invoke(
-                      new Api.upload.SaveBigFilePart({
-                        fileId: segFileId,
-                        filePart: partIndex,
-                        fileTotalParts: segTotalParts,
-                        bytes: Buffer.from(wireBytes),
-                      })
-                    )
-                  : client.invoke(
-                      new Api.upload.SaveFilePart({
-                        fileId: segFileId,
-                        filePart: partIndex,
-                        bytes: Buffer.from(wireBytes),
-                      })
-                    ),
-                CHUNK_TIMEOUT_MS,
-                chunkLabel
-              ),
+            () => {
+              const req = isBigSeg
+                ? new Api.upload.SaveBigFilePart({
+                    fileId: segFileId,
+                    filePart: partIndex,
+                    fileTotalParts: segTotalParts,
+                    bytes: Buffer.from(wireBytes),
+                  })
+                : new Api.upload.SaveFilePart({
+                    fileId: segFileId,
+                    filePart: partIndex,
+                    bytes: Buffer.from(wireBytes),
+                  });
+              const rpc = workerPool
+                ? workerPool.invokePart(client, req)
+                : client.invoke(req);
+              return withTimeout(rpc, CHUNK_TIMEOUT_MS, chunkLabel);
+            },
             chunkLabel,
             5,
             (e) => {
@@ -883,6 +895,7 @@ export async function uploadFileToTelegram(
       ...(encMeta ? { enc: encMeta } : {}),
     } satisfies HashedUploadResult;
   } finally {
+    workerPool?.release();
     await releaseWakeLock();
   }
 }

@@ -10,21 +10,21 @@ const UPLOAD_MODES: { value: UploadConcurrencyMode; labelKey: string; descKey: s
     labelKey: "network.parallelUploads.conservative.label",
     descKey: "network.parallelUploads.conservative.description",
     fallbackLabel: "Conservative",
-    fallbackDesc: "1 large / 2 small files · 2 chunks",
+    fallbackDesc: "1 large / 2 small · 2 chunks · 1 connection",
   },
   {
     value: "balanced",
     labelKey: "network.parallelUploads.balanced.label",
     descKey: "network.parallelUploads.balanced.description",
     fallbackLabel: "Balanced",
-    fallbackDesc: "1 large / 4 small files · 4 chunks (Default)",
+    fallbackDesc: "1 large / 4 small · 4 chunks · 2 connections (Default)",
   },
   {
     value: "fast",
     labelKey: "network.parallelUploads.fast.label",
     descKey: "network.parallelUploads.fast.description",
     fallbackLabel: "Fast",
-    fallbackDesc: "2 large / 6 small files · 8 chunks",
+    fallbackDesc: "2 large / 6 small · 8 chunks · 4 connections",
   },
 ];
 

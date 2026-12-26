@@ -536,15 +536,15 @@
       "description": "Balance upload speed against Telegram rate limits. Adaptive FLOOD_WAIT backoff stays active in all modes.",
       "conservative": {
         "label": "Conservative",
-        "description": "1 large / 2 small files · 2 chunks"
+        "description": "1 large / 2 small · 2 chunks · 1 connection"
       },
       "balanced": {
         "label": "Balanced",
-        "description": "1 large / 4 small files · 4 chunks (Default)"
+        "description": "1 large / 4 small · 4 chunks · 2 connections (Default)"
       },
       "fast": {
         "label": "Fast",
-        "description": "2 large / 6 small files · 8 chunks"
+        "description": "2 large / 6 small · 8 chunks · 4 connections"
       }
     },
     "desktopOnlyHint": "Custom MTProto / SOCKS5 proxy tunnels require the native TeleDrive app (Desktop, Android, or iOS).",

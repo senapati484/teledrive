@@ -531,15 +531,15 @@
       "description": "Équilibrez la vitesse d’envoi et les limites de Telegram. Le délai adaptatif FLOOD_WAIT reste actif dans tous les modes.",
       "conservative": {
         "label": "Conservateur",
-        "description": "1 gros / 2 petits fichiers · 2 segments"
+        "description": "1 gros / 2 petits · 2 seg. · 1 connexion"
       },
       "balanced": {
         "label": "Équilibré",
-        "description": "1 gros / 4 petits fichiers · 4 segments (Par défaut)"
+        "description": "1 gros / 4 petits · 4 seg. · 2 connexions (Défaut)"
       },
       "fast": {
         "label": "Rapide",
-        "description": "2 gros / 6 petits fichiers · 8 segments"
+        "description": "2 gros / 6 petits · 8 seg. · 4 connexions"
       }
     },
     "desktopOnlyHint": "Les tunnels proxy personnalisés nécessitent l’application native TeleDrive.",
