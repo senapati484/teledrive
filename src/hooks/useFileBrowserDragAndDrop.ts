@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { logger } from "@/lib/logger";
 import { TeleFile } from "@/lib/types";
 import { useFileStore } from "@/stores/fileStore";
+import {
+  isNativeDragOutSupported,
+  triggerNativeDragOut,
+} from "@/lib/files/nativeDragOut";
 
 const DIRECTORY_MIMES = new Set(["inode/directory", "application/x-directory"]);
 const DND_PAYLOAD_MIME = "application/x-teledrive-item-ids";
@@ -62,8 +66,10 @@ export function useFileBrowserDragAndDrop({
     offsetY: number;
     width: number;
     height: number;
+    altKey: boolean;
   } | null>(null);
   const suppressClickRef = useRef(false);
+  const osDragTriggeredRef = useRef(false);
 
   const draggedItemIds = useFileStore((state) => state.draggedItemIds);
   const isDraggingActive = draggedId !== null || draggedItemIds.length > 0;
@@ -221,7 +227,9 @@ export function useFileBrowserDragAndDrop({
       offsetY: e.clientY - rect.top,
       width: rect.width,
       height: rect.height,
+      altKey: e.altKey,
     };
+    osDragTriggeredRef.current = false;
     suppressClickRef.current = false;
   }, [isMobile]);
 
@@ -231,6 +239,7 @@ export function useFileBrowserDragAndDrop({
   // mousemove tick (line ~261 calls setInternalDrag), causing the window
   // listeners to be torn down and re-attached on EVERY drag pixel — easily
   // 60+ listener re-binds per second of dragging.
+  const filesRef = useRef(files);
   const internalDragRef = useRef<InternalDragState | null>(null);
   const moveDraggedItemsRef = useRef(moveDraggedItems);
   const resetDragStateRef = useRef(resetDragState);
@@ -240,6 +249,7 @@ export function useFileBrowserDragAndDrop({
   const selectedIdsSetRef = useRef(selectedIdsSet);
 
   // Sync refs on every render. Cheap — just one ref assignment each.
+  filesRef.current = files;
   internalDragRef.current = internalDrag;
   moveDraggedItemsRef.current = moveDraggedItems;
   resetDragStateRef.current = resetDragState;
@@ -249,6 +259,23 @@ export function useFileBrowserDragAndDrop({
   selectedIdsSetRef.current = selectedIdsSet;
 
   useEffect(() => {
+    const startOsDragForIds = (ids: string[]) => {
+      if (osDragTriggeredRef.current || !isNativeDragOutSupported()) return false;
+      const idSet = new Set(ids);
+      const dragFiles = filesRef.current.filter(
+        (f) => idSet.has(f.id) && !isDirectory(f)
+      );
+      if (dragFiles.length === 0) return false;
+      osDragTriggeredRef.current = true;
+      suppressClickRef.current = true;
+      resetDragStateRef.current();
+      void triggerNativeDragOut(dragFiles);
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+      return true;
+    };
+
     const handleWindowMouseMove = (e: MouseEvent) => {
       const candidate = dragCandidateRef.current;
       const liveDrag = internalDragRef.current;
@@ -256,6 +283,15 @@ export function useFileBrowserDragAndDrop({
         const dx = e.clientX - candidate.startX;
         const dy = e.clientY - candidate.startY;
         if (Math.hypot(dx, dy) < 6) return;
+
+        // Alt/Option + drag explicitly initiates native OS drag-out on desktop.
+        if (candidate.altKey && !isDirectory(candidate.file) && isNativeDragOutSupported()) {
+          const dragIds = selectedIdsSetRef.current.has(candidate.file.id)
+            ? [...selectedIdsRef.current]
+            : [candidate.file.id];
+          dragCandidateRef.current = null;
+          if (startOsDragForIds(dragIds)) return;
+        }
 
         suppressClickRef.current = true;
         startInternalDragRef.current(
@@ -281,6 +317,16 @@ export function useFileBrowserDragAndDrop({
 
       if (!activeDrag || !liveDrag) return;
 
+      // Dragging a file past the window boundary hands off to native OS drag-out.
+      const leftViewport =
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight;
+      if (leftViewport && startOsDragForIds(activeDrag.ids)) {
+        return;
+      }
+
       const dropTarget = resolveDropTargetFromPointRef.current(e.clientX, e.clientY);
       const validHoverId = dropTarget && !activeDrag.ids.includes(dropTarget) ? dropTarget : null;
       dragOverIdRef.current = validHoverId;
@@ -288,8 +334,15 @@ export function useFileBrowserDragAndDrop({
       setInternalDrag((prev) => prev ? { ...prev, x: e.clientX, y: e.clientY } : prev);
     };
 
+    const handleDocumentMouseLeave = () => {
+      const liveDrag = internalDragRef.current;
+      if (!liveDrag) return;
+      startOsDragForIds(liveDrag.ids);
+    };
+
     const handleWindowMouseUp = () => {
       dragCandidateRef.current = null;
+      osDragTriggeredRef.current = false;
       const liveDrag = internalDragRef.current;
       if (!liveDrag) return;
 
@@ -305,9 +358,11 @@ export function useFileBrowserDragAndDrop({
 
     window.addEventListener("mousemove", handleWindowMouseMove);
     window.addEventListener("mouseup", handleWindowMouseUp);
+    document.documentElement.addEventListener("mouseleave", handleDocumentMouseLeave);
     return () => {
       window.removeEventListener("mousemove", handleWindowMouseMove);
       window.removeEventListener("mouseup", handleWindowMouseUp);
+      document.documentElement.removeEventListener("mouseleave", handleDocumentMouseLeave);
     };
   }, []);
 

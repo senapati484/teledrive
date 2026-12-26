@@ -208,6 +208,11 @@
         "description_one": "This will permanently delete <strong>{{count}} selected item</strong> from your Telegram storage channel. This action cannot be undone.",
         "description_other": "This will permanently delete <strong>{{count}} selected items</strong> from your Telegram storage channel. This action cannot be undone."
       }
+    },
+    "dragOut": {
+      "preparing": "Preparing \"{{name}}\" for drag-out…",
+      "ready": "\"{{name}}\" is ready — drag it out again to drop onto your desktop.",
+      "failed": "Could not prepare \"{{name}}\" for drag-out."
     }
   },
   "actions": {

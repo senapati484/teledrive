@@ -9,6 +9,7 @@ use tokio::sync::Mutex as AsyncMutex;
 pub mod biometrics;
 use biometrics::{authenticate_device_owner, check_biometrics_available};
 mod desktop_settings;
+mod drag_out;
 mod proxy;
 
 #[tauri::command]
@@ -2363,6 +2364,8 @@ pub fn run() {
             get_preview_cache_path,
             check_preview_cache,
             cleanup_preview_cache,
+            drag_out::stage_file_for_drag,
+            drag_out::start_native_file_drag,
             open_file_in_system_viewer,
             open_telegram_app,
             check_biometrics_available,

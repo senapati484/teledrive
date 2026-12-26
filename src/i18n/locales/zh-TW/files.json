@@ -201,6 +201,11 @@
         "newFolderPlaceholder": "在 {{parent}} 中新增資料夾",
         "submit": "移至此處"
       }
+    },
+    "dragOut": {
+      "preparing": "正在為拖出準備 \"{{name}}\"…",
+      "ready": "\"{{name}}\" 已就緒 — 再次拖出即可放到桌面。",
+      "failed": "無法為拖出準備 \"{{name}}\"。"
     }
   },
   "actions": {

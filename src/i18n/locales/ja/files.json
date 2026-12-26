@@ -201,6 +201,11 @@
         "newFolderPlaceholder": "{{parent}} 内に新しいフォルダー",
         "submit": "ここに移動"
       }
+    },
+    "dragOut": {
+      "preparing": "「{{name}}」を外部ドラッグ用に準備しています…",
+      "ready": "「{{name}}」の準備が完了しました。もう一度外へドラッグするとデスクトップに保存できます。",
+      "failed": "「{{name}}」を外部ドラッグ用に準備できませんでした。"
     }
   },
   "actions": {

@@ -212,6 +212,11 @@
         "newFolderPlaceholder": "Nova pasta em {{parent}}",
         "submit": "Mover para cá"
       }
+    },
+    "dragOut": {
+      "preparing": "Preparando \"{{name}}\" para arrastar para fora…",
+      "ready": "\"{{name}}\" está pronto — arraste para fora novamente para soltar na área de trabalho.",
+      "failed": "Não foi possível preparar \"{{name}}\" para arrastar para fora."
     }
   },
   "actions": {

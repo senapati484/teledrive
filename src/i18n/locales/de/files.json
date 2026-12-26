@@ -201,6 +201,11 @@
         "newFolderPlaceholder": "Neuer Ordner in {{parent}}",
         "submit": "Hierher verschieben"
       }
+    },
+    "dragOut": {
+      "preparing": "„{{name}}“ wird für Drag-and-Drop nach außen vorbereitet…",
+      "ready": "„{{name}}“ ist bereit — erneut nach außen ziehen, um es auf dem Schreibtisch abzulegen.",
+      "failed": "„{{name}}“ konnte nicht zum Herausziehen vorbereitet werden."
     }
   },
   "actions": {
