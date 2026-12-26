@@ -18,6 +18,7 @@ interface UIState {
   sortBy: string;
   filterType: string;
   syncIntervalMs: SyncIntervalMs;
+  syncTelegramUploads: boolean;
   uploadConcurrencyMode: UploadConcurrencyMode;
   setViewMode: (viewMode: "grid" | "list") => void;
   setTrashViewMode: (trashViewMode: TrashViewMode) => void;
@@ -27,6 +28,7 @@ interface UIState {
   setSortBy: (sortBy: string) => void;
   setFilterType: (filterType: string) => void;
   setSyncIntervalMs: (syncIntervalMs: SyncIntervalMs) => void;
+  setSyncTelegramUploads: (syncTelegramUploads: boolean) => void;
   setUploadConcurrencyMode: (uploadConcurrencyMode: UploadConcurrencyMode) => void;
 }
 
@@ -40,6 +42,7 @@ export const useUIStore = create<UIState>()(
       sortBy: "name_asc",
       filterType: "All",
       syncIntervalMs: 30000,
+      syncTelegramUploads: true,
       uploadConcurrencyMode: "balanced",
       setViewMode: (viewMode) => set({ viewMode }),
       setTrashViewMode: (trashViewMode) => set({ trashViewMode }),
@@ -49,6 +52,7 @@ export const useUIStore = create<UIState>()(
       setSortBy: (sortBy) => set({ sortBy }),
       setFilterType: (filterType) => set({ filterType }),
       setSyncIntervalMs: (syncIntervalMs) => set({ syncIntervalMs }),
+      setSyncTelegramUploads: (syncTelegramUploads) => set({ syncTelegramUploads }),
       setUploadConcurrencyMode: (uploadConcurrencyMode) => set({ uploadConcurrencyMode }),
     }),
     {

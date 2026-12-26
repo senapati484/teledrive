@@ -302,6 +302,10 @@
       "adminBadge": "Admin",
       "switchedToast": "Canal modifié et fichiers synchronisés.",
       "switchFailed": "Impossible de changer de canal."
+    },
+    "sync": {
+      "importTelegramTitle": "Afficher les fichiers importés depuis Telegram",
+      "importTelegramDescription": "Importe automatiquement les fichiers, vidéos et photos envoyés directement dans votre canal de stockage depuis Telegram vers le dossier From Telegram."
     }
   },
   "about": {

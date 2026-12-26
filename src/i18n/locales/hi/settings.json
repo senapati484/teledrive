@@ -302,6 +302,10 @@
       "adminBadge": "एडमिन",
       "switchedToast": "स्टोरेज चैनल बदला गया और फ़ाइलें सिंक हो गईं।",
       "switchFailed": "स्टोरेज चैनल नहीं बदला जा सका।"
+    },
+    "sync": {
+      "importTelegramTitle": "Telegram से अपलोड की गई फ़ाइलें दिखाएं",
+      "importTelegramDescription": "Telegram से सीधे आपके स्टोरेज चैनल में भेजी गई फ़ाइलों, वीडियो और फ़ोटो को अपने-आप From Telegram फ़ोल्डर में इम्पोर्ट करें।"
     }
   },
   "about": {

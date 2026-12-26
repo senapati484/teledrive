@@ -266,6 +266,10 @@
       "adminBadge": "管理员",
       "switchedToast": "已切换存储频道并同步文件。",
       "switchFailed": "无法切换存储频道。"
+    },
+    "sync": {
+      "importTelegramTitle": "显示通过 Telegram 上传的文件",
+      "importTelegramDescription": "自动将从 Telegram 直接发送到存储频道的文件、视频和照片导入到 From Telegram 文件夹。"
     }
   },
   "about": {

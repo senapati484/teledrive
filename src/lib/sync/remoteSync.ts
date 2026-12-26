@@ -29,6 +29,7 @@ import { useBackupProgressStore } from "../../stores/backupProgressStore";
 import { logEvent } from "../events";
 import { isIndexReady } from "../telegram/indexReadiness";
 import { filterDeletedMessages } from "../storage/tombstones";
+import { syncTelegramInbox } from "./telegramInboxSync";
 import type { TeleFile } from "../types";
 
 export const DEFAULT_POLL_INTERVAL_MS = 30_000;
@@ -268,6 +269,19 @@ async function runOneTick(
   }
 
   if (!stillCurrent()) return false;
+
+  // Also check for files/videos/photos uploaded directly via Telegram (issue #159).
+  if (canReplaceLocalState(channelId)) {
+    try {
+      const inbox = await syncTelegramInbox({ channelId, mode: "background" });
+      if (!stillCurrent()) return false;
+      if (inbox.imported > 0) {
+        mergedAny = true;
+      }
+    } catch (inboxErr) {
+      logger.warn("[remoteSync] telegram inbox check failed:", inboxErr);
+    }
+  }
 
   // Briefly show the "syncing-remote" indicator so the user knows the
   // background loop is alive, then return to idle.

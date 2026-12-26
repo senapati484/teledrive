@@ -24,6 +24,7 @@ import {
   getRemoteSyncInterval,
   startRemoteSync,
 } from "./remoteSync";
+import { syncTelegramInbox } from "./telegramInboxSync";
 
 export type ManualSyncBusyReason =
   | "transfers-active"
@@ -185,20 +186,25 @@ export async function runManualSync(
         };
       }
       startRemoteSync(bootstrappedChannelId, getRemoteSyncInterval());
-      const diff = diffFileLists(filesBefore, afterBootstrap.files);
-      if (diff.changed) {
+      const inbox = await syncTelegramInbox({
+        channelId: bootstrappedChannelId,
+        mode: "manual",
+      });
+      const afterBootstrapWithInbox = useFileStore.getState();
+      const diff = diffFileLists(filesBefore, afterBootstrapWithInbox.files);
+      if (diff.changed || inbox.imported > 0) {
         flashSyncIndicator(bootstrappedChannelId);
         return {
           status: "synced",
-          fileCount: afterBootstrap.files.length,
-          addedOrUpdated: diff.addedOrUpdated,
+          fileCount: afterBootstrapWithInbox.files.length,
+          addedOrUpdated: diff.addedOrUpdated || inbox.imported,
           removed: diff.removed,
           channelId: bootstrappedChannelId,
         };
       }
       return {
         status: "up-to-date",
-        fileCount: afterBootstrap.files.length,
+        fileCount: afterBootstrapWithInbox.files.length,
         channelId: bootstrappedChannelId,
       };
     }
@@ -239,14 +245,16 @@ export async function runManualSync(
       useFileStore.getState().setLastIndexMsgId(maxKnownId);
     }
 
+    const inbox = await syncTelegramInbox({ channelId, mode: "manual" });
+
     const afterFiles = useFileStore.getState().files;
     const diff = diffFileLists(filesBefore, afterFiles);
-    if (diff.changed) {
+    if (diff.changed || inbox.imported > 0) {
       flashSyncIndicator(channelId);
       return {
         status: "synced",
         fileCount: afterFiles.length,
-        addedOrUpdated: diff.addedOrUpdated,
+        addedOrUpdated: diff.addedOrUpdated || inbox.imported,
         removed: diff.removed,
         channelId,
       };

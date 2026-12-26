@@ -290,7 +290,9 @@
       "upToDate": "Already up to date",
       "busyTransfers": "Sync deferred while active uploads or a backup are in progress.",
       "busySaving": "Another sync or save is already running. Try again in a moment.",
-      "incomplete": "Couldn't load the full index from Telegram. Check your connection and try again."
+      "incomplete": "Couldn't load the full index from Telegram. Check your connection and try again.",
+      "importTelegramTitle": "Show files uploaded via Telegram",
+      "importTelegramDescription": "Automatically import files, videos, and photos sent directly to your storage channel from Telegram into a From Telegram folder."
     },
     "channel": {
       "title": "Telegram Storage Channel",

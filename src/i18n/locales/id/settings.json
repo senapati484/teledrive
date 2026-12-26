@@ -302,6 +302,10 @@
       "adminBadge": "Admin",
       "switchedToast": "Channel diganti dan file disinkronkan.",
       "switchFailed": "Tidak dapat mengganti channel."
+    },
+    "sync": {
+      "importTelegramTitle": "Tampilkan file yang diunggah via Telegram",
+      "importTelegramDescription": "Otomatis mengimpor file, video, dan foto yang dikirim langsung ke saluran penyimpanan Anda dari Telegram ke folder From Telegram."
     }
   },
   "about": {
