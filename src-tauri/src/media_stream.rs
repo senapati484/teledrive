@@ -1,0 +1,621 @@
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc;
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const STREAM_CHANNEL_CAPACITY: usize = 8;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredMediaStream {
+    pub stream_id: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeRequestPayload {
+    request_id: String,
+    stream_id: String,
+    start: u64,
+    end: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RangeCancelPayload {
+    request_id: String,
+}
+
+#[derive(Clone)]
+struct StreamEntry {
+    token: String,
+    total_size: u64,
+    mime: String,
+}
+
+enum StreamChunk {
+    Data(Vec<u8>),
+    Done,
+    Error(String),
+}
+
+struct PendingRequest {
+    stream_id: String,
+    tx: mpsc::Sender<StreamChunk>,
+}
+
+struct MediaStreamRegistry {
+    app: AppHandle,
+    port: u16,
+    streams: Mutex<HashMap<String, StreamEntry>>,
+    pending: Mutex<HashMap<String, PendingRequest>>,
+}
+
+static REGISTRY: OnceLock<tokio::sync::Mutex<Option<Arc<MediaStreamRegistry>>>> = OnceLock::new();
+
+fn registry_lock() -> &'static tokio::sync::Mutex<Option<Arc<MediaStreamRegistry>>> {
+    REGISTRY.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+fn current_registry() -> Option<Arc<MediaStreamRegistry>> {
+    let lock = registry_lock();
+    lock.try_lock().ok().and_then(|g| g.clone())
+}
+
+fn random_hex(num_bytes: usize) -> Result<String, String> {
+    let mut buf = vec![0u8; num_bytes];
+    getrandom::fill(&mut buf).map_err(|e| format!("CSPRNG error: {e}"))?;
+    let mut out = String::with_capacity(num_bytes * 2);
+    for b in buf {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn sanitize_url_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(96)
+        .collect();
+    if cleaned.is_empty() {
+        "media.bin".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn sanitize_mime(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\r')
+        || trimmed.contains('\n')
+        || trimmed.len() > 128
+    {
+        "application/octet-stream".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RangeParseResult {
+    Full,
+    Partial { start: u64, end: u64 },
+    Invalid,
+}
+
+pub(crate) fn parse_range_header(header: Option<&str>, total_size: u64) -> RangeParseResult {
+    let Some(raw) = header else {
+        return RangeParseResult::Full;
+    };
+    let trimmed = raw.trim();
+    let Some(spec) = trimmed.strip_prefix("bytes=") else {
+        return RangeParseResult::Invalid;
+    };
+    if spec.contains(',') || total_size == 0 {
+        return RangeParseResult::Invalid;
+    }
+    let Some((start_str, end_str)) = spec.split_once('-') else {
+        return RangeParseResult::Invalid;
+    };
+    let start_str = start_str.trim();
+    let end_str = end_str.trim();
+
+    if start_str.is_empty() {
+        // Suffix range: bytes=-N
+        let Ok(suffix) = end_str.parse::<u64>() else {
+            return RangeParseResult::Invalid;
+        };
+        if suffix == 0 {
+            return RangeParseResult::Invalid;
+        }
+        let start = total_size.saturating_sub(suffix);
+        return RangeParseResult::Partial {
+            start,
+            end: total_size - 1,
+        };
+    }
+
+    let Ok(start) = start_str.parse::<u64>() else {
+        return RangeParseResult::Invalid;
+    };
+    if start >= total_size {
+        return RangeParseResult::Invalid;
+    }
+
+    if end_str.is_empty() {
+        return RangeParseResult::Partial {
+            start,
+            end: total_size - 1,
+        };
+    }
+
+    let Ok(raw_end) = end_str.parse::<u64>() else {
+        return RangeParseResult::Invalid;
+    };
+    if raw_end < start {
+        return RangeParseResult::Invalid;
+    }
+    RangeParseResult::Partial {
+        start,
+        end: raw_end.min(total_size - 1),
+    }
+}
+
+async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, String> {
+    let mut guard = registry_lock().lock().await;
+    if let Some(existing) = guard.as_ref() {
+        return Ok(existing.clone());
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("Failed to bind loopback media stream port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("Failed to read media stream address: {e}"))?
+        .port();
+
+    let registry = Arc::new(MediaStreamRegistry {
+        app: app.clone(),
+        port,
+        streams: Mutex::new(HashMap::new()),
+        pending: Mutex::new(HashMap::new()),
+    });
+
+    let accept_registry = registry.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let Ok((socket, _)) = listener.accept().await else {
+                break;
+            };
+            let conn_registry = accept_registry.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = handle_connection(socket, conn_registry).await;
+            });
+        }
+    });
+
+    *guard = Some(registry.clone());
+    Ok(registry)
+}
+
+async fn read_http_headers(socket: &mut TcpStream) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut temp = [0u8; 1024];
+    loop {
+        let n = socket
+            .read(&mut temp)
+            .await
+            .map_err(|e| format!("read error: {e}"))?;
+        if n == 0 {
+            return Err("unexpected EOF".to_string());
+        }
+        buf.extend_from_slice(&temp[..n]);
+        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            return Ok(buf);
+        }
+        if buf.len() > MAX_HEADER_BYTES {
+            return Err("headers too large".to_string());
+        }
+    }
+}
+
+async fn write_simple_response(
+    socket: &mut TcpStream,
+    status: &str,
+    extra_headers: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    let header = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Connection: close\r\n\
+         {extra_headers}\r\n",
+        body.len()
+    );
+    socket
+        .write_all(header.as_bytes())
+        .await
+        .map_err(|e| format!("write header error: {e}"))?;
+    if !body.is_empty() {
+        socket
+            .write_all(body)
+            .await
+            .map_err(|e| format!("write body error: {e}"))?;
+    }
+    let _ = socket.flush().await;
+    Ok(())
+}
+
+async fn handle_connection(
+    mut socket: TcpStream,
+    registry: Arc<MediaStreamRegistry>,
+) -> Result<(), String> {
+    let raw = read_http_headers(&mut socket).await?;
+    let text = String::from_utf8_lossy(&raw);
+    let mut lines = text.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("");
+    let target = parts.next().unwrap_or("");
+
+    if method != "GET" && method != "HEAD" {
+        return write_simple_response(&mut socket, "405 Method Not Allowed", "", b"").await;
+    }
+
+    let path_only = target.split('?').next().unwrap_or("");
+    let mut segs = path_only.trim_start_matches('/').splitn(3, '/');
+    let prefix = segs.next().unwrap_or("");
+    let token = segs.next().unwrap_or("");
+    if prefix != "stream" || token.is_empty() {
+        return write_simple_response(&mut socket, "404 Not Found", "", b"").await;
+    }
+
+    let entry = {
+        let map = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        map.iter()
+            .find(|(_, v)| constant_time_eq(&v.token, token))
+            .map(|(id, v)| (id.clone(), v.clone()))
+    };
+
+    let Some((stream_id, stream)) = entry else {
+        return write_simple_response(&mut socket, "404 Not Found", "", b"").await;
+    };
+
+    let mut range_header: Option<&str> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range_header = Some(v.trim());
+                break;
+            }
+        }
+    }
+
+    let total = stream.total_size;
+    let (status, start, end, is_partial) = match parse_range_header(range_header, total) {
+        RangeParseResult::Full => {
+            if total == 0 {
+                let extra = format!("Content-Type: {}\r\nAccept-Ranges: bytes\r\n", stream.mime);
+                return write_simple_response(&mut socket, "200 OK", &extra, b"").await;
+            }
+            ("200 OK", 0, total - 1, false)
+        }
+        RangeParseResult::Partial { start, end } => ("206 Partial Content", start, end, true),
+        RangeParseResult::Invalid => {
+            let extra = format!("Content-Range: bytes */{total}\r\n");
+            return write_simple_response(
+                &mut socket,
+                "416 Range Not Satisfiable",
+                &extra,
+                b"",
+            )
+            .await;
+        }
+    };
+
+    let content_len = end.saturating_sub(start).saturating_add(1);
+    let mut headers = format!(
+        "HTTP/1.1 {status}\r\n\
+         Content-Type: {}\r\n\
+         Content-Length: {content_len}\r\n\
+         Accept-Ranges: bytes\r\n\
+         Cache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Access-Control-Allow-Origin: *\r\n\
+         Connection: close\r\n",
+        stream.mime
+    );
+    if is_partial {
+        headers.push_str(&format!("Content-Range: bytes {start}-{end}/{total}\r\n"));
+    }
+    headers.push_str("\r\n");
+
+    socket
+        .write_all(headers.as_bytes())
+        .await
+        .map_err(|e| format!("write headers failed: {e}"))?;
+    let _ = socket.flush().await;
+
+    if method == "HEAD" {
+        return Ok(());
+    }
+
+    let request_id = random_hex(12)?;
+    let (tx, mut rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    {
+        let mut pending = registry.pending.lock().map_err(|_| "lock poisoned")?;
+        pending.insert(
+            request_id.clone(),
+            PendingRequest {
+                stream_id: stream_id.clone(),
+                tx,
+            },
+        );
+    }
+
+    let _ = registry.app.emit(
+        "teledrive-media-range-request",
+        RangeRequestPayload {
+            request_id: request_id.clone(),
+            stream_id,
+            start,
+            end,
+        },
+    );
+
+    let mut aborted = false;
+    while let Some(chunk) = rx.recv().await {
+        match chunk {
+            StreamChunk::Data(bytes) => {
+                if !bytes.is_empty() && socket.write_all(&bytes).await.is_err() {
+                    aborted = true;
+                    break;
+                }
+            }
+            StreamChunk::Done => break,
+            StreamChunk::Error(_) => {
+                aborted = true;
+                break;
+            }
+        }
+    }
+    let _ = socket.flush().await;
+
+    if let Ok(mut pending) = registry.pending.lock() {
+        pending.remove(&request_id);
+    }
+    if aborted {
+        let _ = registry.app.emit(
+            "teledrive-media-range-cancel",
+            RangeCancelPayload { request_id },
+        );
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn register_media_stream(
+    app: AppHandle,
+    total_size: u64,
+    mime: String,
+    file_name: String,
+) -> Result<RegisteredMediaStream, String> {
+    let registry = ensure_server(&app).await?;
+    let stream_id = random_hex(12)?;
+    let token = random_hex(32)?;
+    let safe_name = sanitize_url_filename(&file_name);
+    let safe_mime = sanitize_mime(&mime);
+
+    {
+        let mut streams = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        streams.insert(
+            stream_id.clone(),
+            StreamEntry {
+                token: token.clone(),
+                total_size,
+                mime: safe_mime,
+            },
+        );
+    }
+
+    let url = format!("http://127.0.0.1:{}/stream/{token}/{safe_name}", registry.port);
+    Ok(RegisteredMediaStream { stream_id, url })
+}
+
+#[tauri::command]
+pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
+    let registry = {
+        let guard = registry_lock().lock().await;
+        guard.clone()
+    };
+    let Some(registry) = registry else {
+        return Ok(());
+    };
+
+    if let Ok(mut streams) = registry.streams.lock() {
+        streams.remove(&stream_id);
+    }
+
+    let cancelled_ids: Vec<(String, mpsc::Sender<StreamChunk>)> = registry
+        .pending
+        .lock()
+        .map(|mut map| {
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, p)| p.stream_id == stream_id)
+                .map(|(k, _)| k.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| map.remove(&id).map(|p| (id, p.tx)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    for (request_id, tx) in cancelled_ids {
+        let _ = tx.try_send(StreamChunk::Error("stream unregistered".to_string()));
+        let _ = registry.app.emit(
+            "teledrive-media-range-cancel",
+            RangeCancelPayload { request_id },
+        );
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "Missing x-request-id header".to_string())?
+        .to_string();
+    let done = request
+        .headers()
+        .get("x-done")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let bytes: Vec<u8> = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Json(_) => Vec::new(),
+    };
+
+    let registry = match current_registry() {
+        Some(reg) => reg,
+        None => {
+            let guard = registry_lock().lock().await;
+            match guard.as_ref().cloned() {
+                Some(reg) => reg,
+                None => return Ok(()),
+            }
+        }
+    };
+    let sender = registry
+        .pending
+        .lock()
+        .ok()
+        .and_then(|m| m.get(&request_id).map(|p| p.tx.clone()));
+    let Some(tx) = sender else {
+        return Ok(());
+    };
+
+    if !bytes.is_empty() && tx.send(StreamChunk::Data(bytes)).await.is_err() {
+        return Err("client disconnected".to_string());
+    }
+    if done {
+        let _ = tx.send(StreamChunk::Done).await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn push_media_stream_error(request_id: String, message: String) -> Result<(), String> {
+    let registry = {
+        let guard = registry_lock().lock().await;
+        guard.clone()
+    };
+    let Some(registry) = registry else {
+        return Ok(());
+    };
+    let removed = registry
+        .pending
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(&request_id));
+    if let Some(pending) = removed {
+        let _ = pending.tx.try_send(StreamChunk::Error(message));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_standard_ranges() {
+        assert_eq!(parse_range_header(None, 1000), RangeParseResult::Full);
+        assert_eq!(
+            parse_range_header(Some("bytes=0-1023"), 1000),
+            RangeParseResult::Partial { start: 0, end: 999 }
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=500-"), 1000),
+            RangeParseResult::Partial {
+                start: 500,
+                end: 999
+            }
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=-200"), 1000),
+            RangeParseResult::Partial {
+                start: 800,
+                end: 999
+            }
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=-5000"), 1000),
+            RangeParseResult::Partial { start: 0, end: 999 }
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_oob_ranges() {
+        assert_eq!(
+            parse_range_header(Some("bytes=1000-1200"), 1000),
+            RangeParseResult::Invalid
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=200-100"), 1000),
+            RangeParseResult::Invalid
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=0-10,20-30"), 1000),
+            RangeParseResult::Invalid
+        );
+        assert_eq!(
+            parse_range_header(Some("items=0-5"), 1000),
+            RangeParseResult::Invalid
+        );
+        assert_eq!(
+            parse_range_header(Some("bytes=0-1"), 0),
+            RangeParseResult::Invalid
+        );
+    }
+
+    #[test]
+    fn sanitizes_filenames_and_checks_tokens() {
+        assert_eq!(sanitize_url_filename("My Movie (4K)!.mp4"), "MyMovie4K.mp4");
+        assert_eq!(sanitize_url_filename("///"), "media.bin");
+        assert!(constant_time_eq("abc123", "abc123"));
+        assert!(!constant_time_eq("abc123", "abc124"));
+        assert!(!constant_time_eq("abc", "abcd"));
+    }
+}

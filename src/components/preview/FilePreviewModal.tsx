@@ -69,6 +69,10 @@ import {
   isHashedUploadResult,
   uploadFileToTelegram,
 } from "@/lib/telegram/uploader";
+import {
+  canUseLoopbackMediaStream,
+  startLoopbackMediaStream,
+} from "@/lib/telegram/mediaStreamBridge";
 import { EncryptionError } from "@/lib/secure/e2ee";
 import { getFileMessageIds } from "@/lib/files/segmentHelpers";
 import { enqueueSave } from "@/lib/storage/indexQueue";
@@ -269,6 +273,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const pdfBufferRef                            = useRef<Uint8Array | null>(null);
   const fileBufferRef                           = useRef<Uint8Array | null>(null);
   const cachedMediaPathRef                      = useRef<string | null>(null);
+  const mediaStreamDisposeRef                   = useRef<(() => Promise<void>) | null>(null);
   const mediaBlobRetryRef                       = useRef(0);
   const imageBlobRetryRef                       = useRef(false);
   const [pdfData, setPdfData]                   = useState<Uint8Array | null>(null);
@@ -745,6 +750,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       pdfBufferRef.current = null;
       fileBufferRef.current = null;
       cachedMediaPathRef.current = null;
+      if (mediaStreamDisposeRef.current) {
+        const prevDispose = mediaStreamDisposeRef.current;
+        mediaStreamDisposeRef.current = null;
+        void prevDispose();
+      }
       mediaBlobRetryRef.current = 0;
       imageBlobRetryRef.current = false;
       setPdfData(null);
@@ -816,6 +826,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       pdfBufferRef.current = null;
       fileBufferRef.current = null;
       cachedMediaPathRef.current = null;
+      if (mediaStreamDisposeRef.current) {
+        const prevDispose = mediaStreamDisposeRef.current;
+        mediaStreamDisposeRef.current = null;
+        void prevDispose();
+      }
       mediaBlobRetryRef.current = 0;
       imageBlobRetryRef.current = false;
       setPdfData(null);
@@ -886,15 +901,65 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           return;
         }
 
-        // 2. Stream videos & audio directly to disk cache on Tauri and serve via
-        //    asset:// HTTP 206 byte-range requests instead of buffering giant media
-        //    files into JS/Blob RAM.
+        // 2. On Tauri, serve cached/offline media via asset://, or stream unencrypted
+        //    single-message media immediately via the loopback HTTP 206 Range server
+        //    (so large videos seek & play without waiting for a full download).
         if (isVideoFile || isAudioFile) {
           if (isTauri) {
-            const localPath = await streamToPreviewCache(file);
+            let localPath: string | null = null;
+            if (file.offline && (await isCachedOffline(file.id))) {
+              localPath = await getOfflineFilePath(file.id);
+            } else {
+              const safeName = file.name.replace(/[/\\?%*:|"<>]/g, "_").trim() || "preview.bin";
+              const cacheKey = `${file.id}_${safeName}`;
+              const expectedPlainSize = file.enc?.plainSize ?? file.size;
+              localPath = await invoke<string | null>("check_preview_cache", {
+                fileName: cacheKey,
+                expectedSize: expectedPlainSize > 0 ? expectedPlainSize : null,
+              }).catch(() => null);
+            }
+
             if (!current || abortController.signal.aborted) return;
-            cachedMediaPathRef.current = localPath;
-            const assetUrl = convertFileSrc(localPath);
+
+            if (localPath) {
+              setProgress(100);
+              cachedMediaPathRef.current = localPath;
+              const assetUrl = convertFileSrc(localPath);
+              setContentUrl((prev) => {
+                revokeIfBlob(prev);
+                return assetUrl;
+              });
+              return;
+            }
+
+            if (canUseLoopbackMediaStream(file, true)) {
+              try {
+                const mediaMime = getMediaMimeType(
+                  file.name,
+                  file.mime,
+                  isVideoFile ? "video" : "audio"
+                );
+                const stream = await startLoopbackMediaStream(file, mediaMime);
+                if (!current || abortController.signal.aborted) {
+                  void stream.dispose();
+                  return;
+                }
+                mediaStreamDisposeRef.current = stream.dispose;
+                setProgress(100);
+                setContentUrl((prev) => {
+                  revokeIfBlob(prev);
+                  return stream.url;
+                });
+                return;
+              } catch (streamErr) {
+                logger.warn("[FilePreviewModal] Loopback stream unavailable, falling back to cache:", streamErr);
+              }
+            }
+
+            const streamedPath = await streamToPreviewCache(file);
+            if (!current || abortController.signal.aborted) return;
+            cachedMediaPathRef.current = streamedPath;
+            const assetUrl = convertFileSrc(streamedPath);
             setContentUrl((prev) => {
               revokeIfBlob(prev);
               return assetUrl;
@@ -1200,6 +1265,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     return () => {
       current = false;
       abortController.abort();
+      if (mediaStreamDisposeRef.current) {
+        const prevDispose = mediaStreamDisposeRef.current;
+        mediaStreamDisposeRef.current = null;
+        void prevDispose();
+      }
     };
   }, [file]);
 
