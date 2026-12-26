@@ -1,4 +1,4 @@
-import { Gauge, Info } from "lucide-react";
+import { Check, Gauge, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
 import { cn } from "@/lib/utils";
@@ -65,26 +65,43 @@ export default function NetworkSection() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div
+          role="radiogroup"
+          aria-label={t("network.parallelUploads.title", "Parallel Uploads")}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+        >
           {UPLOAD_MODES.map((opt) => {
             const active = uploadConcurrencyMode === opt.value;
             return (
               <button
                 key={opt.value}
                 type="button"
-                aria-pressed={active}
+                role="radio"
+                aria-checked={active}
                 onClick={() => setUploadConcurrencyMode(opt.value)}
                 className={cn(
-                  "p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                  "p-3.5 rounded-xl border text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   active
-                    ? "border-[#0B57D0] bg-[#E8F0FE]/40 dark:bg-[#0B57D0]/15 dark:border-[#8ab4f8]"
+                    ? "border-[#0B57D0] bg-[#E8F0FE]/40 dark:bg-[#0B57D0]/15 dark:border-[#8ab4f8] shadow-xs"
                     : "border-slate-200/80 dark:border-white/[0.08] bg-slate-50/40 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/[0.15]"
                 )}
               >
-                <div className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
-                  {t(opt.labelKey, opt.fallbackLabel)}
+                <div className="flex items-center justify-between gap-2">
+                  <span className={cn("text-xs font-semibold", active ? "text-[#001D35] dark:text-[#C2E7FF]" : "text-[#1F1F1F] dark:text-[#E3E3E3]")}>
+                    {t(opt.labelKey, opt.fallbackLabel)}
+                  </span>
+                  <span
+                    className={cn(
+                      "h-4 w-4 rounded-full flex items-center justify-center shrink-0 transition-colors",
+                      active
+                        ? "bg-[#0B57D0] text-white dark:bg-[#1a73e8]"
+                        : "border border-slate-300 dark:border-white/[0.12]"
+                    )}
+                  >
+                    {active && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                  </span>
                 </div>
-                <div className="text-[11px] text-[#747775] dark:text-[#8E918F] mt-1">
+                <div className="text-[11px] text-[#747775] dark:text-[#8E918F] mt-1 tabular-nums leading-relaxed">
                   {t(opt.descKey, opt.fallbackDesc)}
                 </div>
               </button>

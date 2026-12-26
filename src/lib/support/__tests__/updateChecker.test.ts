@@ -82,13 +82,13 @@ describe("updateChecker - semver parser & comparison", () => {
       // Second call (SourceForge) succeeds
       .mockResolvedValueOnce({
         ok: true,
-        text: async () => `<rss><channel><item><title>/v0.1.7/teledrive.dmg</title></item></channel></rss>`,
+        text: async () => `<rss><channel><item><title>/v0.1.8/teledrive.dmg</title></item></channel></rss>`,
       });
 
     const result = await checkForUpdates("0.1.5", mockFetch as any);
     expect(result.success).toBe(true);
     expect(result.hasUpdate).toBe(true);
-    expect(result.latestVersion).toBe("0.1.7");
+    expect(result.latestVersion).toBe("0.1.8");
   });
 
   it("handles offline state gracefully", async () => {

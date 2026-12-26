@@ -1908,44 +1908,81 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                   {t("browser.emptyTrashButton")}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-pressed={trashViewMode === "tree"}
-                  onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
-                  className={cn(
-                    "h-9 w-9 rounded-full cursor-pointer",
-                    trashViewMode === "tree"
-                      ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
-                      : "hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
-                  )}
-                  title={t("browser.switchToTreeView", "Switch to tree view")}
-                  aria-label={t("browser.switchToTreeView", "Switch to tree view")}
+                <div
+                  role="group"
+                  aria-label={t("browser.header.trash")}
+                  className="inline-flex items-center p-0.5 rounded-full bg-[#f0f4f9] dark:bg-[#161719] border border-slate-200/80 dark:border-white/[0.06]"
                 >
-                  <FolderTree className="h-4.5 w-4.5" />
-                </Button>
+                  <button
+                    type="button"
+                    aria-pressed={trashViewMode === "tree"}
+                    onClick={() => setTrashViewMode("tree")}
+                    title={t("browser.switchToTreeView", "Switch to tree view")}
+                    aria-label={t("browser.switchToTreeView", "Switch to tree view")}
+                    className={cn(
+                      "h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                      trashViewMode === "tree"
+                        ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                        : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
+                    )}
+                  >
+                    <FolderTree className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={trashViewMode === "flat" && viewMode === "list"}
+                    onClick={() => {
+                      setTrashViewMode("flat");
+                      setViewMode("list");
+                    }}
+                    title={t("browser.switchToListView")}
+                    aria-label={t("browser.switchToListView")}
+                    className={cn(
+                      "h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                      trashViewMode === "flat" && viewMode === "list"
+                        ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                        : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
+                    )}
+                  >
+                    <List className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={trashViewMode === "flat" && viewMode === "grid"}
+                    onClick={() => {
+                      setTrashViewMode("flat");
+                      setViewMode("grid");
+                    }}
+                    title={t("browser.switchToGridView")}
+                    aria-label={t("browser.switchToGridView")}
+                    className={cn(
+                      "h-8 w-8 rounded-full flex items-center justify-center cursor-pointer transition-colors border-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                      trashViewMode === "flat" && viewMode === "grid"
+                        ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                        : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
+                    )}
+                  >
+                    <Grid className="h-4 w-4" />
+                  </button>
+                </div>
               </>
             )}
 
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                if (mode === "trash" && trashViewMode === "tree") {
-                  setTrashViewMode("flat");
-                } else {
-                  setViewMode(viewMode === "grid" ? "list" : "grid");
-                }
-              }}
-              className="h-9 w-9 rounded-full hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer"
-              title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
-            >
-              {viewMode === "grid" ? (
-                <List className="h-4.5 w-4.5" />
-              ) : (
-                <Grid className="h-4.5 w-4.5" />
-              )}
-            </Button>
+            {!(mode === "trash" && displayFiles.length > 0) && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
+                className="h-9 w-9 rounded-full hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer"
+                title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
+              >
+                {viewMode === "grid" ? (
+                  <List className="h-4.5 w-4.5" />
+                ) : (
+                  <Grid className="h-4.5 w-4.5" />
+                )}
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -2204,9 +2241,28 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 }
               }}
               className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
-              title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
+              title={
+                mode === "trash" && trashViewMode === "tree"
+                  ? viewMode === "grid"
+                    ? t("browser.switchToGridView")
+                    : t("browser.switchToListView")
+                  : viewMode === "grid"
+                    ? t("browser.switchToListView")
+                    : t("browser.switchToGridView")
+              }
+              aria-label={
+                mode === "trash" && trashViewMode === "tree"
+                  ? viewMode === "grid"
+                    ? t("browser.switchToGridView")
+                    : t("browser.switchToListView")
+                  : viewMode === "grid"
+                    ? t("browser.switchToListView")
+                    : t("browser.switchToGridView")
+              }
             >
-              {viewMode === "grid" ? (
+              {mode === "trash" && trashViewMode === "tree" ? (
+                viewMode === "grid" ? <Grid className="h-4 w-4" /> : <List className="h-4 w-4" />
+              ) : viewMode === "grid" ? (
                 <List className="h-4 w-4" />
               ) : (
                 <Grid className="h-4 w-4" />
