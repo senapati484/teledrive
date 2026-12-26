@@ -1,9 +1,37 @@
-import { Info } from "lucide-react";
+import { Gauge, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
+import { cn } from "@/lib/utils";
+import { useUIStore, type UploadConcurrencyMode } from "@/stores/uiStore";
+
+const UPLOAD_MODES: { value: UploadConcurrencyMode; labelKey: string; descKey: string; fallbackLabel: string; fallbackDesc: string }[] = [
+  {
+    value: "conservative",
+    labelKey: "network.parallelUploads.conservative.label",
+    descKey: "network.parallelUploads.conservative.description",
+    fallbackLabel: "Conservative",
+    fallbackDesc: "1 large / 2 small files · 2 chunks",
+  },
+  {
+    value: "balanced",
+    labelKey: "network.parallelUploads.balanced.label",
+    descKey: "network.parallelUploads.balanced.description",
+    fallbackLabel: "Balanced",
+    fallbackDesc: "1 large / 4 small files · 4 chunks (Default)",
+  },
+  {
+    value: "fast",
+    labelKey: "network.parallelUploads.fast.label",
+    descKey: "network.parallelUploads.fast.description",
+    fallbackLabel: "Fast",
+    fallbackDesc: "2 large / 6 small files · 8 chunks",
+  },
+];
 
 export default function NetworkSection() {
   const { t } = useTranslation("settings");
+  const uploadConcurrencyMode = useUIStore((s) => s.uploadConcurrencyMode);
+  const setUploadConcurrencyMode = useUIStore((s) => s.setUploadConcurrencyMode);
 
   return (
     <div className="space-y-6 select-none">
@@ -17,6 +45,52 @@ export default function NetworkSection() {
             "Configure an MTProto, SOCKS5, or HTTP proxy when Telegram direct connections are restricted in your region."
           )}
         </p>
+      </div>
+
+      <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">
+            <Gauge className="h-4.5 w-4.5" />
+          </div>
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              {t("network.parallelUploads.title", "Parallel Uploads")}
+            </h3>
+            <p className="text-xs text-[#747775] dark:text-[#8E918F]">
+              {t(
+                "network.parallelUploads.description",
+                "Balance upload speed against Telegram rate limits. Adaptive FLOOD_WAIT backoff stays active in all modes."
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          {UPLOAD_MODES.map((opt) => {
+            const active = uploadConcurrencyMode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setUploadConcurrencyMode(opt.value)}
+                className={cn(
+                  "p-3.5 rounded-xl border text-left transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                  active
+                    ? "border-[#0B57D0] bg-[#E8F0FE]/40 dark:bg-[#0B57D0]/15 dark:border-[#8ab4f8]"
+                    : "border-slate-200/80 dark:border-white/[0.08] bg-slate-50/40 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/[0.15]"
+                )}
+              >
+                <div className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  {t(opt.labelKey, opt.fallbackLabel)}
+                </div>
+                <div className="text-[11px] text-[#747775] dark:text-[#8E918F] mt-1">
+                  {t(opt.descKey, opt.fallbackDesc)}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs animate-fade-in">

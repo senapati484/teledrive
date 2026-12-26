@@ -531,6 +531,22 @@
     "dialogTitle": "Telegram Proxy Setup",
     "description": "Configure an MTProto, SOCKS5, or HTTP proxy when Telegram direct connections are restricted in your region.",
     "autoFallbackNote": "When no custom proxy is set, TeleDrive automatically falls back between Telegram WebSocket, direct MTProto TCP, and system SOCKS5/HTTP proxies.",
+    "parallelUploads": {
+      "title": "Parallel Uploads",
+      "description": "Balance upload speed against Telegram rate limits. Adaptive FLOOD_WAIT backoff stays active in all modes.",
+      "conservative": {
+        "label": "Conservative",
+        "description": "1 large / 2 small files · 2 chunks"
+      },
+      "balanced": {
+        "label": "Balanced",
+        "description": "1 large / 4 small files · 4 chunks (Default)"
+      },
+      "fast": {
+        "label": "Fast",
+        "description": "2 large / 6 small files · 8 chunks"
+      }
+    },
     "desktopOnlyHint": "Custom MTProto / SOCKS5 proxy tunnels require the native TeleDrive app (Desktop, Android, or iOS).",
     "status": {
       "direct": "Direct / Automatic Route",

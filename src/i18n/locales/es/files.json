@@ -106,6 +106,20 @@
     "emptyTrashButton": "Vaciar papelera",
     "switchToListView": "Cambiar a vista de lista",
     "switchToGridView": "Cambiar a vista de cuadrícula",
+    "switchToTreeView": "Cambiar a vista de árbol",
+    "trashTree": {
+      "originalLocation": "Carpeta original",
+      "backupBadge": "Copia de seguridad",
+      "expandAll": "Expandir todo",
+      "collapseAll": "Contraer todo",
+      "expandFolder": "Expandir {{name}}",
+      "collapseFolder": "Contraer {{name}}",
+      "itemCount_one": "{{count}} elemento",
+      "itemCount_other": "{{count}} elementos",
+      "restoreAll": "Restaurar todo",
+      "deleteAll": "Eliminar todo permanentemente",
+      "emptyFolder": "No hay elementos en la papelera"
+    },
     "backupsBanner": {
       "title": "Las copias de seguridad son de solo lectura.",
       "description": "Para cambiar las carpetas respaldadas, abre <settingsPath>Ajustes → Copia de seguridad del dispositivo</settingsPath>."

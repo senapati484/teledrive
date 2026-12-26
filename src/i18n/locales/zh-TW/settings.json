@@ -481,6 +481,22 @@
     "dialogTitle": "Telegram 代理設定",
     "description": "當所在地區限制直接連線至 Telegram 時，可設定 MTProto、SOCKS5 或 HTTP 代理。",
     "autoFallbackNote": "未設定自訂代理時，TeleDrive 會在 Telegram WebSocket、直連 MTProto TCP 與系統 SOCKS5/HTTP 代理間自動切換。",
+    "parallelUploads": {
+      "title": "平行上傳",
+      "description": "在上傳速度與 Telegram 速率限制之間取得平衡。所有模式下均啟用自適應 FLOOD_WAIT 退避。",
+      "conservative": {
+        "label": "保守",
+        "description": "1 個大檔案 / 2 個小檔案 · 2 個分片"
+      },
+      "balanced": {
+        "label": "均衡",
+        "description": "1 個大檔案 / 4 個小檔案 · 4 個分片（預設）"
+      },
+      "fast": {
+        "label": "快速",
+        "description": "2 個大檔案 / 6 個小檔案 · 8 個分片"
+      }
+    },
     "desktopOnlyHint": "自訂代理通道需使用原生 TeleDrive 應用程式（桌面、Android 或 iOS）。",
     "status": {
       "direct": "直連 / 自動路由",

@@ -113,6 +113,20 @@
     "emptyTrashButton": "Esvaziar lixeira",
     "switchToListView": "Mudar para visualização em lista",
     "switchToGridView": "Mudar para visualização em grade",
+    "switchToTreeView": "Mudar para visualização em árvore",
+    "trashTree": {
+      "originalLocation": "Pasta original",
+      "backupBadge": "Backup",
+      "expandAll": "Expandir tudo",
+      "collapseAll": "Recolher tudo",
+      "expandFolder": "Expandir {{name}}",
+      "collapseFolder": "Recolher {{name}}",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} itens",
+      "restoreAll": "Restaurar tudo",
+      "deleteAll": "Excluir tudo permanentemente",
+      "emptyFolder": "Nenhum item na lixeira"
+    },
     "backupsBanner": {
       "title": "Os backups são somente leitura.",
       "description": "Para mudar quais pastas entram no backup, abra <settingsPath>Configurações → Backup do dispositivo</settingsPath>."

@@ -13,6 +13,7 @@ import {
   Folder,
   FolderInput,
   FolderPlus,
+  FolderTree,
   RotateCcw,
   ArrowUpDown,
   Eye,
@@ -78,6 +79,8 @@ import {
 import { downloadSelectionAsZip } from "@/lib/telegram/zipDownloader";
 import { useFileBrowserDragAndDrop } from "@/hooks/useFileBrowserDragAndDrop";
 import { EmptyState } from "./EmptyState";
+import { TrashTreeView } from "./TrashTreeView";
+import { filterTrashItems } from "@/lib/files/trashTree";
 import { collapseDuplicateFolders, dedupeByContentKey, dedupeByMessageId, folderIdForPath } from "@/lib/storage/metadataStore";
 import { isBackupItem, BACKUP_ROOT, BACKUP_ROOT_PREFIX } from "@/lib/backup/visibility";
 import { toast } from "sonner";
@@ -822,6 +825,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   const {
     viewMode,
     setViewMode,
+    trashViewMode,
+    setTrashViewMode,
     sortBy,
     setSortBy,
     filterType,
@@ -1075,15 +1080,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       case "recent":
         return dedupedActiveFiles;
       case "trash":
-        // Trash bypasses `activeFiles` (it deliberately keeps trashed
-        // items), so apply the backup-exclusion filter inline to keep
-        // the leak-stop uniform across modes. The `mode === "backups"`
-        // branch below handles its own slice, so by construction this
-        // case only runs when the user is on the Trash view, where
-        // backups should still be hidden.
-        return files.filter(
-          (file) => file.trashed && !isBackupItem(file),
-        );
+        // Include deleted Device Backup files and folders so Trash matches
+        // the Trash sidebar badge count, storage stats, and Empty Trash (#253).
+        return filterTrashItems(files);
       case "archived":
         return files.filter((file) => file.archived && !file.trashed);
       case "backups":
@@ -1739,6 +1738,16 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     clearSelection();
   };
 
+  const handleRestoreIds = useCallback(async (ids: string[]) => {
+    await restoreMultipleFromTrash(ids);
+    clearSelection();
+  }, [restoreMultipleFromTrash, clearSelection]);
+
+  const handleDeleteIds = useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+    setBulkDeleteDialogOpen(true);
+  }, [setSelectedIds]);
+
   const handleBulkDelete = () => {
     setBulkDeleteDialogOpen(true);
   };
@@ -1889,21 +1898,45 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             )}
 
             {mode === "trash" && displayFiles.length > 0 && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEmptyTrashDialogOpen(true)}
-                className="h-8.5 rounded-full text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 font-medium cursor-pointer mr-1"
-              >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                {t("browser.emptyTrashButton")}
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEmptyTrashDialogOpen(true)}
+                  className="h-8.5 rounded-full text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 font-medium cursor-pointer mr-1"
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {t("browser.emptyTrashButton")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-pressed={trashViewMode === "tree"}
+                  onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
+                  className={cn(
+                    "h-9 w-9 rounded-full cursor-pointer",
+                    trashViewMode === "tree"
+                      ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                      : "hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
+                  )}
+                  title={t("browser.switchToTreeView", "Switch to tree view")}
+                  aria-label={t("browser.switchToTreeView", "Switch to tree view")}
+                >
+                  <FolderTree className="h-4.5 w-4.5" />
+                </Button>
+              </>
             )}
 
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
+              onClick={() => {
+                if (mode === "trash" && trashViewMode === "tree") {
+                  setTrashViewMode("flat");
+                } else {
+                  setViewMode(viewMode === "grid" ? "list" : "grid");
+                }
+              }}
               className="h-9 w-9 rounded-full hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer"
               title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
             >
@@ -2141,11 +2174,35 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           )}
 
           {/* ViewMode toggle button on mobile */}
+          {isMobile && mode === "trash" && displayFiles.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-pressed={trashViewMode === "tree"}
+              onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
+              className={cn(
+                "h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] cursor-pointer shrink-0",
+                trashViewMode === "tree"
+                  ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] border-transparent"
+                  : "hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
+              )}
+              title={t("browser.switchToTreeView", "Switch to tree view")}
+              aria-label={t("browser.switchToTreeView", "Switch to tree view")}
+            >
+              <FolderTree className="h-4 w-4" />
+            </Button>
+          )}
           {isMobile && (
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
+              onClick={() => {
+                if (mode === "trash" && trashViewMode === "tree") {
+                  setTrashViewMode("flat");
+                } else {
+                  setViewMode(viewMode === "grid" ? "list" : "grid");
+                }
+              }}
               className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
               title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
             >
@@ -2177,6 +2234,20 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         </div>
       ) : displayFiles.length === 0 ? (
         renderEmptyState()
+      ) : mode === "trash" && trashViewMode === "tree" ? (
+        <TrashTreeView
+          items={displayFiles}
+          sortBy={activeSortBy}
+          selectedIds={selectedIds}
+          selectedIdsSet={selectedIdsSet}
+          onSetSelectedIds={setSelectedIds}
+          onRestoreItem={restoreFromTrash}
+          onDeleteItem={setDeleteTarget}
+          onRestoreIds={handleRestoreIds}
+          onDeleteIds={handleDeleteIds}
+          formatSize={formatFileSize}
+          formatDate={(ts) => formatShortDate(ts, i18n.language)}
+        />
       ) : viewMode === "grid" ? (
         /* GRID VIEW */
         <div

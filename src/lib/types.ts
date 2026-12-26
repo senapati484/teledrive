@@ -69,7 +69,7 @@ export interface UploadItem {
   name: string;
   size: number;
   progress: number;
-  status: 'pending' | 'uploading' | 'done' | 'error';
+  status: 'pending' | 'uploading' | 'paused' | 'done' | 'error' | 'cancelled';
   file?: SelectedFile | File;
   folderPath?: string;
   error?: string;

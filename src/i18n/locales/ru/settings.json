@@ -481,6 +481,22 @@
     "dialogTitle": "Настройка прокси Telegram",
     "description": "Укажите прокси MTProto, SOCKS5 или HTTP, если прямое подключение к Telegram ограничено в вашем регионе.",
     "autoFallbackNote": "Без пользовательского прокси TeleDrive автоматически переключается между WebSocket, прямым MTProto TCP и системным SOCKS5/HTTP.",
+    "parallelUploads": {
+      "title": "Параллельные загрузки",
+      "description": "Баланс между скоростью загрузки и лимитами Telegram. Адаптивная пауза FLOOD_WAIT активна во всех режимах.",
+      "conservative": {
+        "label": "Консервативный",
+        "description": "1 большой / 2 малых файла · 2 части"
+      },
+      "balanced": {
+        "label": "Сбалансированный",
+        "description": "1 большой / 4 малых файла · 4 части (По умолчанию)"
+      },
+      "fast": {
+        "label": "Быстрый",
+        "description": "2 больших / 6 малых файлов · 8 частей"
+      }
+    },
     "desktopOnlyHint": "Пользовательские прокси работают только в нативном приложении TeleDrive.",
     "status": {
       "direct": "Прямое / автоподключение",

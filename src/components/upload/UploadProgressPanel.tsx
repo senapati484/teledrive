@@ -18,7 +18,15 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
-import { retryAllFailedUploads, retryUploadItem } from "@/lib/upload/uploadManager";
+import {
+  cancelUploadItem,
+  pauseAllUploads,
+  pauseUploadItem,
+  resumeAllUploads,
+  resumeUploadItem,
+  retryAllFailedUploads,
+  retryUploadItem,
+} from "@/lib/upload/uploadManager";
 import {
   cancelDownload,
   downloadFileFromTelegram,
@@ -114,6 +122,12 @@ export function UploadProgressPanel() {
   const uploadingCount = uploadQueue.filter(
     (item) => item.status === "uploading"
   ).length;
+  const uploadPendingCount = uploadQueue.filter(
+    (item) => item.status === "pending"
+  ).length;
+  const uploadPausedCount = uploadQueue.filter(
+    (item) => item.status === "paused"
+  ).length;
   const activeDownloads = downloads.filter(
     (item) =>
       item.status === "downloading" ||
@@ -129,14 +143,27 @@ export function UploadProgressPanel() {
     (item) => item.status === "error"
   ).length;
 
-  const activeCount = uploadingCount + activeDownloads.length;
+  const activeCount =
+    uploadingCount +
+    downloads.filter(
+      (item) => item.status === "downloading" || item.status === "saving"
+    ).length;
+  const pausedCount =
+    uploadPausedCount +
+    downloads.filter((item) => item.status === "paused").length;
   const doneCount = uploadDone + downloadDone;
   const errorCount = uploadError + downloadError;
   const totalCount = uploadQueue.length + downloads.length;
 
-  const isAllFinished = doneCount + errorCount + downloads.filter(
-    (item) => item.status === "cancelled"
-  ).length === totalCount;
+  const isAllFinished =
+    pausedCount === 0 &&
+    uploadPendingCount === 0 &&
+    activeCount === 0 &&
+    doneCount +
+      errorCount +
+      uploadQueue.filter((item) => item.status === "cancelled").length +
+      downloads.filter((item) => item.status === "cancelled").length ===
+      totalCount;
 
   const progressItems = [
     ...uploadQueue.map((item) => (item.status === "done" ? 100 : item.progress)),
@@ -152,7 +179,7 @@ export function UploadProgressPanel() {
     : 0;
 
   const handleClose = () => {
-    const hasActive = activeCount > 0;
+    const hasActive = activeCount > 0 || activeDownloads.length > 0 || uploadPausedCount > 0;
     clearQueue();
     clearFinishedDownloads();
     if (!hasActive) setIsVisible(false);
@@ -181,13 +208,15 @@ export function UploadProgressPanel() {
             ) : (
               <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             )
+          ) : activeCount === 0 && pausedCount > 0 ? (
+            <Pause className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
           ) : isMinimized ? (
             <CircularProgress value={overallProgressPercent} />
           ) : (
             <Loader2 className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] animate-spin shrink-0" />
           )}
           <span className="text-xs font-medium truncate pr-2">
-            {activeCount > 0
+            {activeCount > 0 || uploadPendingCount > 0
               ? totalCount > 1
                 ? t("transfers.batchActive", {
                     done: doneCount,
@@ -195,10 +224,15 @@ export function UploadProgressPanel() {
                     percent: overallProgressPercent,
                     defaultValue: `Uploading {{done}}/{{total}} ({{percent}}%)`,
                   })
-                : t("transfers.active", { count: activeCount })
-              : errorCount > 0
-                ? t("transfers.failed", { count: errorCount })
-                : t("transfers.complete", { count: doneCount })}
+                : t("transfers.active", { count: Math.max(1, activeCount) })
+              : pausedCount > 0
+                ? t("transfers.pausedSummary", {
+                    count: pausedCount,
+                    defaultValue: `${pausedCount} transfer${pausedCount === 1 ? "" : "s"} paused`,
+                  })
+                : errorCount > 0
+                  ? t("transfers.failed", { count: errorCount })
+                  : t("transfers.complete", { count: doneCount })}
           </span>
         </div>
 
@@ -412,15 +446,18 @@ export function UploadProgressPanel() {
             const MAX_VISIBLE_UPLOAD_ROWS = 60;
             const prioritized = [
               ...uploadQueue.filter((i) => i.status === "uploading"),
+              ...uploadQueue.filter((i) => i.status === "paused"),
               ...uploadQueue.filter((i) => i.status === "error"),
               ...uploadQueue.filter((i) => i.status === "pending"),
               ...uploadQueue.filter((i) => i.status === "done"),
             ];
             const visibleUploads = prioritized.slice(0, MAX_VISIBLE_UPLOAD_ROWS);
             const hiddenUploadCount = Math.max(0, prioritized.length - visibleUploads.length);
+            const canPauseAll = uploadingCount + uploadPendingCount > 0;
+            const canResumeAll = uploadPausedCount > 0;
             return (
               <>
-                <div className="px-3.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
+                <div className="px-3.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-[10px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f]">
                     {uploadQueue.length > 1
                       ? t("transfers.uploadsBatchHeader", {
@@ -430,21 +467,43 @@ export function UploadProgressPanel() {
                         })
                       : t("transfers.uploads")}
                   </span>
-                  {uploadError > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => retryAllFailedUploads()}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      <span>
-                        {t("upload.retryAllFailed", {
-                          count: uploadError,
-                          defaultValue: `Retry failed (${uploadError})`,
-                        })}
-                      </span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2.5">
+                    {canPauseAll && (
+                      <button
+                        type="button"
+                        onClick={() => pauseAllUploads()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 rounded"
+                      >
+                        <Pause className="h-3 w-3" />
+                        <span>{t("upload.pauseAll", "Pause all")}</span>
+                      </button>
+                    )}
+                    {canResumeAll && (
+                      <button
+                        type="button"
+                        onClick={() => resumeAllUploads()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 rounded"
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>{t("upload.resumeAll", "Resume all")}</span>
+                      </button>
+                    )}
+                    {uploadError > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => retryAllFailedUploads()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0"
+                      >
+                        <RefreshCw className="h-3 w-3" />
+                        <span>
+                          {t("upload.retryAllFailed", {
+                            count: uploadError,
+                            defaultValue: `Retry failed (${uploadError})`,
+                          })}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {uploadQueue.length > 1 && uploadingCount > 0 && (
                   <div className="px-3.5 pb-2 border-b border-slate-100 dark:border-white/[0.03]">
@@ -454,107 +513,161 @@ export function UploadProgressPanel() {
                     />
                   </div>
                 )}
-                {visibleUploads.map((item) => (
-                  <div
-                    key={item.id}
-                    className="relative flex flex-col gap-1.5 p-3.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Upload className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
-                        <div className="min-w-0">
-                          <span className="block text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate pr-2">
-                            {item.name}
-                          </span>
-                          {item.folderPath && item.folderPath !== "/" && (
-                            <span className="block text-[10px] text-[#747775] dark:text-[#8e918f] truncate pr-2">
-                              {item.folderPath}
+                {visibleUploads.map((item) => {
+                  const isActiveOrQueued =
+                    item.status === "uploading" ||
+                    item.status === "pending" ||
+                    item.status === "paused";
+                  return (
+                    <div
+                      key={item.id}
+                      className="relative flex flex-col gap-1.5 p-3.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Upload className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+                          <div className="min-w-0">
+                            <span className="block text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate pr-2">
+                              {item.name}
                             </span>
+                            {item.folderPath && item.folderPath !== "/" && (
+                              <span className="block text-[10px] text-[#747775] dark:text-[#8e918f] truncate pr-2">
+                                {item.folderPath}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {item.status === "done" && (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                          )}
+                          {item.status === "error" && (
+                            <span title={item.error}>
+                              <XCircle className="h-4 w-4 text-red-500" />
+                            </span>
+                          )}
+                          {(item.status === "uploading" || item.status === "paused") && (
+                            <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] mr-1">
+                              {item.progress}%
+                            </span>
+                          )}
+                          {item.status === "pending" && (
+                            <span className="text-[10px] text-[#444746] dark:text-[#c4c7c5] font-medium bg-[#f0f4f9] dark:bg-[#161719] border dark:border-white/[0.04] px-2 py-0.5 rounded-full mr-1">
+                              {t("upload.queued")}
+                            </span>
+                          )}
+
+                          {item.status === "error" && (
+                            <button
+                              type="button"
+                              onClick={() => retryUploadItem(item.id)}
+                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                              title={t("upload.retry")}
+                              aria-label={t("upload.retry")}
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+
+                          {isActiveOrQueued && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                item.status === "paused"
+                                  ? resumeUploadItem(item.id)
+                                  : pauseUploadItem(item.id)
+                              }
+                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40"
+                              title={
+                                item.status === "paused"
+                                  ? t("upload.resume", "Resume upload")
+                                  : t("upload.pause", "Pause upload")
+                              }
+                              aria-label={
+                                item.status === "paused"
+                                  ? t("upload.resume", "Resume upload")
+                                  : t("upload.pause", "Pause upload")
+                              }
+                            >
+                              {item.status === "paused" ? (
+                                <Play className="h-3.5 w-3.5" />
+                              ) : (
+                                <Pause className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+
+                          {isActiveOrQueued ? (
+                            <button
+                              type="button"
+                              onClick={() => cancelUploadItem(item.id)}
+                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40"
+                              title={t("upload.cancel", "Cancel upload")}
+                              aria-label={t("upload.cancel", "Cancel upload")}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => removeFromQueue(item.id)}
+                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                              title={t("upload.remove") || "Remove"}
+                              aria-label={t("upload.remove") || "Remove"}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
                           )}
                         </div>
                       </div>
 
-                      <div
-                        className="flex items-center gap-2 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {item.status === "done" && (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f]">
+                        {(item.status === "uploading" || item.status === "paused") &&
+                        item.uploadedBytes !== undefined &&
+                        item.uploadedBytes > 0 ? (
+                          <span>
+                            {formatBytes(item.uploadedBytes)}
+                            <span className="text-[#c4c7c5] dark:text-[#5f6368] mx-1">/</span>
+                            {formatBytes(item.size)}
+                          </span>
+                        ) : (
+                          <span>{formatBytes(item.size)}</span>
                         )}
-                        {item.status === "error" && (
-                          <span title={item.error}>
-                            <XCircle className="h-4 w-4 text-red-500" />
+                        {item.status === "paused" && (
+                          <span className="text-[10px] font-medium text-[#747775] dark:text-[#8e918f]">
+                            {t("upload.paused", "Paused")}
                           </span>
                         )}
                         {item.status === "uploading" && (
-                          <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa]">
-                            {item.progress}%
+                          <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[10px] font-medium">
+                            {item.speed !== undefined && (
+                              <span>{formatBytes(item.speed)}/s</span>
+                            )}
+                            {item.speed !== undefined && item.eta !== undefined && (
+                              <span className="text-[#747775] dark:text-[#5f6368]">·</span>
+                            )}
+                            {item.eta !== undefined && (
+                              <span className="text-[#444746] dark:text-[#8e918f]">
+                                {formatEta(item.eta)} left
+                              </span>
+                            )}
                           </span>
-                        )}
-                        {item.status === "pending" && (
-                          <span className="text-[10px] text-[#444746] dark:text-[#c4c7c5] font-medium bg-[#f0f4f9] dark:bg-[#161719] border dark:border-white/[0.04] px-2 py-0.5 rounded-full">
-                            {t("upload.queued")}
-                          </span>
-                        )}
-
-                        {item.status === "error" && (
-                          <button
-                            onClick={() => retryUploadItem(item.id)}
-                            className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
-                            title={t("upload.retry")}
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-
-                        {item.status !== "uploading" && (
-                          <button
-                            onClick={() => removeFromQueue(item.id)}
-                            className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
-                            title={t("upload.remove") || "Remove"}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
                         )}
                       </div>
-                    </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f]">
-                      {item.status === "uploading" &&
-                      item.uploadedBytes !== undefined ? (
-                        <span>
-                          {formatBytes(item.uploadedBytes)}
-                          <span className="text-[#c4c7c5] dark:text-[#5f6368] mx-1">/</span>
-                          {formatBytes(item.size)}
-                        </span>
-                      ) : (
-                        <span>{formatBytes(item.size)}</span>
-                      )}
-                      {item.status === "uploading" && (
-                        <span className="flex items-center gap-1.5 text-[#0b57d0] dark:text-[#a8c7fa] text-[10px] font-medium">
-                          {item.speed !== undefined && (
-                            <span>{formatBytes(item.speed)}/s</span>
-                          )}
-                          {item.speed !== undefined && item.eta !== undefined && (
-                            <span className="text-[#747775] dark:text-[#5f6368]">·</span>
-                          )}
-                          {item.eta !== undefined && (
-                            <span className="text-[#444746] dark:text-[#8e918f]">
-                              {formatEta(item.eta)} left
-                            </span>
-                          )}
-                        </span>
+                      {(item.status === "uploading" || item.status === "paused") && (
+                        <Progress
+                          value={item.progress}
+                          className="h-1 bg-slate-100 dark:bg-[#161719] text-[#0b57d0] [&>div]:bg-[#0b57d0] dark:[&>div]:bg-[#a8c7fa] rounded-full"
+                        />
                       )}
                     </div>
-
-                    {item.status === "uploading" && (
-                      <Progress
-                        value={item.progress}
-                        className="h-1 bg-slate-100 dark:bg-[#161719] text-[#0b57d0] [&>div]:bg-[#0b57d0] dark:[&>div]:bg-[#a8c7fa] rounded-full"
-                      />
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
                 {hiddenUploadCount > 0 && (
                   <div className="px-3.5 py-2 text-[11px] text-center text-[#747775] dark:text-[#8e918f] bg-[#f8fafd]/60 dark:bg-[#161719]/40">
                     {t("transfers.moreItems", {

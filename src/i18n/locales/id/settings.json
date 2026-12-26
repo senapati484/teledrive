@@ -526,6 +526,22 @@
     "dialogTitle": "Pengaturan Proxy Telegram",
     "description": "Atur proxy MTProto, SOCKS5, atau HTTP jika koneksi langsung ke Telegram dibatasi di wilayah Anda.",
     "autoFallbackNote": "Tanpa proxy khusus, TeleDrive otomatis beralih antara WebSocket Telegram, MTProto TCP langsung, dan proxy SOCKS5/HTTP sistem.",
+    "parallelUploads": {
+      "title": "Unggahan Paralel",
+      "description": "Seimbangkan kecepatan unggah dengan batas laju Telegram. Penundaan adaptif FLOOD_WAIT tetap aktif di semua mode.",
+      "conservative": {
+        "label": "Konservatif",
+        "description": "1 file besar / 2 kecil · 2 bagian"
+      },
+      "balanced": {
+        "label": "Seimbang",
+        "description": "1 file besar / 4 kecil · 4 bagian (Default)"
+      },
+      "fast": {
+        "label": "Cepat",
+        "description": "2 file besar / 6 kecil · 8 bagian"
+      }
+    },
     "desktopOnlyHint": "Terowongan proxy khusus memerlukan aplikasi TeleDrive native.",
     "status": {
       "direct": "Rute Langsung / Otomatis",

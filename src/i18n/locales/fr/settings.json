@@ -526,6 +526,22 @@
     "dialogTitle": "Configuration du proxy Telegram",
     "description": "Configurez un proxy MTProto, SOCKS5 ou HTTP si les connexions directes à Telegram sont restreintes dans votre région.",
     "autoFallbackNote": "Sans proxy personnalisé, TeleDrive bascule automatiquement entre WebSocket, MTProto TCP direct et les proxies système SOCKS5/HTTP.",
+    "parallelUploads": {
+      "title": "Envois parallèles",
+      "description": "Équilibrez la vitesse d’envoi et les limites de Telegram. Le délai adaptatif FLOOD_WAIT reste actif dans tous les modes.",
+      "conservative": {
+        "label": "Conservateur",
+        "description": "1 gros / 2 petits fichiers · 2 segments"
+      },
+      "balanced": {
+        "label": "Équilibré",
+        "description": "1 gros / 4 petits fichiers · 4 segments (Par défaut)"
+      },
+      "fast": {
+        "label": "Rapide",
+        "description": "2 gros / 6 petits fichiers · 8 segments"
+      }
+    },
     "desktopOnlyHint": "Les tunnels proxy personnalisés nécessitent l’application native TeleDrive.",
     "status": {
       "direct": "Connexion directe / automatique",

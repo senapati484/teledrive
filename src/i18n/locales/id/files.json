@@ -185,6 +185,20 @@
     "emptyTrashButton": "Kosongkan Sampah",
     "switchToListView": "Beralih ke tampilan daftar",
     "switchToGridView": "Beralih ke tampilan kisi",
+    "switchToTreeView": "Beralih ke tampilan pohon",
+    "trashTree": {
+      "originalLocation": "Folder asli",
+      "backupBadge": "Cadangan",
+      "expandAll": "Luaskan semua",
+      "collapseAll": "Ciutkan semua",
+      "expandFolder": "Luaskan {{name}}",
+      "collapseFolder": "Ciutkan {{name}}",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} item",
+      "restoreAll": "Pulihkan semua",
+      "deleteAll": "Hapus semua secara permanen",
+      "emptyFolder": "Tidak ada item di sampah"
+    },
     "backupsBanner": {
       "title": "Cadangan bersifat hanya-baca.",
       "description": "Untuk mengubah folder yang dicadangkan, buka <settingsPath>Pengaturan → Pencadangan Perangkat</settingsPath>."

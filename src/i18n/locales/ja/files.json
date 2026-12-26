@@ -106,6 +106,20 @@
     "emptyTrashButton": "ゴミ箱を空にする",
     "switchToListView": "リストビューに切り替える",
     "switchToGridView": "グリッドビューに切り替える",
+    "switchToTreeView": "ツリービューに切り替える",
+    "trashTree": {
+      "originalLocation": "元のフォルダー",
+      "backupBadge": "バックアップ",
+      "expandAll": "すべて展開",
+      "collapseAll": "すべて折りたたむ",
+      "expandFolder": "{{name}} を展開",
+      "collapseFolder": "{{name}} を折りたたむ",
+      "itemCount_one": "{{count}} 個のアイテム",
+      "itemCount_other": "{{count}} 個のアイテム",
+      "restoreAll": "すべて復元",
+      "deleteAll": "すべて完全に削除",
+      "emptyFolder": "ゴミ箱にアイテムはありません"
+    },
     "backupsBanner": {
       "title": "バックアップは読み取り専用です。",
       "description": "バックアップするフォルダーを変更するには、<settingsPath>[設定] → [デバイス バックアップ]</settingsPath> を開きます。"
