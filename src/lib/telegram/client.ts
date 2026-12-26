@@ -1,8 +1,10 @@
 import { Api, TelegramClient } from "telegram";
-import { ConnectionTCPObfuscated } from "telegram/network";
+import { ConnectionTCPObfuscated, MTProtoSender } from "telegram/network";
+import { LAYER } from "telegram/tl/AllTLObjects";
 import { logger } from "@/lib/logger";
 import { StringSession } from "telegram/sessions";
 import { getPlatform } from "../platform";
+import { withTimeout } from "../storage/metadataStore";
 import { APP_VERSION } from "./config";
 import {
   discoverTelegramRoute,
@@ -22,9 +24,41 @@ let isConnectedStatus = false;
 let activeApiId: number | null = null;
 let activeApiHash: string | null = null;
 let activeSessionString: string | null = null;
+let activeRoute: ProxySettings | null = null;
 let activeRouteSignature: string | null = null;
 /** Remembers the last working native route in this session so subsequent connects avoid probing delay. */
 let sessionPreferredRoute: ProxySettings | null | undefined = undefined;
+const clientTeardownListeners = new Set<() => void>();
+
+function resolveDeviceModel(): string {
+  const platform = getPlatform();
+  return platform === "android"
+    ? "TeleDrive Android"
+    : platform === "ios"
+    ? "TeleDrive iOS"
+    : "TeleDrive Desktop";
+}
+
+function notifyClientTeardown(): void {
+  for (const listener of clientTeardownListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore teardown listener errors */
+    }
+  }
+}
+
+/**
+ * Registers a callback invoked whenever the primary Telegram client is torn
+ * down (logout, account switch, reset, or route reconnect).
+ */
+export function registerClientTeardownListener(listener: () => void): () => void {
+  clientTeardownListeners.add(listener);
+  return () => {
+    clientTeardownListeners.delete(listener);
+  };
+}
 
 subscribeProxySettings(() => {
   sessionPreferredRoute = undefined;
@@ -73,13 +107,7 @@ async function connectWithRoute(
   const useNativeTcp = route !== null;
   normalizeStringSessionTransport(stringSession, useNativeTcp);
 
-  const platform = getPlatform();
-  const deviceModel =
-    platform === "android"
-      ? "TeleDrive Android"
-      : platform === "ios"
-      ? "TeleDrive iOS"
-      : "TeleDrive Desktop";
+  const deviceModel = resolveDeviceModel();
 
   const clientParams: Record<string, any> = {
     connectionRetries: useNativeTcp || fastAttempt ? 2 : 5,
@@ -175,6 +203,7 @@ export async function initClient(
 
   // Tear down any existing client
   if (clientInstance) {
+    notifyClientTeardown();
     try {
       await clientInstance.disconnect();
     } catch {
@@ -185,6 +214,7 @@ export async function initClient(
     activeApiId = null;
     activeApiHash = null;
     activeSessionString = null;
+    activeRoute = null;
     activeRouteSignature = null;
   }
 
@@ -251,7 +281,106 @@ export async function initClient(
   activeApiId = apiId;
   activeApiHash = apiHash;
   activeSessionString = sessionString;
+  activeRoute = usedRoute;
   activeRouteSignature = routeSignature(usedRoute);
+}
+
+/**
+ * Opens an additional standalone MTProtoSender socket authenticated with the
+ * active session's authKey (random session_id, `isMainSender: false`, no update
+ * loop) so upload chunks can travel over parallel TCP/WSS connections without
+ * requiring extra logins or interfering with primary update handling.
+ *
+ * Returns `null` if the primary client isn't ready or the worker handshake fails,
+ * letting callers fall back seamlessly to the primary client.
+ */
+export async function createUploadWorkerSender(): Promise<MTProtoSender | null> {
+  const primary = clientInstance;
+  if (!primary || !primary.connected || !activeApiId) {
+    return null;
+  }
+
+  const primaryAny = primary as any;
+  const session = primaryAny.session;
+  const authKey = typeof session?.getAuthKey === "function" ? session.getAuthKey() : null;
+  if (!authKey || typeof authKey.getKey !== "function" || !authKey.getKey()) {
+    return null;
+  }
+
+  const dcId: number = session.dcId || 4;
+  let ip: string = session.serverAddress;
+  let port: number = primaryAny.useWSS ? 443 : 80;
+  if (activeRoute && typeof primaryAny.getDC === "function") {
+    try {
+      const dc = await primaryAny.getDC(dcId);
+      if (dc?.ipAddress) ip = dc.ipAddress;
+      if (dc?.port) port = dc.port;
+    } catch {
+      // Fall back to primary session endpoint if getDC fails.
+    }
+  }
+  if (!ip) return null;
+
+  const sender = new MTProtoSender(authKey, {
+    logger: primaryAny._log,
+    dcId,
+    retries: 2,
+    delay: 500,
+    autoReconnect: false,
+    connectTimeout: 10_000,
+    reconnectRetries: 0,
+    authKeyCallback:
+      typeof primaryAny._authKeyCallback === "function"
+        ? primaryAny._authKeyCallback.bind(primary)
+        : async () => {},
+    _exportedSenderPromises: primaryAny._exportedSenderPromises ?? new Map(),
+    isMainSender: false,
+    client: primary,
+    securityChecks: primaryAny._securityChecks ?? true,
+  });
+
+  try {
+    const connection = new primaryAny._connection({
+      ip,
+      port,
+      dcId,
+      loggers: primaryAny._log,
+      proxy: primaryAny._proxy,
+      socket: primaryAny.networkSocket,
+      testServers: primaryAny.testServers,
+    });
+
+    const connected = await withTimeout(
+      sender.connect(connection, false),
+      10_000,
+      "uploadWorker.connect"
+    );
+    if (!connected) {
+      await sender.disconnect().catch(() => {});
+      return null;
+    }
+
+    const initQuery = new Api.InitConnection({
+      apiId: activeApiId,
+      deviceModel: resolveDeviceModel(),
+      systemVersion: "1.0.0",
+      appVersion: APP_VERSION,
+      langCode: "en",
+      systemLangCode: "en",
+      langPack: "",
+      query: new Api.help.GetConfig(),
+    });
+    await withTimeout(
+      Promise.resolve(sender.send(new Api.InvokeWithLayer({ layer: LAYER, query: initQuery }))),
+      10_000,
+      "uploadWorker.initLayer"
+    );
+    return sender;
+  } catch (err) {
+    logger.warn("[TelegramClient] Could not open extra MTProto upload worker:", err);
+    await sender.disconnect().catch(() => {});
+    return null;
+  }
 }
 
 /**
@@ -310,12 +439,14 @@ export async function ensureConnected(): Promise<TelegramClient> {
 }
 
 export async function disconnectClient(): Promise<void> {
+  notifyClientTeardown();
   const client = clientInstance;
   clientInstance = null;
   isConnectedStatus = false;
   activeApiId = null;
   activeApiHash = null;
   activeSessionString = null;
+  activeRoute = null;
   activeRouteSignature = null;
   if (client) {
     try {
@@ -328,11 +459,13 @@ export async function disconnectClient(): Promise<void> {
 
 /** Alias used during logout to ensure the next initClient creates a fresh client */
 export function resetClient(): void {
+  notifyClientTeardown();
   clientInstance = null;
   isConnectedStatus = false;
   activeApiId = null;
   activeApiHash = null;
   activeSessionString = null;
+  activeRoute = null;
   activeRouteSignature = null;
   sessionPreferredRoute = undefined;
 }

@@ -486,15 +486,15 @@
       "description": "アップロード速度と Telegram のレート制限のバランスを調整します。どのモードでも FLOOD_WAIT の自動バックオフは有効です。",
       "conservative": {
         "label": "控えめ",
-        "description": "大容量 1 / 小容量 2 ファイル · 2 チャンク"
+        "description": "大 1 / 小 2 · 2 チャンク · 1 接続"
       },
       "balanced": {
         "label": "バランス",
-        "description": "大容量 1 / 小容量 4 ファイル · 4 チャンク（デフォルト）"
+        "description": "大 1 / 小 4 · 4 チャンク · 2 接続（デフォルト）"
       },
       "fast": {
         "label": "高速",
-        "description": "大容量 2 / 小容量 6 ファイル · 8 チャンク"
+        "description": "大 2 / 小 6 · 8 チャンク · 4 接続"
       }
     },
     "desktopOnlyHint": "カスタムプロキシはネイティブの TeleDrive アプリ（Desktop / Android / iOS）で利用できます。",

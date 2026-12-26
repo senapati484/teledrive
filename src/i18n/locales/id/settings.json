@@ -531,15 +531,15 @@
       "description": "Seimbangkan kecepatan unggah dengan batas laju Telegram. Penundaan adaptif FLOOD_WAIT tetap aktif di semua mode.",
       "conservative": {
         "label": "Konservatif",
-        "description": "1 file besar / 2 kecil · 2 bagian"
+        "description": "1 besar / 2 kecil · 2 bagian · 1 koneksi"
       },
       "balanced": {
         "label": "Seimbang",
-        "description": "1 file besar / 4 kecil · 4 bagian (Default)"
+        "description": "1 besar / 4 kecil · 4 bagian · 2 koneksi (Default)"
       },
       "fast": {
         "label": "Cepat",
-        "description": "2 file besar / 6 kecil · 8 bagian"
+        "description": "2 besar / 6 kecil · 8 bagian · 4 koneksi"
       }
     },
     "desktopOnlyHint": "Terowongan proxy khusus memerlukan aplikasi TeleDrive native.",

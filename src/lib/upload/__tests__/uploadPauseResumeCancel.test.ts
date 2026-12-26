@@ -57,18 +57,21 @@ describe("upload concurrency modes (#242 item 4)", () => {
       largeFiles: 1,
       bigFiles: 1,
       partConcurrency: 2,
+      workerConnections: 1,
     });
     expect(getUploadConcurrencyPreset("balanced")).toEqual({
       smallFiles: 4,
       largeFiles: 2,
       bigFiles: 1,
       partConcurrency: 4,
+      workerConnections: 2,
     });
     expect(getUploadConcurrencyPreset("fast")).toEqual({
       smallFiles: 6,
       largeFiles: 4,
       bigFiles: 2,
       partConcurrency: 8,
+      workerConnections: 4,
     });
 
     const bigA = { size: 50 * 1024 * 1024 };

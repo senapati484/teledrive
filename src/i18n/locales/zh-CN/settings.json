@@ -486,15 +486,15 @@
       "description": "在上传速度与 Telegram 速率限制之间取得平衡。所有模式下均启用自适应 FLOOD_WAIT 退避。",
       "conservative": {
         "label": "保守",
-        "description": "1 个大文件 / 2 个小文件 · 2 个分片"
+        "description": "1 大 / 2 小 · 2 分片 · 1 连接"
       },
       "balanced": {
         "label": "均衡",
-        "description": "1 个大文件 / 4 个小文件 · 4 个分片（默认）"
+        "description": "1 大 / 4 小 · 4 分片 · 2 连接（默认）"
       },
       "fast": {
         "label": "快速",
-        "description": "2 个大文件 / 6 个小文件 · 8 个分片"
+        "description": "2 大 / 6 小 · 8 分片 · 4 连接"
       }
     },
     "desktopOnlyHint": "自定义代理隧道仅在原生 TeleDrive 应用（桌面端、Android、iOS）中受支持。",

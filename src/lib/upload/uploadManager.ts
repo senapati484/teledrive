@@ -240,6 +240,7 @@ export interface UploadConcurrencyPreset {
   largeFiles: number;
   bigFiles: number;
   partConcurrency: number;
+  workerConnections: number;
 }
 
 export function getUploadConcurrencyPreset(
@@ -252,6 +253,7 @@ export function getUploadConcurrencyPreset(
         largeFiles: 1,
         bigFiles: 1,
         partConcurrency: 2,
+        workerConnections: 1,
       };
     case "fast":
       return {
@@ -259,6 +261,7 @@ export function getUploadConcurrencyPreset(
         largeFiles: 4,
         bigFiles: 2,
         partConcurrency: 8,
+        workerConnections: 4,
       };
     case "balanced":
     default:
@@ -267,6 +270,7 @@ export function getUploadConcurrencyPreset(
         largeFiles: MAX_CONCURRENT_LARGE_UPLOADS,
         bigFiles: MAX_CONCURRENT_BIG_UPLOADS,
         partConcurrency: 4,
+        workerConnections: 2,
       };
   }
 }
@@ -681,6 +685,7 @@ export async function processQueue(): Promise<void> {
                 encryptionSaltB64,
                 anonymizedFileName: shouldEncrypt ? `${item.id}.tde` : undefined,
                 partConcurrency: preset.partConcurrency,
+                workerConnections: preset.workerConnections,
                 signal: control.controller.signal,
                 abortReason: () => control.reason,
               }

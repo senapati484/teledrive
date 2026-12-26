@@ -491,15 +491,15 @@
       "description": "Equilibre a velocidade de envio com os limites do Telegram. O recuo adaptativo FLOOD_WAIT permanece ativo em todos os modos.",
       "conservative": {
         "label": "Conservador",
-        "description": "1 arquivo grande / 2 pequenos · 2 partes"
+        "description": "1 grande / 2 peq. · 2 partes · 1 conexão"
       },
       "balanced": {
         "label": "Equilibrado",
-        "description": "1 arquivo grande / 4 pequenos · 4 partes (Padrão)"
+        "description": "1 grande / 4 peq. · 4 partes · 2 conexões (Padrão)"
       },
       "fast": {
         "label": "Rápido",
-        "description": "2 arquivos grandes / 6 pequenos · 8 partes"
+        "description": "2 grandes / 6 peq. · 8 partes · 4 conexões"
       }
     },
     "desktopOnlyHint": "Túneis de proxy personalizados exigem o app nativo TeleDrive (Desktop, Android ou iOS).",
