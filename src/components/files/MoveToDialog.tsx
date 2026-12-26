@@ -323,7 +323,7 @@ export function MoveToDialog({
                 if (hasChildren) toggleExpand(node.path);
               }}
               className={cn(
-                "h-9 w-9 sm:h-6 sm:w-6 rounded-md flex items-center justify-center shrink-0 border-0 bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
+                "relative h-9 w-9 sm:h-6 sm:w-6 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-md flex items-center justify-center shrink-0 border-0 bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40",
                 hasChildren
                   ? "text-[#444746] dark:text-[#c4c7c5] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] cursor-pointer"
                   : "opacity-0 pointer-events-none"
@@ -396,14 +396,14 @@ export function MoveToDialog({
                 "browser.dialogs.moveTo.searchPlaceholder",
                 "Search folders..."
               )}
-              className="pl-8.5 pr-10 sm:pr-8 h-10 sm:h-9 text-base sm:text-[13px] rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="pl-8.5 pr-11 sm:pr-8 h-10 sm:h-9 text-base sm:text-[13px] rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
             {searchQuery.length > 0 && (
               <button
                 type="button"
                 aria-label={t("browser.dialogs.moveTo.clearSearch", "Clear search")}
                 onClick={() => setSearchQuery("")}
-                className="absolute right-1 sm:right-2 top-1/2 -translate-y-1/2 h-8 w-8 sm:h-6 sm:w-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+                className="absolute right-0.5 sm:right-2 top-1/2 -translate-y-1/2 h-9 w-9 sm:h-6 sm:w-6 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

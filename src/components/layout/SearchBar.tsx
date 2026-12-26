@@ -99,7 +99,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
             size="icon"
             onClick={handleClear}
             aria-label={t("search.clear", "Clear search")}
-            className="h-9 w-9 sm:h-7 sm:w-7 rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+            className="relative h-10 w-10 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-0.5 sm:before:hidden rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
           >
             <X className="h-4 w-4" />
           </Button>

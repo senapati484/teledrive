@@ -231,7 +231,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                             defaultValue: `Expand ${node.name}`,
                           })
                     }
-                    className="h-9 w-9 sm:h-6 sm:w-6 rounded-md flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:bg-slate-200/70 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+                    className="relative h-9 w-9 sm:h-6 sm:w-6 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-md flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:bg-slate-200/70 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                   >
                     {expanded ? (
                       <ChevronDown className="h-3.5 w-3.5" />
