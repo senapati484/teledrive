@@ -2600,16 +2600,18 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 <button
                   type="button"
                   onClick={handleBulkRestore}
-                  className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent outline-none"
+                  className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                   title={t("browser.bulkBar.restoreSelected")}
+                  aria-label={t("browser.bulkBar.restoreSelected")}
                 >
                   <RotateCcw className="h-4.5 w-4.5" />
                 </button>
                 <button
                   type="button"
                   onClick={handleBulkDelete}
-                  className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors cursor-pointer border-0 bg-transparent outline-none"
+                  className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/45"
                   title={t("browser.bulkBar.deletePermanently")}
+                  aria-label={t("browser.bulkBar.deletePermanently")}
                 >
                   <Trash2 className="h-4.5 w-4.5" />
                 </button>
@@ -2619,8 +2621,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 <button
                   type="button"
                   onClick={handleBulkDownload}
-                  className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent outline-none"
+                  className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                   title={t("browser.bulkBar.downloadSelected", "Download selected")}
+                  aria-label={t("browser.bulkBar.downloadSelected", "Download selected")}
                 >
                   <Download className="h-4.5 w-4.5" />
                 </button>
@@ -2628,8 +2631,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   <button
                     type="button"
                     onClick={handleBulkMove}
-                    className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent outline-none"
+                    className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                     title={t("browser.bulkBar.moveSelected", "Move selected")}
+                    aria-label={t("browser.bulkBar.moveSelected", "Move selected")}
                   >
                     <FolderInput className="h-4.5 w-4.5" />
                   </button>
@@ -2637,8 +2641,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 <button
                   type="button"
                   onClick={handleBulkTrash}
-                  className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-red-600 dark:hover:text-red-400 hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent outline-none"
+                  className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:text-red-600 dark:hover:text-red-400 hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/45"
                   title={t("browser.bulkBar.moveSelectedToTrash")}
+                  aria-label={t("browser.bulkBar.moveSelectedToTrash")}
                 >
                   <Trash2 className="h-4.5 w-4.5" />
                 </button>
@@ -2648,8 +2653,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             <button
               type="button"
               onClick={clearSelection}
-              className="h-8.5 w-8.5 rounded-full flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent outline-none"
+              className="h-10 w-10 sm:h-8.5 sm:w-8.5 rounded-full flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] transition-colors cursor-pointer border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
               title={t("browser.bulkBar.clearSelection")}
+              aria-label={t("browser.bulkBar.clearSelection")}
             >
               <X className="h-4.5 w-4.5" />
             </button>

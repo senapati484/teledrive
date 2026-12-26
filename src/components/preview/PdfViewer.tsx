@@ -610,7 +610,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             onClick={prevPage}
             disabled={currentPage <= 1}
             title={t("pdf.toolbar.previousPage")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.previousPage")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
@@ -632,8 +633,9 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
                     setIsEditingPage(false);
                   }
                 }}
+                aria-label={t("pdf.toolbar.jumpToPage")}
                 autoFocus
-                className="w-12 text-center bg-black/40 border border-blue-500/60 rounded text-[12px] py-0.5 outline-none text-white [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                className="w-12 text-center bg-black/40 border border-blue-500/60 rounded text-[12px] py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 text-white [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
             ) : (
               <button
@@ -642,7 +644,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
                   setIsEditingPage(true);
                 }}
                 title={t("pdf.toolbar.jumpToPage")}
-                className="px-1.5 py-0.5 rounded text-[12px] bg-[#161719] border border-white/[0.06] hover:border-white/[0.1] hover:bg-[#1f2124] transition-colors cursor-pointer tabular-nums"
+                aria-label={t("pdf.toolbar.jumpToPage")}
+                className="px-1.5 py-0.5 rounded text-[12px] bg-[#161719] border border-white/[0.06] hover:border-white/[0.1] hover:bg-[#1f2124] transition-colors cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
               >
                 {currentPage}
               </button>
@@ -655,7 +658,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             onClick={nextPage}
             disabled={currentPage >= totalPages}
             title={t("pdf.toolbar.nextPage")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.nextPage")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -678,7 +682,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             onClick={zoomOut}
             disabled={scale <= MIN_SCALE}
             title={t("pdf.toolbar.zoomOut")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.zoomOut")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <Minus className="h-3 w-3" />
           </button>
@@ -686,7 +691,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           <button
             onClick={() => setScale(1.0)}
             title={t("pdf.toolbar.resetZoom")}
-            className="px-2 py-0.5 font-mono text-[11px] rounded hover:bg-[#1f2124] transition-colors cursor-pointer min-w-[46px] text-center tabular-nums"
+            aria-label={t("pdf.toolbar.resetZoom")}
+            className="px-2 py-0.5 font-mono text-[11px] rounded hover:bg-[#1f2124] transition-colors cursor-pointer min-w-[46px] text-center tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             {Math.round(scale * 100)}%
           </button>
@@ -695,7 +701,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             onClick={zoomIn}
             disabled={scale >= MAX_SCALE}
             title={t("pdf.toolbar.zoomIn")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.zoomIn")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <Plus className="h-3 w-3" />
           </button>
@@ -705,7 +712,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           <button
             onClick={fitWidth}
             title={t("pdf.toolbar.fitWidth")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.fitWidth")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <Maximize2 className="h-3 w-3" />
           </button>
@@ -713,7 +721,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           <button
             onClick={fitPage}
             title={t("pdf.toolbar.fitPage")}
-            className="px-2 py-0.5 rounded text-[10px] font-semibold hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200"
+            aria-label={t("pdf.toolbar.fitPage")}
+            className="px-2 py-0.5 rounded text-[10px] font-semibold hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             {t("pdf.toolbar.fit")}
           </button>
@@ -721,7 +730,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           <button
             onClick={rotate}
             title={t("pdf.toolbar.rotate")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer"
+            aria-label={t("pdf.toolbar.rotate")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <RotateCw className="h-3 w-3" />
           </button>
@@ -732,7 +742,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           <button
             onClick={handlePrint}
             title={t("pdf.toolbar.print")}
-            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200"
+            aria-label={t("pdf.toolbar.print")}
+            className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
             <Printer className="h-3.5 w-3.5" />
           </button>
@@ -741,7 +752,8 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             <button
               onClick={onOpenSystemApp}
               title={t("pdf.toolbar.openInSystemAppTitle")}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/80 hover:bg-blue-600 active:bg-blue-700 text-white font-semibold text-[11px] transition-colors cursor-pointer shadow-sm"
+              aria-label={t("pdf.toolbar.openInSystemAppTitle")}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/80 hover:bg-blue-600 active:bg-blue-700 text-white font-semibold text-[11px] transition-colors cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
             >
               <ExternalLink className="h-3 w-3" />
               <span className="hidden sm:inline">{t("pdf.toolbar.systemViewer")}</span>
