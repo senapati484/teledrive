@@ -224,6 +224,26 @@ export interface HashedUploadResult {
   enc?: TeleFileEncryption;
 }
 
+export class UploadPausedError extends Error {
+  constructor(message = "Upload paused") {
+    super(message);
+    this.name = "UploadPausedError";
+  }
+}
+
+export class UploadCancelledError extends Error {
+  constructor(message = "Upload cancelled") {
+    super(message);
+    this.name = "UploadCancelledError";
+  }
+}
+
+export function isUploadAbortError(
+  err: unknown
+): err is UploadPausedError | UploadCancelledError {
+  return err instanceof UploadPausedError || err instanceof UploadCancelledError;
+}
+
 export interface UploadAdvancedOptions {
   /** Stable fingerprint key enabling part-level & segment-level checkpoint resume. */
   checkpointKey?: string;
@@ -237,6 +257,12 @@ export interface UploadAdvancedOptions {
   encryptionSaltB64?: string | null;
   /** Optional anonymized Telegram document filename when encrypting (e.g., `<id>.tde`). */
   anonymizedFileName?: string;
+  /** Override per-file pipelined chunk concurrency (clamped to 1..16). */
+  partConcurrency?: number;
+  /** AbortSignal used to pause or cancel an in-flight upload immediately. */
+  signal?: AbortSignal;
+  /** Distinguishes pause (keep checkpoint) from cancel (clear checkpoint). */
+  abortReason?: () => "paused" | "cancelled" | null;
 }
 
 /**
@@ -362,6 +388,37 @@ export async function uploadFileToTelegram(
   }
 
   const checkpointKey = advanced?.checkpointKey;
+  const signal = advanced?.signal;
+  const makeAbortError = () =>
+    advanced?.abortReason?.() === "cancelled"
+      ? new UploadCancelledError()
+      : new UploadPausedError();
+  const isCancelledAbort = () =>
+    Boolean(signal?.aborted) && advanced?.abortReason?.() === "cancelled";
+  const throwIfAborted = () => {
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+  };
+  const abortRacePromise = signal
+    ? new Promise<never>((_, reject) => {
+        if (signal.aborted) {
+          reject(makeAbortError());
+          return;
+        }
+        signal.addEventListener("abort", () => reject(makeAbortError()), {
+          once: true,
+        });
+      })
+    : null;
+  // Prevent unhandled rejection warnings when uploads complete normally without aborting.
+  abortRacePromise?.catch(() => {});
+
+  const requestedPartConcurrency =
+    typeof advanced?.partConcurrency === "number" && Number.isFinite(advanced.partConcurrency)
+      ? Math.max(1, Math.min(16, Math.round(advanced.partConcurrency)))
+      : DEFAULT_BIG_PART_CONCURRENCY;
+
   let activeCheckpoint: UploadCheckpoint | null =
     checkpointKey ? loadUploadCheckpoint(checkpointKey) : null;
   if (activeCheckpoint && activeCheckpoint.encrypted !== isEncrypted) {
@@ -390,6 +447,7 @@ export async function uploadFileToTelegram(
   // Replay completed segments locally for deterministic SHA-256 & nonce state
   const priorCompletedCount = activeCheckpoint?.completedSegments?.length ?? 0;
   for (let i = 0; i < totalSegs; i++) {
+    throwIfAborted();
     const seg = plannedSegments[i];
     const isMulti = totalSegs > 1;
     const baseTelegramFileName = isEncrypted
@@ -454,7 +512,7 @@ export async function uploadFileToTelegram(
         : bigInt(Math.floor(Math.random() * 1e15));
       const resumeFromPart = canResume ? activeCheckpoint!.completedParts : 0;
 
-      const targetConcurrency = segTotalParts > 1 ? DEFAULT_BIG_PART_CONCURRENCY : 1;
+      const targetConcurrency = segTotalParts > 1 ? requestedPartConcurrency : 1;
       let partConcurrency = targetConcurrency;
       let cleanAcksSinceDrop = 0;
       let wireSentBytes = 0;
@@ -465,7 +523,7 @@ export async function uploadFileToTelegram(
       for (let p = 0; p < resumeFromPart; p++) ackedParts.add(p);
 
       const persistProgress = () => {
-        if (!checkpointKey) return;
+        if (!checkpointKey || isCancelledAbort()) return;
         saveUploadCheckpoint({
           key: checkpointKey,
           segmentIndex: i,
@@ -479,9 +537,25 @@ export async function uploadFileToTelegram(
         });
       };
 
+      const onAbortListener = () => {
+        if (!abortedError) {
+          abortedError = makeAbortError();
+        }
+      };
+      signal?.addEventListener("abort", onAbortListener, { once: true });
+
       const dispatchPart = async (partIndex: number, wireBytes: Uint8Array) => {
-        while (inFlight.size >= partConcurrency && !abortedError) {
-          await Promise.race(inFlight).catch(() => {});
+        while (inFlight.size >= partConcurrency && !abortedError && !signal?.aborted) {
+          const racers: Promise<unknown>[] = [Promise.race(inFlight)];
+          if (abortRacePromise) racers.push(abortRacePromise);
+          await Promise.race(racers).catch((err) => {
+            if (isUploadAbortError(err) && !abortedError) {
+              abortedError = err;
+            }
+          });
+        }
+        if (signal?.aborted && !abortedError) {
+          abortedError = makeAbortError();
         }
         if (abortedError) return;
 
@@ -514,6 +588,7 @@ export async function uploadFileToTelegram(
             chunkLabel,
             5,
             (e) => {
+              if (signal?.aborted) return;
               retriedThisPart = true;
               if (shouldThrottleOnRetry(e) && partConcurrency > 1) {
                 partConcurrency = nextConcurrencyAfterFlood(partConcurrency);
@@ -523,8 +598,11 @@ export async function uploadFileToTelegram(
                 ...e,
                 label: chunkLabel,
               });
-            }
+            },
+            signal
           );
+
+          if (signal?.aborted) return;
 
           if (!retriedThisPart) {
             const recovered = nextConcurrencyAfterCleanAck(
@@ -559,89 +637,122 @@ export async function uploadFileToTelegram(
         inFlight.add(task);
       };
 
-      if (encryptor) {
-        let pendingCipher: Uint8Array = i === 0 ? encryptor.header : new Uint8Array(0);
-        let plainCursor = 0;
-        let outPartIndex = 0;
+      try {
+        if (encryptor) {
+          let pendingCipher: Uint8Array = i === 0 ? encryptor.header : new Uint8Array(0);
+          let plainCursor = 0;
+          let outPartIndex = 0;
 
-        while ((plainCursor < seg.size || pendingCipher.length > 0) && !abortedError) {
-          while (pendingCipher.length < CHUNK_SIZE && plainCursor < seg.size) {
-            const take = Math.min(E2EE_BLOCK_SIZE, seg.size - plainCursor);
-            const rawBlock = await readUploadChunk(
+          while ((plainCursor < seg.size || pendingCipher.length > 0) && !abortedError && !signal?.aborted) {
+            while (pendingCipher.length < CHUNK_SIZE && plainCursor < seg.size && !signal?.aborted) {
+              const take = Math.min(E2EE_BLOCK_SIZE, seg.size - plainCursor);
+              const rawBlock = await readUploadChunk(
+                filePathOrFile,
+                isPathInput,
+                seg.offset + plainCursor,
+                seg.offset + plainCursor + take
+              );
+              plainCursor += take;
+
+              if (hasher && !skipHashUpdate) {
+                try {
+                  hasher.update(rawBlock);
+                } catch (err) {
+                  logger.warn("[uploader] SHA-256 update failed; uploading without hash:", err);
+                  hasher = null;
+                }
+              }
+
+              const encryptedFrame = await encryptor.encryptBlock(rawBlock);
+              pendingCipher = appendChunkBytes(pendingCipher, encryptedFrame);
+            }
+            if (signal?.aborted && !abortedError) {
+              abortedError = makeAbortError();
+              break;
+            }
+
+            const emitLen = Math.min(CHUNK_SIZE, pendingCipher.length);
+            const wirePart = pendingCipher.slice(0, emitLen);
+            pendingCipher = pendingCipher.slice(emitLen);
+            const currentPartIdx = outPartIndex++;
+
+            if (currentPartIdx < resumeFromPart) {
+              wireSentBytes += wirePart.length;
+              continue;
+            }
+            await dispatchPart(currentPartIdx, wirePart);
+          }
+        } else {
+          for (let partIndex = 0; partIndex < segTotalParts; partIndex++) {
+            if (abortedError || signal?.aborted) {
+              if (!abortedError) abortedError = makeAbortError();
+              break;
+            }
+            const start = partIndex * CHUNK_SIZE;
+            const end = Math.min(start + CHUNK_SIZE, seg.size);
+
+            // Skip disk read completely for resumed parts when hash isn't requested
+            if (partIndex < resumeFromPart && (!hasher || skipHashUpdate)) {
+              wireSentBytes += end - start;
+              continue;
+            }
+
+            const chunkBytes = await readUploadChunk(
               filePathOrFile,
               isPathInput,
-              seg.offset + plainCursor,
-              seg.offset + plainCursor + take
+              seg.offset + start,
+              seg.offset + end
             );
-            plainCursor += take;
 
             if (hasher && !skipHashUpdate) {
               try {
-                hasher.update(rawBlock);
+                hasher.update(chunkBytes);
               } catch (err) {
                 logger.warn("[uploader] SHA-256 update failed; uploading without hash:", err);
                 hasher = null;
               }
             }
 
-            const encryptedFrame = await encryptor.encryptBlock(rawBlock);
-            pendingCipher = appendChunkBytes(pendingCipher, encryptedFrame);
-          }
-
-          const emitLen = Math.min(CHUNK_SIZE, pendingCipher.length);
-          const wirePart = pendingCipher.slice(0, emitLen);
-          pendingCipher = pendingCipher.slice(emitLen);
-          const currentPartIdx = outPartIndex++;
-
-          if (currentPartIdx < resumeFromPart) {
-            wireSentBytes += wirePart.length;
-            continue;
-          }
-          await dispatchPart(currentPartIdx, wirePart);
-        }
-      } else {
-        for (let partIndex = 0; partIndex < segTotalParts; partIndex++) {
-          if (abortedError) break;
-          const start = partIndex * CHUNK_SIZE;
-          const end = Math.min(start + CHUNK_SIZE, seg.size);
-
-          // Skip disk read completely for resumed parts when hash isn't requested
-          if (partIndex < resumeFromPart && (!hasher || skipHashUpdate)) {
-            wireSentBytes += end - start;
-            continue;
-          }
-
-          const chunkBytes = await readUploadChunk(
-            filePathOrFile,
-            isPathInput,
-            seg.offset + start,
-            seg.offset + end
-          );
-
-          if (hasher && !skipHashUpdate) {
-            try {
-              hasher.update(chunkBytes);
-            } catch (err) {
-              logger.warn("[uploader] SHA-256 update failed; uploading without hash:", err);
-              hasher = null;
+            if (partIndex < resumeFromPart) {
+              wireSentBytes += chunkBytes.length;
+              continue;
             }
+            await dispatchPart(partIndex, chunkBytes);
           }
-
-          if (partIndex < resumeFromPart) {
-            wireSentBytes += chunkBytes.length;
-            continue;
-          }
-          await dispatchPart(partIndex, chunkBytes);
         }
+
+        if (signal?.aborted && !abortedError) {
+          abortedError = makeAbortError();
+        }
+        if (inFlight.size > 0 && !abortedError) {
+          const waitAll = Promise.allSettled(inFlight);
+          if (abortRacePromise) {
+            await Promise.race([waitAll, abortRacePromise]).catch((err) => {
+              if (isUploadAbortError(err) && !abortedError) {
+                abortedError = err;
+              }
+            });
+          } else {
+            await waitAll;
+          }
+        }
+        if (abortedError) {
+          if (isUploadAbortError(abortedError)) {
+            if (abortedError instanceof UploadCancelledError && checkpointKey) {
+              clearUploadCheckpoint(checkpointKey);
+            } else {
+              persistProgress();
+            }
+          } else {
+            persistProgress();
+          }
+          throw abortedError;
+        }
+      } finally {
+        signal?.removeEventListener("abort", onAbortListener);
       }
 
-      if (inFlight.size > 0) {
-        await Promise.allSettled(inFlight);
-      }
-      if (abortedError) {
-        persistProgress();
-        throw abortedError;
-      }
+      throwIfAborted();
 
       const inputFile: Api.TypeInputFile = isBigSeg
         ? new Api.InputFileBig({
@@ -690,7 +801,8 @@ export async function uploadFileToTelegram(
                 ...e,
                 label: finalizeLabel,
               })
-          : undefined
+          : undefined,
+        signal
       );
 
       return { sentMsg, wireSize: segWireSize };
@@ -702,6 +814,9 @@ export async function uploadFileToTelegram(
       encryptor?.setBlockIndex(segStartBlockIndex);
       segResult = await uploadThisSegment(true, false);
     } catch (err: any) {
+      if (isUploadAbortError(err)) {
+        throw err;
+      }
       if (checkpointKey && activeCheckpoint && isStaleResumeError(err)) {
         clearUploadCheckpoint(checkpointKey);
         activeCheckpoint = null;

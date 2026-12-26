@@ -197,14 +197,24 @@ export async function withTelegramRetry<T>(
   fn: () => Promise<T>,
   label: string,
   maxAttempts: number = 5,
-  onRetry?: (event: TelegramRetryEvent) => void
+  onRetry?: (event: TelegramRetryEvent) => void,
+  signal?: AbortSignal
 ): Promise<T> {
+  const throwIfAborted = () => {
+    if (!signal?.aborted) return;
+    throw signal.reason instanceof Error ? signal.reason : new Error("Upload aborted");
+  };
+
   let lastErr: any = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfAborted();
     try {
       return await fn();
     } catch (err: any) {
       lastErr = err;
+      if (signal?.aborted) {
+        throw signal.reason instanceof Error ? signal.reason : err;
+      }
       if (isHardError(err)) {
         // Bubble up hard errors immediately; no point retrying.
         throw err;
@@ -235,7 +245,22 @@ export async function withTelegramRetry<T>(
           // ignore reconnection error during retry
         }
       }
-      await new Promise((r) => setTimeout(r, delay));
+      throwIfAborted();
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, delay);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(
+            signal?.reason instanceof Error
+              ? signal.reason
+              : new Error("Upload aborted")
+          );
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
     }
   }
   // Unreachable but keeps the TS compiler happy.

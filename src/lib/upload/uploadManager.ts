@@ -5,6 +5,7 @@ import i18n from "@/i18n";
 
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
+import { useUIStore, type UploadConcurrencyMode } from "../../stores/uiStore";
 import { isIndexReady } from "../telegram/indexReadiness";
 import { useSupportStore } from "../../stores/supportStore";
 import { logEvent } from "../events";
@@ -22,7 +23,9 @@ import { getClient } from "../telegram/client";
 import { shouldThrottleOnRetry } from "../telegram/rateLimit";
 import {
   isHashedUploadResult,
+  UploadCancelledError,
   uploadFileToTelegram,
+  UploadPausedError,
 } from "../telegram/uploader";
 import { TeleFile, UploadItem } from "../types";
 import {
@@ -33,7 +36,10 @@ import {
   generateUploadThumbnail,
   seedThumbnailCache,
 } from "../files/thumbnails";
-import { buildUploadCheckpointKey } from "./uploadCheckpoints";
+import {
+  buildUploadCheckpointKey,
+  clearUploadCheckpoint,
+} from "./uploadCheckpoints";
 import {
   cloneTelegramFileMessages,
   computeUploadSourceSha256,
@@ -229,44 +235,93 @@ export const MAX_CONCURRENT_SMALL_UPLOADS = 4;
 export const MAX_CONCURRENT_LARGE_UPLOADS = 2;
 export const MAX_CONCURRENT_BIG_UPLOADS = 1;
 
+export interface UploadConcurrencyPreset {
+  smallFiles: number;
+  largeFiles: number;
+  bigFiles: number;
+  partConcurrency: number;
+}
+
+export function getUploadConcurrencyPreset(
+  mode: UploadConcurrencyMode = "balanced"
+): UploadConcurrencyPreset {
+  switch (mode) {
+    case "conservative":
+      return {
+        smallFiles: 2,
+        largeFiles: 1,
+        bigFiles: 1,
+        partConcurrency: 2,
+      };
+    case "fast":
+      return {
+        smallFiles: 6,
+        largeFiles: 4,
+        bigFiles: 2,
+        partConcurrency: 8,
+      };
+    case "balanced":
+    default:
+      return {
+        smallFiles: MAX_CONCURRENT_SMALL_UPLOADS,
+        largeFiles: MAX_CONCURRENT_LARGE_UPLOADS,
+        bigFiles: MAX_CONCURRENT_BIG_UPLOADS,
+        partConcurrency: 4,
+      };
+  }
+}
+
+interface ActiveUploadControl {
+  controller: AbortController;
+  reason: "paused" | "cancelled" | null;
+  checkpointKey: string | null;
+}
+
+const activeUploadControllers = new Map<string, ActiveUploadControl>();
+
 let isProcessing = false;
 let queueRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let floodBackoffUntilMs = 0;
 
 /**
- * Resolves the safe active upload slot ceiling based on item sizes and recent
- * Telegram rate-limit / congestion backoff:
- * - Very large files (>= 10 MiB, SaveBigFilePart) serialize at 1 so per-file
- *   4-part pipelining doesn't saturate the single MTProto socket with 8 chunks.
- * - Medium files (2-10 MiB) or backoff windows cap at 2.
- * - Small-file batches (< 2 MiB) overlap up to 4 uploads.
+ * Resolves the safe active upload slot ceiling based on item sizes, recent
+ * Telegram rate-limit / congestion backoff, and the user's selected upload
+ * parallelism mode (`conservative` | `balanced` | `fast`):
+ * - In `balanced` (default): >= 10 MiB serializes at 1, 2-10 MiB caps at 2,
+ *   and < 2 MiB overlaps up to 4 uploads.
+ * - In `fast`: lifts caps (up to 2 parallel big files, 4 medium, 6 small),
+ *   still stepping down automatically during FLOOD_WAIT / timeout backoff.
+ * - In `conservative`: limits to 1 medium/big and 2 small uploads.
  */
 export function resolveMaxConcurrentUploads(
   uploadingItems: Pick<UploadItem, "size">[],
   pendingItems: Pick<UploadItem, "size">[],
   backoffUntilMs: number,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  mode: UploadConcurrencyMode = "balanced"
 ): number {
+  const preset = getUploadConcurrencyPreset(mode);
   const nextPending = pendingItems[0];
   const hasBigActive = uploadingItems.some(
     (item) => (item.size || 0) >= BIG_UPLOAD_SERIAL_BYTES
   );
+  const inBackoff = nowMs < backoffUntilMs;
   if (hasBigActive || (nextPending && (nextPending.size || 0) >= BIG_UPLOAD_SERIAL_BYTES)) {
-    return MAX_CONCURRENT_BIG_UPLOADS;
+    return inBackoff ? 1 : preset.bigFiles;
   }
-  if (nowMs < backoffUntilMs) {
-    return MAX_CONCURRENT_LARGE_UPLOADS;
+  if (inBackoff) {
+    return Math.min(preset.largeFiles, MAX_CONCURRENT_LARGE_UPLOADS);
   }
   const hasLargeActive = uploadingItems.some(
     (item) => (item.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES
   );
   if (hasLargeActive) {
-    return MAX_CONCURRENT_LARGE_UPLOADS;
+    return preset.largeFiles;
   }
   if (nextPending && (nextPending.size || 0) >= SMALL_UPLOAD_BATCH_MAX_BYTES) {
-    return MAX_CONCURRENT_LARGE_UPLOADS;
+    return preset.largeFiles;
   }
-  return MAX_CONCURRENT_SMALL_UPLOADS;
+  return preset.smallFiles;
 }
 
 function scheduleQueueRetry(delayMs = 5000): void {
@@ -310,10 +365,14 @@ export async function processQueue(): Promise<void> {
       scheduleUploadIndexSave(activeSavingChannelId, true);
     }
 
+    const concurrencyMode = useUIStore.getState().uploadConcurrencyMode ?? "balanced";
+    const preset = getUploadConcurrencyPreset(concurrencyMode);
     const maxConcurrentUploads = resolveMaxConcurrentUploads(
       uploadingItems,
       pendingItems,
-      floodBackoffUntilMs
+      floodBackoffUntilMs,
+      Date.now(),
+      concurrencyMode
     );
     if (uploadingItems.length >= maxConcurrentUploads || pendingItems.length === 0) {
       isProcessing = false;
@@ -352,16 +411,20 @@ export async function processQueue(): Promise<void> {
 
     const activeChannelId: string = channelId;
 
-    // Determine how many parallel uploads we can start (max 2 concurrent)
+    // Determine how many parallel uploads we can start under the active concurrency preset
     const openSlots = maxConcurrentUploads - uploadingItems.length;
     const rawCandidates = pendingItems.slice(0, openSlots);
     const itemsToStart: typeof pendingItems = [];
     for (const candidate of rawCandidates) {
       const candidateSize = candidate.size || 0;
       const inFlightCount = uploadingItems.length + itemsToStart.length;
+      const bigCap = Date.now() < floodBackoffUntilMs ? 1 : preset.bigFiles;
+      const largeCap = Date.now() < floodBackoffUntilMs
+        ? Math.min(preset.largeFiles, MAX_CONCURRENT_LARGE_UPLOADS)
+        : preset.largeFiles;
       if (
-        (candidateSize >= BIG_UPLOAD_SERIAL_BYTES && inFlightCount >= MAX_CONCURRENT_BIG_UPLOADS) ||
-        (candidateSize >= SMALL_UPLOAD_BATCH_MAX_BYTES && inFlightCount >= MAX_CONCURRENT_LARGE_UPLOADS)
+        (candidateSize >= BIG_UPLOAD_SERIAL_BYTES && inFlightCount >= bigCap) ||
+        (candidateSize >= SMALL_UPLOAD_BATCH_MAX_BYTES && inFlightCount >= largeCap)
       ) {
         break;
       }
@@ -372,18 +435,40 @@ export async function processQueue(): Promise<void> {
       state: `PROCESS_QUEUE: Starting ${itemsToStart.length} uploads`
     }).catch(() => {});
 
-    // Immediately set status to uploading to prevent double processing in concurrent processQueue calls
+    // Immediately set status to uploading to prevent double processing in concurrent processQueue calls.
+    // Preserve prior progress on resumed items so the bar does not flash back to 0%.
     for (const item of itemsToStart) {
-      updateQueueItem(item.id, { status: "uploading", progress: 0 });
+      const control: ActiveUploadControl = {
+        controller: new AbortController(),
+        reason: null,
+        checkpointKey: null,
+      };
+      activeUploadControllers.set(item.id, control);
+      updateQueueItem(item.id, {
+        status: "uploading",
+        progress: item.progress > 0 ? item.progress : 0,
+        error: undefined,
+      });
     }
 
     isProcessing = false; // Allow other calls to trigger if needed
 
     // Start each upload process asynchronously
     for (const item of itemsToStart) {
+      const control = activeUploadControllers.get(item.id);
+      if (!control) continue;
       // Run the upload task
       void (async () => {
+        const throwIfControlAborted = () => {
+          if (control.reason === "cancelled") {
+            throw new UploadCancelledError();
+          }
+          if (control.reason === "paused") {
+            throw new UploadPausedError();
+          }
+        };
         try {
+          throwIfControlAborted();
           let fileSource: string | File;
 
           if (item.file && typeof item.file === "object" && "path" in item.file && item.file.path) {
@@ -407,6 +492,7 @@ export async function processQueue(): Promise<void> {
             }).catch(() => {});
             await client.connect();
           }
+          throwIfControlAborted();
 
           // --- Phase 1: Upload file bytes to Telegram ---
           // Throttle progress updates to ~120ms intervals to avoid
@@ -507,20 +593,23 @@ export async function processQueue(): Promise<void> {
                 ])
               : null;
 
+          const sourceKey =
+            fileSource instanceof File
+              ? fileSource.lastModified
+              : typeof fileSource === "string"
+              ? fileSource
+              : "";
+          const checkpointKey = buildUploadCheckpointKey({
+            channelId: activeChannelId,
+            folderPath: destinationFolder,
+            name: item.name,
+            size: item.size,
+            sourceKey,
+          });
+          control.checkpointKey = checkpointKey;
+          throwIfControlAborted();
+
           if (!clonedZeroByte) {
-            const sourceKey =
-              fileSource instanceof File
-                ? fileSource.lastModified
-                : typeof fileSource === "string"
-                ? fileSource
-                : "";
-            const checkpointKey = buildUploadCheckpointKey({
-              channelId: activeChannelId,
-              folderPath: destinationFolder,
-              name: item.name,
-              size: item.size,
-              sourceKey,
-            });
             const wantHashInUpload =
               !preHash && item.size <= MANUAL_UPLOAD_HASH_CAP_BYTES;
 
@@ -531,6 +620,7 @@ export async function processQueue(): Promise<void> {
               fileSource,
               destinationFolder,
               (uploaded, total) => {
+                if (control.reason !== null) return;
                 const now = Date.now();
 
                 // Record sample
@@ -568,6 +658,7 @@ export async function processQueue(): Promise<void> {
                 }
               },
               (retryEvent) => {
+                if (control.reason !== null) return;
                 if (shouldThrottleOnRetry(retryEvent)) {
                   floodBackoffUntilMs = Math.max(
                     floodBackoffUntilMs,
@@ -589,6 +680,9 @@ export async function processQueue(): Promise<void> {
                 encryptionKey,
                 encryptionSaltB64,
                 anonymizedFileName: shouldEncrypt ? `${item.id}.tde` : undefined,
+                partConcurrency: preset.partConcurrency,
+                signal: control.controller.signal,
+                abortReason: () => control.reason,
               }
             );
 
@@ -665,6 +759,22 @@ export async function processQueue(): Promise<void> {
             payload: { name: item.name, size: Number(newFile.size) || 0 },
           });
         } catch (err: any) {
+          if (err instanceof UploadPausedError || control.reason === "paused") {
+            updateQueueItem(item.id, {
+              status: "paused",
+              speed: undefined,
+              eta: undefined,
+              error: undefined,
+            });
+            return;
+          }
+          if (err instanceof UploadCancelledError || control.reason === "cancelled") {
+            if (control.checkpointKey) {
+              clearUploadCheckpoint(control.checkpointKey);
+            }
+            useFileStore.getState().removeFromQueue(item.id);
+            return;
+          }
           logger.error(`Upload error for ${item.name}:`, err);
           await invoke("log_vault_state", {
             state: `UPLOAD_ERR: ${item.name} size=${item.size} err=${err?.message || JSON.stringify(err)}\nStack: ${err?.stack || "no_stack"}`
@@ -675,6 +785,7 @@ export async function processQueue(): Promise<void> {
           });
           toast.error(i18n.t("messages:upload.failed", { name: item.name, message: err.message || i18n.t("messages:common.unknownError") }));
         } finally {
+          activeUploadControllers.delete(item.id);
           // Re-trigger processQueue to pull the next pending items
           void processQueue();
         }
@@ -695,6 +806,120 @@ export async function processQueue(): Promise<void> {
 // them with user-driven actions (rename, star, move, etc.) into a single
 // Telegram edit, so we no longer maintain a separate pendingIndexFiles /
 // flushIndexQueue / scheduleIndexFlush pipeline here.
+
+/**
+ * Pauses a pending or active upload item, preserving its last contiguous
+ * checkpoint so resuming continues where it stopped.
+ */
+export function pauseUploadItem(itemId: string): boolean {
+  const { uploadQueue, updateQueueItem } = useFileStore.getState();
+  const item = uploadQueue.find((entry) => entry.id === itemId);
+  if (!item || (item.status !== "uploading" && item.status !== "pending")) {
+    return false;
+  }
+
+  updateQueueItem(itemId, {
+    status: "paused",
+    speed: undefined,
+    eta: undefined,
+    error: undefined,
+  });
+
+  const control = activeUploadControllers.get(itemId);
+  if (control && control.reason === null) {
+    control.reason = "paused";
+    control.controller.abort(new UploadPausedError());
+  }
+  return true;
+}
+
+/**
+ * Resumes a paused upload item by returning it to `pending` so `processQueue`
+ * picks it up from its persisted part checkpoint.
+ */
+export function resumeUploadItem(itemId: string): boolean {
+  const { uploadQueue, updateQueueItem } = useFileStore.getState();
+  const item = uploadQueue.find((entry) => entry.id === itemId);
+  if (!item || item.status !== "paused") return false;
+
+  updateQueueItem(itemId, {
+    status: "pending",
+    speed: undefined,
+    eta: undefined,
+    error: undefined,
+  });
+  setTimeout(() => {
+    void processQueue();
+  }, 50);
+  return true;
+}
+
+/**
+ * Cancels an active, pending, or paused upload item, clears its checkpoint,
+ * removes it from the queue, and frees the concurrency slot immediately.
+ */
+export function cancelUploadItem(itemId: string): boolean {
+  const { uploadQueue, removeFromQueue } = useFileStore.getState();
+  const item = uploadQueue.find((entry) => entry.id === itemId);
+  if (!item) return false;
+
+  const control = activeUploadControllers.get(itemId);
+  if (control) {
+    control.reason = "cancelled";
+    if (control.checkpointKey) {
+      clearUploadCheckpoint(control.checkpointKey);
+    }
+    control.controller.abort(new UploadCancelledError());
+    activeUploadControllers.delete(itemId);
+  }
+  removeFromQueue(itemId);
+
+  setTimeout(() => {
+    void processQueue();
+  }, 50);
+  return true;
+}
+
+/**
+ * Pauses every pending and active upload in the current queue.
+ */
+export function pauseAllUploads(): number {
+  const { uploadQueue } = useFileStore.getState();
+  const targets = uploadQueue
+    .filter((entry) => entry.status === "uploading" || entry.status === "pending")
+    .map((entry) => entry.id);
+  for (const id of targets) {
+    pauseUploadItem(id);
+  }
+  return targets.length;
+}
+
+/**
+ * Resumes every paused upload in the current queue.
+ */
+export function resumeAllUploads(): number {
+  let resumed = 0;
+  useFileStore.setState((state) => {
+    const nextQueue = state.uploadQueue.map((item) => {
+      if (item.status !== "paused") return item;
+      resumed++;
+      return {
+        ...item,
+        status: "pending" as const,
+        speed: undefined,
+        eta: undefined,
+        error: undefined,
+      };
+    });
+    return resumed > 0 ? { uploadQueue: nextQueue } : state;
+  });
+  if (resumed > 0) {
+    setTimeout(() => {
+      void processQueue();
+    }, 50);
+  }
+  return resumed;
+}
 
 /**
  * Resets a failed upload item back to `pending` and kicks the queue.

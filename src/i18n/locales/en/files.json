@@ -106,6 +106,20 @@
     "emptyTrashButton": "Empty Trash",
     "switchToListView": "Switch to list view",
     "switchToGridView": "Switch to grid view",
+    "switchToTreeView": "Switch to tree view",
+    "trashTree": {
+      "originalLocation": "Original folder",
+      "backupBadge": "Backup",
+      "expandAll": "Expand all",
+      "collapseAll": "Collapse all",
+      "expandFolder": "Expand {{name}}",
+      "collapseFolder": "Collapse {{name}}",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} items",
+      "restoreAll": "Restore all",
+      "deleteAll": "Delete all permanently",
+      "emptyFolder": "No trashed items"
+    },
     "backupsBanner": {
       "title": "Backups are read-only.",
       "description": "To change which folders are backed up, open <settingsPath>Settings → Device Backup</settingsPath>."
