@@ -769,7 +769,7 @@ export default function DriveLayout() {
     >
       {/* Drag & Drop full screen overlay: Google Drive styled */}
       {isDragging && (
-      <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#edf2fc]/90 dark:bg-surface/90 backdrop-blur-sm border-2 border-dashed border-[#0b57d0] m-4 rounded-3xl animate-in fade-in zoom-in-95 duration-200 select-none pointer-events-none">
+      <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#edf2fc]/95 dark:bg-surface/95 border-2 border-dashed border-[#0b57d0] m-4 rounded-3xl animate-in fade-in zoom-in-95 duration-200 select-none pointer-events-none">
           <div className="flex flex-col items-center gap-4 text-[#0b57d0] dark:text-[#a8c7fa]">
             <div className="p-5 rounded-full bg-white dark:bg-card shadow-lg border border-slate-200/80 dark:border-white/[0.04] transition-transform duration-300 scale-105">
               <FolderUp className="h-10 w-10 text-[#0b57d0] dark:text-[#a8c7fa]" />
@@ -1023,7 +1023,7 @@ export default function DriveLayout() {
 
       {/* Bottom Nav (Mobile): Material You 3 Google Drive pattern */}
       {isMobile && (
-        <nav className="fixed bottom-0 left-0 right-0 h-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px))] border-t border-slate-200/80 dark:border-white/[0.08] bg-background/95 backdrop-blur-md flex items-center justify-around z-40 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] pb-[var(--safe-area-bottom,0px)] pt-0.5 sm:pt-1 select-none">
+        <nav className="fixed bottom-0 left-0 right-0 h-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px))] border-t border-slate-200/80 dark:border-white/[0.08] bg-background flex items-center justify-around z-40 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] pb-[var(--safe-area-bottom,0px)] pt-0.5 sm:pt-1 select-none">
           {mobileNavTabs.map((item) => {
             const Icon = item.icon;
             const isActive =

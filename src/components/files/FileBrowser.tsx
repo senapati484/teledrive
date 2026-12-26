@@ -2539,7 +2539,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           }}
         >
           {internalDrag.previewVariant === "folder-grid" ? (
-            <div className="h-full rounded-xl border border-brand-200/90 bg-white/96 dark:border-white/[0.06] dark:bg-[#141518]/96 backdrop-blur-md px-3.5 pr-3.5 flex items-center justify-between gap-3 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
+            <div className="h-full rounded-xl border border-brand-200/90 bg-white dark:border-white/[0.06] dark:bg-[#141518] px-3.5 pr-3.5 flex items-center justify-between gap-3 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <Folder className="h-5 w-5 text-brand-500 fill-brand-500/10 shrink-0 stroke-[1.5]" />
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
@@ -2549,7 +2549,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <MoreHorizontal className="h-4 w-4 text-slate-400 shrink-0" />
             </div>
           ) : internalDrag.previewVariant === "list-row" ? (
-            <div className="h-full rounded-xl border border-slate-200/90 dark:border-white/[0.06] bg-white/96 dark:bg-[#141518]/96 backdrop-blur-md flex items-center gap-3 px-4 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
+            <div className="h-full rounded-xl border border-slate-200/90 dark:border-white/[0.06] bg-white dark:bg-[#141518] flex items-center gap-3 px-4 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
               <FileIcon
                 name={internalDrag.previewFile.name}
                 mime={internalDrag.previewFile.mime}
@@ -2567,11 +2567,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <MoreHorizontal className="h-4 w-4 text-slate-400 shrink-0" />
             </div>
           ) : (
-            <div className="h-full rounded-2xl border border-slate-200/80 dark:border-white/[0.06] bg-white/96 dark:bg-[#111214]/96 backdrop-blur-md overflow-hidden shadow-[0_20px_40px_-24px_rgba(15,23,42,0.5)]">
+            <div className="h-full rounded-2xl border border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#111214] overflow-hidden shadow-[0_20px_40px_-24px_rgba(15,23,42,0.5)]">
               <div className="flex-1 h-[calc(100%-51px)] min-h-0 bg-slate-50/70 dark:bg-[#0a0a0a] flex items-center justify-center p-4 border-b border-slate-100 dark:border-white/[0.04]">
                 <FileIcon name={internalDrag.previewFile.name} mime={internalDrag.previewFile.mime} size="lg" />
               </div>
-              <div className="h-[51px] px-3 py-2.5 bg-white/96 dark:bg-[#111214]/96">
+              <div className="h-[51px] px-3 py-2.5 bg-white dark:bg-[#111214]">
                 <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                   {internalDrag.previewFile.name}
                 </p>
@@ -2587,7 +2587,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white/95 dark:bg-[#141518]/95 text-[#1f1f1f] dark:text-[#e3e3e3] px-3 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] backdrop-blur-md animate-slide-up select-none">
+        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] px-3 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] animate-slide-up select-none">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258] shrink-0">{selectedIds.length}</span>
             <span className="hidden min-[380px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>

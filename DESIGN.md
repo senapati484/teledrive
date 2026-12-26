@@ -32,19 +32,19 @@ colors:
   status-violet: "#a142f4"
 typography:
   headline:
-    fontFamily: "'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1.125rem"
     fontWeight: 600
     lineHeight: 1.35
     letterSpacing: "-0.01em"
   dialog-title:
-    fontFamily: "'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     fontSize: "1rem"
     fontWeight: 600
     lineHeight: 1.375
     letterSpacing: "-0.01em"
   body:
-    fontFamily: "'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.5
@@ -56,13 +56,13 @@ typography:
     lineHeight: 1.72
     letterSpacing: "0em"
   label:
-    fontFamily: "'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 500
     lineHeight: 1.35
     letterSpacing: "0em"
   micro-label:
-    fontFamily: "'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
     fontSize: "0.6875rem"
     fontWeight: 600
     lineHeight: 1.3
@@ -230,7 +230,7 @@ One restrained blue accent drives orientation and action across a near-neutral c
 
 ## Typography
 
-**Display / Body / Label Fonts:** Google Sans, Inter, and system sans fallbacks (`'Google Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`) for crisp geometric clarity across file names, tables, navigation, and dense settings forms. Note that `@fontsource-variable/geist` is also bundled in `package.json`, while `index.html` currently declares Google Fonts links for Google Sans, Inter, and Roboto.
+**Display / Body / Label Fonts:** Self-hosted variable Inter (`public/fonts/inter-latin.woff2` and `inter-latin-ext.woff2`, weights `100–900`, `font-display: swap`) with system sans fallbacks (`'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`) for zero-latency offline startup and crisp geometric clarity across file names, tables, navigation, and dense settings forms.
 
 **Markdown & Code Fonts:** System sans for rendered rich Markdown prose (`.teledrive-markdown-body`) and monospace (`'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace`) for CodeMirror editors, inline code snippets, and keyboard shortcut badges (`<kbd>`).
 
@@ -338,7 +338,7 @@ Focused interruption layers for renames, moves, confirmations, and encryption un
 
 ### Floating Bulk Action Bar (`src/components/files/FileBrowser.tsx`)
 Transient pill toolbar appearing when one or more items are selected.
-- **Anatomy:** Full pill (`9999px`), `95%` translucent white / `#141518` surface with `blur(12px)`, `1px` border, bold cobalt selection count badge, vertical hairline separator, and circular icon buttons (`40px` mobile / `34px` desktop) with explicit `aria-label`s and focus rings.
+- **Anatomy:** Full pill (`9999px`), solid sheet white / `#141518` surface, `1px` border, bold cobalt selection count badge, vertical hairline separator, and circular icon buttons (`40px` mobile / `34px` desktop) with explicit `aria-label`s and focus rings.
 
 ### Toasts (`src/components/ui/sonner.tsx`, `src/index.css`)
 High-contrast porcelain notification cards anchored bottom-right on desktop and top-center below the header on mobile.

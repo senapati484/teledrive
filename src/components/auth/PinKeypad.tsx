@@ -65,7 +65,7 @@ export function PinKeypad({
           className={cn(
             keyButtonBase,
             "border border-slate-200/80 dark:border-white/[0.08]",
-            "bg-white/80 dark:bg-white/[0.04] backdrop-blur-md",
+            "bg-white dark:bg-[#141518]",
             "text-slate-900 dark:text-white shadow-xs",
             "hover:bg-[#f0f4f9] dark:hover:bg-white/[0.1] hover:border-slate-300 dark:hover:border-white/[0.15]",
             "active:bg-[#e2e8f0] dark:active:bg-white/[0.18]"
@@ -106,7 +106,7 @@ export function PinKeypad({
         className={cn(
           keyButtonBase,
           "border border-slate-200/80 dark:border-white/[0.08]",
-          "bg-white/80 dark:bg-white/[0.04] backdrop-blur-md",
+          "bg-white dark:bg-[#141518]",
           "text-slate-900 dark:text-white shadow-xs",
           "hover:bg-[#f0f4f9] dark:hover:bg-white/[0.1] hover:border-slate-300 dark:hover:border-white/[0.15]",
           "active:bg-[#e2e8f0] dark:active:bg-white/[0.18]"
