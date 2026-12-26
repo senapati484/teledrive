@@ -444,7 +444,7 @@ export default function BackupSection() {
                     <button
                       type="button"
                       onClick={() => removeFolder(p)}
-                      className="h-10 w-10 sm:h-6 sm:w-6 rounded-full hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-[#747775] hover:text-rose-600 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/45"
+                      className="h-11 w-11 sm:h-6 sm:w-6 rounded-full hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-[#747775] hover:text-rose-600 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/45"
                       aria-label={t("backup.remove", { item: p })}
                     >
                       <X className="h-3.5 w-3.5" />

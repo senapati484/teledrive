@@ -498,7 +498,7 @@ export default function TelegramAccountSection() {
                     <button
                       type="button"
                       onClick={handleCopyChannelId}
-                      className="h-10 w-10 sm:h-7 sm:w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
+                      className="h-11 w-11 sm:h-7 sm:w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
                       title={t("account.channel.copyId")}
                       aria-label={t("account.channel.copyId")}
                     >
