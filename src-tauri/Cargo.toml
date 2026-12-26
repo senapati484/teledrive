@@ -53,6 +53,7 @@ tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-autostart = "2.7.0"
 tauri-plugin-single-instance = "2.5.5"
 notify = "9.0"
+drag = "2.2"
 
 [profile.release]
 opt-level = 3

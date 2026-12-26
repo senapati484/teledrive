@@ -274,6 +274,11 @@
         "newFolderPlaceholder": "Nouveau dossier dans {{parent}}",
         "submit": "Déplacer ici"
       }
+    },
+    "dragOut": {
+      "preparing": "Préparation de « {{name}} » pour le glisser hors de la fenêtre…",
+      "ready": "« {{name}} » est prêt — glissez-le à nouveau vers le bureau.",
+      "failed": "Impossible de préparer « {{name}} » pour le glisser hors de la fenêtre."
     }
   },
   "actions": {

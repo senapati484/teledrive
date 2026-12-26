@@ -201,6 +201,11 @@
         "newFolderPlaceholder": "Nueva carpeta en {{parent}}",
         "submit": "Mover aquí"
       }
+    },
+    "dragOut": {
+      "preparing": "Preparando \"{{name}}\" para arrastrar fuera…",
+      "ready": "\"{{name}}\" está listo: arrástralo de nuevo fuera para soltarlo en el escritorio.",
+      "failed": "No se pudo preparar \"{{name}}\" para arrastrarlo fuera."
     }
   },
   "actions": {

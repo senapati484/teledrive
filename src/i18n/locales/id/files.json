@@ -274,6 +274,11 @@
         "newFolderPlaceholder": "Folder baru di {{parent}}",
         "submit": "Pindahkan ke sini"
       }
+    },
+    "dragOut": {
+      "preparing": "Menyiapkan \"{{name}}\" untuk diseret keluar…",
+      "ready": "\"{{name}}\" siap — seret keluar lagi untuk melepasnya di desktop.",
+      "failed": "Tidak dapat menyiapkan \"{{name}}\" untuk diseret keluar."
     }
   },
   "actions": {
