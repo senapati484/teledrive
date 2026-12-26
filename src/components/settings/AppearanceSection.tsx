@@ -76,8 +76,9 @@ export default function AppearanceSection() {
               <button
                 key={opt.value}
                 type="button"
+                aria-pressed={isSelected}
                 className={cn(
-                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-all duration-200 cursor-pointer relative group",
+                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-all duration-200 cursor-pointer relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   isSelected
                     ? "bg-[#C2E7FF]/25 dark:bg-[#004A77]/40 border-[#0B57D0] dark:border-[#1a73e8] shadow-xs"
                     : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/80 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.1] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04]"

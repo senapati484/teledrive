@@ -139,7 +139,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
           aria-label={t("browser.selectAll", "Select all items")}
           checked={allSelected}
           onChange={(e) => handleSelectAll(e.target.checked)}
-          className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer shrink-0"
+          className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40 dark:bg-[#161719] transition-colors cursor-pointer shrink-0"
         />
         <span className="flex-1 min-w-0 truncate">{t("browser.columns.name")}</span>
         <span className="hidden md:inline-block w-24 text-right shrink-0">
@@ -209,7 +209,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                   if (el) el.indeterminate = someNodeSelected;
                 }}
                 onChange={() => toggleNodeSelection(node)}
-                className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus:ring-[#0b57d0]/20 dark:bg-[#161719] transition-colors cursor-pointer shrink-0"
+                className="h-4.5 w-4.5 sm:h-4 sm:w-4 rounded-sm border-slate-300 dark:border-white/[0.14] text-[#0b57d0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40 dark:bg-[#161719] transition-colors cursor-pointer shrink-0"
               />
 
               <div
@@ -294,7 +294,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                   </div>
 
                   {isContainer && (
-                    <div className="text-[10px] text-[#747775] dark:text-[#8e918f] truncate">
+                    <div className="text-[10px] text-[#747775] dark:text-[#8e918f] truncate tabular-nums">
                       {t("browser.trashTree.itemCount", {
                         count: node.fileCount,
                         defaultValue:
@@ -336,7 +336,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                       ? `${t("browser.trashTree.restoreAll", "Restore all")} ${node.name}`
                       : `${t("menu.restore")} ${node.name}`
                   }
-                  className="h-8 w-8 sm:h-7.5 sm:w-7.5 rounded-full flex items-center justify-center text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#c2e7ff]/50 dark:hover:bg-[#004a77]/50 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] rounded-full flex items-center justify-center text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#c2e7ff]/50 dark:hover:bg-[#004a77]/50 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                 </button>
@@ -359,7 +359,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                       ? `${t("browser.trashTree.deleteAll", "Delete all permanently")} ${node.name}`
                       : `${t("menu.deletePermanently")} ${node.name}`
                   }
-                  className="h-8 w-8 sm:h-7.5 sm:w-7.5 rounded-full flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] rounded-full flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

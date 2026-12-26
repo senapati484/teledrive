@@ -1727,7 +1727,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 type="button"
                 onClick={cycleFontSize}
                 title={t("topbar.fontSizeTitle", { size: codeFontSize })}
-                className="hidden sm:flex items-center gap-0.5 h-7 px-2 rounded-lg cursor-pointer transition-colors text-[11px] font-mono font-medium"
+                aria-label={t("topbar.fontSizeTitle", { size: codeFontSize })}
+                className="hidden sm:flex items-center gap-0.5 h-7 px-2 rounded-lg cursor-pointer transition-colors text-[11px] font-mono font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                 style={{ color: colors.muted }}
                 onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                 onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -1887,7 +1888,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleFormatJson}
                     title={t("topbar.formatJsonTitle")}
-                    className="flex items-center gap-1 h-7 px-2 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors"
+                    aria-label={t("topbar.formatJsonTitle")}
+                    className="flex items-center gap-1 h-7 px-2 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{ color: colors.muted }}
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -1902,7 +1904,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={() => setWrapLines(!wrapLines)}
                       title={wrapLines ? t("topbar.disableWrap") : t("topbar.enableWrap")}
-                      className={`flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors ${
+                      aria-label={wrapLines ? t("topbar.disableWrap") : t("topbar.enableWrap")}
+                      className={`flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 ${
                         wrapLines ? "text-blue-600 bg-blue-500/10 dark:text-blue-400 dark:bg-blue-500/20" : ""
                       }`}
                       style={{ color: wrapLines ? undefined : colors.muted }}
@@ -1914,7 +1917,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={cycleFontSize}
                       title={t("topbar.fontSizeTitle", { size: codeFontSize })}
-                      className="flex items-center gap-0.5 h-7 px-2 rounded-lg cursor-pointer transition-colors text-[11px] font-mono font-medium"
+                      aria-label={t("topbar.fontSizeTitle", { size: codeFontSize })}
+                      className="flex items-center gap-0.5 h-7 px-2 rounded-lg cursor-pointer transition-colors text-[11px] font-mono font-medium tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                       style={{ color: colors.muted }}
                       onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                       onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -1929,7 +1933,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleCopyContent}
                     title={t("topbar.copyTitle")}
-                    className="flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150"
+                    aria-label={t("topbar.copyTitle")}
+                    className="flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{ color: colors.muted }}
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -1942,7 +1947,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleOpenInO2}
                     title={t("topbar.runTitle")}
-                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-all duration-150"
+                    aria-label={t("topbar.runTitle")}
+                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
                     style={{ color: isDark ? "#34d399" : "#059669" }}
                     onMouseEnter={e => {
                       e.currentTarget.style.background = isDark ? "rgba(52,211,153,0.12)" : "rgba(5,150,105,0.08)";
@@ -1958,7 +1964,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleEnterEdit}
                     title={t("topbar.editTitle")}
-                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors duration-150"
+                    aria-label={t("topbar.editTitle")}
+                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{ color: colors.muted }}
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -1972,7 +1979,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={() => setShowDetails(!showDetails)}
                     title={t("topbar.toggleDetails")}
-                    className={`flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150 ${showDetails ? "text-blue-500 bg-blue-500/10 dark:bg-blue-500/20" : ""}`}
+                    aria-label={t("topbar.toggleDetails")}
+                    aria-pressed={showDetails}
+                    className={`flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 ${showDetails ? "text-blue-500 bg-blue-500/10 dark:bg-blue-500/20" : ""}`}
                     style={{ color: showDetails ? undefined : colors.muted }}
                     onMouseEnter={e => { if (!showDetails) e.currentTarget.style.background = colors.hover; }}
                     onMouseLeave={e => { if (!showDetails) e.currentTarget.style.background = "transparent"; }}
@@ -1985,7 +1994,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleOpenInSystemApp}
                     title={t("topbar.openInSystemViewerTitle", "Open in System App")}
-                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors duration-150 mr-1"
+                    aria-label={t("topbar.openInSystemViewerTitle", "Open in System App")}
+                    className="flex items-center gap-1.5 h-7 px-2.5 text-[12px] font-semibold rounded-lg cursor-pointer transition-colors duration-150 mr-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{
                       color: colors.text,
                       background: colors.badgeBg,
@@ -2002,7 +2012,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 <button
                   onClick={handleDownload}
                   title={t("topbar.download")}
-                  className="flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150"
+                  aria-label={t("topbar.download")}
+                  className="flex items-center justify-center h-7 w-8 rounded-lg cursor-pointer transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                   style={{ color: colors.muted }}
                   onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                   onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -2017,7 +2028,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleEnterEdit}
                     title={t("topbar.editTitle")}
-                    className="flex items-center justify-center h-7 w-7 rounded-lg cursor-pointer transition-colors"
+                    aria-label={t("topbar.editTitle")}
+                    className="flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{ color: colors.muted }}
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -2030,7 +2042,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <button
                     onClick={handleCopyContent}
                     title={t("topbar.copyTitle")}
-                    className="flex items-center justify-center h-7 w-7 rounded-lg cursor-pointer transition-colors"
+                    aria-label={t("topbar.copyTitle")}
+                    className="flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     style={{ color: colors.muted }}
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -2190,7 +2203,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           <button
             onClick={onClose}
             title={t("topbar.close")}
-            className="flex items-center justify-center h-8 w-8 sm:h-7 sm:w-8 rounded-lg cursor-pointer transition-colors duration-150 ml-0.5 hover:text-red-500"
+            aria-label={t("topbar.close")}
+            className="flex items-center justify-center h-8 w-8 sm:h-7 sm:w-8 rounded-lg cursor-pointer transition-colors duration-150 ml-0.5 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60"
             style={{ color: colors.muted }}
             onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
             onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
@@ -2407,17 +2421,19 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={zoomOut}
                       title={t("image.zoomOut")}
-                      className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                      aria-label={t("image.zoomOut")}
+                      className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
                       <ZoomOut className="h-4 w-4" />
                     </button>
-                    <span className="text-[11px] font-mono font-bold min-w-[40px] text-center">
+                    <span className="text-[11px] font-mono font-bold min-w-[40px] text-center tabular-nums">
                       {Math.round(zoom * 100)}%
                     </span>
                     <button
                       onClick={zoomIn}
                       title={t("image.zoomIn")}
-                      className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                      aria-label={t("image.zoomIn")}
+                      className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
                       <ZoomIn className="h-4 w-4" />
                     </button>
@@ -2425,7 +2441,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={resetZoom}
                       title={t("image.resetZoom")}
-                      className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                      aria-label={t("image.resetZoom")}
+                      className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
                       <RotateCcw className="h-4 w-4" />
                     </button>
@@ -2433,14 +2450,16 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={rotateCounterClockwise}
                       title={t("image.rotateCounterClockwise")}
-                      className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                      aria-label={t("image.rotateCounterClockwise")}
+                      className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
                       <RotateCw className="h-4 w-4 -scale-x-100" />
                     </button>
                     <button
                       onClick={rotateClockwise}
                       title={t("image.rotateClockwise")}
-                      className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer"
+                      aria-label={t("image.rotateClockwise")}
+                      className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
                       <RotateCw className="h-4 w-4" />
                     </button>
@@ -2448,6 +2467,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <button
                       onClick={() => setShowGrid(!showGrid)}
                       title={t("image.toggleGrid")}
+                      aria-label={t("image.toggleGrid")}
+                      aria-pressed={showGrid}
                       className={`p-1 rounded-lg transition-colors cursor-pointer ${showGrid ? "text-blue-500" : ""}`}
                     >
                       <Grid3X3 className="h-4 w-4" />
@@ -2616,7 +2637,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       step={0.1}
                       value={videoCurrentTime}
                       onChange={handleVideoSeek}
-                      className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-blue-500 focus:outline-none"
+                      aria-label={t("media.seek", "Seek")}
+                      className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                     />
                     <span className="text-[10px] font-mono text-white/70 min-w-[35px]">
                       {formatTime(videoDuration)}
@@ -2671,7 +2693,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           step={0.05}
                           value={isVideoMuted ? 0 : videoVolume}
                           onChange={handleVideoVolumeChange}
-                          className="hidden sm:block w-16 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white hover:accent-blue-500 focus:outline-none transition-all duration-200"
+                          aria-label={t("media.volume", "Volume")}
+                          className="hidden sm:block w-16 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-white hover:accent-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70 transition-all duration-200"
                         />
                       </div>
                     </div>
@@ -2829,7 +2852,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       step={0.1}
                       value={audioCurrentTime}
                       onChange={handleAudioSeek}
-                      className="w-full h-1 bg-slate-200 dark:bg-[#161719] rounded-lg appearance-none cursor-pointer accent-teal-500 dark:accent-teal-400 focus:outline-none"
+                      aria-label={t("media.seek", "Seek")}
+                      className="w-full h-1 bg-slate-200 dark:bg-[#161719] rounded-lg appearance-none cursor-pointer accent-teal-500 dark:accent-teal-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                     />
                     <div className="flex items-center justify-between text-[10px] font-mono" style={{ color: colors.muted }}>
                       <span>{formatTime(audioCurrentTime)}</span>
@@ -2891,7 +2915,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         step={0.05}
                         value={isAudioMuted ? 0 : audioVolume}
                         onChange={handleAudioVolumeChange}
-                        className="w-16 h-1 bg-slate-200 dark:bg-[#161719] rounded-lg appearance-none cursor-pointer accent-teal-500 dark:accent-teal-400 focus:outline-none"
+                        aria-label={t("media.volume", "Volume")}
+                        className="w-16 h-1 bg-slate-200 dark:bg-[#161719] rounded-lg appearance-none cursor-pointer accent-teal-500 dark:accent-teal-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                       />
                     </div>
 

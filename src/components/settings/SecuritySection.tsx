@@ -114,7 +114,7 @@ export default function SecuritySection() {
           aria-label={t("security.enableLock", "Enable App Lock")}
           onClick={handleToggleEnable}
           className={cn(
-            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
             enabled ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
           )}
         >
@@ -148,7 +148,7 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative",
+                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                 mode === "device_biometric"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
                   : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] hover:border-slate-300 dark:hover:border-white/[0.15]"
@@ -193,7 +193,7 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative",
+                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                 mode === "custom_passcode"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
                   : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] hover:border-slate-300 dark:hover:border-white/[0.15]"
@@ -306,7 +306,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.lockOnMinimize", "Lock on Minimize")}
                 onClick={() => void updateSettings({ lockOnMinimize: !lockOnMinimize })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   lockOnMinimize ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >
@@ -338,7 +338,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.privacyShield", "Window Privacy Shield")}
                 onClick={() => void updateSettings({ privacyShield: !privacyShield })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   privacyShield ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >

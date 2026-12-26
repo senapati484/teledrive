@@ -215,7 +215,7 @@ export function UploadProgressPanel() {
           ) : (
             <Loader2 className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] animate-spin shrink-0" />
           )}
-          <span className="text-xs font-medium truncate pr-2">
+          <span className="text-xs font-medium truncate pr-2 tabular-nums">
             {activeCount > 0 || uploadPendingCount > 0
               ? totalCount > 1
                 ? t("transfers.batchActive", {
@@ -322,7 +322,7 @@ export function UploadProgressPanel() {
                     )}
                     {(item.status === "downloading" ||
                       item.status === "paused") && (
-                      <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa]">
+                      <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] tabular-nums">
                         {item.progress}%
                       </span>
                     )}
@@ -337,8 +337,9 @@ export function UploadProgressPanel() {
                             item.name
                           ).catch((err) => logger.error(err));
                         }}
-                        className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                         title={t("transfers.retry")}
+                        aria-label={t("transfers.retry")}
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                       </button>
@@ -352,8 +353,13 @@ export function UploadProgressPanel() {
                             ? resumeDownload(item.id)
                             : pauseDownload(item.id)
                         }
-                        className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                         title={
+                          item.status === "paused"
+                            ? t("transfers.resume")
+                            : t("transfers.pause")
+                        }
+                        aria-label={
                           item.status === "paused"
                             ? t("transfers.resume")
                             : t("transfers.pause")
@@ -370,8 +376,9 @@ export function UploadProgressPanel() {
                     {isActive && (
                       <button
                         onClick={() => cancelDownload(item.id)}
-                        className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                         title={t("transfers.cancel")}
+                        aria-label={t("transfers.cancel")}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -380,8 +387,9 @@ export function UploadProgressPanel() {
                     {!isActive && (
                       <button
                         onClick={() => removeDownload(item.id)}
-                        className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                        className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                         title={t("transfers.remove")}
+                        aria-label={t("transfers.remove")}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -389,7 +397,7 @@ export function UploadProgressPanel() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f]">
+                <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f] tabular-nums">
                   <span>
                     {item.receivedBytes > 0 && item.size > 0 ? (
                       <>
@@ -551,7 +559,7 @@ export function UploadProgressPanel() {
                             </span>
                           )}
                           {(item.status === "uploading" || item.status === "paused") && (
-                            <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] mr-1">
+                            <span className="text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] mr-1 tabular-nums">
                               {item.progress}%
                             </span>
                           )}
@@ -565,7 +573,7 @@ export function UploadProgressPanel() {
                             <button
                               type="button"
                               onClick={() => retryUploadItem(item.id)}
-                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                               title={t("upload.retry")}
                               aria-label={t("upload.retry")}
                             >
@@ -581,7 +589,7 @@ export function UploadProgressPanel() {
                                   ? resumeUploadItem(item.id)
                                   : pauseUploadItem(item.id)
                               }
-                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40"
+                              className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                               title={
                                 item.status === "paused"
                                   ? t("upload.resume", "Resume upload")
@@ -605,7 +613,7 @@ export function UploadProgressPanel() {
                             <button
                               type="button"
                               onClick={() => cancelUploadItem(item.id)}
-                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40"
+                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                               title={t("upload.cancel", "Cancel upload")}
                               aria-label={t("upload.cancel", "Cancel upload")}
                             >
@@ -615,7 +623,7 @@ export function UploadProgressPanel() {
                             <button
                               type="button"
                               onClick={() => removeFromQueue(item.id)}
-                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded cursor-pointer min-h-[28px] min-w-[28px] flex items-center justify-center"
+                              className="text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                               title={t("upload.remove") || "Remove"}
                               aria-label={t("upload.remove") || "Remove"}
                             >
@@ -625,7 +633,7 @@ export function UploadProgressPanel() {
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f]">
+                      <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f] tabular-nums">
                         {(item.status === "uploading" || item.status === "paused") &&
                         item.uploadedBytes !== undefined &&
                         item.uploadedBytes > 0 ? (
