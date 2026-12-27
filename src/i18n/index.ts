@@ -31,6 +31,7 @@ export const SUPPORTED_LANGUAGES = [
   { code: "ja", label: "日本語" },
   { code: "de", label: "Deutsch" },
   { code: "ru", label: "Русский" },
+  { code: "bn", label: "বাংলা" },
 ] as const;
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]["code"];
@@ -66,6 +67,7 @@ void i18n
         if (lower.startsWith("ja")) return "ja";
         if (lower.startsWith("de")) return "de";
         if (lower.startsWith("ru")) return "ru";
+        if (lower.startsWith("bn")) return "bn";
         return lng;
       },
     },

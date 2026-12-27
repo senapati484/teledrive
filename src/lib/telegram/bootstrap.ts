@@ -546,9 +546,10 @@ async function bootstrapTeleDriveInner(
         .filter((id: number) => Number.isFinite(id) && id > 0);
       if (observedIds.length > 0) {
         const maxId = observedIds.reduce((a: number, b: number) => Math.max(a, b), 0);
-        useFileStore.getState().setLastIndexMsgId(maxId);
+        const nextHighWater = Math.max(useFileStore.getState().lastIndexMsgId, maxId);
+        useFileStore.getState().setLastIndexMsgId(nextHighWater);
         await invoke("log_vault_state", {
-          state: `BOOTSTRAP_LAST_INDEX_MSG_ID set=${maxId}`,
+          state: `BOOTSTRAP_LAST_INDEX_MSG_ID set=${nextHighWater}`,
         }).catch(() => {});
       }
     } catch (cursorErr) {

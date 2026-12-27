@@ -49,6 +49,8 @@ import i18n from "@/i18n";
 import { IndexNotReadyError, isIndexReady } from "../telegram/indexReadiness";
 import { logVaultState } from "../runtime/bridge";
 import { compactBackupCatalog } from "../backup/catalog";
+import { normalizeFolderFullPath } from "../files/pathUtils";
+import { filterDeletedMessages } from "./tombstones";
 
 export { IndexNotReadyError } from "../telegram/indexReadiness";
 
@@ -187,6 +189,158 @@ interface KnownIndex {
   savedAt: number[];
   epoch: number;
   hasManifest: boolean;
+  /** Compacted snapshot matching the live Telegram epoch for 3-way merges. */
+  baseFiles: TeleFile[] | null;
+}
+
+const REVISION_CHECK_BATCH = 100;
+
+function cloneFileSnapshot(file: TeleFile): TeleFile {
+  return {
+    ...file,
+    ...(Array.isArray(file.segments)
+      ? { segments: file.segments.map((seg) => ({ ...seg })) }
+      : {}),
+    ...(file.enc ? { enc: { ...file.enc } } : {}),
+  };
+}
+
+function cloneFilesSnapshot(files: TeleFile[]): TeleFile[] {
+  return files.map(cloneFileSnapshot);
+}
+
+function isDirEntry(file: TeleFile): boolean {
+  return (
+    file.mime === "inode/directory" || file.mime === "application/x-directory"
+  );
+}
+
+function entryKeySignature(file: TeleFile): string {
+  return canonicalJson({
+    id: file.id,
+    name: file.name,
+    folderPath: file.folderPath,
+    size: file.size,
+    mime: file.mime,
+    messageId: file.messageId,
+    channelId: file.channelId,
+    starred: Boolean(file.starred),
+    trashed: Boolean(file.trashed),
+    archived: Boolean(file.archived),
+    hash: file.hash ?? null,
+    segments: file.segments ?? null,
+    enc: file.enc ?? null,
+    uploadedAt: file.uploadedAt,
+  });
+}
+
+function dedupeMergedEntries(files: TeleFile[]): TeleFile[] {
+  const seenIds = new Set<string>();
+  const seenMsgIds = new Set<number>();
+  const seenFolderPaths = new Set<string>();
+  const out: TeleFile[] = [];
+
+  for (const file of files) {
+    if (!file || !file.id || seenIds.has(file.id)) continue;
+    if (isDirEntry(file)) {
+      const fullPath = normalizeFolderFullPath(file.folderPath, file.name);
+      if (seenFolderPaths.has(fullPath)) continue;
+      seenFolderPaths.add(fullPath);
+      seenIds.add(file.id);
+      out.push(file);
+      continue;
+    }
+    const msgId = Number(file.messageId);
+    if (Number.isFinite(msgId) && msgId > 0) {
+      if (seenMsgIds.has(msgId)) continue;
+      seenMsgIds.add(msgId);
+    }
+    seenIds.add(file.id);
+    out.push(file);
+  }
+  return out;
+}
+
+/**
+ * 3-way merge between `baseFiles` (epoch this device last knew), `localFiles`
+ * (this device's compacted intended write), and `remoteFiles` (latest epoch
+ * loaded from Telegram after another device wrote concurrently).
+ *
+ * Local additions, edits, and deletions are applied on top of `remoteFiles`,
+ * preserving remote additions, edits, and deletions that this device didn't
+ * touch. When `baseFiles` is unavailable, falls back to additive union.
+ */
+export function mergeConcurrentIndexChanges(
+  baseFiles: TeleFile[] | null,
+  localFiles: TeleFile[],
+  remoteFiles: TeleFile[]
+): TeleFile[] {
+  if (!baseFiles) {
+    return dedupeMergedEntries([
+      ...remoteFiles.map(cloneFileSnapshot),
+      ...localFiles.map(cloneFileSnapshot),
+    ]);
+  }
+
+  const baseById = new Map<string, TeleFile>();
+  for (const f of baseFiles) baseById.set(f.id, f);
+
+  const localById = new Map<string, TeleFile>();
+  for (const f of localFiles) localById.set(f.id, f);
+
+  const deletedIds = new Set<string>();
+  const deletedMsgIds = new Set<number>();
+  for (const [id, baseFile] of baseById) {
+    if (!localById.has(id)) {
+      deletedIds.add(id);
+      const msgId = Number(baseFile.messageId);
+      if (Number.isFinite(msgId) && msgId > 0) deletedMsgIds.add(msgId);
+    }
+  }
+
+  const modifiedById = new Map<string, TeleFile>();
+  const addedLocally: TeleFile[] = [];
+  for (const localFile of localFiles) {
+    const baseFile = baseById.get(localFile.id);
+    if (!baseFile) {
+      addedLocally.push(cloneFileSnapshot(localFile));
+    } else if (entryKeySignature(baseFile) !== entryKeySignature(localFile)) {
+      modifiedById.set(localFile.id, cloneFileSnapshot(localFile));
+    }
+  }
+
+  const merged: TeleFile[] = [];
+  for (const remoteFile of remoteFiles) {
+    if (deletedIds.has(remoteFile.id)) continue;
+    const remoteMsgId = Number(remoteFile.messageId);
+    if (
+      !isDirEntry(remoteFile) &&
+      Number.isFinite(remoteMsgId) &&
+      remoteMsgId > 0 &&
+      deletedMsgIds.has(remoteMsgId) &&
+      !localById.has(remoteFile.id)
+    ) {
+      continue;
+    }
+    const localEdit = modifiedById.get(remoteFile.id);
+    if (localEdit) {
+      merged.push(localEdit);
+      modifiedById.delete(remoteFile.id);
+    } else {
+      merged.push(cloneFileSnapshot(remoteFile));
+    }
+  }
+
+  for (const remainingEdit of modifiedById.values()) {
+    merged.push(remainingEdit);
+  }
+  merged.push(...addedLocally);
+
+  return dedupeMergedEntries(merged);
+}
+
+function fileListSignature(files: TeleFile[]): string {
+  return canonicalJson(files.map((f) => entryKeySignature(f)).sort());
 }
 
 class ChannelQueue {
@@ -266,6 +420,18 @@ class ChannelQueue {
     if (this.vaultMetadata === undefined && zero?.e2ee) {
       this.vaultMetadata = zero.e2ee;
     }
+    const baseFiles =
+      chunks && chunks.length > 0
+        ? cloneFilesSnapshot(
+            dedupeMergedEntries(chunks.flatMap((chunk) => chunk.files))
+          )
+        : parsedById.size > 0
+        ? cloneFilesSnapshot(
+            dedupeMergedEntries(
+              msgIds.flatMap((id) => parsedById.get(id)?.files ?? [])
+            )
+          )
+        : null;
     this.known = {
       ids: [...msgIds],
       texts,
@@ -275,6 +441,7 @@ class ChannelQueue {
           ? Math.max(0, epochTimestamp(chunks))
           : Math.max(0, ...savedAt),
       hasManifest: zero ? isValidManifest(zero) : false,
+      baseFiles,
     };
   }
 
@@ -727,6 +894,113 @@ class ChannelQueue {
     }
   }
 
+  private async hasRemoteChangedSinceKnown(
+    client: any,
+    peer: any,
+    cache: KnownIndex
+  ): Promise<boolean> {
+    if (typeof client?.getMessages !== "function" || cache.ids.length === 0) {
+      return false;
+    }
+    const byId = new Map<number, any>();
+    try {
+      for (let i = 0; i < cache.ids.length; i += REVISION_CHECK_BATCH) {
+        const batch = cache.ids.slice(i, i + REVISION_CHECK_BATCH);
+        const messages = await withTimeout<any[]>(
+          client.getMessages(peer, { ids: batch }),
+          5000,
+          "indexQueue.checkRevision"
+        );
+        for (const msg of Array.isArray(messages) ? messages : []) {
+          const id = Number(msg?.id);
+          if (Number.isFinite(id) && id > 0) byId.set(id, msg);
+        }
+      }
+    } catch {
+      // Transient read error: proceed without claiming divergence.
+      return false;
+    }
+
+    for (let i = 0; i < cache.ids.length; i++) {
+      const msg = byId.get(cache.ids[i]);
+      if (
+        !msg ||
+        msg.className === "MessageEmpty" ||
+        msg._ === "messageEmpty" ||
+        msg.empty === true
+      ) {
+        return true;
+      }
+      const text = msg.text ?? msg.message;
+      const knownText = cache.texts[i];
+      if (typeof knownText === "string" && knownText.length > 0) {
+        if (text !== knownText) return true;
+        continue;
+      }
+      const parsed = parseIndexMessage(msg);
+      if (!parsed) return true;
+      if (parsed.savedAt !== cache.savedAt[i]) return true;
+    }
+    return false;
+  }
+
+  private async reconcileRemoteBeforeWrite(
+    client: any,
+    peer: any,
+    localCompacted: TeleFile[]
+  ): Promise<TeleFile[] | null> {
+    const cache = this.known;
+    if (!cache || typeof client?.getMessages !== "function") return localCompacted;
+    const diverged = await this.hasRemoteChangedSinceKnown(client, peer, cache);
+    if (!diverged) return localCompacted;
+
+    const remote = await discoverIndex(this.channelId).catch(() => null);
+    if (!remote || remote.status !== "ready") {
+      // Another device changed Telegram's index and we couldn't safely load
+      // the new epoch. Defer this write (retryable) instead of clobbering it.
+      throw new Error(
+        "Remote index updated by another device; retrying merge before save"
+      );
+    }
+
+    const baseFiles = cache.baseFiles;
+    if (remote.ids.length > 0) {
+      this.setKnownIndex(remote.ids, remote.texts, remote.chunks);
+    } else {
+      this.known = null;
+    }
+
+    const remoteCompacted = compactBackupCatalog(
+      filterDeletedMessages(this.channelId, remote.files)
+    );
+    const merged = compactBackupCatalog(
+      filterDeletedMessages(
+        this.channelId,
+        mergeConcurrentIndexChanges(baseFiles, localCompacted, remoteCompacted)
+      )
+    );
+
+    if (fileListSignature(merged) !== fileListSignature(localCompacted)) {
+      try {
+        const { reconstructMissingFolders } = await import("./metadataStore");
+        const { healedFiles } = reconstructMissingFolders(merged, this.channelId);
+        const visible = filterDeletedMessages(this.channelId, healedFiles);
+        useFileStore.getState().setFiles(visible);
+      } catch {
+        useFileStore.getState().setFiles(merged);
+      }
+    }
+
+    // If our local edits ended up identical to remote, skip the redundant write.
+    if (
+      remote.ids.length > 0 &&
+      fileListSignature(merged) === fileListSignature(remoteCompacted)
+    ) {
+      return null;
+    }
+    return merged;
+  }
+
   private async commitAttempt(
     state: TeleFile[],
     allowDiscover = true
@@ -739,6 +1013,21 @@ class ChannelQueue {
       if (result && result.status === "ready" && result.ids.length > 0) {
         this.setKnownIndex(result.ids, result.texts, result.chunks);
       }
+    }
+
+    // Optimistic concurrency check: if another device updated the channel index
+    // since our last read/write, reload & 3-way merge instead of overwriting it.
+    if (this.known && allowDiscover) {
+      const reconciled = await this.reconcileRemoteBeforeWrite(
+        client,
+        peer,
+        state
+      );
+      if (reconciled === null) {
+        await this.log(`INDEX_COMMIT_MERGED_NOOP files=${state.length}`);
+        return;
+      }
+      state = reconciled;
     }
 
     const prevChunks = this.known?.texts.map((text, idx) =>
@@ -770,7 +1059,7 @@ class ChannelQueue {
         chunks,
         nextSavedAt,
         manifestOmitted,
-        state.length,
+        state,
         this.recoveryOld
       );
       this.recoveryOld = null;
@@ -810,6 +1099,7 @@ class ChannelQueue {
           cache.texts[i] = text;
           cache.savedAt[i] = nextSavedAt;
           cache.epoch = Math.max(cache.epoch, nextSavedAt);
+          cache.baseFiles = cloneFilesSnapshot(state);
           await this.log(`INDEX_COMMIT_FAST chunk=${i} files=${state.length}`);
           return;
         }
@@ -862,6 +1152,7 @@ class ChannelQueue {
         cache.savedAt[0] = nextSavedAt;
         cache.epoch = Math.max(cache.epoch, nextSavedAt);
         cache.hasManifest = true;
+        cache.baseFiles = cloneFilesSnapshot(state);
         await this.log(
           `INDEX_MANIFEST_OK chunks=${totalChunks} files=${state.length}`
         );
@@ -876,7 +1167,7 @@ class ChannelQueue {
       chunks,
       nextSavedAt,
       manifestOmitted,
-      state.length
+      state
     );
   }
 
@@ -929,8 +1220,9 @@ class ChannelQueue {
     chunks: TeleFile[][],
     savedAt: number,
     manifestOmitted: boolean,
-    fileCount: number
+    state: TeleFile[]
   ): Promise<void> {
+    const fileCount = state.length;
     await this.log(
       `INDEX_COMMIT_STRUCTURAL chunks=${chunks.length} files=${fileCount} manifest=${manifestOmitted ? 0 : 1}`
     );
@@ -942,7 +1234,7 @@ class ChannelQueue {
         chunks,
         savedAt,
         manifestOmitted,
-        fileCount,
+        state,
         null
       );
       return;
@@ -960,7 +1252,7 @@ class ChannelQueue {
         chunks,
         savedAt,
         true,
-        fileCount,
+        state,
         cache
       );
       return;
@@ -1009,7 +1301,7 @@ class ChannelQueue {
         chunks,
         savedAt,
         true,
-        fileCount,
+        state,
         cache
       );
       return;
@@ -1039,6 +1331,7 @@ class ChannelQueue {
       savedAt: savedAts,
       epoch: Math.max(cache.epoch, savedAt),
       hasManifest: true,
+      baseFiles: cloneFilesSnapshot(state),
     };
     this.deleteUnreferenced(client, peer, oldIds, ids);
     await this.log(
@@ -1057,9 +1350,10 @@ class ChannelQueue {
     chunks: TeleFile[][],
     savedAt: number,
     manifestOmitted: boolean,
-    fileCount: number,
+    state: TeleFile[],
     old: KnownIndex | null
   ): Promise<void> {
+    const fileCount = state.length;
     const totalChunks = chunks.length;
     const ids: number[] = Array.from({ length: totalChunks }, () => 0);
     const texts: string[] = Array.from({ length: totalChunks });
@@ -1113,6 +1407,7 @@ class ChannelQueue {
       savedAt: savedAts,
       epoch: Math.max(0, savedAt),
       hasManifest,
+      baseFiles: cloneFilesSnapshot(state),
     };
     this.pinChunk(client, peer, ids[0]);
     if (old) this.deleteUnreferenced(client, peer, old.ids, ids);

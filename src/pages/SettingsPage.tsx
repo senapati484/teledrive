@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe } from "lucide-react";
+import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Users } from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { Button } from "@/components/ui/button";
@@ -22,11 +22,12 @@ import AppearanceSection from "@/components/settings/AppearanceSection";
 import LanguageSection from "@/components/settings/LanguageSection";
 import StorageSection from "@/components/settings/StorageSection";
 import BackupSection from "@/components/settings/BackupSection";
+import PeopleSection from "@/components/settings/PeopleSection";
 import SecuritySection from "@/components/settings/SecuritySection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 
-type SectionType = "account" | "backup" | "security" | "general" | "network" | "appearance" | "language" | "storage" | "about";
+type SectionType = "account" | "backup" | "people" | "security" | "general" | "network" | "appearance" | "language" | "storage" | "about";
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
@@ -52,6 +53,12 @@ export default function SettingsPage() {
       label: t("nav.backup"),
       icon: Shield,
       component: BackupSection,
+    },
+    {
+      id: "people" as const,
+      label: t("nav.people", "People (Local)"),
+      icon: Users,
+      component: PeopleSection,
     },
     {
       id: "security" as const,

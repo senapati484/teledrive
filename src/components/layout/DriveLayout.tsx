@@ -36,7 +36,9 @@ import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { useAppLockStore } from "@/stores/appLockStore";
 
 import { cn, safeDecodeURIComponent } from "@/lib/utils";
-import { bootstrapTeleDrive, retryIndexNow } from "@/lib/telegram/bootstrap";
+import { retryIndexNow } from "@/lib/telegram/bootstrap";
+import { runManualSync } from "@/lib/sync/manualSync";
+import { toast } from "sonner";
 import { isBackupItem } from "@/lib/backup/visibility";
 import { triggerFilePicker, triggerFolderPicker } from "@/lib/upload/fileSelector";
 import { collectDroppedFilesAndFolders } from "@/lib/upload/droppedFiles";
@@ -187,12 +189,14 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
           onClick={() => {
             const fn = (window as any).__teledriveRetryIndex;
             const phone = useAuthStore.getState().phoneNumber;
-            if (typeof fn === "function" && phone) {
+            if (typeof fn === "function") {
               import("@/lib/secure/vault").then(({ getSecret, channelIdKey, VAULT_KEY_CHANNEL_ID }) =>
-                getSecret(channelIdKey(phone))
+                (phone ? getSecret(channelIdKey(phone)) : Promise.resolve(null))
                   .then((cid) => cid || getSecret(VAULT_KEY_CHANNEL_ID))
-                  .then((cid) => cid && fn(cid))
-                  .catch(() => fn(phone))
+                  .then((cid) => {
+                    if (cid) fn(cid);
+                  })
+                  .catch(() => {})
               );
             }
           }}
@@ -508,9 +512,24 @@ export default function DriveLayout() {
 
     const handleRefreshFiles = async () => {
       try {
-        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
+        const result = await runManualSync({ phoneNumber });
+        if (result.status === "synced") {
+          toast.success(t("indexQueue.synced", "Synced"));
+        } else if (result.status === "incomplete") {
+          toast.warning(
+            t(
+              "messages:indexLoad.bannerTitle",
+              "Drive index temporarily unavailable"
+            )
+          );
+        }
       } catch (err) {
         logger.error("Refresh failed:", err);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t("settings:account.toasts.syncFailed", "Sync failed")
+        );
       }
     };
 
@@ -582,9 +601,24 @@ export default function DriveLayout() {
       setIsRefreshing(true);
       setPullProgress(100);
       try {
-        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
+        const result = await runManualSync({ phoneNumber });
+        if (result.status === "synced") {
+          toast.success(t("indexQueue.synced", "Synced"));
+        } else if (result.status === "incomplete") {
+          toast.warning(
+            t(
+              "messages:indexLoad.bannerTitle",
+              "Drive index temporarily unavailable"
+            )
+          );
+        }
       } catch (err) {
         logger.error("Failed to refresh:", err);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t("settings:account.toasts.syncFailed", "Sync failed")
+        );
       } finally {
         setIsRefreshing(false);
         setPullProgress(0);
@@ -732,12 +766,20 @@ export default function DriveLayout() {
     return items;
   }, [archivedCount, starredCount, totalCount, trashCount, backupCount, isPro, t]);
 
-  const mobileNavTabs = useMemo(() => [
-    { label: t("nav.myDrive"), icon: HardDrive, path: "/drive/my-drive" },
-    { label: t("nav.starred"), icon: Star, path: "/drive/starred" },
-    { label: t("nav.recent"), icon: Clock, path: "/drive/recent" },
-    { label: t("nav.settings"), icon: Settings, path: "/settings" },
-  ], [t]);
+  const mobileNavTabs = useMemo(() => {
+    const tabs = [
+      { label: t("nav.myDrive"), icon: HardDrive, path: "/drive/my-drive" },
+    ];
+    if (isPro) {
+      tabs.push({ label: t("nav.backups"), icon: Shield, path: "/drive/backups" });
+    }
+    tabs.push(
+      { label: t("nav.starred"), icon: Star, path: "/drive/starred" },
+      { label: t("nav.recent"), icon: Clock, path: "/drive/recent" },
+      { label: t("nav.settings"), icon: Settings, path: "/settings" },
+    );
+    return tabs;
+  }, [isPro, t]);
 
   // Derive the current page label for the mobile header title
   const currentPageTitle = useMemo(() => {
@@ -855,7 +897,8 @@ export default function DriveLayout() {
                   className="flex-1 min-w-0 flex items-center text-left text-xs sm:text-sm text-[#444746] dark:text-[#8e918f] font-normal truncate cursor-pointer select-none"
                 >
                   <span className="truncate">
-                    {location.pathname.startsWith("/drive/folder/")
+                    {location.pathname.startsWith("/drive/folder/") ||
+                    location.pathname.startsWith("/drive/backups")
                       ? currentPageTitle
                       : t("search.placeholder", "Search in Drive")}
                   </span>
@@ -1028,13 +1071,14 @@ export default function DriveLayout() {
             const Icon = item.icon;
             const isActive =
               location.pathname === item.path ||
-              (item.path === "/drive/my-drive" && location.pathname.startsWith("/drive/folder/"));
+              (item.path === "/drive/my-drive" && location.pathname.startsWith("/drive/folder/")) ||
+              (item.path === "/drive/backups" && location.pathname.startsWith("/drive/backups"));
             return (
               <Link
                 key={item.label}
                 to={item.path}
                 className={cn(
-                  "flex flex-col items-center justify-center flex-1 max-w-[80px] h-full transition-colors cursor-pointer",
+                  "flex flex-col items-center justify-center flex-1 max-w-[76px] min-w-0 h-full transition-colors cursor-pointer",
                   isActive
                     ? "text-[#0b57d0] dark:text-[#a8c7fa] font-semibold"
                     : "text-[#444746] dark:text-[#c4c7c5]"
@@ -1042,13 +1086,13 @@ export default function DriveLayout() {
               >
                 <div
                   className={cn(
-                    "px-3.5 sm:px-4.5 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
+                    "px-2.5 sm:px-4.5 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
                     isActive && "bg-[#c2e7ff] dark:bg-[#004a77]"
                   )}
                 >
                   <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
                 </div>
-                <span className="text-[11px] font-medium tracking-tight truncate max-w-[72px] text-center">
+                <span className="text-[11px] font-medium tracking-tight truncate max-w-[68px] text-center">
                   {item.label}
                 </span>
               </Link>

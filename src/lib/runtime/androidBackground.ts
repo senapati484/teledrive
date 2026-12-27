@@ -33,6 +33,8 @@ export interface AndroidTransferBridge {
   hasNotificationPermission?: () => boolean;
   requestNotificationPermissionPrompt?: () => string;
   isAppInForeground?: () => boolean;
+  isOnUnmeteredNetwork?: () => boolean;
+  isCharging?: () => boolean;
 }
 
 declare global {
@@ -118,6 +120,48 @@ export function hasAndroidNotificationPermission(): boolean {
 
 export function hasAndroidTransferBridge(): boolean {
   return getTransferBridge() !== null;
+}
+
+/**
+ * Returns true when the device is on an unmetered network (typically Wi-Fi)
+ * or when platform inspection is unavailable (desktop/web fallback).
+ */
+export function isDeviceOnUnmeteredNetwork(): boolean {
+  const bridge = getTransferBridge();
+  if (bridge && typeof bridge.isOnUnmeteredNetwork === "function") {
+    try {
+      return Boolean(bridge.isOnUnmeteredNetwork());
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
+/**
+ * Returns true when the device is plugged in / charging, or when battery
+ * status cannot be queried on the current runtime.
+ */
+export async function isDeviceCharging(): Promise<boolean> {
+  const bridge = getTransferBridge();
+  if (bridge && typeof bridge.isCharging === "function") {
+    try {
+      return Boolean(bridge.isCharging());
+    } catch {
+      return true;
+    }
+  }
+  if (typeof navigator !== "undefined" && "getBattery" in navigator) {
+    try {
+      const battery = await (
+        navigator as Navigator & { getBattery: () => Promise<{ charging?: boolean }> }
+      ).getBattery();
+      return typeof battery?.charging === "boolean" ? battery.charging : true;
+    } catch {
+      return true;
+    }
+  }
+  return true;
 }
 
 export function isAndroidAppInForeground(): boolean {

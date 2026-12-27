@@ -6,8 +6,12 @@ import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -46,6 +50,7 @@ class MainActivity : TauriActivity() {
     appWebView = webView
     webView.addJavascriptInterface(AndroidStorageBridge(), "TeleDriveAndroidStorage")
     webView.addJavascriptInterface(AndroidTransferBridge(), "TeleDriveAndroidTransfers")
+    webView.addJavascriptInterface(LocalFaceDetectorBridge(this), "TeleDriveAndroidFaces")
   }
 
   override fun onResume() {
@@ -297,6 +302,41 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun isOnUnmeteredNetwork(): Boolean {
+      return try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          val network = cm.activeNetwork ?: return false
+          val caps = cm.getNetworkCapabilities(network) ?: return false
+          caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } else {
+          @Suppress("DEPRECATION")
+          val info = cm.activeNetworkInfo ?: return false
+          @Suppress("DEPRECATION")
+          info.isConnected && info.type == ConnectivityManager.TYPE_WIFI
+        }
+      } catch (_: Exception) {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun isCharging(): Boolean {
+      return try {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+          ?: return true
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+          status == BatteryManager.BATTERY_STATUS_FULL
+      } catch (_: Exception) {
+        true
+      }
+    }
+
+    @JavascriptInterface
     fun requestNotificationPermissionPrompt(): String {
       if (hasNotificationPermissionInternal()) {
         dispatchNotificationPermissionState()
@@ -406,6 +446,30 @@ class MainActivity : TauriActivity() {
   override fun onStop() {
     super.onStop()
     keepWebViewAliveIfTransferring()
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+      dispatchLowMemoryEvent(level)
+    }
+  }
+
+  override fun onLowMemory() {
+    super.onLowMemory()
+    dispatchLowMemoryEvent(TRIM_MEMORY_COMPLETE)
+  }
+
+  private fun dispatchLowMemoryEvent(level: Int) {
+    val webView = appWebView ?: return
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:low-memory',{detail:{level:$level}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
   }
 
   override fun onDestroy() {

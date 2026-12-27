@@ -7,6 +7,7 @@ import {
   type DownloadFileOptions,
 } from "../telegram/downloader";
 import { TeleFile } from "../types";
+import { getLocalOfflineIds, setFileOfflineLocal } from "./offlineRegistry";
 
 /**
  * Returns the resolved local filesystem path for a cached offline file.
@@ -97,18 +98,27 @@ export async function syncOfflineStatusWithDisk(files: TeleFile[]): Promise<Tele
       }
       
       const cached = await isCachedOffline(file.id);
+      const localWanted =
+        Boolean(file.offline) ||
+        Boolean(file.channelId && getLocalOfflineIds(file.channelId).has(file.id));
       if (cached) {
+        if (file.channelId) {
+          setFileOfflineLocal(file.channelId, file.id, true);
+        }
         if (!file.offline) {
           return { ...file, offline: true };
         }
       } else {
-        if (file.offline) {
-          // It's marked offline but not cached. If online, trigger background caching.
+        if (localWanted) {
+          // It's marked offline locally but missing from disk. If online, trigger background caching.
           if (typeof navigator !== "undefined" && navigator.onLine && file.channelId && file.messageId && file.messageId !== 0) {
             logger.log(`[offlineStorage] Background syncing missing offline file: ${file.name}`);
             cacheFileOffline(file.channelId, file.messageId, file.id).catch((err) => {
               logger.warn(`[offlineStorage] Background sync failed for ${file.name}:`, err);
             });
+          }
+          if (!file.offline) {
+            return { ...file, offline: true };
           }
         }
       }

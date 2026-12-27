@@ -1,0 +1,307 @@
+{
+  "menu": {
+    "preview": "প্রিভিউ",
+    "openInSystemApp": "সিস্টেম অ্যাপে খুলুন",
+    "edit": "সম্পাদনা",
+    "download": "ডাউনলোড",
+    "availableOffline": "অফলাইনে উপলব্ধ",
+    "rename": "নাম পরিবর্তন",
+    "moveTo": "সরিয়ে নিন",
+    "addStar": "স্টার দিন",
+    "removeStar": "স্টার সরান",
+    "archive": "আর্কাইভ করুন",
+    "unarchive": "আর্কাইভ থেকে সরান",
+    "restore": "পুনরুদ্ধার করুন",
+    "deletePermanently": "স্থায়ীভাবে মুছুন",
+    "moveToTrash": "ট্র্যাশে সরান",
+    "downloadAsZip": "ZIP হিসেবে ডাউনলোড"
+  },
+  "browser": {
+    "fileType": {
+      "folder": "ফোল্ডার",
+      "pdf": "PDF ডকুমেন্ট",
+      "image": "ছবি",
+      "video": "ভিডিও",
+      "audio": "অডিও",
+      "text": "টেক্সট ডকুমেন্ট",
+      "archive": "আর্কাইভ",
+      "word": "Word ডকুমেন্ট",
+      "spreadsheet": "স্প্রেডশিট",
+      "presentation": "প্রেজেন্টেশন",
+      "sourceCode": "সোর্স কোড",
+      "generic": "{{ext}} ফাইল",
+      "file": "ফাইল"
+    },
+    "sort": {
+      "label": "সাজান: {{sort}}",
+      "short": {
+        "nameAsc": "নাম (A-Z)",
+        "nameDesc": "নাম (Z-A)",
+        "newest": "নতুনতম",
+        "oldest": "পুরোনোতম",
+        "largest": "বড়তম",
+        "smallest": "ছোটতম"
+      },
+      "options": {
+        "nameAsc": "নাম (A থেকে Z)",
+        "nameDesc": "নাম (Z থেকে A)",
+        "dateDesc": "সর্বশেষ পরিবর্তিত",
+        "dateAsc": "প্রথম পরিবর্তিত",
+        "sizeDesc": "ফাইলের আকার (বড় থেকে ছোট)",
+        "sizeAsc": "ফাইলের আকার (ছোট থেকে বড়)"
+      }
+    },
+    "header": {
+      "starred": "স্টার করা",
+      "recent": "সাম্প্রতিক",
+      "trash": "ট্র্যাশ",
+      "archived": "আর্কাইভ",
+      "backups": "ব্যাকআপ",
+      "myDrive": "আমার ড্রাইভ",
+      "searchResults": "\"{{query}}\"-এর অনুসন্ধান ফলাফল"
+    },
+    "systemApp": {
+      "preparing": "সিস্টেম অ্যাপের জন্য \"{{name}}\" প্রস্তুত হচ্ছে...",
+      "opened": "সিস্টেম ভিউয়ারে \"{{name}}\" খোলা হয়েছে।",
+      "failed": "সিস্টেম ভিউয়ারে খোলা যায়নি: {{error}}",
+      "unknownError": "অজানা ত্রুটি"
+    },
+    "emptyState": {
+      "drive": {
+        "title": "আপনার ড্রাইভ খালি",
+        "subtitle": "শুরু করতে ফাইল আপলোড করুন বা ফোল্ডার তৈরি করুন।"
+      },
+      "starred": {
+        "title": "কোনো স্টার করা ফাইল নেই",
+        "subtitle": "পরে সহজে খুঁজে পেতে ফাইলে স্টার দিন।"
+      },
+      "recent": {
+        "title": "কোনো সাম্প্রতিক ফাইল নেই",
+        "subtitle": "সম্প্রতি দেখা বা আপলোড করা ফাইল এখানে দেখাবে।"
+      },
+      "trash": {
+        "title": "ট্র্যাশ খালি",
+        "subtitle": "ট্র্যাশে সরানো আইটেমগুলো এখানে দেখাবে।"
+      },
+      "archived": {
+        "title": "কোনো আর্কাইভ করা ফাইল নেই",
+        "subtitle": "মূল ড্রাইভে না রেখে সংরক্ষণ করতে চাইলে ফাইল আর্কাইভ করুন।"
+      },
+      "search": {
+        "title": "কোনো ফলাফল পাওয়া যায়নি",
+        "subtitle": "\"{{query}}\"-এর সাথে মেলে এমন কোনো আইটেম পাওয়া যায়নি।"
+      },
+      "backups": {
+        "title": "এখনো কোনো ব্যাকআপ নেই",
+        "subtitle": "সেটিংস → ডিভাইস ব্যাকআপ থেকে একটি ফোল্ডার নির্বাচন করে ব্যাকআপ চালান। ব্যাকআপ করা ফাইল এখানে দেখাবে।"
+      },
+      "folder": {
+        "title": "এই ফোল্ডারটি খালি",
+        "subtitle": "এখানে ফাইল আপলোড করুন বা নতুন ফোল্ডার তৈরি করুন।"
+      },
+      "uploadFiles": "ফাইল আপলোড করুন",
+      "newFolder": "নতুন ফোল্ডার",
+      "uploadFolder": "ফোল্ডার আপলোড করুন"
+    },
+    "emptyTrashButton": "ট্র্যাশ খালি করুন",
+    "switchToListView": "লিস্ট ভিউতে যান",
+    "switchToGridView": "গ্রিড ভিউতে যান",
+    "switchToTreeView": "ট্রি ভিউতে যান",
+    "trashTree": {
+      "originalLocation": "আগের ফোল্ডার",
+      "backupBadge": "ব্যাকআপ",
+      "expandAll": "সব খুলুন",
+      "collapseAll": "সব বন্ধ করুন",
+      "expandFolder": "{{name}} খুলুন",
+      "collapseFolder": "{{name}} বন্ধ করুন",
+      "itemCount_one": "{{count}}টি আইটেম",
+      "itemCount_other": "{{count}}টি আইটেম",
+      "restoreAll": "সব পুনরুদ্ধার করুন",
+      "deleteAll": "সব স্থায়ীভাবে মুছুন",
+      "emptyFolder": "ট্র্যাশে কোনো আইটেম নেই"
+    },
+    "backupsBanner": {
+      "title": "ব্যাকআপ শুধু পড়ার জন্য (read-only)।",
+      "description": "কোন ফোল্ডার ব্যাকআপ হবে তা পরিবর্তন করতে <settingsPath>সেটিংস → ডিভাইস ব্যাকআপ</settingsPath> খুলুন।"
+    },
+    "filters": {
+      "all": "সব",
+      "documents": "ডকুমেন্ট",
+      "images": "ছবি",
+      "videos": "ভিডিও",
+      "audio": "অডিও"
+    },
+    "sections": {
+      "folders": "ফোল্ডার",
+      "foldersPartial": "ফোল্ডার ({{total}}-টির মধ্যে {{shown}})",
+      "files": "ফাইল",
+      "filesPartial": "ফাইল ({{total}}-টির মধ্যে {{shown}})",
+      "loadMore": "আরও {{remaining}}টি দেখান ({{total}}-টির মধ্যে {{shown}})"
+    },
+    "columns": {
+      "name": "নাম",
+      "type": "ধরন",
+      "fileSize": "আকার",
+      "lastModified": "সর্বশেষ পরিবর্তন"
+    },
+    "dragPreview": {
+      "items_one": "{{count}}টি আইটেম",
+      "items_other": "{{count}}টি আইটেম"
+    },
+    "bulkBar": {
+      "selected_one": "নির্বাচিত",
+      "selected_other": "নির্বাচিত",
+      "restoreSelected": "নির্বাচিত পুনরুদ্ধার করুন",
+      "deletePermanently": "স্থায়ীভাবে মুছুন",
+      "moveSelectedToTrash": "নির্বাচিতগুলো ট্র্যাশে সরান",
+      "clearSelection": "নির্বাচন বাতিল করুন",
+      "downloadSelected": "নির্বাচিত ডাউনলোড করুন",
+      "moveSelected": "নির্বাচিত সরিয়ে নিন"
+    },
+    "mobileMenu": {
+      "addToStarred": "স্টার করায় যোগ করুন",
+      "removeFromStarred": "স্টার থেকে সরান"
+    },
+    "dialogs": {
+      "cancel": "বাতিল",
+      "deleting": "মুছে ফেলা হচ্ছে…",
+      "deleteForever": "স্থায়ীভাবে মুছুন",
+      "createFolder": {
+        "title": "নতুন ফোল্ডার",
+        "placeholder": "নামহীন ফোল্ডার",
+        "submit": "তৈরি করুন"
+      },
+      "rename": {
+        "title": "নাম পরিবর্তন",
+        "placeholder": "নতুন নাম",
+        "submit": "ঠিক আছে"
+      },
+      "moveTo": {
+        "titleSingle": "\"{{name}}\" সরিয়ে নিন",
+        "titleMultiple": "{{count}}টি আইটেম সরিয়ে নিন",
+        "searchPlaceholder": "ফোল্ডার খুঁজুন...",
+        "clearSearch": "সার্চ মুছুন",
+        "noMatchingFolders": "কোনো মিল ফোল্ডার নেই",
+        "noSubfolders": "কোনো সাবফোল্ডার নেই",
+        "current": "বর্তমান",
+        "movingTo": "{{destination}}-এ সরানো হচ্ছে",
+        "alreadyHere": "আগে থেকেই {{destination}}-এ আছে",
+        "cannotMoveIntoSelf": "একটি ফোল্ডারকে তার নিজের ভেতর সরানো যায় না",
+        "newFolder": "নতুন ফোল্ডার",
+        "newFolderPlaceholder": "{{parent}}-এ নতুন ফোল্ডার",
+        "submit": "এখানে সরান",
+        "moving": "সরানো হচ্ছে..."
+      },
+      "emptyTrash": {
+        "title": "ট্র্যাশ খালি করবেন?",
+        "description_one": "এটি আপনার Telegram স্টোরেজ চ্যানেল থেকে <strong>{{count}}টি আইটেম</strong> স্থায়ীভাবে মুছে ফেলবে। এটি ফেরানো যাবে না।",
+        "description_other": "এটি আপনার Telegram স্টোরেজ চ্যানেল থেকে <strong>{{count}}টি আইটেম</strong> স্থায়ীভাবে মুছে ফেলবে। এটি ফেরানো যাবে না।",
+        "confirm": "ট্র্যাশ খালি করুন"
+      },
+      "deleteItem": {
+        "title": "স্থায়ীভাবে মুছবেন?",
+        "descriptionFile": "আপনি কি নিশ্চিত যে <strong>{{name}}</strong> স্থায়ীভাবে মুছে ফেলতে চান? এটি Telegram স্টোরেজ চ্যানেল থেকে আসল ফাইলটিও মুছে ফেলবে। এটি ফেরানো যাবে না।",
+        "descriptionFolder": "আপনি কি নিশ্চিত যে <strong>{{name}}</strong> স্থায়ীভাবে মুছে ফেলতে চান? এটি ফেরানো যাবে না।"
+      },
+      "bulkDelete": {
+        "title": "স্থায়ীভাবে মুছবেন?",
+        "description_one": "এটি আপনার Telegram স্টোরেজ চ্যানেল থেকে নির্বাচিত <strong>{{count}}টি আইটেম</strong> স্থায়ীভাবে মুছে ফেলবে। এটি ফেরানো যাবে না।",
+        "description_other": "এটি আপনার Telegram স্টোরেজ চ্যানেল থেকে নির্বাচিত <strong>{{count}}টি আইটেম</strong> স্থায়ীভাবে মুছে ফেলবে। এটি ফেরানো যাবে না।"
+      }
+    },
+    "dragOut": {
+      "preparing": "ড্র্যাগ-আউটের জন্য \"{{name}}\" প্রস্তুত হচ্ছে…",
+      "ready": "\"{{name}}\" প্রস্তুত — ডেস্কটপে ছাড়তে আবার টেনে আনুন।",
+      "failed": "ড্র্যাগ-আউটের জন্য \"{{name}}\" প্রস্তুত করা যায়নি।"
+    }
+  },
+  "actions": {
+    "bootstrapPending": "ড্রাইভ এখনো লোড হচ্ছে — একটু পর আবার চেষ্টা করুন।",
+    "indexStuck": "পরিবর্তন এখনো সেভ করা যায়নি। লোকাল কপি সংরক্ষিত আছে এবং স্বয়ংক্রিয়ভাবে আবার চেষ্টা হবে।",
+    "saveFailed": "সেভ ব্যর্থ হওয়ায় আগের অবস্থায় ফিরিয়ে নেওয়া হয়েছে: {{error}}",
+    "unknownError": "অজানা ত্রুটি",
+    "channelNotInitialized": "Telegram স্টোরেজ চ্যানেল চালু করা হয়নি",
+    "fileNotFound": "ফাইল পাওয়া যায়নি",
+    "folder": {
+      "alreadyExists": "\"{{name}}\" ফোল্ডারটি আগে থেকেই আছে",
+      "created": "\"{{name}}\" ফোল্ডার তৈরি হয়েছে",
+      "createFailed": "ফোল্ডার তৈরি ব্যর্থ হয়েছে",
+      "invalidSlash": "ফোল্ডারের নামে '/' থাকতে পারে না"
+    },
+    "rename": {
+      "success": "সফলভাবে নাম পরিবর্তন হয়েছে",
+      "failed": "নাম পরিবর্তন ব্যর্থ হয়েছে"
+    },
+    "star": {
+      "added": "স্টার করায় যোগ হয়েছে",
+      "removed": "স্টার থেকে সরানো হয়েছে",
+      "failed": "স্টার আপডেট ব্যর্থ হয়েছে"
+    },
+    "trash": {
+      "moved": "\"{{name}}\" ট্র্যাশে সরানো হয়েছে",
+      "moveFailed": "ট্র্যাশে সরানো ব্যর্থ হয়েছে",
+      "restored": "\"{{name}}\" পুনরুদ্ধার হয়েছে",
+      "restoreFailed": "পুনরুদ্ধার ব্যর্থ হয়েছে"
+    },
+    "archive": {
+      "archived": "\"{{name}}\" আর্কাইভ হয়েছে",
+      "archiveFailed": "আর্কাইভ ব্যর্থ হয়েছে",
+      "unarchived": "\"{{name}}\" আমার ড্রাইভে ফিরিয়ে আনা হয়েছে",
+      "unarchiveFailed": "আর্কাইভ থেকে সরানো ব্যর্থ হয়েছে"
+    },
+    "delete": {
+      "success": "স্থায়ীভাবে মুছে ফেলা হয়েছে",
+      "failed": "মুছে ফেলা ব্যর্থ হয়েছে"
+    },
+    "emptyTrash": {
+      "alreadyEmpty": "ট্র্যাশ আগে থেকেই খালি",
+      "success_one": "{{count}}টি আইটেম স্থায়ীভাবে মুছে ফেলা হয়েছে",
+      "success_other": "{{count}}টি আইটেম স্থায়ীভাবে মুছে ফেলা হয়েছে",
+      "failed": "ট্র্যাশ খালি করা ব্যর্থ হয়েছে"
+    },
+    "bulk": {
+      "trashed_one": "{{count}}টি আইটেম ট্র্যাশে সরানো হয়েছে",
+      "trashed_other": "{{count}}টি আইটেম ট্র্যাশে সরানো হয়েছে",
+      "trashFailed": "ট্র্যাশে সরানো ব্যর্থ হয়েছে",
+      "restored_one": "{{count}}টি আইটেম পুনরুদ্ধার হয়েছে",
+      "restored_other": "{{count}}টি আইটেম পুনরুদ্ধার হয়েছে",
+      "restoreFailed": "পুনরুদ্ধার ব্যর্থ হয়েছে",
+      "deleted_one": "{{count}}টি আইটেম স্থায়ীভাবে মুছে ফেলা হয়েছে",
+      "deleted_other": "{{count}}টি আইটেম স্থায়ীভাবে মুছে ফেলা হয়েছে",
+      "deleteFailed": "মুছে ফেলা ব্যর্থ হয়েছে",
+      "archived_one": "{{count}}টি আইটেম আর্কাইভ হয়েছে",
+      "archived_other": "{{count}}টি আইটেম আর্কাইভ হয়েছে",
+      "archiveFailed": "আর্কাইভ ব্যর্থ হয়েছে",
+      "starred_one": "{{count}}টি আইটেমে স্টার দেওয়া হয়েছে",
+      "starred_other": "{{count}}টি আইটেমে স্টার দেওয়া হয়েছে",
+      "starFailed": "স্টার দেওয়া ব্যর্থ হয়েছে",
+      "unarchived_one": "{{count}}টি আইটেম আমার ড্রাইভে ফেরানো হয়েছে",
+      "unarchived_other": "{{count}}টি আইটেম আমার ড্রাইভে ফেরানো হয়েছে",
+      "unarchiveFailed": "আর্কাইভ থেকে সরানো ব্যর্থ হয়েছে"
+    },
+    "offline": {
+      "downloading": "অফলাইন অ্যাক্সেসের জন্য \"{{name}}\" ডাউনলোড হচ্ছে...",
+      "available": "\"{{name}}\" এখন অফলাইনে উপলব্ধ",
+      "unavailable": "\"{{name}}\" আর অফলাইনে উপলব্ধ নয়",
+      "failed": "অফলাইন স্ট্যাটাস আপডেট ব্যর্থ হয়েছে"
+    },
+    "move": {
+      "nothingToMove": "সরানোর মতো কিছু নেই",
+      "destinationMissing": "গন্তব্য ফোল্ডারটি আর নেই।",
+      "intoItself": "\"{{name}}\" ফোল্ডারটিকে তার নিজের বা সাবফোল্ডারের ভেতর সরানো যায় না।",
+      "folderExists": "গন্তব্যে \"{{name}}\" ফোল্ডারটি আগে থেকেই আছে।",
+      "backupReadonly": "ব্যাকআপ read-only হওয়ায় সরানো যাবে না।",
+      "alreadyInFolder": "আইটেমগুলো আগে থেকেই ওই ফোল্ডারে আছে",
+      "success_one": "{{count}}টি আইটেম সরানো হয়েছে",
+      "success_other": "{{count}}টি আইটেম সরানো হয়েছে",
+      "failed": "আইটেম সরানো ব্যর্থ হয়েছে"
+    }
+  },
+  "info": {
+    "versions": {
+      "title": "আগের ভার্সনসমূহ",
+      "none": "এই ফাইলের কোনো আগের ভার্সন সংরক্ষিত নেই।",
+      "download": "ডাউনলোড"
+    }
+  }
+}

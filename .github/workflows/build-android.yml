@@ -6,11 +6,19 @@ on:
       build_type:
         description: 'Build type (debug or release)'
         required: false
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
           - debug
           - release
+      target:
+        description: 'Android ABI target (aarch64 is lightweight and 3-4x faster)'
+        required: false
+        default: 'aarch64'
+        type: choice
+        options:
+          - aarch64
+          - all
 
 concurrency:
   group: build-android-${{ github.ref }}
@@ -41,7 +49,7 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: ${{ github.event.inputs.target == 'all' && 'aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android' || 'aarch64-linux-android' }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -104,13 +112,21 @@ jobs:
       - name: Build Android APK
         run: |
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
+          TARGET="${{ github.event.inputs.target }}"
           if [ -z "$BUILD_TYPE" ]; then
             BUILD_TYPE="release"
           fi
+          if [ -z "$TARGET" ]; then
+            TARGET="aarch64"
+          fi
+          EXTRA_ARGS=""
+          if [ "$TARGET" = "aarch64" ]; then
+            EXTRA_ARGS="--target aarch64"
+          fi
           if [ "$BUILD_TYPE" = "debug" ]; then
-            npx tauri android build --apk --ci --debug
+            npx tauri android build $EXTRA_ARGS --apk --ci --debug
           else
-            npx tauri android build --apk --ci
+            npx tauri android build $EXTRA_ARGS --apk --ci
           fi
 
       - name: Organize APK deliverables

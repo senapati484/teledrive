@@ -1045,7 +1045,7 @@ export type IndexLoadOutcome =
  */
 export async function loadIndexOutcome(
   channelId: string,
-  options: { preserveReadyOnIncomplete?: boolean } = {},
+  options: { preserveReadyOnIncomplete?: boolean; skipHealSave?: boolean } = {},
 ): Promise<IndexLoadOutcome> {
   const result = await discoverIndex(channelId);
   const store = useFileStore.getState();
@@ -1099,10 +1099,14 @@ export async function loadIndexOutcome(
   }
 
   const visibleFiles = filterDeletedMessages(channelId, result.files);
-  const files = await healAndSave(
-    channelId,
-    collapseDuplicateFolders(dedupeByContentKey(dedupeByMessageId(visibleFiles)))
+  const deduped = collapseDuplicateFolders(
+    dedupeByContentKey(dedupeByMessageId(visibleFiles))
   );
+  // Read-only background sync polls must never write back to Telegram or race
+  // another device that is actively committing a newer epoch.
+  const files = options.skipHealSave
+    ? reconstructMissingFolders(deduped, channelId).healedFiles
+    : await healAndSave(channelId, deduped);
   return { status: "ready", files, savedAt: result.savedAt };
 }
 
@@ -1127,6 +1131,8 @@ export async function loadIndex(channelId: string): Promise<TeleFile[]> {
  * against one `getMessages({ ids })` call lets remote sync reload the
  * authoritative snapshot when another device renames, trashes, or deletes.
  */
+const REVISION_FETCH_BATCH = 100;
+
 export async function hasIndexRevisionChanged(
   channelId: string,
 ): Promise<boolean> {
@@ -1142,27 +1148,37 @@ export async function hasIndexRevisionChanged(
     return false;
   }
 
-  let messages: any[] = [];
+  const byId = new Map<number, any>();
   try {
-    messages = await withTimeout(
-      client.getMessages(peer, { ids: known.ids }),
-      5000,
-      "client.getMessages(index revision)",
-    );
+    // Telegram caps getMessages({ ids }) calls (~100-200 IDs); batch so large
+    // (>100-chunk) indexes never falsely report missing chunks and loop forever.
+    for (let i = 0; i < known.ids.length; i += REVISION_FETCH_BATCH) {
+      const batch = known.ids.slice(i, i + REVISION_FETCH_BATCH);
+      const messages = await withTimeout(
+        client.getMessages(peer, { ids: batch }),
+        5000,
+        "client.getMessages(index revision)",
+      );
+      for (const msg of messages ?? []) {
+        const id = Number(msg?.id);
+        if (Number.isFinite(id) && id > 0) byId.set(id, msg);
+      }
+    }
   } catch (err) {
     logger.warn("[metadataStore] index revision: getMessages failed:", err);
     return false;
   }
 
-  const byId = new Map<number, any>();
-  for (const msg of messages ?? []) {
-    const id = Number(msg?.id);
-    if (Number.isFinite(id) && id > 0) byId.set(id, msg);
-  }
-
   for (let i = 0; i < known.ids.length; i++) {
     const msg = byId.get(known.ids[i]);
-    if (!msg) return true; // chunk deleted / replaced by a newer epoch
+    if (
+      !msg ||
+      msg.className === "MessageEmpty" ||
+      msg._ === "messageEmpty" ||
+      msg.empty === true
+    ) {
+      return true; // chunk deleted / replaced by a newer epoch
+    }
     const text = msg.text ?? msg.message;
     const knownText = known.texts[i];
     if (typeof knownText === "string" && knownText.length > 0) {
@@ -1252,14 +1268,16 @@ export async function loadIndexIncremental(
   const chosenSet = pickCoherentIndexSet(fresh);
   if (!chosenSet) {
     // If the slice contains any index chunk (e.g. a partial multi-chunk save
-    // or a newly added chunk whose chunk 0 was edited in place), keep the
-    // cursor behind it so the next poll does not skip past unread metadata.
+    // or a newly added chunk whose chunk 0 was edited in place), OR the 200-msg
+    // window truncated older unseen messages, keep the cursor behind it so the
+    // next poll does not skip past unread metadata.
     const sawIndexChunk = fresh.some((m: any) =>
       messageTextOf(m).includes("teledrive_index")
     );
+    const truncated = msgs.length >= 200;
     return {
       files: [],
-      highestMsgId: sawIndexChunk ? sinceMsgId : highestMsgId,
+      highestMsgId: sawIndexChunk || truncated ? sinceMsgId : highestMsgId,
     };
   }
 

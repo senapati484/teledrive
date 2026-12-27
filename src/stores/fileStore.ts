@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger";
 import { TeleFile, UploadItem } from "../lib/types";
 import { normalizeFolderPath } from "../lib/utils";
 import { filterDeletedMessages } from "../lib/storage/tombstones";
+import { getLocalOfflineIds } from "../lib/storage/offlineRegistry";
 import {
   getActiveCacheChannelId,
   saveCachedFilesSnapshot,
@@ -117,6 +118,7 @@ interface FileState {
   setRemoteSnapshot: (
     remoteFiles: TeleFile[],
     expectedFiles?: TeleFile[],
+    explicitChannelId?: string,
   ) => Promise<void>;
   /** Reset all files, selection, and bootstrap state cleanly when switching accounts. */
   resetForAccountSwitch: () => void;
@@ -387,7 +389,24 @@ export const useFileStore = create<FileState>((set, get) => ({
       const merged = collapseDuplicateFolders(dedupeByMessageId([...state.files, ...visibleRemote]));
       const { healedFiles } = reconstructMissingFolders(merged, channelId);
       const visibleFiles = filterDeletedMessages(channelId, healedFiles);
-      if (visibleFiles.length === state.files.length) return state;
+      const unchanged =
+        visibleFiles.length === state.files.length &&
+        visibleFiles.every((file, idx) => {
+          const prev = state.files[idx];
+          return (
+            prev &&
+            prev.id === file.id &&
+            prev.name === file.name &&
+            prev.folderPath === file.folderPath &&
+            prev.size === file.size &&
+            prev.messageId === file.messageId &&
+            Boolean(prev.starred) === Boolean(file.starred) &&
+            Boolean(prev.trashed) === Boolean(file.trashed) &&
+            Boolean(prev.archived) === Boolean(file.archived) &&
+            prev.uploadedAt === file.uploadedAt
+          );
+        });
+      if (unchanged) return state;
       debouncedCacheFiles(visibleFiles, hasPendingOrUploading(state.uploadQueue));
       return {
         files: visibleFiles,
@@ -398,6 +417,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   setRemoteSnapshot: async (
     remoteFiles: TeleFile[],
     expectedFiles?: TeleFile[],
+    explicitChannelId?: string,
   ) => {
     const { dedupeByMessageId, collapseDuplicateFolders, reconstructMissingFolders } = await import(
       "../lib/storage/metadataStore"
@@ -405,13 +425,27 @@ export const useFileStore = create<FileState>((set, get) => ({
     set((state) => {
       if (expectedFiles && state.files !== expectedFiles) return state;
       const channelId =
-        state.files[0]?.channelId || remoteFiles[0]?.channelId || "";
+        explicitChannelId || state.files[0]?.channelId || remoteFiles[0]?.channelId || "";
+      const registryOfflineIds = getLocalOfflineIds(channelId);
+      const localOfflineIds = new Set(
+        state.files.filter((f) => f.offline).map((f) => f.id)
+      );
       const visibleRemote = filterDeletedMessages(channelId, remoteFiles);
       const merged = collapseDuplicateFolders(
         dedupeByMessageId(visibleRemote),
       );
       const { healedFiles } = reconstructMissingFolders(merged, channelId);
-      const visibleFiles = filterDeletedMessages(channelId, healedFiles);
+      const visibleFiles = filterDeletedMessages(channelId, healedFiles).map(
+        (file) => {
+          const isLocalOffline =
+            registryOfflineIds.has(file.id) || localOfflineIds.has(file.id);
+          return isLocalOffline
+            ? { ...file, offline: true }
+            : file.offline
+              ? { ...file, offline: false }
+              : file;
+        }
+      );
       debouncedCacheFiles(visibleFiles, hasPendingOrUploading(state.uploadQueue));
       return {
         files: visibleFiles,
