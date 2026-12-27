@@ -26,17 +26,17 @@ class TransferForegroundService : Service() {
     const val NOTIFICATION_ID = 4101
     const val COMPLETION_NOTIFICATION_ID = 4102
 
-    const ACTION_UPDATE_STATE = "com.teledrive.app.action.UPDATE_TRANSFER_STATE"
-    const ACTION_STOP = "com.teledrive.app.action.STOP_TRANSFER_SERVICE"
-    const ACTION_PAUSE = "com.teledrive.app.action.PAUSE_TRANSFERS"
-    const ACTION_RESUME = "com.teledrive.app.action.RESUME_TRANSFERS"
-    const ACTION_CANCEL = "com.teledrive.app.action.CANCEL_TRANSFERS"
+    const val ACTION_UPDATE_STATE = "com.teledrive.app.action.UPDATE_TRANSFER_STATE"
+    const val ACTION_STOP = "com.teledrive.app.action.STOP_TRANSFER_SERVICE"
+    const val ACTION_PAUSE = "com.teledrive.app.action.PAUSE_TRANSFERS"
+    const val ACTION_RESUME = "com.teledrive.app.action.RESUME_TRANSFERS"
+    const val ACTION_CANCEL = "com.teledrive.app.action.CANCEL_TRANSFERS"
 
-    const EXTRA_TITLE = "title"
-    const EXTRA_BODY = "body"
-    const EXTRA_PROGRESS = "progress"
-    const EXTRA_INDETERMINATE = "indeterminate"
-    const EXTRA_KIND = "kind"
+    const val EXTRA_TITLE = "title"
+    const val EXTRA_BODY = "body"
+    const val EXTRA_PROGRESS = "progress"
+    const val EXTRA_INDETERMINATE = "indeterminate"
+    const val EXTRA_KIND = "kind"
 
     private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
 
