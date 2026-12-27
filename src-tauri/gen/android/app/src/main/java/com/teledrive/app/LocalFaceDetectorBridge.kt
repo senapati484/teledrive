@@ -286,3 +286,4 @@ class LocalFaceDetectorBridge(private val context: Context) {
   @JavascriptInterface
   fun detectFacesFromBase64(dataUrlOrBase64: String): String =
     detectBase64Internal(dataUrlOrBase64, true)
+}
