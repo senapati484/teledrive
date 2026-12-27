@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BatteryCharging,
   HardDrive,
+  Loader2,
   Merge,
   Pencil,
+  ScanFace,
   ShieldCheck,
+  Square,
   Trash2,
   Users,
   Check,
@@ -14,9 +17,15 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/stores/authStore";
-import { isLocalFaceDetectionSupported } from "@/lib/faces/faceDetector";
+import { useFileStore } from "@/stores/fileStore";
+import {
+  isLocalFaceDetectionSupported,
+  isPhotoCandidateForFaces,
+} from "@/lib/faces/faceDetector";
+import type { FaceScanProgress } from "@/lib/faces/scanController";
 import {
   clearLocalFaceIndex,
   getClustersForChannel,
@@ -52,6 +61,50 @@ export default function PeopleSection() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState<FaceScanProgress | null>(null);
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const storeFiles = useFileStore((s) => s.files);
+  const photoCandidateCount = storeFiles.filter((f) => isPhotoCandidateForFaces(f)).length;
+
+  useEffect(() => {
+    return () => {
+      scanAbortRef.current?.abort();
+    };
+  }, []);
+
+  async function handleScanExistingPhotos() {
+    if (!channelId || scanning) return;
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    setScanning(true);
+    setScanProgress(null);
+    try {
+      const { runRemoteThumbnailFaceScan } = await import("@/lib/faces/scanController");
+      const result = await runRemoteThumbnailFaceScan({
+        channelId,
+        files: storeFiles,
+        batchSize: 20,
+        chargingOnly: false,
+        signal: controller.signal,
+        onProgress: (p) => setScanProgress(p),
+      });
+      setScanProgress(result);
+      await reload(channelId);
+      if (result.stoppedReason === "low_memory") {
+        toast.warning("Scan paused automatically to free device memory.");
+      } else if (result.stoppedReason === "unsupported") {
+        toast.info("On-device face detection is unavailable on this runtime.");
+      } else if (result.scanned === 0) {
+        toast.info("All eligible existing photos are already indexed.");
+      } else {
+        toast.success(`Scanned ${result.scanned} photo(s), found ${result.facesFound} face(s).`);
+      }
+    } finally {
+      scanAbortRef.current = null;
+      setScanning(false);
+    }
+  }
 
   const reload = useCallback(async (cid: string) => {
     setLoading(true);
@@ -231,20 +284,67 @@ export default function PeopleSection() {
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200/80 dark:border-white/[0.06]">
-          <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
-            {t("people.modelHint")}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!channelId || (indexedMediaCount === 0 && faces.length === 0)}
-            onClick={() => void handleClear()}
-            className="rounded-full text-xs h-9 px-3.5 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0 cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-            {t("people.clearIndex")}
-          </Button>
+        <div className="flex flex-col gap-3 pt-3 border-t border-slate-200/80 dark:border-white/[0.06]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
+              {photoCandidateCount > 0
+                ? `${photoCandidateCount} existing photo(s) eligible · scans tiny thumbnails only`
+                : t("people.modelHint")}
+            </p>
+            <div className="flex items-center gap-2 shrink-0">
+              {scanning ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => scanAbortRef.current?.abort()}
+                  className="rounded-full text-xs h-9 px-3.5 cursor-pointer"
+                >
+                  <Square className="h-3 w-3 mr-1.5" />
+                  Stop
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={!channelId || !supported || photoCandidateCount === 0}
+                  onClick={() => void handleScanExistingPhotos()}
+                  className="rounded-full text-xs h-9 px-3.5 bg-[#0B57D0] hover:bg-[#0842A0] text-white cursor-pointer"
+                >
+                  <ScanFace className="h-3.5 w-3.5 mr-1.5" />
+                  Scan photos
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!channelId || scanning || (indexedMediaCount === 0 && faces.length === 0)}
+                onClick={() => void handleClear()}
+                className="rounded-full text-xs h-9 px-3.5 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                {t("people.clearIndex")}
+              </Button>
+            </div>
+          </div>
+          {(scanning || (scanProgress && scanProgress.total > 0)) && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#C4C7C5]">
+                <span className="inline-flex items-center gap-1.5">
+                  {scanning && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {scanProgress
+                    ? `${scanProgress.scanned}/${scanProgress.total} scanned · ${scanProgress.facesFound} face(s)`
+                    : "Fetching thumbnails locally…"}
+                </span>
+              </div>
+              <Progress
+                value={
+                  scanProgress && scanProgress.total > 0
+                    ? Math.round((scanProgress.scanned / scanProgress.total) * 100)
+                    : 15
+                }
+                className="h-1.5"
+              />
+            </div>
+          )}
         </div>
       </div>
 

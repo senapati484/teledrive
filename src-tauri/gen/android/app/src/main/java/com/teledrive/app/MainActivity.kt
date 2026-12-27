@@ -48,9 +48,41 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    TransferForegroundService.onTransferAction = { action ->
+      dispatchTransferActionEvent(action)
+    }
     webView.addJavascriptInterface(AndroidStorageBridge(), "TeleDriveAndroidStorage")
     webView.addJavascriptInterface(AndroidTransferBridge(), "TeleDriveAndroidTransfers")
     webView.addJavascriptInterface(LocalFaceDetectorBridge(this), "TeleDriveAndroidFaces")
+  }
+
+  private fun dispatchTransferActionEvent(action: String) {
+    val webView = appWebView ?: return
+    val safe = when (action) {
+      "pause", "resume", "cancel" -> action
+      else -> return
+    }
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:android-transfer-action',{detail:{action:'$safe'}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
+  }
+
+  private fun dispatchForegroundServiceError(message: String) {
+    val webView = appWebView ?: return
+    val escaped = message.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:android-fgs-error',{detail:{message:'$escaped'}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
   }
 
   override fun onResume() {
@@ -256,8 +288,9 @@ class MainActivity : TauriActivity() {
               }
             }
           }
-        } catch (_: Exception) {
-          // Do not crash on OS background-start edge cases; transfers continue best-effort.
+        } catch (err: Exception) {
+          // Surface background-start failures so JS does not assume FGS is protecting transfers.
+          dispatchForegroundServiceError(err.message ?: err.javaClass.simpleName)
         }
       }
     }
@@ -474,6 +507,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     mainHandler.removeCallbacks(keepAliveRunnable)
+    TransferForegroundService.onTransferAction = null
     if (isFinishing) {
       TransferForegroundService.isTransferActive = false
       try {

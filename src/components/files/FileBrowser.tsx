@@ -2007,9 +2007,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       )}
 
       {/* Filters and Sorting: Google Drive filter chips & sort */}
-      <div className="flex items-start justify-between gap-2 py-0.5 shrink-0 select-none">
-        {/* Category Filter Chips: swipeable on phones, wrapped cleanly on tablet/desktop */}
-        <div className="flex-1 min-w-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2 py-0.5 shrink-0 select-none">
+        {/* Category Filter Chips: full-width swipeable row on phones, wrapped cleanly on tablet/desktop */}
+        <div className="w-full md:w-auto md:flex-1 min-w-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5">
           {[
             { value: "All", labelKey: "browser.filters.all" },
             { value: "Documents", labelKey: "browser.filters.documents" },
@@ -2024,7 +2024,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 type="button"
                 onClick={() => setFilterType(filter)}
                 className={cn(
-                  "px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  "h-9 md:h-auto px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   isActive
                     ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                     : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -2043,7 +2043,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 type="button"
                 aria-label={t("browser.filters.dateLabel", "Filter by date")}
                 className={cn(
-                  "px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   dateRangeFilter !== "all"
                     ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                     : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -2089,7 +2089,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 type="button"
                 aria-label={t("browser.filters.sizeLabel", "Filter by size")}
                 className={cn(
-                  "px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                  "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                   sizeRangeFilter !== "all"
                     ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                     : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -2136,7 +2136,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 setSizeRangeFilter("all");
               }}
               aria-label={t("browser.filters.clear", "Clear filters")}
-              className="px-2 py-1.5 text-xs font-medium rounded-lg text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer whitespace-nowrap inline-flex items-center gap-1 shrink-0"
+              className="h-9 md:h-auto px-2 py-1.5 text-xs font-medium rounded-lg text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer whitespace-nowrap inline-flex items-center gap-1 shrink-0"
             >
               <X className="h-3.5 w-3.5" />
               <span>{t("browser.filters.clear", "Clear")}</span>
@@ -2144,35 +2144,22 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           )}
         </div>
 
-        {/* Sort Dropdown & Mobile Controls */}
-        <div className="flex items-center gap-1 shrink-0 pt-0.5">
-          {/* Mobile Empty Trash button */}
-          {isMobile && mode === "trash" && displayFiles.length > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setEmptyTrashDialogOpen(true)}
-              className="h-8.5 rounded-lg text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 px-2 cursor-pointer"
-              title={t("browser.emptyTrashButton")}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
-          )}
-
+        {/* Sort Dropdown & Mobile Controls: dedicated uncluttered row on phones */}
+        <div className="flex items-center justify-between md:justify-end gap-1.5 shrink-0 w-full md:w-auto">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8.5 sm:h-8 rounded-lg text-xs font-medium text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] border border-slate-300/70 dark:border-white/[0.04] px-2.5 sm:px-3 flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="h-9 md:h-8 rounded-lg text-xs font-medium text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] border border-slate-300/70 dark:border-white/[0.04] px-3 flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[60vw]"
               >
-                <ArrowUpDown className="h-3.5 w-3.5" />
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">{t("browser.sort.label", { sort: sortLabel })}</span>
-                <span className="sm:hidden font-medium">{sortLabel}</span>
+                <span className="sm:hidden font-medium truncate">{sortLabel}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
-              align="end"
+              align={isMobile ? "start" : "end"}
               className="w-48 rounded-xl p-1 bg-white dark:bg-[#141518] border border-slate-200 dark:border-white/[0.06] shadow-xl z-50"
             >
               {[
@@ -2197,78 +2184,93 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Mobile New Folder button */}
-          {isMobile && mode === "drive" && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setCreateDialogOpen(true)}
-              className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
-              title={t("browser.emptyState.newFolder")}
-            >
-              <FolderPlus className="h-4 w-4" />
-            </Button>
-          )}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Mobile Empty Trash button */}
+            {isMobile && mode === "trash" && displayFiles.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setEmptyTrashDialogOpen(true)}
+                className="h-9 w-9 rounded-lg text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 p-0 cursor-pointer"
+                title={t("browser.emptyTrashButton")}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
 
-          {/* ViewMode toggle button on mobile */}
-          {isMobile && mode === "trash" && displayFiles.length > 0 && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-pressed={trashViewMode === "tree"}
-              onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
-              className={cn(
-                "h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] cursor-pointer shrink-0",
-                trashViewMode === "tree"
-                  ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] border-transparent"
-                  : "hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
-              )}
-              title={t("browser.switchToTreeView", "Switch to tree view")}
-              aria-label={t("browser.switchToTreeView", "Switch to tree view")}
-            >
-              <FolderTree className="h-4 w-4" />
-            </Button>
-          )}
-          {isMobile && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                if (mode === "trash" && trashViewMode === "tree") {
-                  setTrashViewMode("flat");
-                } else {
-                  setViewMode(viewMode === "grid" ? "list" : "grid");
+            {/* Mobile New Folder button */}
+            {isMobile && mode === "drive" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setCreateDialogOpen(true)}
+                className="h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
+                title={t("browser.emptyState.newFolder")}
+              >
+                <FolderPlus className="h-4 w-4" />
+              </Button>
+            )}
+
+            {/* ViewMode toggle button on mobile */}
+            {isMobile && mode === "trash" && displayFiles.length > 0 && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-pressed={trashViewMode === "tree"}
+                onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
+                className={cn(
+                  "h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] cursor-pointer shrink-0",
+                  trashViewMode === "tree"
+                    ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] border-transparent"
+                    : "hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
+                )}
+                title={t("browser.switchToTreeView", "Switch to tree view")}
+                aria-label={t("browser.switchToTreeView", "Switch to tree view")}
+              >
+                <FolderTree className="h-4 w-4" />
+              </Button>
+            )}
+            {isMobile && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  if (mode === "trash" && trashViewMode === "tree") {
+                    setTrashViewMode("flat");
+                  } else {
+                    setViewMode(viewMode === "grid" ? "list" : "grid");
+                  }
+                }}
+                className="h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
+                title={
+                  mode === "trash" && trashViewMode === "tree"
+                    ? viewMode === "grid"
+                      ? t("browser.switchToGridView")
+                      : t("browser.switchToListView")
+                    : viewMode === "grid"
+                      ? t("browser.switchToListView")
+                      : t("browser.switchToGridView")
                 }
-              }}
-              className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
-              title={
-                mode === "trash" && trashViewMode === "tree"
-                  ? viewMode === "grid"
-                    ? t("browser.switchToGridView")
-                    : t("browser.switchToListView")
-                  : viewMode === "grid"
-                    ? t("browser.switchToListView")
-                    : t("browser.switchToGridView")
-              }
-              aria-label={
-                mode === "trash" && trashViewMode === "tree"
-                  ? viewMode === "grid"
-                    ? t("browser.switchToGridView")
-                    : t("browser.switchToListView")
-                  : viewMode === "grid"
-                    ? t("browser.switchToListView")
-                    : t("browser.switchToGridView")
-              }
-            >
-              {mode === "trash" && trashViewMode === "tree" ? (
-                viewMode === "grid" ? <Grid className="h-4 w-4" /> : <List className="h-4 w-4" />
-              ) : viewMode === "grid" ? (
-                <List className="h-4 w-4" />
-              ) : (
-                <Grid className="h-4 w-4" />
-              )}
-            </Button>
-          )}
+                aria-label={
+                  mode === "trash" && trashViewMode === "tree"
+                    ? viewMode === "grid"
+                      ? t("browser.switchToGridView")
+                      : t("browser.switchToListView")
+                    : viewMode === "grid"
+                      ? t("browser.switchToListView")
+                      : t("browser.switchToGridView")
+                }
+              >
+                {mode === "trash" && trashViewMode === "tree" ? (
+                  viewMode === "grid" ? <Grid className="h-4 w-4" /> : <List className="h-4 w-4" />
+                ) : viewMode === "grid" ? (
+                  <List className="h-4 w-4" />
+                ) : (
+                  <Grid className="h-4 w-4" />
+                )}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
 

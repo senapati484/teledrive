@@ -36,6 +36,7 @@ import {
   generateUploadThumbnail,
   seedThumbnailCache,
 } from "../files/thumbnails";
+import { isLowMemoryPressure } from "../runtime/memoryGuard";
 import {
   buildUploadCheckpointKey,
   clearUploadCheckpoint,
@@ -370,14 +371,20 @@ export async function processQueue(): Promise<void> {
     }
 
     const concurrencyMode = useUIStore.getState().uploadConcurrencyMode ?? "balanced";
-    const preset = getUploadConcurrencyPreset(concurrencyMode);
-    const maxConcurrentUploads = resolveMaxConcurrentUploads(
-      uploadingItems,
-      pendingItems,
-      floodBackoffUntilMs,
-      Date.now(),
-      concurrencyMode
-    );
+    const lowMem = isLowMemoryPressure();
+    const basePreset = getUploadConcurrencyPreset(lowMem ? "conservative" : concurrencyMode);
+    const preset = lowMem
+      ? { ...basePreset, smallFiles: 1, largeFiles: 1, bigFiles: 1, partConcurrency: 1, workerConnections: 1 }
+      : basePreset;
+    const maxConcurrentUploads = lowMem
+      ? 1
+      : resolveMaxConcurrentUploads(
+          uploadingItems,
+          pendingItems,
+          floodBackoffUntilMs,
+          Date.now(),
+          concurrencyMode
+        );
     if (uploadingItems.length >= maxConcurrentUploads || pendingItems.length === 0) {
       isProcessing = false;
       if (pendingItems.length > 0) {
@@ -611,6 +618,7 @@ export async function processQueue(): Promise<void> {
             sourceKey,
           });
           control.checkpointKey = checkpointKey;
+          updateQueueItem(item.id, { checkpointKey });
           throwIfControlAborted();
 
           if (!clonedZeroByte) {

@@ -54,27 +54,7 @@ class LocalFaceDetectorBridge(private val context: Context) {
       canonical.startsWith("/mnt/sdcard/")
   }
 
-  private fun decodeDownscaledRgb565(path: String): Pair<Bitmap?, Pair<Int, Int>> {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-      return Pair(null, Pair(0, 0))
-    }
-
-    var sample = 1
-    while (
-      bounds.outWidth / sample > MAX_DIMENSION * 2 ||
-      bounds.outHeight / sample > MAX_DIMENSION * 2
-    ) {
-      sample *= 2
-    }
-
-    val opts = BitmapFactory.Options().apply {
-      inSampleSize = sample
-      inPreferredConfig = Bitmap.Config.RGB_565
-    }
-    val decoded = BitmapFactory.decodeFile(path, opts) ?: return Pair(null, Pair(0, 0))
-
+  private fun normalizeRgb565(decoded: Bitmap): Pair<Bitmap?, Pair<Int, Int>> {
     // android.media.FaceDetector requires RGB_565 and an even pixel width.
     val scale = minOf(
       1f,
@@ -100,6 +80,39 @@ class LocalFaceDetectorBridge(private val context: Context) {
       converted
     }
     return Pair(rgb, Pair(rgb?.width ?: 0, rgb?.height ?: 0))
+  }
+
+  private fun decodeDownscaledRgb565(path: String): Pair<Bitmap?, Pair<Int, Int>> {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      return Pair(null, Pair(0, 0))
+    }
+
+    var sample = 1
+    while (
+      bounds.outWidth / sample > MAX_DIMENSION * 2 ||
+      bounds.outHeight / sample > MAX_DIMENSION * 2
+    ) {
+      sample *= 2
+    }
+
+    val opts = BitmapFactory.Options().apply {
+      inSampleSize = sample
+      inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val decoded = BitmapFactory.decodeFile(path, opts) ?: return Pair(null, Pair(0, 0))
+    return normalizeRgb565(decoded)
+  }
+
+  private fun decodeBytesRgb565(bytes: ByteArray): Pair<Bitmap?, Pair<Int, Int>> {
+    if (bytes.isEmpty()) return Pair(null, Pair(0, 0))
+    val opts = BitmapFactory.Options().apply {
+      inPreferredConfig = Bitmap.Config.RGB_565
+    }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+      ?: return Pair(null, Pair(0, 0))
+    return normalizeRgb565(decoded)
   }
 
   private fun encodeTinyWebpCrop(
@@ -136,6 +149,66 @@ class LocalFaceDetectorBridge(private val context: Context) {
     }
   }
 
+  private fun runDetectorOnBitmap(
+    bitmap: Bitmap,
+    includeCrops: Boolean,
+    result: JSONObject,
+    facesJson: JSONArray
+  ) {
+    val w = bitmap.width
+    val h = bitmap.height
+    if (w < 2 || h < 2) {
+      result.put("error", "decode_failed")
+      return
+    }
+
+    val found = arrayOfNulls<FaceDetector.Face>(MAX_FACES)
+    val detector = FaceDetector(w, h, MAX_FACES)
+    val count = detector.findFaces(bitmap, found)
+    val mid = PointF()
+
+    for (i in 0 until count) {
+      val face = found[i] ?: continue
+      val confidence = face.confidence()
+      if (confidence < MIN_CONFIDENCE) continue
+      face.getMidPoint(mid)
+      val eyeDist = face.eyesDistance()
+      if (eyeDist <= 0f) continue
+
+      // Approximate head bounding box from inter-ocular distance.
+      val boxW = eyeDist * 2.6f
+      val boxH = eyeDist * 3.2f
+      val left = (mid.x - boxW / 2f).coerceIn(0f, w.toFloat())
+      val top = (mid.y - boxH * 0.42f).coerceIn(0f, h.toFloat())
+      val right = (mid.x + boxW / 2f).coerceIn(0f, w.toFloat())
+      val bottom = (mid.y + boxH * 0.58f).coerceIn(0f, h.toFloat())
+
+      val normW = ((right - left) / w).toDouble()
+      val normH = ((bottom - top) / h).toDouble()
+      val minSide = minOf(right - left, bottom - top)
+      val sizeScore = ((minSide - 24f) / 72f).coerceIn(0f, 1f)
+      val quality = (confidence * 0.6f + sizeScore * 0.4f).coerceIn(0f, 1f)
+
+      val item = JSONObject().apply {
+        put("x", (left / w).toDouble())
+        put("y", (top / h).toDouble())
+        put("width", normW)
+        put("height", normH)
+        put("confidence", confidence.toDouble())
+        put("eyeDistance", (eyeDist / w).toDouble())
+        put("qualityScore", quality.toDouble())
+        if (includeCrops) {
+          encodeTinyWebpCrop(bitmap, left, top, right, bottom)?.let {
+            put("cropDataUrl", it)
+          }
+        }
+      }
+      facesJson.put(item)
+    }
+    result.put("width", w)
+    result.put("height", h)
+  }
+
   private fun detectInternal(absPath: String, includeCrops: Boolean): String {
     val result = JSONObject()
     val facesJson = JSONArray()
@@ -155,60 +228,44 @@ class LocalFaceDetectorBridge(private val context: Context) {
 
     var bitmap: Bitmap? = null
     try {
-      val (decoded, dims) = decodeDownscaledRgb565(file.absolutePath)
+      val (decoded, _) = decodeDownscaledRgb565(file.absolutePath)
       bitmap = decoded
-      val w = dims.first
-      val h = dims.second
-      if (bitmap == null || w < 2 || h < 2) {
+      if (bitmap == null) {
         result.put("error", "decode_failed")
         return result.toString()
       }
+      runDetectorOnBitmap(bitmap, includeCrops, result, facesJson)
+    } catch (err: Exception) {
+      result.put("error", err.message ?: "detection_failed")
+    } finally {
+      bitmap?.recycle()
+    }
+    return result.toString()
+  }
 
-      val found = arrayOfNulls<FaceDetector.Face>(MAX_FACES)
-      val detector = FaceDetector(w, h, MAX_FACES)
-      val count = detector.findFaces(bitmap, found)
-      val mid = PointF()
+  private fun detectBase64Internal(rawData: String, includeCrops: Boolean): String {
+    val result = JSONObject()
+    val facesJson = JSONArray()
+    result.put("supported", true)
+    result.put("engine", "android-media-facedetector")
+    result.put("faces", facesJson)
 
-      for (i in 0 until count) {
-        val face = found[i] ?: continue
-        val confidence = face.confidence()
-        if (confidence < MIN_CONFIDENCE) continue
-        face.getMidPoint(mid)
-        val eyeDist = face.eyesDistance()
-        if (eyeDist <= 0f) continue
+    if (rawData.isBlank()) {
+      result.put("error", "empty_input")
+      return result.toString()
+    }
 
-        // Approximate head bounding box from inter-ocular distance.
-        val boxW = eyeDist * 2.6f
-        val boxH = eyeDist * 3.2f
-        val left = (mid.x - boxW / 2f).coerceIn(0f, w.toFloat())
-        val top = (mid.y - boxH * 0.42f).coerceIn(0f, h.toFloat())
-        val right = (mid.x + boxW / 2f).coerceIn(0f, w.toFloat())
-        val bottom = (mid.y + boxH * 0.58f).coerceIn(0f, h.toFloat())
-
-        val normW = ((right - left) / w).toDouble()
-        val normH = ((bottom - top) / h).toDouble()
-        val minSide = minOf(right - left, bottom - top)
-        val sizeScore = ((minSide - 24f) / 72f).coerceIn(0f, 1f)
-        val quality = (confidence * 0.6f + sizeScore * 0.4f).coerceIn(0f, 1f)
-
-        val item = JSONObject().apply {
-          put("x", (left / w).toDouble())
-          put("y", (top / h).toDouble())
-          put("width", normW)
-          put("height", normH)
-          put("confidence", confidence.toDouble())
-          put("eyeDistance", (eyeDist / w).toDouble())
-          put("qualityScore", quality.toDouble())
-          if (includeCrops) {
-            encodeTinyWebpCrop(bitmap, left, top, right, bottom)?.let {
-              put("cropDataUrl", it)
-            }
-          }
-        }
-        facesJson.put(item)
+    var bitmap: Bitmap? = null
+    try {
+      val payload = rawData.substringAfter("base64,", rawData)
+      val bytes = Base64.decode(payload, Base64.DEFAULT)
+      val (decoded, _) = decodeBytesRgb565(bytes)
+      bitmap = decoded
+      if (bitmap == null) {
+        result.put("error", "decode_failed")
+        return result.toString()
       }
-      result.put("width", w)
-      result.put("height", h)
+      runDetectorOnBitmap(bitmap, includeCrops, result, facesJson)
     } catch (err: Exception) {
       result.put("error", err.message ?: "detection_failed")
     } finally {
@@ -225,4 +282,7 @@ class LocalFaceDetectorBridge(private val context: Context) {
 
   @JavascriptInterface
   fun detectFacesFromFileWithCrops(absPath: String): String = detectInternal(absPath, true)
-}
+
+  @JavascriptInterface
+  fun detectFacesFromBase64(dataUrlOrBase64: String): String =
+    detectBase64Internal(dataUrlOrBase64, true)

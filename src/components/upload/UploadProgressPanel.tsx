@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { logger } from "@/lib/logger";
 import { useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
@@ -15,11 +15,14 @@ import {
   RefreshCw,
   Pause,
   Play,
+  History,
+  AlertTriangle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import {
   cancelUploadItem,
+  enqueueNativePathsForUpload,
   pauseAllUploads,
   pauseUploadItem,
   resumeAllUploads,
@@ -27,6 +30,12 @@ import {
   retryAllFailedUploads,
   retryUploadItem,
 } from "@/lib/upload/uploadManager";
+import {
+  clearFinishedJournalEntries,
+  getTransferJournal,
+  removeJournalEntry,
+  type TransferJournalEntry,
+} from "@/lib/upload/transferJournal";
 import {
   cancelDownload,
   downloadFileFromTelegram,
@@ -96,10 +105,18 @@ export function UploadProgressPanel() {
   const isAndroid = getPlatform() === "android";
   const [isMinimized, setIsMinimized] = useState(() => isAndroid);
   const [isVisible, setIsVisible] = useState(false);
+  const [journal, setJournal] = useState<TransferJournalEntry[]>(() =>
+    getTransferJournal(),
+  );
+  const [showHistory, setShowHistory] = useState(false);
   const [androidBatteryUnrestricted, setAndroidBatteryUnrestricted] = useState(() =>
     isAndroidIgnoringBatteryOptimizations()
   );
   const { t } = useTranslation("drive");
+
+  const refreshJournal = useCallback(() => {
+    setJournal(getTransferJournal());
+  }, []);
 
   useEffect(() => {
     if (!isAndroid) return;
@@ -110,12 +127,34 @@ export function UploadProgressPanel() {
   }, [isAndroid]);
 
   useEffect(() => {
+    refreshJournal();
     if (uploadQueue.length > 0 || downloads.length > 0) {
       setIsVisible(true);
     }
-  }, [uploadQueue.length, downloads.length]);
+  }, [uploadQueue, downloads, refreshJournal]);
 
-  if (!isVisible || (uploadQueue.length === 0 && downloads.length === 0)) {
+  const activeIds = new Set([
+    ...uploadQueue.map((u) => u.id),
+    ...downloads.map((d) => d.id),
+  ]);
+  const interruptedEntries = journal.filter(
+    (entry) => entry.status === "interrupted" && !activeIds.has(entry.id),
+  );
+  const historyEntries = journal.filter((entry) => !activeIds.has(entry.id));
+
+  useEffect(() => {
+    if (interruptedEntries.length > 0) {
+      setIsVisible(true);
+    }
+  }, [interruptedEntries.length]);
+
+  if (
+    !isVisible ||
+    (uploadQueue.length === 0 &&
+      downloads.length === 0 &&
+      interruptedEntries.length === 0 &&
+      (!showHistory || historyEntries.length === 0))
+  ) {
     return null;
   }
 
@@ -182,6 +221,7 @@ export function UploadProgressPanel() {
     const hasActive = activeCount > 0 || activeDownloads.length > 0 || uploadPausedCount > 0;
     clearQueue();
     clearFinishedDownloads();
+    setShowHistory(false);
     if (!hasActive) setIsVisible(false);
   };
 
@@ -232,7 +272,14 @@ export function UploadProgressPanel() {
                   })
                 : errorCount > 0
                   ? t("transfers.failed", { count: errorCount })
-                  : t("transfers.complete", { count: doneCount })}
+                  : interruptedEntries.length > 0 && totalCount === 0
+                    ? t("transfers.interruptedSummary", {
+                        count: interruptedEntries.length,
+                        defaultValue: `${interruptedEntries.length} interrupted transfer${interruptedEntries.length === 1 ? "" : "s"}`,
+                      })
+                    : totalCount === 0
+                      ? t("transfers.historyTitle", "Transfer history")
+                      : t("transfers.complete", { count: doneCount })}
           </span>
         </div>
 
@@ -240,6 +287,25 @@ export function UploadProgressPanel() {
           className="flex items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
+          {historyEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowHistory((prev) => !prev);
+                setIsMinimized(false);
+              }}
+              className={cn(
+                "h-8 w-8 sm:h-7 sm:w-7 flex items-center justify-center rounded-full transition-colors cursor-pointer border-0 bg-transparent",
+                showHistory
+                  ? "text-[#0b57d0] dark:text-[#a8c7fa] bg-[#c2e7ff]/40 dark:bg-[#004a77]/40"
+                  : "text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.08]",
+              )}
+              title={t("transfers.historyTitle", "Transfer history")}
+              aria-label={t("transfers.historyTitle", "Transfer history")}
+            >
+              <History className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsMinimized(!isMinimized)}
@@ -687,6 +753,96 @@ export function UploadProgressPanel() {
               </>
             );
           })()}
+
+          {(interruptedEntries.length > 0 || (showHistory && historyEntries.length > 0)) && (
+            <>
+              <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f] flex items-center gap-1.5">
+                  <AlertTriangle className="h-3 w-3 text-amber-500" />
+                  {interruptedEntries.length > 0 && !showHistory
+                    ? t("transfers.interruptedTitle", "Interrupted")
+                    : t("transfers.historyTitle", "Transfer history")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearFinishedJournalEntries();
+                    refreshJournal();
+                    if (uploadQueue.length === 0 && downloads.length === 0) {
+                      setIsVisible(false);
+                    }
+                  }}
+                  className="text-[11px] font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:underline bg-transparent border-0 cursor-pointer"
+                >
+                  {t("transfers.clearHistory", "Clear")}
+                </button>
+              </div>
+              {(showHistory ? historyEntries : interruptedEntries).slice(0, 20).map((entry) => (
+                <div
+                  key={entry.id}
+                  className="flex flex-col gap-1 px-3.5 py-2.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {entry.status === "done" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      ) : entry.status === "interrupted" ? (
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" />
+                      )}
+                      <span className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
+                        {entry.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(entry.status === "interrupted" || entry.status === "error") &&
+                        entry.kind === "upload" &&
+                        entry.sourcePath && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removeJournalEntry(entry.id);
+                              refreshJournal();
+                              void enqueueNativePathsForUpload(
+                                [entry.sourcePath!],
+                                entry.folderPath || "/",
+                              );
+                            }}
+                            className="h-7 px-2 rounded-full text-[11px] font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#c2e7ff]/30 dark:hover:bg-[#004a77]/30 bg-transparent border-0 cursor-pointer inline-flex items-center gap-1"
+                            title={t("upload.resume", "Resume upload")}
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            <span>{t("upload.resumeShort", "Resume")}</span>
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          removeJournalEntry(entry.id);
+                          refreshJournal();
+                        }}
+                        className="h-7 w-7 rounded-full flex items-center justify-center text-[#747775] hover:text-[#1f1f1f] dark:hover:text-white bg-transparent border-0 cursor-pointer"
+                        title={t("upload.remove", "Remove")}
+                        aria-label={t("upload.remove", "Remove")}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[#747775] dark:text-[#8e918f] tabular-nums">
+                    <span className="truncate">
+                      {entry.kind === "backup"
+                        ? `${entry.completedFiles ?? 0}/${entry.totalFiles ?? 0} files`
+                        : `${formatBytes(entry.size)} · ${entry.progress}%`}
+                      {entry.hasCheckpoint ? " · checkpoint saved" : ""}
+                    </span>
+                    <span className="shrink-0 capitalize">{entry.status}</span>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>

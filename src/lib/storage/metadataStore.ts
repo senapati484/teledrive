@@ -683,13 +683,14 @@ function messageTextOf(msg: any): string {
   return typeof text === "string" ? text : "";
 }
 
-const INITIAL_FETCH_TIMEOUT_MS = 5000;
-const MANIFEST_FETCH_TIMEOUT_MS = 5000;
-const SEARCH_BUDGET_MS = 15_000;
-const HISTORY_BUDGET_MS = 30_000;
+const INITIAL_FETCH_TIMEOUT_MS = 10_000;
+const MANIFEST_FETCH_TIMEOUT_MS = 12_000;
+const SEARCH_BUDGET_MS = 25_000;
+const HISTORY_BUDGET_MS = 60_000;
 const SEARCH_MAX_PAGES = 20;
 const HISTORY_MAX_MESSAGES = 10_000;
 const MAX_MANIFEST_ATTEMPTS = 3;
+const MAX_MANIFEST_FETCH_ROUNDS = 3;
 
 /**
  * Discovers the live index. Reads pinned + recent messages, then follows the
@@ -782,15 +783,23 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       const windowBatches = batches.slice(i, i + CHUNK_FETCH_CONCURRENCY);
       await Promise.allSettled(
         windowBatches.map(async (batch) => {
-          try {
-            const result = await withTimeout(
-              client.getMessages(peer, { ids: batch }),
-              MANIFEST_FETCH_TIMEOUT_MS,
-              "client.getMessages(ids)"
-            );
-            if (Array.isArray(result)) addMessages(result);
-          } catch (err) {
-            logger.warn("[metadataStore] discoverIndex: chunk id fetch failed:", err);
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              const result = await withTimeout(
+                client.getMessages(peer, { ids: batch }),
+                MANIFEST_FETCH_TIMEOUT_MS,
+                "client.getMessages(ids)"
+              );
+              if (Array.isArray(result)) addMessages(result);
+              break;
+            } catch (err) {
+              const isLast = attempt === 2;
+              if (isLast) {
+                logger.warn("[metadataStore] discoverIndex: chunk id fetch failed:", err);
+              } else {
+                await new Promise((r) => setTimeout(r, 800));
+              }
+            }
           }
         })
       );
@@ -833,7 +842,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       const missing = candidate.ids.filter((id) => !messagesById.has(id));
       if (missing.length > 0) {
         const rounds = fetchedManifestRounds.get(candidate.chunk0.msgId) ?? 0;
-        if (rounds < 2) {
+        if (rounds < MAX_MANIFEST_FETCH_ROUNDS) {
           fetchedManifestRounds.set(candidate.chunk0.msgId, rounds + 1);
           await fetchChunkMessages(candidate.ids);
         }

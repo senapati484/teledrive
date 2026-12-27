@@ -1,11 +1,23 @@
 import { getPlatform } from "@/lib/platform";
 import { computeFaceQualityScore } from "./clustering";
 import type { DetectedFace, FaceDetectionResult } from "./types";
+import type { TeleFile } from "@/lib/types";
+
+export function isPhotoCandidateForFaces(file: TeleFile): boolean {
+  if (!file.messageId || file.messageId <= 0 || file.trashed) return false;
+  if (file.enc && file.enc.v === 1) return false;
+  const mime = (file.mime || "").toLowerCase();
+  if (mime === "image/svg+xml" || /\.svg$/i.test(file.name)) return false;
+  if (/\.(raw|cr2|nef|arw|dng|psd)$/i.test(file.name)) return false;
+  if (mime.startsWith("image/")) return true;
+  return /\.(jpe?g|png|webp|bmp|avif|gif)$/i.test(file.name);
+}
 
 interface AndroidFacesBridge {
   isSupported?: () => boolean;
   detectFacesFromFile?: (absPath: string) => string;
   detectFacesFromFileWithCrops?: (absPath: string) => string;
+  detectFacesFromBase64?: (dataUrlOrBase64: string) => string;
 }
 
 interface BrowserFaceDetectorLike {
@@ -101,6 +113,43 @@ export function detectFacesInLocalFile(
       options.includeCrops && typeof bridge.detectFacesFromFileWithCrops === "function"
         ? bridge.detectFacesFromFileWithCrops(absPath)
         : bridge.detectFacesFromFile(absPath);
+    const parsed = JSON.parse(raw) as {
+      supported?: boolean;
+      faces?: unknown;
+      width?: number;
+      height?: number;
+      error?: string;
+    };
+    return {
+      supported: Boolean(parsed?.supported),
+      engine: "android-media-facedetector",
+      faces: parseFaces(parsed?.faces, parsed?.width ?? 0, parsed?.height ?? 0),
+      width: parsed?.width,
+      height: parsed?.height,
+      error: parsed?.error,
+    };
+  } catch (err) {
+    return {
+      supported: true,
+      engine: "android-media-facedetector",
+      faces: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Runs 100% on-device face detection against a base64/data-URL thumbnail
+ * (used to index already-uploaded Telegram photos with minimal RAM and zero
+ * cloud AI calls).
+ */
+export function detectFacesInBase64(dataUrlOrBase64: string): FaceDetectionResult {
+  const bridge = getAndroidFacesBridge();
+  if (!bridge || typeof bridge.detectFacesFromBase64 !== "function") {
+    return { supported: false, engine: "none", faces: [] };
+  }
+  try {
+    const raw = bridge.detectFacesFromBase64(dataUrlOrBase64);
     const parsed = JSON.parse(raw) as {
       supported?: boolean;
       faces?: unknown;
