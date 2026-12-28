@@ -41,7 +41,7 @@ struct StreamEntry {
 enum StreamChunk {
     Data(Vec<u8>),
     Done,
-    Error(String),
+    Error,
 }
 
 struct PendingRequest {
@@ -398,7 +398,7 @@ async fn handle_connection(
                 }
             }
             StreamChunk::Done => break,
-            StreamChunk::Error(_) => {
+            StreamChunk::Error => {
                 aborted = true;
                 break;
             }
@@ -478,7 +478,7 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
         .unwrap_or_default();
 
     for (request_id, tx) in cancelled_ids {
-        let _ = tx.try_send(StreamChunk::Error("stream unregistered".to_string()));
+        let _ = tx.try_send(StreamChunk::Error);
         let _ = registry.app.emit(
             "teledrive-media-range-cancel",
             RangeCancelPayload { request_id },
@@ -537,6 +537,7 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
 
 #[tauri::command]
 pub async fn push_media_stream_error(request_id: String, message: String) -> Result<(), String> {
+    let _ = &message;
     let registry = {
         let guard = registry_lock().lock().await;
         guard.clone()
@@ -550,7 +551,7 @@ pub async fn push_media_stream_error(request_id: String, message: String) -> Res
         .ok()
         .and_then(|mut map| map.remove(&request_id));
     if let Some(pending) = removed {
-        let _ = pending.tx.try_send(StreamChunk::Error(message));
+        let _ = pending.tx.try_send(StreamChunk::Error);
     }
     Ok(())
 }
