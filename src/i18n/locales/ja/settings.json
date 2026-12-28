@@ -13,7 +13,8 @@
     "encryption": "暗号化",
     "security": "Security & App Lock",
     "general": "一般",
-    "network": "ネットワークとプロキシ"
+    "network": "ネットワークとプロキシ",
+    "webdav": "ネットワークドライブ (WebDAV)"
   },
   "language": {
     "title": "言語",
@@ -540,6 +541,44 @@
       "invalidFields": "サーバー・ポート・シークレットを確認してください。",
       "saveFailed": "プロキシ設定を適用できませんでした。",
       "clearFailed": "プロキシを無効化できませんでした。"
+    }
+  },
+  "webdav": {
+    "title": "ネットワークドライブ (WebDAV)",
+    "description": "TeleDrive をローカルの WebDAV エンドポイントとして公開し、ドライブ文字としてマウントします。",
+    "enable": {
+      "title": "ローカル WebDAV サーバーを有効にする",
+      "description": "TeleDrive が開いている間のみ実行されます。127.0.0.1 にバインドし、HTTP Basic 認証が必要です。"
+    },
+    "fields": {
+      "port": "ポート",
+      "username": "ユーザー名",
+      "password": "パスワード",
+      "togglePassword": "パスワードを表示または非表示",
+      "regenerate": "新しいパスワードを生成",
+      "passwordHint": "パスワードが空の場合、サーバーの初回起動時にランダムな 24 文字のパスワードに置き換えられます。"
+    },
+    "actions": {
+      "apply": "適用",
+      "copyUrl": "URL をコピー"
+    },
+    "status": {
+      "running": "実行中",
+      "stopped": "停止中"
+    },
+    "mountUrl": "マウント URL",
+    "mountHint": "Windows では RaiDrive や NetDrive、または WinFsp と組み合わせた rclone mount でこの URL を使用してください。詳しい手順は docs/WEBDAV.md を参照してください。",
+    "security": {
+      "title": "セキュリティに関する注意",
+      "body": "サーバーは 127.0.0.1 のみで待ち受け、ブラウザからのリクエストを拒否します。マウントクライアントと TeleDrive 間の通信はループバックインターフェース上の平文 HTTP です。ポートフォワーディングや LAN アドレスへのバインドは行わないでください。"
+    },
+    "toasts": {
+      "invalidPort": "ポートは 1 ～ 65535 の範囲で指定してください。",
+      "started": "WebDAV サーバーが {{url}} で起動しました",
+      "stopped": "WebDAV サーバーを停止しました。",
+      "saveFailed": "WebDAV サーバーを更新できませんでした。",
+      "passwordRegenerated": "新しい WebDAV パスワードを生成しました。",
+      "passwordFailed": "新しいパスワードを生成できませんでした。"
     }
   }
 }
