@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS App & IPA
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
@@ -45,7 +45,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          prefix-key: v1-rust-ios
+          prefix-key: v2-rust-ios-${{ runner.arch }}
           key: ${{ env.XCODE_VERSION }}
 
       - name: Install npm dependencies
