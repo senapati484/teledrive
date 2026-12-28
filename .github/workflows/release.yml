@@ -270,11 +270,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ─── 3. Build iOS IPA (Parallel on Apple Silicon macOS 26) ─────────────────
+  # ─── 3. Build iOS IPA (macos-15-intel avoids GitHub M-series queue outages; outputs pure arm64 IPA) ─
   build-ios:
     name: Build iOS IPA
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -328,9 +328,52 @@ jobs:
           xcodegen generate --spec src-tauri/gen/apple/project.yml
           grep "objectVersion" src-tauri/gen/apple/teledrive.xcodeproj/project.pbxproj || true
 
+      - name: Pre-build static libsodium for iOS arm64 (Intel cross-compile fix)
+        if: runner.arch == 'X64'
+        run: |
+          set -euo pipefail
+          SODIUM_VER="1.0.22"
+          SODIUM_SHA256="adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349"
+          SODIUM_PREFIX="$GITHUB_WORKSPACE/.libsodium-ios"
+          TMP_SODIUM="$(mktemp -d)"
+          trap 'rm -rf "$TMP_SODIUM"' EXIT
+
+          curl -fsSL --retry 5 --retry-delay 3 \
+            "https://github.com/jedisct1/libsodium/releases/download/${SODIUM_VER}-RELEASE/libsodium-${SODIUM_VER}.tar.gz" \
+            -o "$TMP_SODIUM/libsodium.tar.gz"
+          echo "${SODIUM_SHA256}  $TMP_SODIUM/libsodium.tar.gz" | shasum -a 256 -c -
+
+          tar -xzf "$TMP_SODIUM/libsodium.tar.gz" -C "$TMP_SODIUM"
+          cd "$TMP_SODIUM/libsodium-${SODIUM_VER}"
+
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          CLANG="$(xcrun --sdk iphoneos -f clang)"
+          BUILD_TRIPLE="$(./build-aux/config.guess)"
+
+          CC="$CLANG" \
+          CPP="$CLANG -E" \
+          CFLAGS="-O2 -fPIC -arch arm64 -isysroot $SDK_PATH -miphoneos-version-min=14.0" \
+          CPPFLAGS="-arch arm64 -isysroot $SDK_PATH -miphoneos-version-min=14.0" \
+          LDFLAGS="-arch arm64 -isysroot $SDK_PATH -miphoneos-version-min=14.0" \
+          ./configure \
+            --build="$BUILD_TRIPLE" \
+            --host=aarch64-apple-darwin \
+            --prefix="$SODIUM_PREFIX" \
+            --enable-shared=no \
+            --disable-ssp \
+            --disable-dependency-tracking
+
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          lipo -info "$SODIUM_PREFIX/lib/libsodium.a"
+
       - name: Build iOS App (Device - aarch64)
         id: build_device
         run: |
+          if [ -d "$GITHUB_WORKSPACE/.libsodium-ios/lib" ]; then
+            export SODIUM_LIB_DIR="$GITHUB_WORKSPACE/.libsodium-ios/lib"
+            echo "Using prebuilt iOS arm64 libsodium from $SODIUM_LIB_DIR"
+          fi
           echo "Building iOS physical device application..."
           npx tauri ios build --target aarch64 --no-sign --debug --ci
 
@@ -343,6 +386,7 @@ jobs:
           done
 
       - name: Build iOS App (Simulator - aarch64-sim)
+        if: runner.arch == 'ARM64'
         continue-on-error: true
         run: |
           echo "Building iOS simulator application..."
