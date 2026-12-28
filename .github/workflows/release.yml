@@ -270,10 +270,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ─── 3. Build iOS IPA (Parallel on Intel macOS to avoid arm64 queue timeouts) ─
+  # ─── 3. Build iOS IPA (Parallel on Apple Silicon macOS 26) ─────────────────
   build-ios:
     name: Build iOS IPA
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 45
 
     steps:
@@ -333,6 +333,14 @@ jobs:
         run: |
           echo "Building iOS physical device application..."
           npx tauri ios build --target aarch64 --no-sign --debug --ci
+
+      - name: Dump libsodium config.log on failure
+        if: failure() && steps.build_device.outcome == 'failure'
+        run: |
+          for log in $(find src-tauri/target -name "config.log" -path "*libsodium*" 2>/dev/null); do
+            echo "=== $log ==="
+            grep -n -C 5 -E "error:|failed|cpp|preprocessor" "$log" | tail -n 80 || tail -n 80 "$log"
+          done
 
       - name: Build iOS App (Simulator - aarch64-sim)
         continue-on-error: true
