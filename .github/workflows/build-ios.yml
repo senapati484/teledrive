@@ -12,6 +12,14 @@ on:
           - all
           - device
           - simulator
+      ios_runner:
+        description: 'iOS runner (macos-15-intel is default; pick macos-26 for M-series when queue is healthy)'
+        required: false
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26
 
 concurrency:
   group: build-ios-${{ github.ref }}
@@ -20,7 +28,7 @@ concurrency:
 jobs:
   build-ios:
     name: Build iOS App & IPA
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
     timeout-minutes: 60
 
     steps:
