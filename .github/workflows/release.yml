@@ -370,6 +370,16 @@ jobs:
           make install
           lipo -info "$SODIUM_PREFIX/lib/libsodium.a"
 
+          # xcodebuild strips non-allowlisted shell env vars (including SODIUM_LIB_DIR) when
+          # invoking the "Build Rust Code" script phase. Cargo natively reads [env] from
+          # src-tauri/.cargo/config.toml (found walking up from src-tauri/gen/apple/).
+          mkdir -p "$GITHUB_WORKSPACE/src-tauri/.cargo"
+          cat > "$GITHUB_WORKSPACE/src-tauri/.cargo/config.toml" <<EOF
+          [env]
+          SODIUM_LIB_DIR = { value = "$SODIUM_PREFIX/lib", force = true }
+          EOF
+          cat "$GITHUB_WORKSPACE/src-tauri/.cargo/config.toml"
+
       - name: Build iOS App (Device - aarch64)
         id: build_device
         run: |
