@@ -192,7 +192,7 @@ export default function WebdavSection() {
       </div>
 
       {/* Main Server Card */}
-      <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+      <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">

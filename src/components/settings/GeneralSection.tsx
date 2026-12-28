@@ -366,7 +366,7 @@ export default function GeneralSection() {
 
       {/* Desktop Startup & Tray Card */}
       {showDesktopStartup && (
-        <div className="p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+        <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
           <div>
             <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
               {t("general.startup.title", "Startup & System Tray")}

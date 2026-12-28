@@ -114,7 +114,7 @@ export default function SecuritySection() {
           aria-label={t("security.enableLock", "Enable App Lock")}
           onClick={handleToggleEnable}
           className={cn(
-            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
             enabled ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
           )}
         >
@@ -165,7 +165,7 @@ export default function SecuritySection() {
                     </div>
                   )}
                 </div>
-                <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center flex-wrap gap-1.5">
                   <span>{t("security.methods.biometricTitle", "Device Password & Biometrics")}</span>
                   <span className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#8ab4f8] bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 px-1.5 py-0.5 rounded-full">
                     {t("security.methods.biometricRecommended", "Recommended")}
@@ -231,7 +231,7 @@ export default function SecuritySection() {
                       e.stopPropagation();
                       setDialogOpen(true);
                     }}
-                    className="h-7 text-[11px] rounded-lg cursor-pointer"
+                    className="h-9 sm:h-7 text-[11px] rounded-lg cursor-pointer px-3 sm:px-2.5"
                   >
                     {t("security.methods.changePasscode", "Change Passcode")}
                   </Button>
@@ -247,7 +247,7 @@ export default function SecuritySection() {
             </h3>
 
             {/* Dropdown for auto-lock minutes */}
-            <div className="flex items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-white">
                   {t("security.cadence.title", "Auto-Lock Timeout")}
@@ -262,10 +262,10 @@ export default function SecuritySection() {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-9 gap-1.5 rounded-xl text-xs font-medium cursor-pointer"
+                    className="h-10 sm:h-9 w-full sm:w-auto justify-between sm:justify-center gap-1.5 rounded-xl text-xs font-medium cursor-pointer shrink-0"
                   >
-                    <span>{currentCadenceLabel}</span>
-                    <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+                    <span className="truncate">{currentCadenceLabel}</span>
+                    <ChevronDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64 rounded-xl">
@@ -306,7 +306,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.lockOnMinimize", "Lock on Minimize")}
                 onClick={() => void updateSettings({ lockOnMinimize: !lockOnMinimize })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   lockOnMinimize ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >
@@ -338,7 +338,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.privacyShield", "Window Privacy Shield")}
                 onClick={() => void updateSettings({ privacyShield: !privacyShield })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
                   privacyShield ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >

@@ -122,7 +122,7 @@ export default function AboutSection() {
         </p>
       </div>
 
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
         {/* App identity row */}
         <div className="flex items-center gap-3.5">
           <img
@@ -139,13 +139,14 @@ export default function AboutSection() {
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent("teledrive:show-whats-new"))}
                 className="inline-flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#0B57D0] dark:text-[#8ab4f8] border border-blue-200/60 dark:border-blue-800/60 font-mono text-xs px-2.5 py-0.5 rounded-full font-medium hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
+                aria-label="View What's New"
                 title="View What's New"
               >
                 <span>v{version}</span>
                 <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
               </button>
             </div>
-            <p className="text-xs text-[#747775]">
+            <p className="text-xs text-[#747775] dark:text-[#8E918F]">
               {t("about.tagline")}
             </p>
           </div>
@@ -224,14 +225,14 @@ export default function AboutSection() {
           </Button>
         </div>
 
-        <div className="pt-4 border-t border-slate-200/80 dark:border-white/[0.06] flex items-center justify-between flex-wrap gap-3">
-          <div className="text-xs text-[#747775] dark:text-[#9aa0a6]">
+        <div className="pt-4 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-[#747775] dark:text-[#8E918F]">
             {t("about.architecture")}
           </div>
           <Button
             onClick={handleCheckUpdates}
             disabled={checking}
-            className="rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] px-4 h-9 cursor-pointer transition-colors shadow-xs border-0 inline-flex items-center gap-2"
+            className="w-full sm:w-auto rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] px-4 h-10 sm:h-9 cursor-pointer transition-colors shadow-xs border-0 inline-flex items-center justify-center gap-2 shrink-0"
           >
             {checking && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
             <span>{checking ? t("about.checkingUpdates") : t("about.checkUpdates")}</span>
