@@ -13,7 +13,8 @@
     "encryption": "端對端加密",
     "security": "Security & App Lock",
     "general": "一般",
-    "network": "網路與代理"
+    "network": "網路與代理",
+    "webdav": "網路磁碟機 (WebDAV)"
   },
   "language": {
     "title": "語言",
@@ -540,6 +541,44 @@
       "invalidFields": "請檢查主機、連接埠與金鑰。",
       "saveFailed": "無法套用代理設定。",
       "clearFailed": "無法停用代理。"
+    }
+  },
+  "webdav": {
+    "title": "網路磁碟機 (WebDAV)",
+    "description": "將您的 TeleDrive 公開為本機 WebDAV 端點並掛載為磁碟機代號。",
+    "enable": {
+      "title": "啟用本機 WebDAV 伺服器",
+      "description": "僅在 TeleDrive 開啟時執行。繫結至 127.0.0.1 並需要 HTTP Basic 驗證。"
+    },
+    "fields": {
+      "port": "連接埠",
+      "username": "使用者名稱",
+      "password": "密碼",
+      "togglePassword": "顯示或隱藏密碼",
+      "regenerate": "產生新密碼",
+      "passwordHint": "若密碼為空，首次啟動伺服器時將自動替換為隨機產生的 24 字元密碼。"
+    },
+    "actions": {
+      "apply": "套用",
+      "copyUrl": "複製 URL"
+    },
+    "status": {
+      "running": "執行中",
+      "stopped": "已停止"
+    },
+    "mountUrl": "掛載 URL",
+    "mountHint": "在 Windows 上可搭配 RaiDrive 或 NetDrive 使用此 URL，或搭配 WinFsp 使用 rclone mount。詳細步驟請參閱 docs/WEBDAV.md。",
+    "security": {
+      "title": "安全性說明",
+      "body": "伺服器僅監聽 127.0.0.1 並拒絕來自瀏覽器的請求。掛載用戶端與 TeleDrive 之間透過迴環介面以明文 HTTP 通訊；請勿轉發此連接埠或將其繫結至區域網路位址。"
+    },
+    "toasts": {
+      "invalidPort": "連接埠必須介於 1 到 65535 之間。",
+      "started": "WebDAV 伺服器正在 {{url}} 上執行",
+      "stopped": "WebDAV 伺服器已停止。",
+      "saveFailed": "無法更新 WebDAV 伺服器。",
+      "passwordRegenerated": "已產生新的 WebDAV 密碼。",
+      "passwordFailed": "無法產生新密碼。"
     }
   }
 }

@@ -13,7 +13,8 @@
     "encryption": "Cifrado",
     "security": "Seguridad y Bloqueo",
     "general": "General",
-    "network": "Red y Proxy"
+    "network": "Red y Proxy",
+    "webdav": "Unidad de red (WebDAV)"
   },
   "language": {
     "title": "Idioma",
@@ -564,6 +565,44 @@
       "invalidFields": "Revisa servidor, puerto y secreto.",
       "saveFailed": "No se pudo aplicar el proxy.",
       "clearFailed": "No se pudo desactivar el proxy."
+    }
+  },
+  "webdav": {
+    "title": "Unidad de red (WebDAV)",
+    "description": "Expón tu TeleDrive como un punto de conexión WebDAV local y móntalo como una letra de unidad.",
+    "enable": {
+      "title": "Habilitar servidor WebDAV local",
+      "description": "Solo se ejecuta mientras TeleDrive está abierto. Se enlaza a 127.0.0.1 y requiere autenticación HTTP Basic."
+    },
+    "fields": {
+      "port": "Puerto",
+      "username": "Usuario",
+      "password": "Contraseña",
+      "togglePassword": "Mostrar u ocultar contraseña",
+      "regenerate": "Generar una contraseña nueva",
+      "passwordHint": "Si la contraseña está vacía, se reemplaza por una aleatoria de 24 caracteres la primera vez que se inicia el servidor."
+    },
+    "actions": {
+      "apply": "Aplicar",
+      "copyUrl": "Copiar URL"
+    },
+    "status": {
+      "running": "En ejecución",
+      "stopped": "Detenido"
+    },
+    "mountUrl": "URL de montaje",
+    "mountHint": "Usa esta URL con RaiDrive o NetDrive en Windows, o con rclone mount y WinFsp. Consulta docs/WEBDAV.md para ver los pasos exactos.",
+    "security": {
+      "title": "Notas de seguridad",
+      "body": "El servidor escucha solo en 127.0.0.1 y rechaza solicitudes originadas desde navegadores. El tráfico entre el cliente de montaje y TeleDrive usa HTTP plano en la interfaz loopback; no reenvíes el puerto ni lo enlaces a una dirección LAN."
+    },
+    "toasts": {
+      "invalidPort": "El puerto debe estar entre 1 y 65535.",
+      "started": "El servidor WebDAV está en ejecución en {{url}}",
+      "stopped": "Servidor WebDAV detenido.",
+      "saveFailed": "No se pudo actualizar el servidor WebDAV.",
+      "passwordRegenerated": "Nueva contraseña WebDAV generada.",
+      "passwordFailed": "No se pudo generar una nueva contraseña."
     }
   }
 }

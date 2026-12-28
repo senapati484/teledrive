@@ -13,7 +13,8 @@
     "encryption": "Chiffrement",
     "security": "Security & App Lock",
     "general": "Général",
-    "network": "Réseau et proxy"
+    "network": "Réseau et proxy",
+    "webdav": "Lecteur réseau (WebDAV)"
   },
   "language": {
     "title": "Langue",
@@ -585,6 +586,44 @@
       "invalidFields": "Vérifiez l’hôte, le port et le secret.",
       "saveFailed": "Impossible d’appliquer le proxy.",
       "clearFailed": "Impossible de désactiver le proxy."
+    }
+  },
+  "webdav": {
+    "title": "Lecteur réseau (WebDAV)",
+    "description": "Exposez votre TeleDrive en tant que point de terminaison WebDAV local et montez-le comme un lecteur réseau.",
+    "enable": {
+      "title": "Activer le serveur WebDAV local",
+      "description": "Fonctionne uniquement lorsque TeleDrive est ouvert. Écoute sur 127.0.0.1 et requiert une authentification HTTP Basic."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Nom d'utilisateur",
+      "password": "Mot de passe",
+      "togglePassword": "Afficher ou masquer le mot de passe",
+      "regenerate": "Générer un nouveau mot de passe",
+      "passwordHint": "Un mot de passe vide est remplacé par un mot de passe aléatoire de 24 caractères lors du premier démarrage du serveur."
+    },
+    "actions": {
+      "apply": "Appliquer",
+      "copyUrl": "Copier l'URL"
+    },
+    "status": {
+      "running": "En cours d'exécution",
+      "stopped": "Arrêté"
+    },
+    "mountUrl": "URL de montage",
+    "mountHint": "Utilisez cette URL avec RaiDrive ou NetDrive sous Windows, ou avec rclone mount et WinFsp. Consultez docs/WEBDAV.md pour les étapes exactes.",
+    "security": {
+      "title": "Notes de sécurité",
+      "body": "Le serveur écoute uniquement sur 127.0.0.1 et rejette les requêtes provenant de navigateurs. Le trafic entre le client de montage et TeleDrive passe en HTTP en clair sur l'interface locale ; ne redirigez pas le port et ne le liez pas à une adresse LAN."
+    },
+    "toasts": {
+      "invalidPort": "Le port doit être compris entre 1 et 65535.",
+      "started": "Le serveur WebDAV fonctionne à l'adresse {{url}}",
+      "stopped": "Serveur WebDAV arrêté.",
+      "saveFailed": "Impossible de mettre à jour le serveur WebDAV.",
+      "passwordRegenerated": "Nouveau mot de passe WebDAV généré.",
+      "passwordFailed": "Impossible de générer un nouveau mot de passe."
     }
   }
 }

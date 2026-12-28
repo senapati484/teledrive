@@ -16,7 +16,11 @@ import bigInt from "big-integer";
 import { Buffer } from "buffer";
 import { invoke } from "@tauri-apps/api/core";
 import { withTimeout } from "../storage/metadataStore";
-import { shouldThrottleOnRetry, withTelegramRetry } from "./rateLimit";
+import {
+  shouldThrottleOnRetry,
+  withTelegramRetry,
+  type TelegramRetryEvent,
+} from "./rateLimit";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import i18n from "@/i18n";
@@ -248,6 +252,19 @@ export function isUploadAbortError(
   return err instanceof UploadPausedError || err instanceof UploadCancelledError;
 }
 
+/**
+ * Thrown when `floodWaitAbortSeconds` asks an upload to fail fast instead of
+ * waiting out a long Telegram `FLOOD_WAIT`.
+ */
+export class FloodWaitAbortError extends Error {
+  readonly floodSeconds: number;
+  constructor(floodSeconds: number) {
+    super(`Telegram requested a ${floodSeconds}s cooldown`);
+    this.name = "FloodWaitAbortError";
+    this.floodSeconds = floodSeconds;
+  }
+}
+
 export interface UploadAdvancedOptions {
   /** Stable fingerprint key enabling part-level & segment-level checkpoint resume. */
   checkpointKey?: string;
@@ -269,6 +286,12 @@ export interface UploadAdvancedOptions {
   signal?: AbortSignal;
   /** Distinguishes pause (keep checkpoint) from cancel (clear checkpoint). */
   abortReason?: () => "paused" | "cancelled" | null;
+  /**
+   * WebDAV: abort with `FloodWaitAbortError` when Telegram asks to wait longer
+   * than this, so the HTTP client gets `503 + Retry-After` instead of hanging
+   * for the full cooldown. Short cooldowns are still waited out normally.
+   */
+  floodWaitAbortSeconds?: number;
 }
 
 /**
@@ -601,6 +624,13 @@ export async function uploadFileToTelegram(
             5,
             (e) => {
               if (signal?.aborted) return;
+              if (
+                e.floodSeconds !== null &&
+                advanced?.floodWaitAbortSeconds !== undefined &&
+                e.floodSeconds > advanced.floodWaitAbortSeconds
+              ) {
+                throw new FloodWaitAbortError(e.floodSeconds);
+              }
               retriedThisPart = true;
               if (shouldThrottleOnRetry(e) && partConcurrency > 1) {
                 partConcurrency = nextConcurrencyAfterFlood(partConcurrency);
@@ -792,6 +822,23 @@ export async function uploadFileToTelegram(
           ? buildTelegramThumbFile(thumbBytes)
           : undefined;
 
+      const sendFileOnRetry =
+        onRetry || advanced?.floodWaitAbortSeconds !== undefined
+          ? (e: TelegramRetryEvent) => {
+              if (
+                e.floodSeconds !== null &&
+                advanced?.floodWaitAbortSeconds !== undefined &&
+                e.floodSeconds > advanced.floodWaitAbortSeconds
+              ) {
+                throw new FloodWaitAbortError(e.floodSeconds);
+              }
+              onRetry?.({
+                ...e,
+                label: finalizeLabel,
+              });
+            }
+          : undefined;
+
       const sentMsg = await withTelegramRetry(
         () =>
           withTimeout(
@@ -807,13 +854,7 @@ export async function uploadFileToTelegram(
           ),
         finalizeLabel,
         3,
-        onRetry
-          ? (e) =>
-              onRetry({
-                ...e,
-                label: finalizeLabel,
-              })
-          : undefined,
+        sendFileOnRetry,
         signal
       );
 
