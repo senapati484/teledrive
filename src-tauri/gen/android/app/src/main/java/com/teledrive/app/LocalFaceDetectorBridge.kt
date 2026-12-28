@@ -27,6 +27,15 @@ class LocalFaceDetectorBridge(private val context: Context) {
     private const val MIN_CONFIDENCE = 0.35f
     private const val CROP_SIZE_PX = 96
     private const val CROP_WEBP_QUALITY = 70
+    private const val MAX_BASE64_DECODED_BYTES = 4 * 1024 * 1024
+    private const val MAX_BASE64_INPUT_CHARS = (MAX_BASE64_DECODED_BYTES * 4) / 3 + 1024
+  }
+
+  private fun isWithinRoot(canonical: String, root: String): Boolean {
+    if (root.isEmpty()) return false
+    val normalized = root.trimEnd('/')
+    if (normalized.isEmpty()) return false
+    return canonical == normalized || canonical.startsWith("$normalized/")
   }
 
   private fun isAllowedLocalPath(rawPath: String): Boolean {
@@ -47,8 +56,8 @@ class LocalFaceDetectorBridge(private val context: Context) {
     } catch (_: Exception) {
       ""
     }
-    return (appDataPath.isNotEmpty() && canonical.startsWith(appDataPath)) ||
-      (cachePath.isNotEmpty() && canonical.startsWith(cachePath)) ||
+    return isWithinRoot(canonical, appDataPath) ||
+      isWithinRoot(canonical, cachePath) ||
       canonical.startsWith("/storage/") ||
       canonical.startsWith("/sdcard/") ||
       canonical.startsWith("/mnt/sdcard/")
@@ -107,7 +116,22 @@ class LocalFaceDetectorBridge(private val context: Context) {
 
   private fun decodeBytesRgb565(bytes: ByteArray): Pair<Bitmap?, Pair<Int, Int>> {
     if (bytes.isEmpty()) return Pair(null, Pair(0, 0))
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      return Pair(null, Pair(0, 0))
+    }
+
+    var sample = 1
+    while (
+      bounds.outWidth / sample > MAX_DIMENSION * 2 ||
+      bounds.outHeight / sample > MAX_DIMENSION * 2
+    ) {
+      sample *= 2
+    }
+
     val opts = BitmapFactory.Options().apply {
+      inSampleSize = sample
       inPreferredConfig = Bitmap.Config.RGB_565
     }
     val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
@@ -258,7 +282,15 @@ class LocalFaceDetectorBridge(private val context: Context) {
     var bitmap: Bitmap? = null
     try {
       val payload = rawData.substringAfter("base64,", rawData)
+      if (payload.length > MAX_BASE64_INPUT_CHARS) {
+        result.put("error", "payload_too_large")
+        return result.toString()
+      }
       val bytes = Base64.decode(payload, Base64.DEFAULT)
+      if (bytes.size > MAX_BASE64_DECODED_BYTES) {
+        result.put("error", "payload_too_large")
+        return result.toString()
+      }
       val (decoded, _) = decodeBytesRgb565(bytes)
       bitmap = decoded
       if (bitmap == null) {

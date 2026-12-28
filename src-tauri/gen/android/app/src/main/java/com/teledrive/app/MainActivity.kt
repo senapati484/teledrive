@@ -22,6 +22,7 @@ import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONObject
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -74,11 +75,13 @@ class MainActivity : TauriActivity() {
 
   private fun dispatchForegroundServiceError(message: String) {
     val webView = appWebView ?: return
-    val escaped = message.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ")
+    val quoted = JSONObject.quote(message)
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
     webView.post {
       try {
         webView.evaluateJavascript(
-          "window.dispatchEvent(new CustomEvent('teledrive:android-fgs-error',{detail:{message:'$escaped'}}))",
+          "window.dispatchEvent(new CustomEvent('teledrive:android-fgs-error',{detail:{message:$quoted}}))",
           null
         )
       } catch (_: Exception) {}
