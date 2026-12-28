@@ -270,10 +270,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ─── 3. Build iOS IPA (Parallel on Apple Silicon) ─────────────────────────
+  # ─── 3. Build iOS IPA (Parallel on Intel macOS to avoid arm64 queue timeouts) ─
   build-ios:
     name: Build iOS IPA
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
 
     steps:
@@ -298,7 +298,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          prefix-key: v1-rust-ios
+          prefix-key: v2-rust-ios-${{ runner.arch }}
           key: ${{ env.XCODE_VERSION }}
 
       - name: Install npm dependencies
