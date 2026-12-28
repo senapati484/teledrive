@@ -2,17 +2,18 @@ name: Release Build
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
-    paths-ignore:
-      - '**.md'
-      - 'locales/**'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.gitignore'
   workflow_dispatch:
+    inputs:
+      ios_runner:
+        description: 'iOS runner (macos-15-intel is default; pick macos-26 for M-series when queue is healthy)'
+        required: false
+        default: 'macos-15-intel'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26
 
 concurrency:
   group: release-${{ github.ref }}
@@ -270,10 +271,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # ─── 3. Build iOS IPA (macos-15-intel avoids GitHub M-series queue outages; outputs pure arm64 IPA) ─
+  # ─── 3. Build iOS IPA (runs after desktop so only 1 macOS runner is queued at a time) ─
   build-ios:
     name: Build iOS IPA
-    runs-on: macos-15-intel
+    needs: [build-desktop]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ inputs.ios_runner || 'macos-15-intel' }}
     timeout-minutes: 60
 
     steps:
