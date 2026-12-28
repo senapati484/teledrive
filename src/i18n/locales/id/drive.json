@@ -165,6 +165,8 @@
     "androidAllow": "Izinkan",
     "batchActive": "Mengunggah {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Unggahan ({{done}}/{{total}})",
-    "moreItems": "+{{count}} item lagi dalam antrean"
+    "moreItems": "+{{count}} item lagi dalam antrean",
+    "batchDownloading": "Mengunduh {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Mentransfer {{done}}/{{total}} ({{percent}}%)"
   }
 }

@@ -545,7 +545,7 @@
   },
   "webdav": {
     "title": "网络驱动器 (WebDAV)",
-    "description": "将您的 TeleDrive 暴露为本地 WebDAV 服务端点并挂载为驱动器盘符。",
+    "description": "将 TeleDrive 作为本地 WebDAV 驱动器公开，可在访达、资源管理器、Nautilus 或 VLC 中挂载。",
     "enable": {
       "title": "启用本地 WebDAV 服务器",
       "description": "仅在 TeleDrive 打开时运行。绑定至 127.0.0.1 并需要 HTTP Basic 认证。"
@@ -560,11 +560,15 @@
     },
     "actions": {
       "apply": "应用",
-      "copyUrl": "复制 URL"
+      "copyUrl": "复制 URL",
+      "copyUsername": "复制用户名",
+      "copyPassword": "复制密码",
+      "applyAndRestart": "应用并重启"
     },
     "status": {
       "running": "运行中",
-      "stopped": "已停止"
+      "stopped": "已停止",
+      "unsaved": "有未保存的更改"
     },
     "mountUrl": "挂载 URL",
     "mountHint": "在 Windows 上可配合 RaiDrive 或 NetDrive 使用此 URL，或搭配 WinFsp 使用 rclone mount。详细步骤请参阅 docs/WEBDAV.md。",
@@ -579,6 +583,14 @@
       "saveFailed": "无法更新 WebDAV 服务器。",
       "passwordRegenerated": "已生成新的 WebDAV 密码。",
       "passwordFailed": "无法生成新密码。"
+    },
+    "guide": {
+      "title": "连接方式",
+      "macos": "在访达中按 Cmd+K（连接服务器），粘贴上方挂载 URL，并使用用户名和密码登录。",
+      "windows": "使用 RaiDrive、NetDrive 或搭配 WinFsp 的 rclone mount，然后填入挂载 URL、用户名和密码。",
+      "linux": "在文件/Nautilus 或 Dolphin 中打开 dav:// 地址，或在终端中挂载：",
+      "vlc": "在 VLC 中打开网络串流（Cmd+N 或 Ctrl+N），粘贴挂载 URL，并输入用户名和密码。",
+      "copyCommand": "复制命令"
     }
   }
 }

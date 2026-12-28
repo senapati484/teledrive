@@ -165,6 +165,8 @@
     "androidAllow": "अनुमति दें",
     "batchActive": "अपलोड हो रहा है {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "अपलोड ({{done}}/{{total}})",
-    "moreItems": "कतार में +{{count}} और आइटम"
+    "moreItems": "कतार में +{{count}} और आइटम",
+    "batchDownloading": "डाउनलोड हो रहा है {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "ट्रांसफ़र हो रहा है {{done}}/{{total}} ({{percent}}%)"
   }
 }

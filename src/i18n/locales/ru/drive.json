@@ -165,6 +165,8 @@
     "androidAllow": "Разрешить",
     "batchActive": "Загрузка {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Загрузки ({{done}}/{{total}})",
-    "moreItems": "Ещё +{{count}} в очереди"
+    "moreItems": "Ещё +{{count}} в очереди",
+    "batchDownloading": "Загрузка {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Передача {{done}}/{{total}} ({{percent}}%)"
   }
 }

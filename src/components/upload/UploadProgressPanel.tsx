@@ -218,12 +218,26 @@ export function UploadProgressPanel() {
           <span className="text-xs font-medium truncate pr-2 tabular-nums">
             {activeCount > 0 || uploadPendingCount > 0
               ? totalCount > 1
-                ? t("transfers.batchActive", {
-                    done: doneCount,
-                    total: totalCount,
-                    percent: overallProgressPercent,
-                    defaultValue: `Uploading {{done}}/{{total}} ({{percent}}%)`,
-                  })
+                ? uploadQueue.length > 0 && downloads.length === 0
+                  ? t("transfers.batchActive", {
+                      done: doneCount,
+                      total: totalCount,
+                      percent: overallProgressPercent,
+                      defaultValue: `Uploading {{done}}/{{total}} ({{percent}}%)`,
+                    })
+                  : downloads.length > 0 && uploadQueue.length === 0
+                    ? t("transfers.batchDownloading", {
+                        done: doneCount,
+                        total: totalCount,
+                        percent: overallProgressPercent,
+                        defaultValue: `Downloading {{done}}/{{total}} ({{percent}}%)`,
+                      })
+                    : t("transfers.batchTransferring", {
+                        done: doneCount,
+                        total: totalCount,
+                        percent: overallProgressPercent,
+                        defaultValue: `Transferring {{done}}/{{total}} ({{percent}}%)`,
+                      })
                 : t("transfers.active", { count: Math.max(1, activeCount) })
               : pausedCount > 0
                 ? t("transfers.pausedSummary", {
@@ -445,6 +459,15 @@ export function UploadProgressPanel() {
                     value={item.progress}
                     className="h-1 bg-slate-100 dark:bg-[#161719] text-[#0b57d0] [&>div]:bg-[#0b57d0] dark:[&>div]:bg-[#a8c7fa] rounded-full"
                   />
+                )}
+                {item.status === "error" && item.error && (
+                  <p
+                    role="alert"
+                    title={item.error}
+                    className="text-[11px] text-rose-700 dark:text-rose-400 truncate select-text"
+                  >
+                    {item.error}
+                  </p>
                 )}
               </div>
             );
@@ -672,6 +695,15 @@ export function UploadProgressPanel() {
                           value={item.progress}
                           className="h-1 bg-slate-100 dark:bg-[#161719] text-[#0b57d0] [&>div]:bg-[#0b57d0] dark:[&>div]:bg-[#a8c7fa] rounded-full"
                         />
+                      )}
+                      {item.status === "error" && item.error && (
+                        <p
+                          role="alert"
+                          title={item.error}
+                          className="text-[11px] text-rose-700 dark:text-rose-400 truncate select-text"
+                        >
+                          {item.error}
+                        </p>
                       )}
                     </div>
                   );

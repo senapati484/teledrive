@@ -65,7 +65,8 @@
     "fileSize": "फ़ाइल का आकार",
     "mimeType": "MIME प्रकार",
     "path": "पथ",
-    "uploadedAt": "अपलोड तिथि"
+    "uploadedAt": "अपलोड तिथि",
+    "close": "विवरण बंद करें"
   },
   "media": {
     "play": "चलाएं",

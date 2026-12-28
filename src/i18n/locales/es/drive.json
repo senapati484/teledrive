@@ -165,6 +165,8 @@
     "androidAllow": "Permitir",
     "batchActive": "Subiendo {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Subidas ({{done}}/{{total}})",
-    "moreItems": "+{{count}} elementos más en cola"
+    "moreItems": "+{{count}} elementos más en cola",
+    "batchDownloading": "Descargando {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Transfiriendo {{done}}/{{total}} ({{percent}}%)"
   }
 }

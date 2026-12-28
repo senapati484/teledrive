@@ -165,6 +165,8 @@
     "androidAllow": "許可",
     "batchActive": "アップロード中 {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "アップロード ({{done}}/{{total}})",
-    "moreItems": "他に +{{count}} 件が待機中"
+    "moreItems": "他に +{{count}} 件が待機中",
+    "batchDownloading": "ダウンロード中 {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "転送中 {{done}}/{{total}} ({{percent}}%)"
   }
 }

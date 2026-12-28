@@ -65,7 +65,8 @@
     "fileSize": "Размер файла",
     "mimeType": "MIME-тип",
     "path": "Путь",
-    "uploadedAt": "Дата загрузки"
+    "uploadedAt": "Дата загрузки",
+    "close": "Закрыть сведения"
   },
   "media": {
     "play": "Воспроизвести",

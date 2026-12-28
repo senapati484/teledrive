@@ -545,7 +545,7 @@
   },
   "webdav": {
     "title": "Сетевой диск (WebDAV)",
-    "description": "Откройте доступ к TeleDrive через локальный WebDAV-сервер и подключите его как сетевой диск.",
+    "description": "Откройте доступ к TeleDrive как к локальному диску WebDAV для подключения в Finder, Проводнике, Nautilus или VLC.",
     "enable": {
       "title": "Включить локальный WebDAV-сервер",
       "description": "Работает только пока открыт TeleDrive. Слушает 127.0.0.1 и требует HTTP Basic-аутентификации."
@@ -560,11 +560,15 @@
     },
     "actions": {
       "apply": "Применить",
-      "copyUrl": "Копировать URL"
+      "copyUrl": "Копировать URL",
+      "copyUsername": "Копировать имя пользователя",
+      "copyPassword": "Копировать пароль",
+      "applyAndRestart": "Применить и перезапустить"
     },
     "status": {
       "running": "Запущен",
-      "stopped": "Остановлен"
+      "stopped": "Остановлен",
+      "unsaved": "Несохранённые изменения"
     },
     "mountUrl": "URL для подключения",
     "mountHint": "Используйте этот URL в RaiDrive или NetDrive на Windows, либо в rclone mount с WinFsp. Подробные инструкции см. в docs/WEBDAV.md.",
@@ -579,6 +583,14 @@
       "saveFailed": "Не удалось обновить настройки WebDAV-сервера.",
       "passwordRegenerated": "Сгенерирован новый пароль WebDAV.",
       "passwordFailed": "Не удалось сгенерировать новый пароль."
+    },
+    "guide": {
+      "title": "Как подключиться",
+      "macos": "В Finder нажмите Cmd+K (Подключение к серверу), вставьте URL выше и войдите с именем пользователя и паролем.",
+      "windows": "Используйте RaiDrive, NetDrive или rclone mount с WinFsp, указав URL, имя пользователя и пароль.",
+      "linux": "Откройте адрес dav:// в Files/Nautilus или Dolphin либо смонтируйте из терминала:",
+      "vlc": "Откройте сетевой поток (Cmd+N или Ctrl+N) в VLC, вставьте URL и введите имя пользователя и пароль.",
+      "copyCommand": "Копировать команду"
     }
   }
 }

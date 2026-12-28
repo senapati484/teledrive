@@ -545,7 +545,7 @@
   },
   "webdav": {
     "title": "網路磁碟機 (WebDAV)",
-    "description": "將您的 TeleDrive 公開為本機 WebDAV 端點並掛載為磁碟機代號。",
+    "description": "將 TeleDrive 公開為本機 WebDAV 磁碟機，可在 Finder、檔案總管、Nautilus 或 VLC 中掛載。",
     "enable": {
       "title": "啟用本機 WebDAV 伺服器",
       "description": "僅在 TeleDrive 開啟時執行。繫結至 127.0.0.1 並需要 HTTP Basic 驗證。"
@@ -560,11 +560,15 @@
     },
     "actions": {
       "apply": "套用",
-      "copyUrl": "複製 URL"
+      "copyUrl": "複製 URL",
+      "copyUsername": "複製使用者名稱",
+      "copyPassword": "複製密碼",
+      "applyAndRestart": "套用並重新啟動"
     },
     "status": {
       "running": "執行中",
-      "stopped": "已停止"
+      "stopped": "已停止",
+      "unsaved": "有未儲存的變更"
     },
     "mountUrl": "掛載 URL",
     "mountHint": "在 Windows 上可搭配 RaiDrive 或 NetDrive 使用此 URL，或搭配 WinFsp 使用 rclone mount。詳細步驟請參閱 docs/WEBDAV.md。",
@@ -579,6 +583,14 @@
       "saveFailed": "無法更新 WebDAV 伺服器。",
       "passwordRegenerated": "已產生新的 WebDAV 密碼。",
       "passwordFailed": "無法產生新密碼。"
+    },
+    "guide": {
+      "title": "連線方式",
+      "macos": "在 Finder 按 Cmd+K（連接伺服器），貼上上方掛載 URL，並使用使用者名稱和密碼登入。",
+      "windows": "使用 RaiDrive、NetDrive 或搭配 WinFsp 的 rclone mount，然後填入掛載 URL、使用者名稱和密碼。",
+      "linux": "在檔案/Nautilus 或 Dolphin 中開啟 dav:// 位址，或在終端機中掛載：",
+      "vlc": "在 VLC 中開啟網路串流（Cmd+N 或 Ctrl+N），貼上掛載 URL，並輸入使用者名稱和密碼。",
+      "copyCommand": "複製指令"
     }
   }
 }

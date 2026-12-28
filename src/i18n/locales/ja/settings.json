@@ -545,7 +545,7 @@
   },
   "webdav": {
     "title": "ネットワークドライブ (WebDAV)",
-    "description": "TeleDrive をローカルの WebDAV エンドポイントとして公開し、ドライブ文字としてマウントします。",
+    "description": "TeleDrive をローカル WebDAV ドライブとして公開し、Finder、エクスプローラー、Nautilus、VLC でマウントできます。",
     "enable": {
       "title": "ローカル WebDAV サーバーを有効にする",
       "description": "TeleDrive が開いている間のみ実行されます。127.0.0.1 にバインドし、HTTP Basic 認証が必要です。"
@@ -560,11 +560,15 @@
     },
     "actions": {
       "apply": "適用",
-      "copyUrl": "URL をコピー"
+      "copyUrl": "URL をコピー",
+      "copyUsername": "ユーザー名をコピー",
+      "copyPassword": "パスワードをコピー",
+      "applyAndRestart": "適用して再起動"
     },
     "status": {
       "running": "実行中",
-      "stopped": "停止中"
+      "stopped": "停止中",
+      "unsaved": "未保存の変更"
     },
     "mountUrl": "マウント URL",
     "mountHint": "Windows では RaiDrive や NetDrive、または WinFsp と組み合わせた rclone mount でこの URL を使用してください。詳しい手順は docs/WEBDAV.md を参照してください。",
@@ -579,6 +583,14 @@
       "saveFailed": "WebDAV サーバーを更新できませんでした。",
       "passwordRegenerated": "新しい WebDAV パスワードを生成しました。",
       "passwordFailed": "新しいパスワードを生成できませんでした。"
+    },
+    "guide": {
+      "title": "接続方法",
+      "macos": "Finder で Cmd+K（サーバへ接続）を押し、上のマウント URL を貼り付けてユーザー名とパスワードでサインインします。",
+      "windows": "RaiDrive、NetDrive、または WinFsp 付き rclone mount を使用し、マウント URL・ユーザー名・パスワードを入力します。",
+      "linux": "Files/Nautilus や Dolphin で dav:// アドレスを開くか、ターミナルからマウントします：",
+      "vlc": "VLC でネットワークストリーム（Cmd+N または Ctrl+N）を開き、マウント URL を貼り付けてユーザー名とパスワードを入力します。",
+      "copyCommand": "コマンドをコピー"
     }
   }
 }

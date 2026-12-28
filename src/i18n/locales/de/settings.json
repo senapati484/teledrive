@@ -545,7 +545,7 @@
   },
   "webdav": {
     "title": "Netzlaufwerk (WebDAV)",
-    "description": "Stellen Sie Ihr TeleDrive als lokalen WebDAV-Endpunkt bereit und binden Sie es als Laufwerksbuchstaben ein.",
+    "description": "Stelle dein TeleDrive als lokales WebDAV-Laufwerk bereit, das du in Finder, Explorer, Nautilus oder VLC einbinden kannst.",
     "enable": {
       "title": "Lokalen WebDAV-Server aktivieren",
       "description": "Läuft nur, solange TeleDrive geöffnet ist. Bindet an 127.0.0.1 und erfordert HTTP-Basic-Authentifizierung."
@@ -560,11 +560,15 @@
     },
     "actions": {
       "apply": "Anwenden",
-      "copyUrl": "URL kopieren"
+      "copyUrl": "URL kopieren",
+      "copyUsername": "Benutzername kopieren",
+      "copyPassword": "Passwort kopieren",
+      "applyAndRestart": "Anwenden & neu starten"
     },
     "status": {
       "running": "Läuft",
-      "stopped": "Gestoppt"
+      "stopped": "Gestoppt",
+      "unsaved": "Ungespeicherte Änderungen"
     },
     "mountUrl": "Mount-URL",
     "mountHint": "Verwenden Sie diese URL mit RaiDrive oder NetDrive unter Windows oder mit rclone mount und WinFsp. Genaue Schritte finden Sie in docs/WEBDAV.md.",
@@ -579,6 +583,14 @@
       "saveFailed": "Der WebDAV-Server konnte nicht aktualisiert werden.",
       "passwordRegenerated": "Neues WebDAV-Passwort generiert.",
       "passwordFailed": "Es konnte kein neues Passwort generiert werden."
+    },
+    "guide": {
+      "title": "Verbinden",
+      "macos": "Drücke im Finder Cmd+K (Mit Server verbinden), füge die Mount-URL oben ein und melde dich mit Benutzername und Passwort an.",
+      "windows": "Nutze RaiDrive, NetDrive oder rclone mount mit WinFsp und gib die Mount-URL, den Benutzernamen und das Passwort ein.",
+      "linux": "Öffne die Adresse dav:// in Dateien/Nautilus oder Dolphin oder binde sie im Terminal ein:",
+      "vlc": "Öffne in VLC den Netzwerkstream (Cmd+N oder Strg+N), füge die Mount-URL ein und gib Benutzername und Passwort ein.",
+      "copyCommand": "Befehl kopieren"
     }
   }
 }

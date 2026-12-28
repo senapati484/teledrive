@@ -65,7 +65,8 @@
     "fileSize": "檔案大小",
     "mimeType": "默劇型別",
     "path": "小路",
-    "uploadedAt": "上傳於"
+    "uploadedAt": "上傳於",
+    "close": "關閉詳細資訊"
   },
   "media": {
     "play": "播放",

@@ -65,7 +65,8 @@
     "fileSize": "File Size",
     "mimeType": "Mime Type",
     "path": "Path",
-    "uploadedAt": "Uploaded At"
+    "uploadedAt": "Uploaded At",
+    "close": "Close details"
   },
   "media": {
     "play": "Play",

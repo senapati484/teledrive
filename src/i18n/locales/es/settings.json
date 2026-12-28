@@ -569,7 +569,7 @@
   },
   "webdav": {
     "title": "Unidad de red (WebDAV)",
-    "description": "Expón tu TeleDrive como un punto de conexión WebDAV local y móntalo como una letra de unidad.",
+    "description": "Expón tu TeleDrive como una unidad WebDAV local que puedes montar en Finder, el Explorador, Nautilus o VLC.",
     "enable": {
       "title": "Habilitar servidor WebDAV local",
       "description": "Solo se ejecuta mientras TeleDrive está abierto. Se enlaza a 127.0.0.1 y requiere autenticación HTTP Basic."
@@ -584,11 +584,15 @@
     },
     "actions": {
       "apply": "Aplicar",
-      "copyUrl": "Copiar URL"
+      "copyUrl": "Copiar URL",
+      "copyUsername": "Copiar usuario",
+      "copyPassword": "Copiar contraseña",
+      "applyAndRestart": "Aplicar y reiniciar"
     },
     "status": {
       "running": "En ejecución",
-      "stopped": "Detenido"
+      "stopped": "Detenido",
+      "unsaved": "Cambios sin guardar"
     },
     "mountUrl": "URL de montaje",
     "mountHint": "Usa esta URL con RaiDrive o NetDrive en Windows, o con rclone mount y WinFsp. Consulta docs/WEBDAV.md para ver los pasos exactos.",
@@ -603,6 +607,14 @@
       "saveFailed": "No se pudo actualizar el servidor WebDAV.",
       "passwordRegenerated": "Nueva contraseña WebDAV generada.",
       "passwordFailed": "No se pudo generar una nueva contraseña."
+    },
+    "guide": {
+      "title": "Cómo conectar",
+      "macos": "En Finder, pulsa Cmd+K (Conectarse al servidor), pega la URL de montaje anterior e inicia sesión con tu usuario y contraseña.",
+      "windows": "Usa RaiDrive, NetDrive o rclone mount con WinFsp e introduce la URL de montaje, el usuario y la contraseña.",
+      "linux": "Abre la dirección dav:// en Archivos/Nautilus o Dolphin, o móntala desde la terminal:",
+      "vlc": "Abre Transmisión de red (Cmd+N o Ctrl+N) en VLC, pega la URL de montaje e introduce tu usuario y contraseña.",
+      "copyCommand": "Copiar comando"
     }
   }
 }

@@ -870,20 +870,25 @@ export default function DriveLayout() {
                   onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
                   className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all cursor-pointer shrink-0"
                   title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
+                  aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                 >
                   {theme === "dark" ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
                 </button>
 
                 {/* User avatar */}
-                <Avatar
-                  className="h-8.5 w-8.5 border border-border cursor-pointer active:scale-95 transition-all shrink-0 mr-0.5"
+                <button
+                  type="button"
                   onClick={() => navigate("/settings")}
                   title={accountLabel}
+                  aria-label={accountLabel}
+                  className="rounded-full shrink-0 mr-0.5 cursor-pointer active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
                 >
-                  <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-[11px] select-none">
-                    {accountInitials}
-                  </AvatarFallback>
-                </Avatar>
+                  <Avatar className="h-8.5 w-8.5 border border-border">
+                    <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-[11px] select-none">
+                      {accountInitials}
+                    </AvatarFallback>
+                  </Avatar>
+                </button>
               </div>
             </div>
           )}
@@ -917,6 +922,7 @@ export default function DriveLayout() {
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="h-10 w-10 rounded-full hover:bg-muted text-muted-foreground cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
               title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
+              aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
             >
               {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </Button>
@@ -940,19 +946,24 @@ export default function DriveLayout() {
               onClick={() => navigate("/settings")}
               className="h-10 w-10 rounded-full hover:bg-muted text-muted-foreground flex cursor-pointer outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
               title={t("header.settings")}
+              aria-label={t("header.settings")}
             >
               <Settings className="h-5 w-5" />
             </Button>
 
-            <Avatar
-              className="h-9 w-9 border border-border cursor-pointer hover:opacity-90 transition-opacity outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background shrink-0"
+            <button
+              type="button"
               onClick={() => navigate("/settings")}
               title={accountLabel}
+              aria-label={accountLabel}
+              className="rounded-full shrink-0 cursor-pointer hover:opacity-90 transition-opacity outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
             >
-              <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-xs select-none">
-                {accountInitials}
-              </AvatarFallback>
-            </Avatar>
+              <Avatar className="h-9 w-9 border border-border">
+                <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-xs select-none">
+                  {accountInitials}
+                </AvatarFallback>
+              </Avatar>
+            </button>
           </div>
         </header>
       )}
