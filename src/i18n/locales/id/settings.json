@@ -13,7 +13,8 @@
     "encryption": "Enkripsi",
     "security": "Security & App Lock",
     "general": "Umum",
-    "network": "Jaringan & Proxy"
+    "network": "Jaringan & Proxy",
+    "webdav": "Drive Jaringan (WebDAV)"
   },
   "language": {
     "title": "Bahasa",
@@ -585,6 +586,44 @@
       "invalidFields": "Periksa host, port, dan secret.",
       "saveFailed": "Gagal menerapkan pengaturan proxy.",
       "clearFailed": "Gagal menonaktifkan proxy."
+    }
+  },
+  "webdav": {
+    "title": "Drive Jaringan (WebDAV)",
+    "description": "Ekspos TeleDrive Anda sebagai endpoint WebDAV lokal dan mount sebagai huruf drive.",
+    "enable": {
+      "title": "Aktifkan server WebDAV lokal",
+      "description": "Hanya berjalan saat TeleDrive terbuka. Mengikat ke 127.0.0.1 dan memerlukan autentikasi HTTP Basic."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Nama pengguna",
+      "password": "Kata sandi",
+      "togglePassword": "Tampilkan atau sembunyikan kata sandi",
+      "regenerate": "Buat kata sandi baru",
+      "passwordHint": "Kata sandi kosong diganti dengan kata sandi acak 24 karakter saat pertama kali server dimulai."
+    },
+    "actions": {
+      "apply": "Terapkan",
+      "copyUrl": "Salin URL"
+    },
+    "status": {
+      "running": "Berjalan",
+      "stopped": "Dihentikan"
+    },
+    "mountUrl": "URL Mount",
+    "mountHint": "Gunakan URL ini dengan RaiDrive atau NetDrive di Windows, atau rclone mount dengan WinFsp. Lihat docs/WEBDAV.md untuk langkah detailnya.",
+    "security": {
+      "title": "Catatan keamanan",
+      "body": "Server hanya mendengarkan di 127.0.0.1 dan menolak permintaan yang berasal dari browser. Lalu lintas antara klien mount dan TeleDrive berupa HTTP biasa pada antarmuka loopback; jangan meneruskan port atau mengikatnya ke alamat LAN."
+    },
+    "toasts": {
+      "invalidPort": "Port harus antara 1 dan 65535.",
+      "started": "Server WebDAV berjalan di {{url}}",
+      "stopped": "Server WebDAV dihentikan.",
+      "saveFailed": "Tidak dapat memperbarui server WebDAV.",
+      "passwordRegenerated": "Kata sandi WebDAV baru dibuat.",
+      "passwordFailed": "Tidak dapat membuat kata sandi baru."
     }
   }
 }
