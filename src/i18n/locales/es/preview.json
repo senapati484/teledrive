@@ -65,7 +65,8 @@
     "fileSize": "Tamaño del archivo",
     "mimeType": "Tipo MIME",
     "path": "Ruta",
-    "uploadedAt": "Subido el"
+    "uploadedAt": "Subido el",
+    "close": "Cerrar detalles"
   },
   "media": {
     "play": "Reproducir",

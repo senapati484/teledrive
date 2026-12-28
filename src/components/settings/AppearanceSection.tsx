@@ -1,4 +1,4 @@
-import { Sun, Moon, Laptop, Check } from "lucide-react";
+import { Sun, Moon, Laptop, Check, Info } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import { useUIStore } from "@/stores/uiStore";
 import { cn } from "@/lib/utils";
@@ -58,7 +58,7 @@ export default function AppearanceSection() {
         </p>
       </div>
 
-      <div className="p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+      <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4 sm:space-y-5">
         <div>
           <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
             {t("appearance.themeMode.title")}
@@ -131,8 +131,9 @@ export default function AppearanceSection() {
       </div>
 
       {/* Info Callout */}
-      <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
-        💡 <Trans t={t} i18nKey="appearance.callout" components={{ strong: <strong /> }} />
+      <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed flex items-start gap-3">
+        <Info className="h-4.5 w-4.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+        <p><Trans t={t} i18nKey="appearance.callout" components={{ strong: <strong /> }} /></p>
       </div>
     </div>
   );

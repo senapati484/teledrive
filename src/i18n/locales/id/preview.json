@@ -65,7 +65,8 @@
     "fileSize": "Ukuran Berkas",
     "mimeType": "Tipe MIME",
     "path": "Jalur",
-    "uploadedAt": "Diunggah Pada"
+    "uploadedAt": "Diunggah Pada",
+    "close": "Tutup detail"
   },
   "media": {
     "play": "Putar",

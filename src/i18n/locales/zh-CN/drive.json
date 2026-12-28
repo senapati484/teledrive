@@ -70,7 +70,8 @@
     "matchingHeader": "匹配文件和文件夹",
     "folder": "文件夹",
     "fileIn": "文件 • {{位置}}",
-    "noResults": "没有找到匹配的文件"
+    "noResults": "没有找到匹配的文件",
+    "close": "关闭搜索"
   },
   "upload": {
     "failed_one": "{{count}} 上传失败",
@@ -165,6 +166,8 @@
     "androidAllow": "允许",
     "batchActive": "正在上传 {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "上传列表 ({{done}}/{{total}})",
-    "moreItems": "队列中还有 +{{count}} 项"
+    "moreItems": "队列中还有 +{{count}} 项",
+    "batchDownloading": "正在下载 {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "正在传输 {{done}}/{{total}} ({{percent}}%)"
   }
 }

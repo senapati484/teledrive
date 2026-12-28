@@ -367,7 +367,7 @@ export default function BackupSection() {
       {/* Source folders Card */}
       <div
         id="backup-folders"
-        className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+        className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
             <Folder className="h-5 w-5" />
@@ -415,7 +415,7 @@ export default function BackupSection() {
                 {paths.length}/{MAX_FOLDERS}
               </span>
               {isSaving && (
-                <span className="text-[11px] text-[#747775] italic">
+                <span className="text-[11px] text-[#747775] dark:text-[#8E918F] italic">
                   {t("backup.folders.saving")}
                 </span>
               )}
@@ -424,7 +424,7 @@ export default function BackupSection() {
               {t("backup.folders.description")}
             </p>
             {paths.length === 0 ? (
-              <p className="text-xs text-[#747775] italic py-1">
+              <p className="text-xs text-[#747775] dark:text-[#8E918F] italic py-1">
                 {t("backup.folders.empty")}
               </p>
             ) : (
@@ -575,7 +575,7 @@ export default function BackupSection() {
                               <div className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
                                 {preset.label}
                               </div>
-                              <div className="text-[11px] text-[#747775] truncate font-mono">
+                              <div className="text-[11px] text-[#747775] dark:text-[#8E918F] truncate font-mono">
                                 {preset.path.split("/").slice(-2).join("/")}
                               </div>
                             </div>
@@ -632,7 +632,7 @@ export default function BackupSection() {
       </div>
 
       {/* Exclude patterns Card */}
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
             <FileX2 className="h-5 w-5" />
@@ -690,7 +690,7 @@ export default function BackupSection() {
               />
             </p>
             {excludes.length === 0 ? (
-              <p className="text-xs text-[#747775] italic py-1">
+              <p className="text-xs text-[#747775] dark:text-[#8E918F] italic py-1">
                 {t("backup.excludes.empty")}
               </p>
             ) : (
@@ -755,7 +755,7 @@ export default function BackupSection() {
 
       {/* Delete-after-backup Card (desktop only) */}
       {!isWebRuntime() && !isMobilePlatform() && (
-        <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+        <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
           <div className="flex items-start gap-3.5">
             <div
               className={cn(
@@ -849,7 +849,7 @@ export default function BackupSection() {
       )}
 
       {/* Cadence Card */}
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
             <Clock className="h-5 w-5" />

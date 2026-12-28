@@ -14,7 +14,7 @@
     "security": "Security & App Lock",
     "general": "Geral",
     "network": "Rede e Proxy",
-    "webdav": "Unidade de rede (WebDAV)"
+    "webdav": "Unidade de rede"
   },
   "language": {
     "title": "Idioma",
@@ -550,7 +550,7 @@
   },
   "webdav": {
     "title": "Unidade de rede (WebDAV)",
-    "description": "Exponha seu TeleDrive como um endpoint WebDAV local e monte-o como uma letra de unidade.",
+    "description": "Exponha seu TeleDrive como uma unidade WebDAV local para montar no Finder, Explorador, Nautilus ou VLC.",
     "enable": {
       "title": "Ativar servidor WebDAV local",
       "description": "Executa somente enquanto o TeleDrive estiver aberto. Vincula-se a 127.0.0.1 e exige autenticação HTTP Basic."
@@ -565,11 +565,15 @@
     },
     "actions": {
       "apply": "Aplicar",
-      "copyUrl": "Copiar URL"
+      "copyUrl": "Copiar URL",
+      "copyUsername": "Copiar usuário",
+      "copyPassword": "Copiar senha",
+      "applyAndRestart": "Aplicar e reiniciar"
     },
     "status": {
       "running": "Em execução",
-      "stopped": "Parado"
+      "stopped": "Parado",
+      "unsaved": "Alterações não salvas"
     },
     "mountUrl": "URL de montagem",
     "mountHint": "Use esta URL com RaiDrive ou NetDrive no Windows, ou rclone mount com WinFsp. Consulte docs/WEBDAV.md para as instruções exatas.",
@@ -584,6 +588,14 @@
       "saveFailed": "Não foi possível atualizar o servidor WebDAV.",
       "passwordRegenerated": "Nova senha WebDAV gerada.",
       "passwordFailed": "Não foi possível gerar uma nova senha."
+    },
+    "guide": {
+      "title": "Como conectar",
+      "macos": "No Finder, pressione Cmd+K (Conectar ao Servidor), cole a URL de montagem acima e entre com seu usuário e senha.",
+      "windows": "Use RaiDrive, NetDrive ou rclone mount com WinFsp e informe a URL de montagem, o usuário e a senha.",
+      "linux": "Abra o endereço dav:// no Arquivos/Nautilus ou Dolphin, ou monte pelo terminal:",
+      "vlc": "Abra Fluxo de Rede (Cmd+N ou Ctrl+N) no VLC, cole a URL de montagem e informe seu usuário e senha.",
+      "copyCommand": "Copiar comando"
     }
   }
 }

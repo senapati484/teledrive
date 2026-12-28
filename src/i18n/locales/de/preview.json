@@ -65,7 +65,8 @@
     "fileSize": "Dateigröße",
     "mimeType": "Mime-Typ",
     "path": "Weg",
-    "uploadedAt": "Hochgeladen unter"
+    "uploadedAt": "Hochgeladen unter",
+    "close": "Details schließen"
   },
   "media": {
     "play": "Abspielen",

@@ -242,7 +242,7 @@ export function BackupProgressOverlay() {
           <button
             type="button"
             onClick={() => state.clear()}
-            className="h-7 w-7 rounded-full hover:bg-[#F0F4F9] dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+            className="relative h-9 w-9 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-full hover:bg-[#F0F4F9] dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
             aria-label={t("backup.dismiss")}
           >
             <X className="h-4 w-4" />
@@ -268,7 +268,7 @@ export function BackupProgressOverlay() {
             </div>
             <div className="flex items-center justify-between mt-1.5">
               {state.total > 0 ? (
-                <p className="text-[11px] font-medium uppercase tracking-wider text-[#747775]">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-[#747775] dark:text-[#8E918F] tabular-nums">
                   {percent}%
                 </p>
               ) : (
@@ -277,16 +277,11 @@ export function BackupProgressOverlay() {
               <button
                 type="button"
                 onClick={() => cancelBackup()}
-                className="text-[11px] font-semibold uppercase tracking-wider text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                className="text-[11px] font-semibold uppercase tracking-wider text-rose-700 dark:text-rose-400 hover:underline cursor-pointer py-1"
               >
                 {t("backup.cancel")}
               </button>
             </div>
-          </div>
-        )}
-        {state.status === "failed" && state.error && (
-          <div className="px-4 pb-3 flex items-center gap-2">
-            <p className="text-[11px] text-red-500 truncate">{state.error}</p>
           </div>
         )}
       </div>

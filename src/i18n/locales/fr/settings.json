@@ -14,7 +14,7 @@
     "security": "Security & App Lock",
     "general": "Général",
     "network": "Réseau et proxy",
-    "webdav": "Lecteur réseau (WebDAV)"
+    "webdav": "Lecteur réseau"
   },
   "language": {
     "title": "Langue",
@@ -590,7 +590,7 @@
   },
   "webdav": {
     "title": "Lecteur réseau (WebDAV)",
-    "description": "Exposez votre TeleDrive en tant que point de terminaison WebDAV local et montez-le comme un lecteur réseau.",
+    "description": "Exposez votre TeleDrive comme un lecteur WebDAV local à monter dans Finder, l'Explorateur, Nautilus ou VLC.",
     "enable": {
       "title": "Activer le serveur WebDAV local",
       "description": "Fonctionne uniquement lorsque TeleDrive est ouvert. Écoute sur 127.0.0.1 et requiert une authentification HTTP Basic."
@@ -605,11 +605,15 @@
     },
     "actions": {
       "apply": "Appliquer",
-      "copyUrl": "Copier l'URL"
+      "copyUrl": "Copier l'URL",
+      "copyUsername": "Copier le nom d'utilisateur",
+      "copyPassword": "Copier le mot de passe",
+      "applyAndRestart": "Appliquer et redémarrer"
     },
     "status": {
       "running": "En cours d'exécution",
-      "stopped": "Arrêté"
+      "stopped": "Arrêté",
+      "unsaved": "Modifications non enregistrées"
     },
     "mountUrl": "URL de montage",
     "mountHint": "Utilisez cette URL avec RaiDrive ou NetDrive sous Windows, ou avec rclone mount et WinFsp. Consultez docs/WEBDAV.md pour les étapes exactes.",
@@ -624,6 +628,14 @@
       "saveFailed": "Impossible de mettre à jour le serveur WebDAV.",
       "passwordRegenerated": "Nouveau mot de passe WebDAV généré.",
       "passwordFailed": "Impossible de générer un nouveau mot de passe."
+    },
+    "guide": {
+      "title": "Comment se connecter",
+      "macos": "Dans le Finder, appuyez sur Cmd+K (Se connecter au serveur), collez l'URL de montage ci-dessus et connectez-vous avec votre identifiant et mot de passe.",
+      "windows": "Utilisez RaiDrive, NetDrive ou rclone mount avec WinFsp, puis saisissez l'URL de montage, le nom d'utilisateur et le mot de passe.",
+      "linux": "Ouvrez l'adresse dav:// dans Fichiers/Nautilus ou Dolphin, ou montez-la depuis un terminal :",
+      "vlc": "Ouvrez Flux réseau (Cmd+N ou Ctrl+N) dans VLC, collez l'URL de montage et saisissez votre identifiant et mot de passe.",
+      "copyCommand": "Copier la commande"
     }
   }
 }

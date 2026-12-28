@@ -81,7 +81,7 @@ export default function SettingsPage() {
       ? [
           {
             id: "webdav" as const,
-            label: t("nav.webdav", "Network Drive (WebDAV)"),
+            label: t("nav.webdav", "Network Drive"),
             icon: Cloud,
             component: WebdavSection,
           },
@@ -170,17 +170,18 @@ export default function SettingsPage() {
               navigate("/drive/my-drive");
             }
           }}
-          title={t("page.backToDrive")}
+          aria-label={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
+          title={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
         >
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="flex items-center gap-2.5">
           <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain shrink-0" />
-          <h2 className="text-lg font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <h1 className="text-lg font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
             {isMobile && mobileShowContent
               ? sections.find((s) => s.id === activeSection)?.label ?? t("page.title")
               : t("page.title")}
-          </h2>
+          </h1>
         </div>
       </header>
 
@@ -197,7 +198,7 @@ export default function SettingsPage() {
                   <button
                     key={sec.id}
                     onClick={() => (isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id))}
-                    className={`w-full flex items-center justify-between gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-all active:scale-[0.99] md:active:scale-100 text-left cursor-pointer ${
                       isSelected && !isMobile
                         ? "bg-[#C2E7FF] dark:bg-[#004A77]/60 text-[#001D35] dark:text-[#C2E7FF] font-semibold"
                         : "text-[#444746] dark:text-[#C4C7C5] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04] active:bg-[#F0F4F9] dark:active:bg-white/[0.06] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]"

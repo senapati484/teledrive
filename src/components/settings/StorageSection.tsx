@@ -218,7 +218,7 @@ export default function StorageSection() {
       </div>
 
       {/* Main Storage Meter Card */}
-      <div className="p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-6 animate-fade-in">
+      <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5 sm:space-y-6 animate-fade-in">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
             <div className="h-11 w-11 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
@@ -517,7 +517,7 @@ export default function StorageSection() {
                   "storage.channel.inputPlaceholder",
                   "Paste link, @username, or -100 ID"
                 )}
-                className="flex-1 min-w-0 h-9 text-xs px-3 rounded-xl border border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-foreground focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#a8c7fa] focus:ring-2 focus:ring-[#0b57d0]/18 dark:focus:ring-[#a8c7fa]/20"
+                className="flex-1 min-w-0 h-9 text-base md:text-sm px-3 rounded-xl border border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-foreground focus:outline-none focus:border-[#0b57d0] dark:focus:border-[#a8c7fa] focus:ring-2 focus:ring-[#0b57d0]/18 dark:focus:ring-[#a8c7fa]/20"
               />
               <Button
                 type="button"

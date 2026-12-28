@@ -70,7 +70,8 @@
     "matchingHeader": "Fichiers et dossiers correspondants",
     "folder": "Dossier",
     "fileIn": "Fichier • {{location}}",
-    "noResults": "Aucun fichier correspondant trouvé"
+    "noResults": "Aucun fichier correspondant trouvé",
+    "close": "Fermer la recherche"
   },
   "upload": {
     "failed_one": "{{count}} téléversement a échoué",
@@ -165,6 +166,8 @@
     "androidAllow": "Autoriser",
     "batchActive": "Importation {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Importations ({{done}}/{{total}})",
-    "moreItems": "+{{count}} autres éléments en file d’attente"
+    "moreItems": "+{{count}} autres éléments en file d’attente",
+    "batchDownloading": "Téléchargement {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Transfert {{done}}/{{total}} ({{percent}}%)"
   }
 }

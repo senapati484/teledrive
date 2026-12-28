@@ -65,7 +65,8 @@
     "fileSize": "ファイルサイズ",
     "mimeType": "MIME タイプ",
     "path": "パス",
-    "uploadedAt": "アップロード先"
+    "uploadedAt": "アップロード先",
+    "close": "詳細を閉じる"
   },
   "media": {
     "play": "再生",

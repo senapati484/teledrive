@@ -70,7 +70,8 @@
     "matchingHeader": "Berkas & Folder yang Cocok",
     "folder": "Folder",
     "fileIn": "Berkas • {{location}}",
-    "noResults": "Tidak ada berkas yang cocok ditemukan"
+    "noResults": "Tidak ada berkas yang cocok ditemukan",
+    "close": "Tutup pencarian"
   },
   "upload": {
     "failed_one": "{{count}} unggahan gagal",
@@ -165,6 +166,8 @@
     "androidAllow": "Izinkan",
     "batchActive": "Mengunggah {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Unggahan ({{done}}/{{total}})",
-    "moreItems": "+{{count}} item lagi dalam antrean"
+    "moreItems": "+{{count}} item lagi dalam antrean",
+    "batchDownloading": "Mengunduh {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Mentransfer {{done}}/{{total}} ({{percent}}%)"
   }
 }

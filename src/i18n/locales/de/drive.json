@@ -70,7 +70,8 @@
     "matchingHeader": "Passende Dateien und Ordner",
     "folder": "Ordner",
     "fileIn": "Datei • {{location}}",
-    "noResults": "Keine passenden Dateien gefunden"
+    "noResults": "Keine passenden Dateien gefunden",
+    "close": "Suche schließen"
   },
   "upload": {
     "failed_one": "{{count}} Upload fehlgeschlagen",
@@ -165,6 +166,8 @@
     "androidAllow": "Erlauben",
     "batchActive": "Hochladen {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Uploads ({{done}}/{{total}})",
-    "moreItems": "+{{count}} weitere Elemente in der Warteschlange"
+    "moreItems": "+{{count}} weitere Elemente in der Warteschlange",
+    "batchDownloading": "Herunterladen {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Übertragen {{done}}/{{total}} ({{percent}}%)"
   }
 }

@@ -65,7 +65,8 @@
     "fileSize": "Taille du fichier",
     "mimeType": "Type MIME",
     "path": "Emplacement",
-    "uploadedAt": "Téléversé le"
+    "uploadedAt": "Téléversé le",
+    "close": "Fermer les détails"
   },
   "media": {
     "play": "Lecture",

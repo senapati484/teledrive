@@ -70,7 +70,8 @@
     "matchingHeader": "Archivos y carpetas coincidentes",
     "folder": "Carpeta",
     "fileIn": "Archivo • {{location}}",
-    "noResults": "No se encontraron archivos coincidentes"
+    "noResults": "No se encontraron archivos coincidentes",
+    "close": "Cerrar búsqueda"
   },
   "upload": {
     "failed_one": "{{count}} subida falló",
@@ -165,6 +166,8 @@
     "androidAllow": "Permitir",
     "batchActive": "Subiendo {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Subidas ({{done}}/{{total}})",
-    "moreItems": "+{{count}} elementos más en cola"
+    "moreItems": "+{{count}} elementos más en cola",
+    "batchDownloading": "Descargando {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Transfiriendo {{done}}/{{total}} ({{percent}}%)"
   }
 }

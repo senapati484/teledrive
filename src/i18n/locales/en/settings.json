@@ -14,7 +14,7 @@
     "security": "Security & App Lock",
     "general": "General",
     "network": "Network & Proxy",
-    "webdav": "Network Drive (WebDAV)"
+    "webdav": "Network Drive"
   },
   "language": {
     "title": "Language",
@@ -593,7 +593,7 @@
   },
   "webdav": {
     "title": "Network Drive (WebDAV)",
-    "description": "Expose your TeleDrive as a local WebDAV endpoint and mount it as a drive letter.",
+    "description": "Expose your TeleDrive as a local WebDAV drive you can mount in Finder, File Explorer, Nautilus, or VLC.",
     "enable": {
       "title": "Enable local WebDAV server",
       "description": "Runs only while TeleDrive is open. Binds to 127.0.0.1 and requires HTTP Basic auth."
@@ -608,11 +608,15 @@
     },
     "actions": {
       "apply": "Apply",
-      "copyUrl": "Copy URL"
+      "copyUrl": "Copy URL",
+      "copyUsername": "Copy username",
+      "copyPassword": "Copy password",
+      "applyAndRestart": "Apply & restart"
     },
     "status": {
       "running": "Running",
-      "stopped": "Stopped"
+      "stopped": "Stopped",
+      "unsaved": "Unsaved changes"
     },
     "mountUrl": "Mount URL",
     "mountHint": "Use this URL with RaiDrive or NetDrive on Windows, or rclone mount with WinFsp. See docs/WEBDAV.md for exact steps.",
@@ -627,6 +631,14 @@
       "saveFailed": "Could not update the WebDAV server.",
       "passwordRegenerated": "New WebDAV password generated.",
       "passwordFailed": "Could not generate a new password."
+    },
+    "guide": {
+      "title": "How to connect",
+      "macos": "In Finder, press Cmd+K (Connect to Server), paste the Mount URL above, and sign in with your username and password.",
+      "windows": "Use RaiDrive, NetDrive, or rclone mount with WinFsp, then enter the Mount URL, username, and password.",
+      "linux": "Open the dav:// address in Files/Nautilus or Dolphin, or mount it from a terminal:",
+      "vlc": "Open Network Stream (Cmd+N or Ctrl+N) in VLC, paste the Mount URL (or open any mounted file), and enter your username and password.",
+      "copyCommand": "Copy command"
     }
   }
 }

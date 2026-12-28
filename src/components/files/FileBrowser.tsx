@@ -552,7 +552,7 @@ const FileGridCard = React.memo(function FileGridCard({
         )}
       >
         {/* Top bar with mini typed icon, title, and action menu */}
-        <div className="flex items-center justify-between gap-1.5 px-3 pt-2.5 pb-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-1 px-2.5 sm:px-3 pt-2.5 pb-1.5 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 pointer-events-none">
             <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
             <p className="text-[11px] sm:text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
@@ -569,7 +569,7 @@ const FileGridCard = React.memo(function FileGridCard({
           >
             <FileActionsMenu
               file={file}
-              triggerClassName="h-7 w-7"
+              triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
               onPreview={onPreview}
               onEdit={onEdit}
               onDownload={onDownload}
@@ -729,7 +729,14 @@ const FileListRow = React.memo(function FileListRow({
           isBeingDragged && "opacity-40"
         )}
       >
-        <td className="py-2.5 sm:py-3 px-2.5 sm:px-4 text-center" data-no-drag onClick={(e) => e.stopPropagation()}>
+        <td
+          className="py-2.5 sm:py-3 px-2.5 sm:px-4 text-center"
+          data-no-drag
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.target === e.currentTarget) onToggleSelect(file.id);
+          }}
+        >
           <input
             type="checkbox"
             checked={isSelected}
@@ -777,6 +784,7 @@ const FileListRow = React.memo(function FileListRow({
           <div className={cn("transition-opacity", isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}>
             <FileActionsMenu
               file={file}
+              triggerClassName="relative h-9 w-9 sm:h-8 sm:w-8 before:content-[''] before:absolute before:-inset-1 sm:before:hidden"
               onPreview={onPreview}
               onEdit={onEdit}
               onDownload={onDownload}
@@ -1975,6 +1983,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
                 className="h-9 w-9 rounded-full hover:bg-[#e9eef6] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer"
                 title={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
+                aria-label={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
               >
                 {viewMode === "grid" ? (
                   <List className="h-4.5 w-4.5" />
@@ -2008,8 +2017,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Filters and Sorting: Google Drive filter chips & sort */}
       <div className="flex items-start justify-between gap-2 py-0.5 shrink-0 select-none">
-        {/* Category Filter Chips: swipeable on phones, wrapped cleanly on tablet/desktop */}
-        <div className="flex-1 min-w-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5">
+        {/* Category Filter Chips: swipeable on phones with subtle edge fade, wrapped cleanly on tablet/desktop */}
+        <div className="relative flex-1 min-w-0">
+          <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5 pr-4 md:pr-0">
           {[
             { value: "All", labelKey: "browser.filters.all" },
             { value: "Documents", labelKey: "browser.filters.documents" },
@@ -2142,6 +2152,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <span>{t("browser.filters.clear", "Clear")}</span>
             </button>
           )}
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 top-0 bottom-0 w-5 bg-gradient-to-l from-surface to-transparent md:hidden"
+          />
         </div>
 
         {/* Sort Dropdown & Mobile Controls */}
@@ -2152,8 +2167,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               variant="outline"
               size="sm"
               onClick={() => setEmptyTrashDialogOpen(true)}
-              className="h-8.5 rounded-lg text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 px-2 cursor-pointer"
+              className="relative h-9 w-9 rounded-lg text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 p-0 cursor-pointer before:content-[''] before:absolute before:-inset-1 md:before:hidden"
               title={t("browser.emptyTrashButton")}
+              aria-label={t("browser.emptyTrashButton")}
             >
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
@@ -2164,11 +2180,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8.5 sm:h-8 rounded-lg text-xs font-medium text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] border border-slate-300/70 dark:border-white/[0.04] px-2.5 sm:px-3 flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="h-9 sm:h-8 rounded-lg text-xs font-medium text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] border border-slate-300/70 dark:border-white/[0.04] px-2.5 sm:px-3 flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <ArrowUpDown className="h-3.5 w-3.5" />
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">{t("browser.sort.label", { sort: sortLabel })}</span>
-                <span className="sm:hidden font-medium">{sortLabel}</span>
+                <span className="sm:hidden font-medium max-w-[76px] truncate">{sortLabel}</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
@@ -2203,8 +2219,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               variant="ghost"
               size="icon"
               onClick={() => setCreateDialogOpen(true)}
-              className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
+              className="relative h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0 before:content-[''] before:absolute before:-inset-1 md:before:hidden"
               title={t("browser.emptyState.newFolder")}
+              aria-label={t("browser.emptyState.newFolder")}
             >
               <FolderPlus className="h-4 w-4" />
             </Button>
@@ -2218,7 +2235,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               aria-pressed={trashViewMode === "tree"}
               onClick={() => setTrashViewMode(trashViewMode === "tree" ? "flat" : "tree")}
               className={cn(
-                "h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] cursor-pointer shrink-0",
+                "relative h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] cursor-pointer shrink-0 before:content-[''] before:absolute before:-inset-1 md:before:hidden",
                 trashViewMode === "tree"
                   ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] border-transparent"
                   : "hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5]"
@@ -2240,7 +2257,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   setViewMode(viewMode === "grid" ? "list" : "grid");
                 }
               }}
-              className="h-8.5 w-8.5 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0"
+              className="relative h-9 w-9 rounded-lg border border-slate-300/70 dark:border-white/[0.04] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#c4c7c5] cursor-pointer shrink-0 before:content-[''] before:absolute before:-inset-1 md:before:hidden"
               title={
                 mode === "trash" && trashViewMode === "tree"
                   ? viewMode === "grid"
@@ -2587,14 +2604,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] px-3 sm:px-5 py-2 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] animate-slide-up select-none">
+        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-1.5 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] animate-slide-up select-none">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258] shrink-0">{selectedIds.length}</span>
-            <span className="hidden min-[380px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
+            <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258] shrink-0 tabular-nums">{selectedIds.length}</span>
+            <span className="hidden min-[440px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
           </div>
-          <div className="h-4 w-px bg-slate-300/80 dark:bg-white/[0.06]" />
+          <div className="h-4 w-px bg-slate-300/80 dark:bg-white/[0.06] shrink-0" />
           
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5 sm:gap-1.5">
             {mode === "trash" ? (
               <>
                 <button

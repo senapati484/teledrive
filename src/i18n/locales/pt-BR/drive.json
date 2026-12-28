@@ -70,7 +70,8 @@
     "matchingHeader": "Arquivos e pastas correspondentes",
     "folder": "Pasta",
     "fileIn": "Arquivo • {{location}}",
-    "noResults": "Nenhum arquivo correspondente encontrado"
+    "noResults": "Nenhum arquivo correspondente encontrado",
+    "close": "Fechar pesquisa"
   },
   "upload": {
     "failed_one": "Falha em {{count}} envio",
@@ -172,6 +173,8 @@
     "androidAllow": "Permitir",
     "batchActive": "Enviando {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "Envios ({{done}}/{{total}})",
-    "moreItems": "+{{count}} mais itens na fila"
+    "moreItems": "+{{count}} mais itens na fila",
+    "batchDownloading": "Baixando {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "Transferindo {{done}}/{{total}} ({{percent}}%)"
   }
 }

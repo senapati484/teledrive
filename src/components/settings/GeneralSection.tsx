@@ -65,7 +65,7 @@ function SettingsSwitch({
       disabled={disabled}
       onClick={onToggle}
       className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f] disabled:opacity-60 disabled:cursor-not-allowed",
+        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f] disabled:opacity-60 disabled:cursor-not-allowed",
         checked ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20",
       )}
     >
@@ -366,7 +366,7 @@ export default function GeneralSection() {
 
       {/* Desktop Startup & Tray Card */}
       {showDesktopStartup && (
-        <div className="p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+        <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
           <div>
             <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
               {t("general.startup.title", "Startup & System Tray")}

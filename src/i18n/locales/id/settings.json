@@ -14,7 +14,7 @@
     "security": "Security & App Lock",
     "general": "Umum",
     "network": "Jaringan & Proxy",
-    "webdav": "Drive Jaringan (WebDAV)"
+    "webdav": "Drive Jaringan"
   },
   "language": {
     "title": "Bahasa",
@@ -590,7 +590,7 @@
   },
   "webdav": {
     "title": "Drive Jaringan (WebDAV)",
-    "description": "Ekspos TeleDrive Anda sebagai endpoint WebDAV lokal dan mount sebagai huruf drive.",
+    "description": "Tampilkan TeleDrive sebagai drive WebDAV lokal yang dapat dipasang di Finder, File Explorer, Nautilus, atau VLC.",
     "enable": {
       "title": "Aktifkan server WebDAV lokal",
       "description": "Hanya berjalan saat TeleDrive terbuka. Mengikat ke 127.0.0.1 dan memerlukan autentikasi HTTP Basic."
@@ -605,11 +605,15 @@
     },
     "actions": {
       "apply": "Terapkan",
-      "copyUrl": "Salin URL"
+      "copyUrl": "Salin URL",
+      "copyUsername": "Salin nama pengguna",
+      "copyPassword": "Salin kata sandi",
+      "applyAndRestart": "Terapkan & mulai ulang"
     },
     "status": {
       "running": "Berjalan",
-      "stopped": "Dihentikan"
+      "stopped": "Dihentikan",
+      "unsaved": "Perubahan belum disimpan"
     },
     "mountUrl": "URL Mount",
     "mountHint": "Gunakan URL ini dengan RaiDrive atau NetDrive di Windows, atau rclone mount dengan WinFsp. Lihat docs/WEBDAV.md untuk langkah detailnya.",
@@ -624,6 +628,14 @@
       "saveFailed": "Tidak dapat memperbarui server WebDAV.",
       "passwordRegenerated": "Kata sandi WebDAV baru dibuat.",
       "passwordFailed": "Tidak dapat membuat kata sandi baru."
+    },
+    "guide": {
+      "title": "Cara menghubungkan",
+      "macos": "Di Finder, tekan Cmd+K (Connect to Server), tempel URL Mount di atas, lalu masuk dengan nama pengguna dan kata sandi.",
+      "windows": "Gunakan RaiDrive, NetDrive, atau rclone mount dengan WinFsp, lalu masukkan URL Mount, nama pengguna, dan kata sandi.",
+      "linux": "Buka alamat dav:// di Files/Nautilus atau Dolphin, atau mount melalui terminal:",
+      "vlc": "Buka Network Stream (Cmd+N atau Ctrl+N) di VLC, tempel URL Mount, lalu masukkan nama pengguna dan kata sandi.",
+      "copyCommand": "Salin perintah"
     }
   }
 }

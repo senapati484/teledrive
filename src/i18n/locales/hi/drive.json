@@ -70,7 +70,8 @@
     "matchingHeader": "मेल खाने वाली फ़ाइलें और फ़ोल्डर",
     "folder": "फ़ोल्डर",
     "fileIn": "फ़ाइल • {{location}}",
-    "noResults": "कोई मेल खाती फ़ाइल नहीं मिली"
+    "noResults": "कोई मेल खाती फ़ाइल नहीं मिली",
+    "close": "खोज बंद करें"
   },
   "upload": {
     "failed_one": "{{count}} अपलोड विफल",
@@ -165,6 +166,8 @@
     "androidAllow": "अनुमति दें",
     "batchActive": "अपलोड हो रहा है {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "अपलोड ({{done}}/{{total}})",
-    "moreItems": "कतार में +{{count}} और आइटम"
+    "moreItems": "कतार में +{{count}} और आइटम",
+    "batchDownloading": "डाउनलोड हो रहा है {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "ट्रांसफ़र हो रहा है {{done}}/{{total}} ({{percent}}%)"
   }
 }

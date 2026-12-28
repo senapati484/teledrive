@@ -70,7 +70,8 @@
     "matchingHeader": "一致するファイルとフォルダー",
     "folder": "フォルダ",
     "fileIn": "ファイル • {{場所}}",
-    "noResults": "一致するファイルが見つかりませんでした"
+    "noResults": "一致するファイルが見つかりませんでした",
+    "close": "検索を閉じる"
   },
   "upload": {
     "failed_one": "{{count}} 個のアップロードに失敗しました",
@@ -165,6 +166,8 @@
     "androidAllow": "許可",
     "batchActive": "アップロード中 {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "アップロード ({{done}}/{{total}})",
-    "moreItems": "他に +{{count}} 件が待機中"
+    "moreItems": "他に +{{count}} 件が待機中",
+    "batchDownloading": "ダウンロード中 {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "転送中 {{done}}/{{total}} ({{percent}}%)"
   }
 }

@@ -70,7 +70,8 @@
     "matchingHeader": "匹配檔案和資料夾",
     "folder": "資料夾",
     "fileIn": "檔案 • {{位置}}",
-    "noResults": "沒有找到匹配的檔案"
+    "noResults": "沒有找到匹配的檔案",
+    "close": "關閉搜尋"
   },
   "upload": {
     "failed_one": "{{count}} 上傳失敗",
@@ -165,6 +166,8 @@
     "androidAllow": "允許",
     "batchActive": "正在上傳 {{done}}/{{total}} ({{percent}}%)",
     "uploadsBatchHeader": "上傳清單 ({{done}}/{{total}})",
-    "moreItems": "佇列中還有 +{{count}} 項"
+    "moreItems": "佇列中還有 +{{count}} 項",
+    "batchDownloading": "正在下載 {{done}}/{{total}} ({{percent}}%)",
+    "batchTransferring": "正在傳輸 {{done}}/{{total}} ({{percent}}%)"
   }
 }

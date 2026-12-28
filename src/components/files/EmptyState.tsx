@@ -85,35 +85,39 @@ export const EmptyState = React.memo(function EmptyState({
       </p>
 
       {mode === "drive" && (onUploadFiles || onUploadFolder || onCreateFolder) && (
-        <div className="flex flex-wrap gap-2.5 sm:gap-3 justify-center">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 justify-center w-full max-w-xs sm:max-w-none">
           {onUploadFiles && (
             <Button
               onClick={onUploadFiles}
-              className="rounded-full bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#d2e3fc] text-white dark:text-[#003258] font-semibold px-5 h-10 text-xs sm:text-sm shadow-xs cursor-pointer active:scale-95 transition-all"
+              className="w-full sm:w-auto rounded-full bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#d2e3fc] text-white dark:text-[#003258] font-semibold px-5 h-11 sm:h-10 text-sm shadow-xs cursor-pointer active:scale-95 transition-all"
             >
               <Upload className="mr-2 h-4 w-4" />
               {t("browser.emptyState.uploadFiles")}
             </Button>
           )}
-          {onUploadFolder && (
-            <Button
-              variant="outline"
-              onClick={onUploadFolder}
-              className="rounded-full font-semibold px-4.5 h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all"
-            >
-              <FolderUp className="mr-2 h-4 w-4" />
-              {t("browser.emptyState.uploadFolder", "Upload Folder")}
-            </Button>
-          )}
-          {onCreateFolder && (
-            <Button
-              variant="outline"
-              onClick={onCreateFolder}
-              className="rounded-full font-semibold px-4.5 h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all"
-            >
-              <FolderPlus className="mr-2 h-4 w-4" />
-              {t("browser.emptyState.newFolder")}
-            </Button>
+          {(onUploadFolder || onCreateFolder) && (
+            <div className="flex items-center gap-2.5 w-full sm:w-auto justify-center">
+              {onUploadFolder && (
+                <Button
+                  variant="outline"
+                  onClick={onUploadFolder}
+                  className="flex-1 sm:flex-initial rounded-full font-semibold px-4 sm:px-4.5 h-11 sm:h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                >
+                  <FolderUp className="mr-1.5 sm:mr-2 h-4 w-4 shrink-0" />
+                  {t("browser.emptyState.uploadFolder", "Upload Folder")}
+                </Button>
+              )}
+              {onCreateFolder && (
+                <Button
+                  variant="outline"
+                  onClick={onCreateFolder}
+                  className="flex-1 sm:flex-initial rounded-full font-semibold px-4 sm:px-4.5 h-11 sm:h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                >
+                  <FolderPlus className="mr-1.5 sm:mr-2 h-4 w-4 shrink-0" />
+                  {t("browser.emptyState.newFolder")}
+                </Button>
+              )}
+            </div>
           )}
         </div>
       )}

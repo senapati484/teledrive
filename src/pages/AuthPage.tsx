@@ -423,7 +423,7 @@ function PrimaryButton({
       disabled={disabled ?? loading}
       onClick={onClick}
       className={`
-        w-full h-10 sm:h-11 rounded-full text-xs sm:text-sm font-medium
+        w-full h-11 rounded-full text-sm font-medium
         bg-[#0B57D0] hover:bg-[#0842A0] active:bg-[#063177]
         dark:bg-[#A8C7FA] dark:hover:bg-[#c2d8fb] dark:active:bg-[#d3e3fd]
         dark:text-[#062E6F]
@@ -466,7 +466,7 @@ function BackButton({
       variant="ghost"
       disabled={disabled}
       onClick={onClick}
-      className="w-full h-9 rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.05] flex gap-1.5 justify-center items-center text-xs font-medium text-[#0B57D0] dark:text-[#A8C7FA] transition-all duration-200 cursor-pointer"
+      className="w-full h-11 sm:h-9 rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.05] flex gap-1.5 justify-center items-center text-xs font-medium text-[#0B57D0] dark:text-[#A8C7FA] transition-all duration-200 cursor-pointer"
     >
       <ArrowLeft className="h-3 w-3" />
       {label}
@@ -1728,7 +1728,7 @@ export default function AuthPage() {
       </div>
 
       <div className="flex-1 w-full flex flex-col items-center justify-center py-2 z-10">
-        <div className="w-full max-w-[340px] sm:max-w-[390px] flex flex-col items-center justify-center">
+        <div className="w-full max-w-[360px] sm:max-w-[390px] flex flex-col items-center justify-center">
           <div className="flex flex-col items-center mb-3 sm:mb-4 [@media(max-height:540px)]:mb-2">
           <Link
             to="/drive/my-drive"
@@ -1772,7 +1772,7 @@ export default function AuthPage() {
                     setError(null);
                   }}
                   className={cn(
-                    "flex-1 py-1.5 text-xs font-medium rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer",
+                    "flex-1 py-2.5 sm:py-1.5 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer",
                     step === "phone"
                       ? "bg-white dark:bg-[#2C2D30] text-foreground shadow-xs font-semibold"
                       : "text-muted-foreground hover:text-foreground"
@@ -1785,7 +1785,7 @@ export default function AuthPage() {
                   type="button"
                   onClick={openQrStep}
                   className={cn(
-                    "flex-1 py-1.5 text-xs font-medium rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer",
+                    "flex-1 py-2.5 sm:py-1.5 min-h-[40px] sm:min-h-0 text-xs font-medium rounded-full transition-all flex items-center justify-center gap-1.5 cursor-pointer",
                     step === "qr"
                       ? "bg-white dark:bg-[#2C2D30] text-foreground shadow-xs font-semibold"
                       : "text-muted-foreground hover:text-foreground"
@@ -2303,7 +2303,7 @@ export default function AuthPage() {
                     type="button"
                     tabIndex={-1}
                     onClick={() => setShowPassword(!showPassword)}
-                    className="text-muted-foreground hover:text-foreground transition-colors p-1 rounded-lg cursor-pointer"
+                    className="text-muted-foreground hover:text-foreground transition-colors h-9 w-9 flex items-center justify-center rounded-lg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#A8C7FA]/50"
                     aria-label={showPassword ? t("password.hide") : t("password.show")}
                   >
                     {showPassword ? (
@@ -2434,7 +2434,7 @@ export default function AuthPage() {
                                   onChange={(e) => setCustomChannelInput(e.target.value)}
                                   placeholder={t("bootstrap.restriction.enterChannelPlaceholder")}
                                   aria-label={t("bootstrap.restriction.enterChannelPlaceholder")}
-                                  className="flex-1 text-[11px] px-2.5 py-1.5 rounded-lg border border-input bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                                  className="flex-1 min-w-0 text-base md:text-xs h-10 md:h-8 px-3 md:px-2.5 py-1.5 rounded-lg border border-input bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                                 />
                                 <button
                                   type="button"
@@ -2546,7 +2546,7 @@ export default function AuthPage() {
               <button
                 type="button"
                 onClick={handleCopyDiagnostics}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer py-1.5 px-2 rounded-lg"
               >
                 <Copy className="h-3 w-3" />
                 <span>{t("diagnostics.copy")}</span>

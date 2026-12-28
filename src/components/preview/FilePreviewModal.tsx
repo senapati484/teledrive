@@ -285,6 +285,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
+  const [videoBufferedPct, setVideoBufferedPct] = useState(0);
   const [videoVolume, setVideoVolume] = useState(1);
   const [isVideoMuted, setIsVideoMuted] = useState(false);
   const [videoSpeed, setVideoSpeed] = useState(1);
@@ -451,15 +452,41 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     }
   }, [isVideoPlaying]);
 
+  const updateVideoBuffered = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || !v.duration || !Number.isFinite(v.duration) || v.duration <= 0) {
+      setVideoBufferedPct(0);
+      return;
+    }
+    let end = 0;
+    for (let i = 0; i < v.buffered.length; i++) {
+      const start = v.buffered.start(i);
+      const rangeEnd = v.buffered.end(i);
+      if (start <= v.currentTime + 0.5 && rangeEnd >= v.currentTime) {
+        end = rangeEnd;
+        break;
+      }
+      if (rangeEnd > end) end = rangeEnd;
+    }
+    setVideoBufferedPct(Math.min(100, Math.max(0, (end / v.duration) * 100)));
+  }, []);
+
+  const revealVideoControls = useCallback(() => {
+    setShowVideoControls(true);
+    lastActiveRef.current = Date.now();
+  }, []);
+
   const handleVideoTimeUpdate = useCallback(() => {
     if (!videoRef.current) return;
     setVideoCurrentTime(videoRef.current.currentTime);
-  }, []);
+    updateVideoBuffered();
+  }, [updateVideoBuffered]);
 
   const handleVideoLoadedMetadata = useCallback(() => {
     if (!videoRef.current) return;
     setVideoDuration(videoRef.current.duration);
-  }, []);
+    updateVideoBuffered();
+  }, [updateVideoBuffered]);
 
   const handleVideoSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     if (!videoRef.current) return;
@@ -841,6 +868,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       setIsVideoPlaying(false);
       setVideoCurrentTime(0);
       setVideoDuration(0);
+      setVideoBufferedPct(0);
       setIsAudioPlaying(false);
       setAudioCurrentTime(0);
       setAudioDuration(0);
@@ -2558,8 +2586,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     <div className="p-4 border-b flex items-center justify-between" style={{ borderColor: colors.border }}>
                       <span className="text-[12px] font-bold uppercase tracking-wider text-slate-400">{t("details.title")}</span>
                       <button
+                        type="button"
                         onClick={() => setShowDetails(false)}
-                        className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        title={t("details.close", "Close details")}
+                        aria-label={t("details.close", "Close details")}
+                        className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                       >
                         <X className="h-4 w-4" />
                       </button>
@@ -2654,6 +2685,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             {isVideo && contentUrl && !mediaError && (
               <div
                 ref={videoContainerRef}
+                onFocusCapture={revealVideoControls}
                 className="w-full h-full flex items-center justify-center p-4 relative bg-black select-none group"
               >
                 {/* Native Video Element */}
@@ -2667,6 +2699,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   onPlay={() => setIsVideoPlaying(true)}
                   onPause={() => setIsVideoPlaying(false)}
                   onTimeUpdate={handleVideoTimeUpdate}
+                  onProgress={updateVideoBuffered}
                   onLoadedMetadata={handleVideoLoadedMetadata}
                   onError={handleMediaError}
                   className="max-w-full max-h-full cursor-pointer shadow-2xl rounded-lg"
@@ -2675,13 +2708,16 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
                 {/* Big Centered Play/Pause Overlay Button */}
                 <div
-                  onClick={togglePlayVideo}
                   className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-300 ${
                     !isVideoPlaying || showVideoControls ? "opacity-100" : "opacity-0"
                   }`}
                 >
                   <button
                     type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePlayVideo();
+                    }}
                     aria-label={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
                     title={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
                     className="h-16 w-16 flex items-center justify-center rounded-full bg-black/50 border border-white/20 text-white backdrop-blur-md cursor-pointer hover:scale-110 active:scale-95 transition-all pointer-events-auto duration-200 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
@@ -2700,22 +2736,40 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     showVideoControls ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2 pointer-events-none"
                   }`}
                 >
-                  {/* Progress Timeline Slider */}
+                  {/* Progress Timeline Slider with Buffered Range */}
                   <div className="flex items-center gap-2.5 sm:gap-3 w-full">
-                    <span className="text-[11px] font-mono text-white/70 min-w-[35px] text-right">
+                    <span className="text-[11px] font-mono tabular-nums text-white/80 min-w-[40px] text-right">
                       {formatTime(videoCurrentTime)}
                     </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={videoDuration || 100}
-                      step={0.1}
-                      value={videoCurrentTime}
-                      onChange={handleVideoSeek}
-                      aria-label={t("media.seek", "Seek")}
-                      className="flex-1 h-1 bg-white/20 rounded-lg appearance-none cursor-pointer accent-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
-                    />
-                    <span className="text-[11px] font-mono text-white/70 min-w-[35px]">
+                    <div className="relative flex-1 flex items-center h-4">
+                      <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden pointer-events-none">
+                        <div
+                          className="h-full rounded-full bg-white/40 transition-all duration-200"
+                          style={{ width: `${videoBufferedPct}%` }}
+                        />
+                      </div>
+                      <div
+                        className="absolute left-0 h-1 rounded-full bg-[#a8c7fa] pointer-events-none"
+                        style={{
+                          width: `${
+                            videoDuration > 0
+                              ? Math.min(100, Math.max(0, (videoCurrentTime / videoDuration) * 100))
+                              : 0
+                          }%`,
+                        }}
+                      />
+                      <input
+                        type="range"
+                        min={0}
+                        max={videoDuration || 100}
+                        step={0.1}
+                        value={videoCurrentTime}
+                        onChange={handleVideoSeek}
+                        aria-label={t("media.seek", "Seek")}
+                        className="absolute inset-0 w-full h-full opacity-100 bg-transparent appearance-none cursor-pointer accent-[#a8c7fa] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#a8c7fa]/70 rounded-full [&::-webkit-slider-runnable-track]:bg-transparent [&::-moz-range-track]:bg-transparent"
+                      />
+                    </div>
+                    <span className="text-[11px] font-mono tabular-nums text-white/80 min-w-[40px]">
                       {formatTime(videoDuration)}
                     </span>
                   </div>
@@ -2784,7 +2838,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       </div>
                     </div>
 
-                    {/* Right: Speed, Fullscreen */}
+                    {/* Right: Speed, Open in System Player, Fullscreen */}
                     <div className="flex items-center gap-2 sm:gap-3 relative shrink-0">
                       {/* Playback Speed selector */}
                       <div className="relative">
@@ -2815,12 +2869,24 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         )}
                       </div>
 
+                      {!isWebRuntime() && (
+                        <button
+                          type="button"
+                          onClick={handleOpenInSystemApp}
+                          aria-label={t("media.openInSystemPlayer", "Open in System Player")}
+                          title={t("media.openInSystemPlayer", "Open in System Player")}
+                          className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
+                        >
+                          <ExternalLink className="h-4 w-4" />
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={handleVideoFullscreen}
                         aria-label={isVideoFullscreen ? t("media.exitFullscreen", "Exit fullscreen") : t("media.fullscreen", "Enter fullscreen")}
                         title={isVideoFullscreen ? t("media.exitFullscreen", "Exit fullscreen") : t("media.fullscreen", "Enter fullscreen")}
-                        className="p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
+                        className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
                         {isVideoFullscreen ? <Minimize className="h-4.5 w-4.5" /> : <Maximize className="h-4.5 w-4.5" />}
                       </button>

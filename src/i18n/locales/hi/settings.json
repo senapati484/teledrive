@@ -14,7 +14,7 @@
     "security": "Security & App Lock",
     "general": "सामान्य",
     "network": "नेटवर्क और प्रॉक्सी",
-    "webdav": "नेटवर्क ड्राइव (WebDAV)"
+    "webdav": "नेटवर्क ड्राइव"
   },
   "language": {
     "title": "भाषा",
@@ -590,7 +590,7 @@
   },
   "webdav": {
     "title": "नेटवर्क ड्राइव (WebDAV)",
-    "description": "अपने TeleDrive को स्थानीय WebDAV एंडपॉइंट के रूप में उपलब्ध कराएँ और इसे ड्राइव अक्षर के रूप में माउंट करें।",
+    "description": "अपने TeleDrive को लोकल WebDAV ड्राइव के रूप में उपलब्ध कराएं, जिसे Finder, File Explorer, Nautilus या VLC में माउंट किया जा सके।",
     "enable": {
       "title": "स्थानीय WebDAV सर्वर सक्षम करें",
       "description": "केवल तब चलता है जब TeleDrive खुला हो। 127.0.0.1 से जुड़ता है और HTTP Basic प्रमाणीकरण की आवश्यकता होती है।"
@@ -605,11 +605,15 @@
     },
     "actions": {
       "apply": "लागू करें",
-      "copyUrl": "URL कॉपी करें"
+      "copyUrl": "URL कॉपी करें",
+      "copyUsername": "यूज़रनेम कॉपी करें",
+      "copyPassword": "पासवर्ड कॉपी करें",
+      "applyAndRestart": "लागू करें और रीस्टार्ट करें"
     },
     "status": {
       "running": "चल रहा है",
-      "stopped": "रुका हुआ"
+      "stopped": "रुका हुआ",
+      "unsaved": "बिना सहेजे बदलाव"
     },
     "mountUrl": "माउंट URL",
     "mountHint": "Windows पर RaiDrive या NetDrive के साथ, या WinFsp के साथ rclone mount में इस URL का उपयोग करें। सटीक चरणों के लिए docs/WEBDAV.md देखें।",
@@ -624,6 +628,14 @@
       "saveFailed": "WebDAV सर्वर अपडेट नहीं किया जा सका।",
       "passwordRegenerated": "नया WebDAV पासवर्ड जनरेट किया गया।",
       "passwordFailed": "नया पासवर्ड जनरेट नहीं किया जा सका।"
+    },
+    "guide": {
+      "title": "कैसे कनेक्ट करें",
+      "macos": "Finder में Cmd+K (Connect to Server) दबाएं, ऊपर दिया गया Mount URL पेस्ट करें, और अपने यूज़रनेम और पासवर्ड से साइन इन करें।",
+      "windows": "WinFsp के साथ RaiDrive, NetDrive या rclone mount उपयोग करें, फिर Mount URL, यूज़रनेम और पासवर्ड दर्ज करें।",
+      "linux": "Files/Nautilus या Dolphin में dav:// पता खोलें, या टर्मिनल से माउंट करें:",
+      "vlc": "VLC में Network Stream (Cmd+N या Ctrl+N) खोलें, Mount URL पेस्ट करें और अपना यूज़रनेम व पासवर्ड दर्ज करें।",
+      "copyCommand": "कमांड कॉपी करें"
     }
   }
 }
