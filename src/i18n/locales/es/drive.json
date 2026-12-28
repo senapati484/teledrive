@@ -70,7 +70,8 @@
     "matchingHeader": "Archivos y carpetas coincidentes",
     "folder": "Carpeta",
     "fileIn": "Archivo • {{location}}",
-    "noResults": "No se encontraron archivos coincidentes"
+    "noResults": "No se encontraron archivos coincidentes",
+    "close": "Cerrar búsqueda"
   },
   "upload": {
     "failed_one": "{{count}} subida falló",

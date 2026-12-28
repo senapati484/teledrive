@@ -70,7 +70,8 @@
     "matchingHeader": "Berkas & Folder yang Cocok",
     "folder": "Folder",
     "fileIn": "Berkas • {{location}}",
-    "noResults": "Tidak ada berkas yang cocok ditemukan"
+    "noResults": "Tidak ada berkas yang cocok ditemukan",
+    "close": "Tutup pencarian"
   },
   "upload": {
     "failed_one": "{{count}} unggahan gagal",

@@ -287,7 +287,7 @@ export default function WebdavSection() {
               disabled={!displayUrl}
               aria-label={t("webdav.actions.copyUrl", "Copy URL")}
               title={t("webdav.actions.copyUrl", "Copy URL")}
-              className="h-9 w-9 shrink-0 rounded-xl cursor-pointer"
+              className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
               {copiedKey === "url" ? (
                 <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
@@ -329,7 +329,7 @@ export default function WebdavSection() {
                 onClick={() => void handleCopy("username", username.trim() || "teledrive")}
                 aria-label={t("webdav.actions.copyUsername", "Copy username")}
                 title={t("webdav.actions.copyUsername", "Copy username")}
-                className="h-9 w-9 shrink-0 rounded-xl cursor-pointer"
+                className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
               >
                 {copiedKey === "username" ? (
                   <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
@@ -372,7 +372,7 @@ export default function WebdavSection() {
               onClick={() => void handleCopy("password", password)}
               aria-label={t("webdav.actions.copyPassword", "Copy password")}
               title={t("webdav.actions.copyPassword", "Copy password")}
-              className="h-9 w-9 shrink-0 rounded-xl cursor-pointer"
+              className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
               {copiedKey === "password" ? (
                 <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
@@ -388,7 +388,7 @@ export default function WebdavSection() {
               onClick={() => void handleRegenerate()}
               aria-label={t("webdav.fields.regenerate", "Generate a new password")}
               title={t("webdav.fields.regenerate", "Generate a new password")}
-              className="h-9 w-9 shrink-0 rounded-xl cursor-pointer"
+              className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
               <KeyRound className="h-4 w-4" />
             </Button>
@@ -446,7 +446,7 @@ export default function WebdavSection() {
                     aria-selected={active}
                     onClick={() => setGuideTab(tab.id)}
                     className={cn(
-                      "px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50",
+                      "px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50",
                       active
                         ? "bg-[#C2E7FF] dark:bg-[#004A77] text-[#001D35] dark:text-[#C2E7FF] font-semibold"
                         : "text-[#444746] dark:text-[#C4C7C5] hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"

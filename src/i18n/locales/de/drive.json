@@ -70,7 +70,8 @@
     "matchingHeader": "Passende Dateien und Ordner",
     "folder": "Ordner",
     "fileIn": "Datei • {{location}}",
-    "noResults": "Keine passenden Dateien gefunden"
+    "noResults": "Keine passenden Dateien gefunden",
+    "close": "Suche schließen"
   },
   "upload": {
     "failed_one": "{{count}} Upload fehlgeschlagen",

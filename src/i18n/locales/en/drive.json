@@ -70,7 +70,8 @@
     "matchingHeader": "Matching Files & Folders",
     "folder": "Folder",
     "fileIn": "File • {{location}}",
-    "noResults": "No matching files found"
+    "noResults": "No matching files found",
+    "close": "Close search"
   },
   "upload": {
     "failed_one": "{{count}} upload failed",

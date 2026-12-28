@@ -70,7 +70,8 @@
     "matchingHeader": "一致するファイルとフォルダー",
     "folder": "フォルダ",
     "fileIn": "ファイル • {{場所}}",
-    "noResults": "一致するファイルが見つかりませんでした"
+    "noResults": "一致するファイルが見つかりませんでした",
+    "close": "検索を閉じる"
   },
   "upload": {
     "failed_one": "{{count}} 個のアップロードに失敗しました",

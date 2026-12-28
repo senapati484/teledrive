@@ -70,7 +70,8 @@
     "matchingHeader": "Arquivos e pastas correspondentes",
     "folder": "Pasta",
     "fileIn": "Arquivo • {{location}}",
-    "noResults": "Nenhum arquivo correspondente encontrado"
+    "noResults": "Nenhum arquivo correspondente encontrado",
+    "close": "Fechar pesquisa"
   },
   "upload": {
     "failed_one": "Falha em {{count}} envio",

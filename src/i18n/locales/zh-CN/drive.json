@@ -70,7 +70,8 @@
     "matchingHeader": "匹配文件和文件夹",
     "folder": "文件夹",
     "fileIn": "文件 • {{位置}}",
-    "noResults": "没有找到匹配的文件"
+    "noResults": "没有找到匹配的文件",
+    "close": "关闭搜索"
   },
   "upload": {
     "failed_one": "{{count}} 上传失败",

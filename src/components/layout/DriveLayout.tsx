@@ -791,6 +791,7 @@ export default function DriveLayout() {
                 variant="ghost"
                 size="icon"
                 onClick={() => setMobileSearchOpen(false)}
+                aria-label={t("search.close", "Close search")}
                 className="h-10 w-10 shrink-0 rounded-full hover:bg-muted text-muted-foreground cursor-pointer"
               >
                 <ChevronLeft className="h-5 w-5" />

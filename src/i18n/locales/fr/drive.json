@@ -70,7 +70,8 @@
     "matchingHeader": "Fichiers et dossiers correspondants",
     "folder": "Dossier",
     "fileIn": "Fichier • {{location}}",
-    "noResults": "Aucun fichier correspondant trouvé"
+    "noResults": "Aucun fichier correspondant trouvé",
+    "close": "Fermer la recherche"
   },
   "upload": {
     "failed_one": "{{count}} téléversement a échoué",

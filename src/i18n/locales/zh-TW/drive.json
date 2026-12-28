@@ -70,7 +70,8 @@
     "matchingHeader": "匹配檔案和資料夾",
     "folder": "資料夾",
     "fileIn": "檔案 • {{位置}}",
-    "noResults": "沒有找到匹配的檔案"
+    "noResults": "沒有找到匹配的檔案",
+    "close": "關閉搜尋"
   },
   "upload": {
     "failed_one": "{{count}} 上傳失敗",
