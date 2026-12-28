@@ -792,6 +792,22 @@
       "linux": "افتح عنوان dav:// في الملفات/Nautilus أو Dolphin، أو ثبّته من الطرفية:",
       "vlc": "افتح بث الشبكة (Cmd+N أو Ctrl+N) في VLC، والصق رابط التثبيت (أو افتح أي ملف مثبّت)، وأدخل اسم المستخدم وكلمة المرور.",
       "copyCommand": "نسخ الأمر"
+    },
+    "mount": {
+      "title": "تثبيت قرص Windows (WinFsp)",
+      "description": "ثبّت TeleDrive مباشرة كحرف قرص في Windows باستخدام WinFsp.",
+      "statusMounted": "مثبّت ({{point}})",
+      "statusUnmounted": "غير مثبّت",
+      "winfspMissingTitle": "WinFsp غير مثبّت",
+      "winfspMissingDesc": "يلزم وجود WinFsp لتثبيت TeleDrive كقرص Windows أصلي. يُرجى تنزيل WinFsp وتثبيته من https://winfsp.dev/ ثم إعادة تشغيل TeleDrive.",
+      "downloadWinFsp": "تنزيل WinFsp",
+      "driveLetter": "حرف القرص",
+      "driveLetterHint": "حرف القرص المعين في Windows (مثل Z: أو Y: أو X:).",
+      "autoMountTitle": "تثبيت تلقائي عند بدء التشغيل",
+      "autoMountDesc": "تثبيت القرص تلقائيًا عند بدء تشغيل Windows.",
+      "unmount": "إلغاء تثبيت القرص",
+      "mountNow": "تثبيت القرص ({{point}})",
+      "startServerFirst": "فعّل خادم WebDAV أعلاه لتثبيت القرص."
     }
   },
   "cache": {

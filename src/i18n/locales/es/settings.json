@@ -645,6 +645,22 @@
       "linux": "Abre la dirección dav:// en Archivos/Nautilus o Dolphin, o móntala desde la terminal:",
       "vlc": "Abre Transmisión de red (Cmd+N o Ctrl+N) en VLC, pega la URL de montaje e introduce tu usuario y contraseña.",
       "copyCommand": "Copiar comando"
+    },
+    "mount": {
+      "title": "Montar unidad de Windows (WinFsp)",
+      "description": "Monta TeleDrive directamente como una letra de unidad de Windows mediante WinFsp.",
+      "statusMounted": "Montada ({{point}})",
+      "statusUnmounted": "No montada",
+      "winfspMissingTitle": "WinFsp no está instalado",
+      "winfspMissingDesc": "Se requiere WinFsp para montar TeleDrive como unidad nativa de Windows. Descarga e instala WinFsp desde https://winfsp.dev/ y reinicia TeleDrive.",
+      "downloadWinFsp": "Descargar WinFsp",
+      "driveLetter": "Letra de unidad",
+      "driveLetterHint": "Letra de unidad de Windows asignada (p. ej., Z:, Y:, X:).",
+      "autoMountTitle": "Montar automáticamente al iniciar",
+      "autoMountDesc": "Monta la unidad automáticamente al iniciar Windows.",
+      "unmount": "Desmontar unidad",
+      "mountNow": "Montar unidad ({{point}})",
+      "startServerFirst": "Activa el servidor WebDAV arriba para montar la unidad."
     }
   },
   "cache": {

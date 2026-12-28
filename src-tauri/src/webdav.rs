@@ -73,6 +73,8 @@ pub struct WebdavSettings {
     pub port: u16,
     pub username: String,
     pub password: String,
+    pub mount_point: String,
+    pub auto_mount: bool,
 }
 
 impl Default for WebdavSettings {
@@ -82,6 +84,8 @@ impl Default for WebdavSettings {
             port: DEFAULT_PORT,
             username: DEFAULT_USERNAME.to_string(),
             password: String::new(),
+            mount_point: "Z:".to_string(),
+            auto_mount: false,
         }
     }
 }
@@ -96,6 +100,8 @@ pub struct WebdavStatus {
     pub password: String,
     pub url: String,
     pub error: Option<String>,
+    pub mount_point: String,
+    pub auto_mount: bool,
 }
 
 fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -130,6 +136,7 @@ fn normalize_settings(mut settings: WebdavSettings) -> WebdavSettings {
     if settings.username.is_empty() {
         settings.username = DEFAULT_USERNAME.to_string();
     }
+    settings.mount_point = crate::webdav_mount::normalize_mount_point(&settings.mount_point);
     settings
 }
 
@@ -223,6 +230,7 @@ struct EventBridge {
     app: AppHandle,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<BridgeResponse>>>>,
     next_id: Arc<AtomicU64>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl WebdavBridge for EventBridge {
@@ -230,6 +238,9 @@ impl WebdavBridge for EventBridge {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         if let Ok(mut pending) = self.pending.lock() {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return failure(503);
+            }
             pending.insert(id, tx);
         } else {
             return failure(500);
@@ -315,6 +326,7 @@ pub struct WebdavState {
     inner: Mutex<WebdavInner>,
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<BridgeResponse>>>>,
     next_id: Arc<AtomicU64>,
+    shutting_down: Arc<AtomicBool>,
     in_flight_temps: Arc<Mutex<HashSet<PathBuf>>>,
     native_catalog: Arc<crate::webdav_native::NativeCatalogStore>,
 }
@@ -325,6 +337,7 @@ impl Default for WebdavState {
             inner: Mutex::new(WebdavInner::default()),
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             in_flight_temps: Arc::new(Mutex::new(HashSet::new())),
             native_catalog: Arc::new(crate::webdav_native::NativeCatalogStore::default()),
         }
@@ -347,6 +360,8 @@ fn snapshot(state: &WebdavState) -> WebdavStatus {
             .map(|port| format!("http://127.0.0.1:{port}/"))
             .unwrap_or_default(),
         error: inner.error.clone(),
+        mount_point: inner.settings.mount_point.clone(),
+        auto_mount: inner.settings.auto_mount,
     }
 }
 
@@ -447,6 +462,7 @@ fn apply_settings(
             app: app.clone(),
             pending: state.pending.clone(),
             next_id: state.next_id.clone(),
+            shutting_down: state.shutting_down.clone(),
         });
         let cache = app
             .try_state::<crate::cache::CacheState>()
@@ -530,21 +546,61 @@ pub fn mark_bridge_ready(app: &AppHandle, state: &WebdavState) -> Result<Option<
     inner.bridge_ready = true;
     let settings = inner.settings.clone();
     drop(inner);
-    apply_settings(app, state, settings, true)
+    let res = apply_settings(app, state, settings.clone(), true)?;
+    if settings.enabled && settings.auto_mount {
+        crate::webdav_mount::on_server_started(app);
+    }
+    Ok(res)
 }
 
 /// Stops the listener on app exit.
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<WebdavState>();
-    let mut inner = match state.inner.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
+    // Abort in-flight WebView bridge requests first: during RunEvent::Exit the
+    // event loop is already stopped, so waiting on bridge replies could stall
+    // WinFsp unmount until the HTTP body timeout expires.
+    let server = {
+        let mut inner = match state.inner.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.running.take()
     };
-    if let Some(server) = inner.running.take() {
+    state.shutting_down.store(true, Ordering::SeqCst);
+    // Setting shutting_down before acquiring pending prevents any in-flight
+    // request (including a PUT still streaming its body) from registering a
+    // new waiter after clear() wakes existing ones.
+    match state.pending.lock() {
+        Ok(mut pending) => pending.clear(),
+        Err(poisoned) => poisoned.into_inner().clear(),
+    }
+    if let Some(server) = server {
         server.stop();
     }
     drain_pending_bridge(&state.pending);
     state.native_catalog.clear();
+    // Unmount after the listener/bridge are torn down so pending cleanup PUTs
+    // fail fast and preserve staged bytes instead of hanging app exit.
+    crate::webdav_mount::shutdown(app);
+}
+
+/// Helper to obtain running server credentials for WinFsp mounting.
+pub fn get_server_credentials(app: &AppHandle) -> Option<(u16, String, String)> {
+    let state = app.try_state::<WebdavState>()?;
+    let inner = state.inner.lock().ok()?;
+    let port = inner.running.as_ref().map(|s| s.port)?;
+    Some((
+        port,
+        inner.settings.username.clone(),
+        inner.settings.password.clone(),
+    ))
+}
+
+/// Helper to obtain current WebdavSettings.
+pub fn get_settings(app: &AppHandle) -> Option<WebdavSettings> {
+    let state = app.try_state::<WebdavState>()?;
+    let inner = state.inner.lock().ok()?;
+    Some(inner.settings.clone())
 }
 
 #[tauri::command]
@@ -562,6 +618,7 @@ pub async fn get_webdav_settings(state: State<'_, WebdavState>) -> Result<Webdav
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn set_webdav_settings(
     app: AppHandle,
     state: State<'_, WebdavState>,
@@ -569,16 +626,26 @@ pub async fn set_webdav_settings(
     port: u16,
     username: String,
     password: String,
+    mount_point: Option<String>,
+    auto_mount: Option<bool>,
 ) -> Result<WebdavStatus, String> {
     if port == 0 {
         return Err("WebDAV port must be between 1 and 65535".to_string());
     }
+
+    let existing = state
+        .inner
+        .lock()
+        .map(|i| i.settings.clone())
+        .unwrap_or_default();
 
     let mut settings = WebdavSettings {
         enabled,
         port,
         username,
         password,
+        mount_point: mount_point.unwrap_or(existing.mount_point),
+        auto_mount: auto_mount.unwrap_or(existing.auto_mount),
     };
     settings = normalize_settings(settings);
     if settings.username.contains(':') || settings.username.chars().any(|c| c.is_control()) {
@@ -597,10 +664,11 @@ pub async fn set_webdav_settings(
     if let Ok(path) = settings_path(&app) {
         save_settings_to_path(&path, &settings)?;
     }
-    let error = apply_settings(&app, &state, settings, true)?;
+    let error = apply_settings(&app, &state, settings.clone(), true)?;
     if let Some(err) = error {
         webdav_log(&format!("start failed: {err}"));
     }
+    crate::webdav_mount::on_settings_updated(&app, &settings);
     Ok(snapshot(&state))
 }
 
@@ -609,7 +677,7 @@ pub async fn regenerate_webdav_password(
     app: AppHandle,
     state: State<'_, WebdavState>,
 ) -> Result<WebdavStatus, String> {
-    let (enabled, port, username) = {
+    let (enabled, port, username, mount_point, auto_mount) = {
         let inner = state
             .inner
             .lock()
@@ -618,6 +686,8 @@ pub async fn regenerate_webdav_password(
             inner.settings.enabled,
             inner.settings.port,
             inner.settings.username.clone(),
+            inner.settings.mount_point.clone(),
+            inner.settings.auto_mount,
         )
     };
     let password = generate_password();
@@ -629,11 +699,14 @@ pub async fn regenerate_webdav_password(
         port,
         username,
         password,
+        mount_point,
+        auto_mount,
     };
     if let Ok(path) = settings_path(&app) {
         save_settings_to_path(&path, &settings)?;
     }
-    apply_settings(&app, &state, settings, false)?;
+    apply_settings(&app, &state, settings.clone(), false)?;
+    crate::webdav_mount::on_settings_updated(&app, &settings);
     Ok(snapshot(&state))
 }
 
@@ -2290,6 +2363,8 @@ mod tests {
             port: 9911,
             username: "u".to_string(),
             password: "p".to_string(),
+            mount_point: "Y:".to_string(),
+            auto_mount: true,
         };
         save_settings_to_path(&path, &settings).unwrap();
         assert_eq!(load_settings_from_path(&path), settings);
@@ -2683,6 +2758,8 @@ mod tests {
             port: DEFAULT_PORT,
             username: DEFAULT_USERNAME.to_string(),
             password: String::new(),
+            mount_point: "Z:".to_string(),
+            auto_mount: false,
         };
         let (resolved, updated, init_err) = resolve_initial_settings_with(loaded, String::new);
         assert!(!resolved.enabled);

@@ -621,6 +621,22 @@
       "linux": "Files/Nautilus や Dolphin で dav:// アドレスを開くか、ターミナルからマウントします：",
       "vlc": "VLC でネットワークストリーム（Cmd+N または Ctrl+N）を開き、マウント URL を貼り付けてユーザー名とパスワードを入力します。",
       "copyCommand": "コマンドをコピー"
+    },
+    "mount": {
+      "title": "Windows ドライブマウント (WinFsp)",
+      "description": "WinFsp を使用して TeleDrive を Windows のドライブレターとして直接マウントします。",
+      "statusMounted": "マウント済み ({{point}})",
+      "statusUnmounted": "未マウント",
+      "winfspMissingTitle": "WinFsp がインストールされていません",
+      "winfspMissingDesc": "TeleDrive をネイティブの Windows ドライブとしてマウントするには WinFsp が必要です。https://winfsp.dev/ からダウンロードしてインストールし、TeleDrive を再起動してください。",
+      "downloadWinFsp": "WinFsp をダウンロード",
+      "driveLetter": "ドライブレター",
+      "driveLetterHint": "割り当てる Windows ドライブレター (例: Z:, Y:, X:)。",
+      "autoMountTitle": "起動時に自動マウント",
+      "autoMountDesc": "Windows 起動時にドライブを自動的にマウントします。",
+      "unmount": "ドライブをアンマウント",
+      "mountNow": "ドライブをマウント ({{point}})",
+      "startServerFirst": "ドライブをマウントするには上の WebDAV サーバーを有効にしてください。"
     }
   },
   "cache": {

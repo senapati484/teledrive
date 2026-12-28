@@ -621,6 +621,22 @@
       "linux": "Öffne die Adresse dav:// in Dateien/Nautilus oder Dolphin oder binde sie im Terminal ein:",
       "vlc": "Öffne in VLC den Netzwerkstream (Cmd+N oder Strg+N), füge die Mount-URL ein und gib Benutzername und Passwort ein.",
       "copyCommand": "Befehl kopieren"
+    },
+    "mount": {
+      "title": "Windows-Laufwerk einbinden (WinFsp)",
+      "description": "TeleDrive mithilfe von WinFsp direkt als Windows-Laufwerksbuchstaben einbinden.",
+      "statusMounted": "Eingebunden ({{point}})",
+      "statusUnmounted": "Nicht eingebunden",
+      "winfspMissingTitle": "WinFsp ist nicht installiert",
+      "winfspMissingDesc": "WinFsp wird benötigt, um TeleDrive als natives Windows-Laufwerk einzubinden. Bitte lade WinFsp unter https://winfsp.dev/ herunter, installiere es und starte TeleDrive neu.",
+      "downloadWinFsp": "WinFsp herunterladen",
+      "driveLetter": "Laufwerksbuchstabe",
+      "driveLetterHint": "Zugewiesener Windows-Laufwerksbuchstabe (z. B. Z:, Y:, X:).",
+      "autoMountTitle": "Beim Start automatisch einbinden",
+      "autoMountDesc": "Laufwerk beim Windows-Start automatisch einbinden.",
+      "unmount": "Laufwerk trennen",
+      "mountNow": "Laufwerk einbinden ({{point}})",
+      "startServerFirst": "Aktiviere oben den WebDAV-Server, um das Laufwerk einzubinden."
     }
   },
   "cache": {

@@ -621,6 +621,22 @@
       "linux": "Откройте адрес dav:// в Files/Nautilus или Dolphin либо смонтируйте из терминала:",
       "vlc": "Откройте сетевой поток (Cmd+N или Ctrl+N) в VLC, вставьте URL и введите имя пользователя и пароль.",
       "copyCommand": "Копировать команду"
+    },
+    "mount": {
+      "title": "Монтирование диска Windows (WinFsp)",
+      "description": "Подключайте TeleDrive напрямую как букву диска Windows с помощью WinFsp.",
+      "statusMounted": "Смонтирован ({{point}})",
+      "statusUnmounted": "Не смонтирован",
+      "winfspMissingTitle": "WinFsp не установлен",
+      "winfspMissingDesc": "Для монтирования TeleDrive как системного диска Windows требуется WinFsp. Скачайте и установите WinFsp с https://winfsp.dev/ и перезапустите TeleDrive.",
+      "downloadWinFsp": "Скачать WinFsp",
+      "driveLetter": "Буква диска",
+      "driveLetterHint": "Назначенная буква диска Windows (например, Z:, Y:, X:).",
+      "autoMountTitle": "Автомонтирование при запуске",
+      "autoMountDesc": "Автоматически монтировать диск при запуске Windows.",
+      "unmount": "Отключить диск",
+      "mountNow": "Монтировать диск ({{point}})",
+      "startServerFirst": "Сначала включите сервер WebDAV выше."
     }
   },
   "cache": {
