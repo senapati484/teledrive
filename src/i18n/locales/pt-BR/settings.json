@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "Geral",
     "network": "Rede e Proxy",
-    "webdav": "Unidade de rede"
+    "webdav": "Unidade de rede",
+    "cache": "Cache em disco"
   },
   "navSub": {
     "account": "Sessão do Telegram, sincronização, contas",
@@ -27,6 +28,7 @@
     "appearance": "Tema, modo escuro, layout",
     "language": "13 idiomas integrados",
     "storage": "Cache, recálculo, uso",
+    "cache": "Cache LRU, prévias de 1 MB, limites",
     "about": "Versão, atualizações, licença"
   },
   "groups": {
@@ -624,6 +626,34 @@
       "linux": "Abra o endereço dav:// no Arquivos/Nautilus ou Dolphin, ou monte pelo terminal:",
       "vlc": "Abra Fluxo de Rede (Cmd+N ou Ctrl+N) no VLC, cole a URL de montagem e informe seu usuário e senha.",
       "copyCommand": "Copiar comando"
+    }
+  },
+  "cache": {
+    "title": "Cache local em disco",
+    "description": "Armazene em cache local os arquivos WebDAV acessados com remoção LRU para leituras repetidas mais rápidas.",
+    "enable": {
+      "title": "Ativar cache local em disco",
+      "description": "Armazena arquivos acessados e prévias de 1 MB (início/fim) em disco. Quando desativado, nenhum arquivo de cache é criado."
+    },
+    "maxSizeLabel": "Tamanho máximo do cache",
+    "directoryLabel": "Diretório do cache",
+    "directoryPlaceholder": "Pasta de cache padrão do aplicativo",
+    "browse": "Procurar",
+    "apply": "Aplicar",
+    "statsTitle": "Uso do cache",
+    "clearButton": "Limpar cache",
+    "stats": {
+      "usedSize": "Tamanho em cache",
+      "fileCount": "Arquivos em cache",
+      "previewSize": "Cache de prévia (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Cache local em disco ativado.",
+      "disabled": "Cache local em disco desativado.",
+      "saved": "Configurações de cache salvas.",
+      "saveFailed": "Não foi possível atualizar as configurações de cache.",
+      "cleared": "Cache em disco limpo.",
+      "clearFailed": "Falha ao limpar o cache em disco."
     }
   }
 }

@@ -51,6 +51,31 @@ export interface WebdavEncryptionState {
   encryptNewUploads: boolean;
   masterKey: CryptoKey | null;
   saltB64: string | null;
+  keysBySalt?: Record<string, CryptoKey>;
+}
+
+export interface WebdavCacheDeps {
+  getGeneration?(): Promise<number | undefined>;
+  lookupRange(args: {
+    scope: string;
+    path: string;
+    etag: string;
+    fileSize: number;
+    start: number;
+    end: number;
+    outputPath: string;
+  }): Promise<number | null>;
+  storeFromRange(args: {
+    scope: string;
+    path: string;
+    etag: string;
+    fileSize: number;
+    start: number;
+    end: number;
+    sourcePath: string;
+    expectedGeneration?: number;
+  }): Promise<void>;
+  invalidate(path: string, scope: string): Promise<void>;
 }
 
 /** Everything the protocol handler needs from the app, injected for tests. */
@@ -128,6 +153,8 @@ export interface WebdavHandlerDeps {
   ): { healedFiles: TeleFile[] };
   recordDeletedMessages(channelId: string, ids: number[]): void;
   clearDeletedMessages(channelId: string, ids: number[]): void;
+  getCacheScope?(channelId: string): string;
+  cache?: WebdavCacheDeps;
   locks: LockManager;
   log(message: string): void;
 }
@@ -485,6 +512,12 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
   const handleGetOrHead = async (
     request: WebdavBridgeRequest
   ): Promise<WebdavBridgeResponse> => {
+    // Capture cache generation before reading catalog/file metadata so a clear
+    // or account transition between snapshot and store cannot be bypassed.
+    const expectedGeneration =
+      request.method === "GET" && deps.cache?.getGeneration
+        ? await deps.cache.getGeneration().catch(() => undefined)
+        : undefined;
     const channelId = await requireChannel();
     const node = nodeForPath(deps.getFiles(), request.path);
     if (!node) throw new WebdavError(404, "Not found");
@@ -534,11 +567,43 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       throw new WebdavError(500, "Bridge did not provide an output path");
     }
 
+    const isEncrypted = Boolean(file.enc);
     const encryption = deps.encryption();
-    const resolvedKey =
-      file.enc?.v === 1 && file.enc.s && encryption.saltB64 && file.enc.s !== encryption.saltB64
+    const encSalt = file.enc?.v === 1 ? file.enc.s : undefined;
+    const saltKey = encSalt ? encryption.keysBySalt?.[encSalt] ?? null : null;
+    const masterForFile =
+      encSalt && encryption.saltB64 && encSalt !== encryption.saltB64
         ? null
         : encryption.masterKey;
+    const resolvedKey = saltKey ?? masterForFile;
+    if (isEncrypted && !resolvedKey) {
+      throw new WebdavError(403, "Encryption is enabled and the vault is locked");
+    }
+
+    const etag = etagForFile(file);
+    const cacheScope = deps.getCacheScope ? deps.getCacheScope(channelId) : channelId;
+    // Never cache decrypted E2EE plaintext to the unencrypted local disk cache.
+    if (deps.cache && !isEncrypted && cacheScope) {
+      const cachedWritten = await deps.cache
+        .lookupRange({
+          scope: cacheScope,
+          path: request.path,
+          etag,
+          fileSize: size,
+          start,
+          end,
+          outputPath: request.outputPath,
+        })
+        .catch(() => null);
+      if (cachedWritten === length) {
+        return {
+          status,
+          headers: commonHeaders,
+          bodyPath: request.outputPath,
+        };
+      }
+    }
+
     const written = await deps.downloadRange(
       channelId,
       file,
@@ -553,6 +618,22 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         `Incomplete Telegram download: expected ${length} bytes, got ${written}`
       );
     }
+
+    if (deps.cache && !isEncrypted && cacheScope) {
+      await deps.cache
+        .storeFromRange({
+          scope: cacheScope,
+          path: request.path,
+          etag,
+          fileSize: size,
+          start,
+          end,
+          sourcePath: request.outputPath,
+          ...(expectedGeneration !== undefined ? { expectedGeneration } : {}),
+        })
+        .catch(() => {});
+    }
+
     return {
       status,
       headers: commonHeaders,
@@ -707,6 +788,13 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       await deps.deleteMessages(channelId, messageIds(replaced)).catch(() => {});
     }
 
+    if (deps.cache) {
+      const cacheScope = deps.getCacheScope ? deps.getCacheScope(channelId) : channelId;
+      if (cacheScope) {
+        await deps.cache.invalidate(target, cacheScope).catch(() => {});
+      }
+    }
+
     const finishedAt = Date.now();
     timings.push(`commit;dur=${finishedAt - afterUploadAt}`);
     timings.push(`total;dur=${finishedAt - startedAt}`);
@@ -768,6 +856,12 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     assertWriteAllowed(target, request, Array.from(targetPaths));
     const ids = messageIds(targets);
     deps.recordDeletedMessages(channelId, ids);
+    if (deps.cache) {
+      const cacheScope = deps.getCacheScope ? deps.getCacheScope(channelId) : channelId;
+      if (cacheScope) {
+        await deps.cache.invalidate(target, cacheScope).catch(() => {});
+      }
+    }
 
     const removedIds = new Set(targets.map((entry) => entry.id));
     const { commit } = await commitMetadataBackground(channelId, (current) =>
@@ -862,6 +956,14 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       } catch (err) {
         // Validation failed before enqueue; no messages were touched.
         throw err;
+      }
+    }
+
+    if (deps.cache) {
+      const cacheScope = deps.getCacheScope ? deps.getCacheScope(channelId) : channelId;
+      if (cacheScope) {
+        await deps.cache.invalidate(source, cacheScope).catch(() => {});
+        await deps.cache.invalidate(destination, cacheScope).catch(() => {});
       }
     }
 
@@ -1013,6 +1115,13 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
           return deps.deleteMessages(channelId, partial).catch(() => {});
         }
       );
+    }
+
+    if (deps.cache) {
+      const cacheScope = deps.getCacheScope ? deps.getCacheScope(channelId) : channelId;
+      if (cacheScope) {
+        await deps.cache.invalidate(destination, cacheScope).catch(() => {});
+      }
     }
 
     return { status: existed ? 204 : 201 };

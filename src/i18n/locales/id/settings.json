@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "Umum",
     "network": "Jaringan & Proxy",
-    "webdav": "Drive Jaringan"
+    "webdav": "Drive Jaringan",
+    "cache": "Cache Disk"
   },
   "navSub": {
     "account": "Sesi Telegram, sinkronisasi, akun",
@@ -27,6 +28,7 @@
     "appearance": "Tema, mode gelap, tata letak",
     "language": "13 bahasa bawaan aplikasi",
     "storage": "Cache, hitung ulang, penggunaan",
+    "cache": "Cache LRU, pratinjau 1 MB, batas",
     "about": "Versi, pembaruan, lisensi"
   },
   "groups": {
@@ -664,6 +666,34 @@
       "linux": "Buka alamat dav:// di Files/Nautilus atau Dolphin, atau mount melalui terminal:",
       "vlc": "Buka Network Stream (Cmd+N atau Ctrl+N) di VLC, tempel URL Mount, lalu masukkan nama pengguna dan kata sandi.",
       "copyCommand": "Salin perintah"
+    }
+  },
+  "cache": {
+    "title": "Cache Disk Lokal",
+    "description": "Simpan sementara file WebDAV yang diakses secara lokal dengan pengeluaran LRU untuk pembacaan ulang yang lebih cepat.",
+    "enable": {
+      "title": "Aktifkan cache disk lokal",
+      "description": "Menyimpan file yang diakses dan pratinjau awal/akhir 1 MB di disk. Saat dinonaktifkan, tidak ada file cache yang dibuat."
+    },
+    "maxSizeLabel": "Ukuran Maksimum Cache",
+    "directoryLabel": "Direktori Cache",
+    "directoryPlaceholder": "Folder cache bawaan aplikasi",
+    "browse": "Telusuri",
+    "apply": "Terapkan",
+    "statsTitle": "Penggunaan Cache",
+    "clearButton": "Bersihkan Cache",
+    "stats": {
+      "usedSize": "Ukuran Cache",
+      "fileCount": "File Tersimpan",
+      "previewSize": "Cache Pratinjau (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Cache disk lokal diaktifkan.",
+      "disabled": "Cache disk lokal dinonaktifkan.",
+      "saved": "Pengaturan cache disk disimpan.",
+      "saveFailed": "Tidak dapat memperbarui pengaturan cache disk.",
+      "cleared": "Cache disk dibersihkan.",
+      "clearFailed": "Gagal membersihkan cache disk."
     }
   }
 }

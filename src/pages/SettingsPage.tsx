@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   CaretRight,
   Cloud,
+  Database,
   DeviceMobile,
   Eye,
   Globe,
@@ -23,6 +24,7 @@ import {
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { isWebdavSupported } from "@/lib/webdav/settings";
+import { isDiskCacheSupported } from "@/lib/cache/settings";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -36,6 +38,7 @@ import TelegramAccountSection from "@/components/settings/TelegramAccountSection
 import GeneralSection from "@/components/settings/GeneralSection";
 import NetworkSection from "@/components/settings/NetworkSection";
 import WebdavSection from "@/components/settings/WebdavSection";
+import CacheSection from "@/components/settings/CacheSection";
 import AppearanceSection from "@/components/settings/AppearanceSection";
 import LanguageSection from "@/components/settings/LanguageSection";
 import StorageSection from "@/components/settings/StorageSection";
@@ -55,6 +58,7 @@ type SectionType =
   | "general"
   | "network"
   | "webdav"
+  | "cache"
   | "appearance"
   | "language"
   | "storage"
@@ -93,6 +97,7 @@ export default function SettingsPage() {
     "general",
     "network",
     "webdav",
+    "cache",
     "appearance",
     "language",
     "storage",
@@ -204,6 +209,17 @@ export default function SettingsPage() {
           icon: HardDrives,
           component: StorageSection,
         },
+        ...(isDiskCacheSupported()
+          ? [
+              {
+                id: "cache" as const,
+                label: t("nav.cache", "Disk Cache"),
+                subtitle: t("navSub.cache", "LRU cache, 1 MB previews, limits"),
+                icon: Database,
+                component: CacheSection,
+              },
+            ]
+          : []),
       ],
     },
     {

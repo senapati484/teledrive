@@ -1,8 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
 import type { TeleFile, TeleFileSegment } from "../types";
 import { logger } from "../logger";
 import { toast } from "sonner";
+import { buildCacheScope, isDiskCacheSupported } from "../cache/settings";
 import { useEncryptionStore } from "../secure/e2ee";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "../secure/vault";
 import {
@@ -243,6 +245,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
         encryptNewUploads: state.encryptNewUploads,
         masterKey: state.masterKey,
         saltB64: state.config?.saltB64 ?? null,
+        keysBySalt: state.keysBySalt,
       };
     },
     checkpoint: {
@@ -300,6 +303,45 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
       reconstructMissingFolders(files, channelId),
     recordDeletedMessages,
     clearDeletedMessages,
+    ...(isDiskCacheSupported()
+      ? {
+          getCacheScope: (channelId) => {
+            const auth = useAuthStore.getState();
+            return buildCacheScope(
+              auth.activeAccountId ?? auth.phoneNumber,
+              channelId
+            );
+          },
+          cache: {
+            getGeneration: () => invoke<number>("cache_get_generation"),
+            lookupRange: (args) =>
+              invoke<number | null>("cache_lookup_range", {
+                scope: args.scope,
+                path: args.path,
+                etag: args.etag,
+                fileSize: args.fileSize,
+                start: args.start,
+                end: args.end,
+                outputPath: args.outputPath,
+              }),
+            storeFromRange: (args) =>
+              invoke<void>("cache_store_range", {
+                scope: args.scope,
+                path: args.path,
+                etag: args.etag,
+                fileSize: args.fileSize,
+                start: args.start,
+                end: args.end,
+                sourcePath: args.sourcePath,
+                ...(args.expectedGeneration !== undefined
+                  ? { expectedGeneration: args.expectedGeneration }
+                  : {}),
+              }),
+            invalidate: (path, scope) =>
+              invoke<void>("cache_invalidate_path", { scope, path }),
+          },
+        }
+      : {}),
     locks: webdavLocks,
     log: (message) => logger.warn(`[webdav] ${message}`),
   };

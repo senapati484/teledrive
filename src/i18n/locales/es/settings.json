@@ -14,7 +14,8 @@
     "security": "Seguridad y Bloqueo",
     "general": "General",
     "network": "Red y Proxy",
-    "webdav": "Unidad de red"
+    "webdav": "Unidad de red",
+    "cache": "Caché en disco"
   },
   "navSub": {
     "account": "Sesión de Telegram, sincronización, cuentas",
@@ -27,6 +28,7 @@
     "appearance": "Tema, modo oscuro, diseño",
     "language": "13 idiomas integrados",
     "storage": "Caché, recálculo, uso",
+    "cache": "Caché LRU, vistas de 1 MB, límites",
     "about": "Versión, actualizaciones, licencia"
   },
   "groups": {
@@ -643,6 +645,34 @@
       "linux": "Abre la dirección dav:// en Archivos/Nautilus o Dolphin, o móntala desde la terminal:",
       "vlc": "Abre Transmisión de red (Cmd+N o Ctrl+N) en VLC, pega la URL de montaje e introduce tu usuario y contraseña.",
       "copyCommand": "Copiar comando"
+    }
+  },
+  "cache": {
+    "title": "Caché local en disco",
+    "description": "Guarda en caché local los archivos WebDAV accedidos con expulsión LRU para acelerar lecturas repetidas.",
+    "enable": {
+      "title": "Activar caché local en disco",
+      "description": "Almacena archivos accedidos y vistas previas de 1 MB (inicio/final) en disco. Cuando está desactivado, no se crean archivos de caché."
+    },
+    "maxSizeLabel": "Tamaño máximo de caché",
+    "directoryLabel": "Directorio de caché",
+    "directoryPlaceholder": "Carpeta de caché predeterminada de la app",
+    "browse": "Examinar",
+    "apply": "Aplicar",
+    "statsTitle": "Uso de la caché",
+    "clearButton": "Vaciar caché",
+    "stats": {
+      "usedSize": "Tamaño en caché",
+      "fileCount": "Archivos en caché",
+      "previewSize": "Caché de vista previa (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Caché local en disco activada.",
+      "disabled": "Caché local en disco desactivada.",
+      "saved": "Ajustes de caché guardados.",
+      "saveFailed": "No se pudieron actualizar los ajustes de caché.",
+      "cleared": "Caché en disco vaciada.",
+      "clearFailed": "Error al vaciar la caché en disco."
     }
   }
 }

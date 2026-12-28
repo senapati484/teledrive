@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "一般",
     "network": "網路與代理",
-    "webdav": "網路磁碟機"
+    "webdav": "網路磁碟機",
+    "cache": "磁碟快取"
   },
   "navSub": {
     "account": "Telegram 工作階段、同步、帳戶",
@@ -27,6 +28,7 @@
     "appearance": "佈景主題、深色模式、版面配置",
     "language": "13 種內建語言",
     "storage": "快取、重新計算、使用量",
+    "cache": "LRU 快取、1 MB 預覽、上限",
     "about": "版本、更新、授權"
   },
   "groups": {
@@ -619,6 +621,34 @@
       "linux": "在檔案/Nautilus 或 Dolphin 中開啟 dav:// 位址，或在終端機中掛載：",
       "vlc": "在 VLC 中開啟網路串流（Cmd+N 或 Ctrl+N），貼上掛載 URL，並輸入使用者名稱和密碼。",
       "copyCommand": "複製指令"
+    }
+  },
+  "cache": {
+    "title": "本機磁碟快取",
+    "description": "可選擇使用 LRU 機制在本機快取已存取的 WebDAV 檔案，以加快重複讀取速度。",
+    "enable": {
+      "title": "啟用本機磁碟快取",
+      "description": "在磁碟上快取已存取的檔案及 1 MB 標頭/結尾預覽。停用時不會建立任何本機快取檔案。"
+    },
+    "maxSizeLabel": "最大快取大小",
+    "directoryLabel": "快取目錄",
+    "directoryPlaceholder": "預設應用程式快取資料夾",
+    "browse": "瀏覽",
+    "apply": "套用",
+    "statsTitle": "快取使用量",
+    "clearButton": "清除快取",
+    "stats": {
+      "usedSize": "已快取大小",
+      "fileCount": "已快取檔案",
+      "previewSize": "預覽快取 (1 MB)"
+    },
+    "toasts": {
+      "enabled": "已啟用本機磁碟快取。",
+      "disabled": "已停用本機磁碟快取。",
+      "saved": "磁碟快取設定已儲存。",
+      "saveFailed": "無法更新磁碟快取設定。",
+      "cleared": "磁碟快取已清除。",
+      "clearFailed": "清除磁碟快取失敗。"
     }
   }
 }

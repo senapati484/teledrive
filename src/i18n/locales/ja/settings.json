@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "一般",
     "network": "ネットワークとプロキシ",
-    "webdav": "ネットワークドライブ"
+    "webdav": "ネットワークドライブ",
+    "cache": "ディスクキャッシュ"
   },
   "navSub": {
     "account": "Telegram セッション、同期、アカウント",
@@ -27,6 +28,7 @@
     "appearance": "テーマ、ダークモード、レイアウト",
     "language": "13 の内蔵言語",
     "storage": "キャッシュ、再計算、使用量",
+    "cache": "LRU キャッシュ、1 MB プレビュー、上限",
     "about": "バージョン、更新、ライセンス"
   },
   "groups": {
@@ -619,6 +621,34 @@
       "linux": "Files/Nautilus や Dolphin で dav:// アドレスを開くか、ターミナルからマウントします：",
       "vlc": "VLC でネットワークストリーム（Cmd+N または Ctrl+N）を開き、マウント URL を貼り付けてユーザー名とパスワードを入力します。",
       "copyCommand": "コマンドをコピー"
+    }
+  },
+  "cache": {
+    "title": "ローカルディスクキャッシュ",
+    "description": "アクセスした WebDAV ファイルを LRU 方式でローカルにキャッシュし、再読み込みを高速化します。",
+    "enable": {
+      "title": "ローカルディスクキャッシュを有効化",
+      "description": "アクセスしたファイルと 1 MB の先頭/末尾プレビューをディスクにキャッシュします。無効時はキャッシュファイルを作成しません。"
+    },
+    "maxSizeLabel": "最大キャッシュサイズ",
+    "directoryLabel": "キャッシュディレクトリ",
+    "directoryPlaceholder": "既定のアプリキャッシュフォルダー",
+    "browse": "参照",
+    "apply": "適用",
+    "statsTitle": "キャッシュ使用量",
+    "clearButton": "キャッシュを消去",
+    "stats": {
+      "usedSize": "キャッシュサイズ",
+      "fileCount": "キャッシュ済みファイル",
+      "previewSize": "プレビューキャッシュ (1 MB)"
+    },
+    "toasts": {
+      "enabled": "ローカルディスクキャッシュを有効にしました。",
+      "disabled": "ローカルディスクキャッシュを無効にしました。",
+      "saved": "ディスクキャッシュ設定を保存しました。",
+      "saveFailed": "ディスクキャッシュ設定を更新できませんでした。",
+      "cleared": "ディスクキャッシュを消去しました。",
+      "clearFailed": "ディスクキャッシュの消去に失敗しました。"
     }
   }
 }

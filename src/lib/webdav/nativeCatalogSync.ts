@@ -39,6 +39,7 @@ interface NativeCatalogFilePayload {
 }
 
 interface NativeCatalogSnapshotPayload {
+  accountId?: string;
   apiId: number;
   sessionString: string;
   proxySettings: NonNullable<ReturnType<typeof getActiveNativeCredentials>>["proxySettings"];
@@ -208,8 +209,9 @@ async function pushSnapshotNow(force = false): Promise<void> {
       return;
     }
 
+    const accountId = (auth.activeAccountId ?? auth.phoneNumber ?? "").trim();
     const proxyKey = JSON.stringify(creds.proxySettings);
-    const sig = `${creds.apiId}|${creds.sessionString}|${proxyKey}|${channelId}|${encState.masterKey ? "k" : "n"}|${Object.keys(encState.keysBySalt).sort().join(",")}`;
+    const sig = `${accountId}|${creds.apiId}|${creds.sessionString}|${proxyKey}|${channelId}|${encState.masterKey ? "k" : "n"}|${Object.keys(encState.keysBySalt).sort().join(",")}`;
     if (
       !force &&
       wasSynced &&
@@ -230,6 +232,7 @@ async function pushSnapshotNow(force = false): Promise<void> {
 
     const latestFiles = useFileStore.getState().files;
     const snapshot: NativeCatalogSnapshotPayload = {
+      ...(accountId ? { accountId } : {}),
       apiId: creds.apiId,
       sessionString: creds.sessionString,
       proxySettings: creds.proxySettings,

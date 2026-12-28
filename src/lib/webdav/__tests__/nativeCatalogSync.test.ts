@@ -100,6 +100,7 @@ describe("nativeCatalogSync", () => {
         "webdav_sync_catalog",
         expect.objectContaining({
           snapshot: expect.objectContaining({
+            accountId: "+15550001111",
             apiId: 42,
             channelId: "123456",
             accessHash: "7890",
