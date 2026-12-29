@@ -47,6 +47,11 @@ import {
   hasUploadDuplicateSizeCandidate,
   MANUAL_UPLOAD_HASH_CAP_BYTES,
 } from "./dedupeCheck";
+import {
+  isAndroidLazyUploadSource,
+  releaseAndroidLazyFile,
+  type AndroidLazyUploadSource,
+} from "./androidLazyFile";
 
 // ---------------------------------------------------------------------------
 // MIME type inference from file extension
@@ -579,10 +584,12 @@ export async function processQueue(): Promise<void> {
         };
         try {
           throwIfControlAborted();
-          let fileSource: string | File;
+          let fileSource: string | File | AndroidLazyUploadSource;
 
           if (item.file && typeof item.file === "object" && "path" in item.file && item.file.path) {
             fileSource = item.file.path;
+          } else if (isAndroidLazyUploadSource(item.file)) {
+            fileSource = item.file;
           } else if (item.file instanceof File) {
             fileSource = item.file;
           } else if (item.file && "data" in item.file && item.file.data) {
@@ -660,6 +667,9 @@ export async function processQueue(): Promise<void> {
             );
 
             if (match?.kind === "exact_in_folder") {
+              if (isAndroidLazyUploadSource(fileSource)) {
+                releaseAndroidLazyFile(fileSource.androidLazyId);
+              }
               updateQueueItem(item.id, { status: "done", progress: 100 });
               toast.info(
                 i18n.t("messages:upload.duplicateSkipped", {
@@ -705,6 +715,8 @@ export async function processQueue(): Promise<void> {
               ? fileSource.lastModified
               : typeof fileSource === "string"
               ? fileSource
+              : isAndroidLazyUploadSource(fileSource)
+              ? fileSource.androidLazyId
               : "";
           const checkpointKey = buildUploadCheckpointKey({
             channelId: activeChannelId,
@@ -864,6 +876,9 @@ export async function processQueue(): Promise<void> {
             }
           }
 
+          if (isAndroidLazyUploadSource(fileSource)) {
+            releaseAndroidLazyFile(fileSource.androidLazyId);
+          }
           updateQueueItem(item.id, { status: "done", progress: 100 });
           useSupportStore.getState().incrementUploadCount();
           const currentQueueAfterDone = useFileStore.getState().uploadQueue;
@@ -1004,6 +1019,9 @@ export function cancelUploadItem(itemId: string): boolean {
     }
     control.controller.abort(new UploadCancelledError());
     activeUploadControllers.delete(itemId);
+  }
+  if (isAndroidLazyUploadSource(item.file)) {
+    releaseAndroidLazyFile(item.file.androidLazyId);
   }
   removeFromQueue(itemId);
 
@@ -1197,6 +1215,7 @@ export async function enqueueNativePathsForUpload(
 
 type UploadQueueInput =
   | File
+  | AndroidLazyUploadSource
   | { name: string; size: number; path: string; type: string; relativePath?: string };
 
 export type UploadQueueEntry =

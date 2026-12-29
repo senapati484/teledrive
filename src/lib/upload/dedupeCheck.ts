@@ -8,6 +8,11 @@ import { resolveFileSegments } from "../files/segmentHelpers";
 import { buildUploadCaption } from "../storage/channelFileParser";
 import type { TeleFile, TeleFileSegment } from "../types";
 import { normalizeFolderPath } from "../utils";
+import {
+  isAndroidLazyUploadSource,
+  readAndroidLazyChunk,
+  type AndroidLazyUploadSource,
+} from "./androidLazyFile";
 
 export const MANUAL_UPLOAD_HASH_CAP_BYTES = 2 * 1024 * 1024 * 1024;
 const HASH_SLICE_BYTES = 1024 * 1024;
@@ -17,7 +22,7 @@ const HASH_SLICE_BYTES = 1024 * 1024;
  * without buffering the file in RAM. Returns `null` past `MANUAL_UPLOAD_HASH_CAP_BYTES`.
  */
 export async function computeUploadSourceSha256(
-  source: string | File,
+  source: string | File | AndroidLazyUploadSource,
   fileSize: number
 ): Promise<string | null> {
   if (fileSize <= 0 || fileSize > MANUAL_UPLOAD_HASH_CAP_BYTES) {
@@ -28,6 +33,16 @@ export async function computeUploadSourceSha256(
     if (typeof source === "string") {
       // Reuse fast Rust streaming SHA-256 command when running natively on disk.
       return await invoke<string>("hash_file", { path: source });
+    }
+
+    if (isAndroidLazyUploadSource(source)) {
+      const hasher = sha256.create();
+      for (let offset = 0; offset < fileSize; offset += HASH_SLICE_BYTES) {
+        const len = Math.min(HASH_SLICE_BYTES, fileSize - offset);
+        const buf = await readAndroidLazyChunk(source.androidLazyId, offset, len);
+        hasher.update(buf);
+      }
+      return bytesToHex(hasher.digest());
     }
 
     const hasher = sha256.create();

@@ -14,13 +14,24 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.FileInputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 class MainActivity : TauriActivity() {
   companion object {
@@ -33,6 +44,8 @@ class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
   private val mainHandler = Handler(Looper.getMainLooper())
   private val keepAliveRunnable = Runnable { assertWebViewAwake() }
+  private val pickerExecutor = Executors.newSingleThreadExecutor()
+  private val lazyPickedUris = ConcurrentHashMap<String, Uri>()
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -46,6 +59,7 @@ class MainActivity : TauriActivity() {
     appWebView = webView
     webView.addJavascriptInterface(AndroidStorageBridge(), "TeleDriveAndroidStorage")
     webView.addJavascriptInterface(AndroidTransferBridge(), "TeleDriveAndroidTransfers")
+    webView.addJavascriptInterface(AndroidPickerBridge(), "TeleDriveAndroidPicker")
   }
 
   override fun onResume() {
@@ -352,6 +366,194 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private fun dispatchPickedFiles(filesJson: String) {
+    val webView = appWebView ?: return
+    val safeJson = filesJson
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
+    webView.post {
+      webView.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('teledrive:android-files-picked',{detail:{files:$safeJson}}))",
+        null
+      )
+    }
+  }
+
+  private fun readLazyUriChunk(uri: Uri, offset: Long, length: Int): ByteArray? {
+    // Prefer O(1) random-access seek via AssetFileDescriptor channel.
+    try {
+      contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+        val declared = afd.declaredLength
+        if (declared >= 0L && offset >= declared) {
+          return ByteArray(0)
+        }
+        val effectiveLen = if (declared >= 0L) {
+          minOf(length.toLong(), declared - offset).toInt()
+        } else {
+          length
+        }
+        if (effectiveLen <= 0) return ByteArray(0)
+        val out = ByteArray(effectiveLen)
+        val buf = ByteBuffer.wrap(out)
+        FileInputStream(afd.fileDescriptor).use { fis ->
+          val ch = fis.channel
+          ch.position(afd.startOffset + offset)
+          while (buf.hasRemaining()) {
+            val read = ch.read(buf)
+            if (read <= 0) break
+          }
+        }
+        val total = buf.position()
+        return if (total == effectiveLen) out else out.copyOf(total)
+      }
+    } catch (_: Exception) {
+      // Fall back to sequential InputStream skip for non-seekable virtual URIs.
+    }
+
+    return try {
+      contentResolver.openInputStream(uri)?.use { stream ->
+        skipFully(stream, offset)
+        val out = ByteArrayOutputStream(length)
+        val scratch = ByteArray(minOf(length, 64 * 1024))
+        var remaining = length
+        while (remaining > 0) {
+          val n = stream.read(scratch, 0, minOf(scratch.size, remaining))
+          if (n <= 0) break
+          out.write(scratch, 0, n)
+          remaining -= n
+        }
+        out.toByteArray()
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun skipFully(stream: InputStream, bytesToSkip: Long) {
+    var remaining = bytesToSkip
+    val discard = ByteArray(16 * 1024)
+    while (remaining > 0L) {
+      val skipped = stream.skip(remaining)
+      if (skipped > 0L) {
+        remaining -= skipped
+        continue
+      }
+      val n = stream.read(discard, 0, minOf(discard.size.toLong(), remaining).toInt())
+      if (n <= 0) break
+      remaining -= n.toLong()
+    }
+  }
+
+  private inner class AndroidPickerBridge {
+    @JavascriptInterface
+    fun pickFiles(): Boolean {
+      runOnUiThread {
+        try {
+          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          launchActivityForResult(intent) { result ->
+            val dataIntent = result?.data
+            val uris = ArrayList<Uri>()
+            if (result?.resultCode == RESULT_OK && dataIntent != null) {
+              val clip = dataIntent.clipData
+              if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                  clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+              } else {
+                dataIntent.data?.let { uris.add(it) }
+              }
+            }
+            if (uris.isEmpty()) {
+              dispatchPickedFiles("[]")
+              return@launchActivityForResult
+            }
+            // Return from the picker immediately; resolve lightweight metadata off the UI thread.
+            pickerExecutor.execute {
+              val arr = JSONArray()
+              for (uri in uris) {
+                try {
+                  try {
+                    contentResolver.takePersistableUriPermission(
+                      uri,
+                      Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                  } catch (_: Exception) {
+                    // Best-effort; transient grant remains valid for the current process.
+                  }
+                  var displayName: String? = null
+                  var size = -1L
+                  contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null
+                  )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                      val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                      if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        displayName = cursor.getString(nameIdx)
+                      }
+                      val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                      if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                      }
+                    }
+                  }
+                  if (size <= 0L) {
+                    try {
+                      contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                        if (afd.length > 0L) size = afd.length
+                      }
+                    } catch (_: Exception) {}
+                  }
+                  val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                  val safeName = displayName?.takeIf { it.isNotBlank() }
+                    ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                    ?: "file"
+                  val handleId = UUID.randomUUID().toString()
+                  lazyPickedUris[handleId] = uri
+                  val obj = JSONObject()
+                  obj.put("id", handleId)
+                  obj.put("name", safeName)
+                  obj.put("size", maxOf(0L, size))
+                  obj.put("mime", mime)
+                  arr.put(obj)
+                } catch (_: Exception) {
+                  // Skip individual unreadable URI without aborting the entire batch.
+                }
+              }
+              dispatchPickedFiles(arr.toString())
+            }
+          }
+        } catch (_: Exception) {
+          dispatchPickedFiles("[]")
+        }
+      }
+      return true
+    }
+
+    @JavascriptInterface
+    fun readChunk(id: String, offset: Double, length: Int): String {
+      val uri = lazyPickedUris[id] ?: return ""
+      if (length <= 0 || length > 4 * 1024 * 1024 || offset < 0.0 || !offset.isFinite()) {
+        return ""
+      }
+      val chunk = readLazyUriChunk(uri, offset.toLong(), length) ?: return ""
+      return Base64.encodeToString(chunk, Base64.NO_WRAP)
+    }
+
+    @JavascriptInterface
+    fun releaseFile(id: String) {
+      lazyPickedUris.remove(id)
+    }
+  }
+
   private fun setupNotificationChannels() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -412,6 +614,8 @@ class MainActivity : TauriActivity() {
     mainHandler.removeCallbacks(keepAliveRunnable)
     if (isFinishing) {
       TransferForegroundService.isTransferActive = false
+      lazyPickedUris.clear()
+      pickerExecutor.shutdownNow()
       try {
         stopService(Intent(this, TransferForegroundService::class.java))
       } catch (_: Exception) {}
