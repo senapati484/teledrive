@@ -11,7 +11,7 @@ Zero server costs. Zero subscriptions. Direct MTProto encryption straight to Tel
 
 [![Total Downloads](https://img.shields.io/sourceforge/dt/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
 [![Monthly Downloads](https://img.shields.io/sourceforge/dm/teledrive?style=flat-square&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/teledrive/files/)
-[![Latest Release](https://img.shields.io/badge/release-v0.1.7-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.7/)
+[![Latest Release](https://img.shields.io/badge/release-v0.1.8-2082f7.svg?style=flat-square)](https://sourceforge.net/projects/teledrive/files/v0.1.8/)
 [![Product Hunt](https://img.shields.io/badge/Product%20Hunt-Featured-FF6154.svg?style=flat-square&logo=producthunt&logoColor=white)](https://www.producthunt.com/products/teledrive-3)
 [![YouTube Walkthrough](https://img.shields.io/badge/YouTube-Video%20Demo-red.svg?style=flat-square&logo=youtube&logoColor=white)](https://youtu.be/4AiMn7HSlFg)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-gray.svg?style=flat-square)](./LICENSE)
@@ -55,14 +55,14 @@ Zero server costs. Zero subscriptions. Direct MTProto encryption straight to Tel
 
 <br/>
 
-[**Website**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**Downloads**](#-downloads) • [**Architecture Docs 🏗️**](docs/ARCHITECTURE.md) • [**Star History ⭐**](#-star-history) • [**What's New in v0.1.7 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) • [**Beta Testing Poll 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**Video Demo**](#-video-walkthrough--demo) • [**Report a Bug**](https://github.com/senapati484/teledrive/issues/new/choose) • [**Request a Feature**](https://github.com/senapati484/teledrive/issues/new/choose)
+[**Website**](https://teledrive.space) • [**Product Hunt 🚀**](https://www.producthunt.com/products/teledrive-3) • [**Downloads**](#-downloads) • [**Architecture Docs 🏗️**](docs/ARCHITECTURE.md) • [**Star History ⭐**](#-star-history) • [**What's New in v0.1.8 📝**](https://github.com/senapati484/teledrive/releases/tag/v0.1.8) • [**Beta Testing Poll 🧪**](https://github.com/senapati484/teledrive/discussions/35) • [**Video Demo**](#-video-walkthrough--demo) • [**Report a Bug**](https://github.com/senapati484/teledrive/issues/new/choose) • [**Request a Feature**](https://github.com/senapati484/teledrive/issues/new/choose)
 
 </div>
 
 ---
 
 > [!IMPORTANT]
-> 🚀 **TeleDrive v0.1.7 is officially live!** Introducing multi-account switching with channel-scoped caching, a searchable `Move to` folder picker, native recursive folder drag-and-drop, resilient Android background transfers with cross-OS notifications, a centered Google Drive-style search header, and AMOLED CodeMirror editor polish across all 11 supported languages. Read the full [**v0.1.7 Release Notes**](https://github.com/senapati484/teledrive/releases/tag/v0.1.7) or download verified native installers below.
+> 🚀 **TeleDrive v0.1.8 is officially live!** Introducing an opt-in local **WebDAV Network Drive** (`127.0.0.1:8747`), **loopback HTTP 206 Range streaming** with VLC handoff, automatic **Telegram Inbox Sync** (`/From Telegram`), **instant zero-stall multi-file uploads** with native lazy pickers on Desktop, Android, and iOS, a multi-connection MTProto upload worker pool, native desktop OS drag-out, **Trash tree view** preserving deleted backup files, self-hosted Inter fonts, and 44×44px mobile touch targets. Read the full [**v0.1.8 Release Notes**](https://github.com/senapati484/teledrive/releases/tag/v0.1.8) or download verified native installers below.
 
 ---
 
@@ -103,34 +103,34 @@ Telegram offers virtually unlimited cloud storage in private channels, but lacks
 
 ## 📥 Downloads
 
-Latest release: **v0.1.7** · Pre-compiled native binaries across 5 platforms:
+Latest release: **v0.1.8** · Pre-compiled native binaries across 5 platforms:
 
 | OS | Package Format | Direct Download | Architecture / Compatibility | Size |
 |:---|:---|:---|:---|---:|
-| **Windows** | Setup Installer (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.2 MB |
-| **Windows** | MSI Package (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.msi/download) | Enterprise Installer (Win 10 / 11) | 7.8 MB |
-| **macOS** | Universal Disk Image (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.dmg/download) | Apple Silicon (M1–M4) & Intel x64 | 15.2 MB |
-| **Linux** | Universal AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.AppImage/download) | Standalone Portable (glibc 2.31+) | 83.1 MB |
-| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.deb/download) | x86_64 / amd64 | 8.7 MB |
-| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.rpm/download) | x86_64 / amd64 | 8.7 MB |
-| **Android** | Universal APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
-| **iOS** | Sideload Package (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
+| **Windows** | Setup Installer (`.exe`) | [**teledrive-setup.exe**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive-setup.exe/download) | x64 64-Bit (Windows 10 / 11) | 6.7 MB |
+| **Windows** | MSI Package (`.msi`) | [**teledrive.msi**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.msi/download) | Enterprise Installer (Win 10 / 11) | 8.5 MB |
+| **macOS** | Universal Disk Image (`.dmg`) | [**teledrive.dmg**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.dmg/download) | Apple Silicon (M1–M4) & Intel x64 | 16.6 MB |
+| **Linux** | Universal AppImage (`.AppImage`) | [**teledrive.AppImage**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.AppImage/download) | Standalone Portable (glibc 2.31+) | 87.4 MB |
+| **Linux** | Debian / Ubuntu (`.deb`) | [**teledrive.deb**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.deb/download) | x86_64 / amd64 | 9.4 MB |
+| **Linux** | Fedora / RHEL (`.rpm`) | [**teledrive.rpm**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.rpm/download) | x86_64 / amd64 | 9.4 MB |
+| **Android** | Universal APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 52.3 MB |
+| **iOS** | Sideload Package (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.8/teledrive.ipa/download) | iOS 15.0+ (Sideloadly / SideStore / AltStore) | 25.5 MB |
 
-> 🌐 Full package catalog, mirror links, and cryptographic checksums are available on [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) or [**teledrive.space**](https://teledrive.space).  
+> 🌐 Full package catalog, mirror links, and cryptographic checksums are available on [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.8/) or [**teledrive.space**](https://teledrive.space).  
 > 📱 **Installing `teledrive.ipa` on iOS?** Watch the free step-by-step Short: [*"iPhone Won't Open teledrive.ipa? Install It FREE"*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Sideloadly on Mac/Windows, Trust & Developer Mode, or SideStore + WireGuard).
 
 <details>
-<summary>🔐 <b>Verify SHA-256 Cryptographic Checksums (v0.1.7)</b></summary>
+<summary>🔐 <b>Verify SHA-256 Cryptographic Checksums (v0.1.8)</b></summary>
 
 ```
-49c0f205f97919902a729ba91e8874d0d4f8a45c1ac39d310559fc13a31b9d8f  teledrive-setup.exe
-05936cab995dd20f733e5c7f1405e6fcbe871b11a3d5cf325bd5c1ee5cd8eaf3  teledrive.AppImage
-f3aa82fd9b67a5165a8df93f953ae80e7a08e4ebc2caeb6d87880aa1534c90ee  teledrive.apk
-6852faf0087ea489d11880ff6a3f3c0f91a470ca766702e6daa39a41a8a15798  teledrive.deb
-ed2e89553e3816dac3eafcbd4d788c93ddefb9d208c5739cd28eb6e2cb6af310  teledrive.dmg
-c3677fa1cfd53ceee681003fe67e6f751c5c4cc3efc5abfd417645b22eafac6d  teledrive.ipa
-a95667f7e7a6b881d30baa1c87ed111f0495925bd051f8323299194b30c70d54  teledrive.msi
-19a056fac9a2bf096ca55ea82b2e5d1a9a746a3fcbbcbb05f0b9acb3377c7a2d  teledrive.rpm
+3fdf0c45263a848f71aad305ced6af332f666754f66bd09967b495c0212144ee  teledrive-setup.exe
+66f8af5b516b79b3e322474c2a4a7662edc5f1562f62eb4c1aff2bbfd80ee64d  teledrive.AppImage
+6bf439b1d636dce85fc204b6b6916e0c552d8d51cdd87db73a26f453b8665421  teledrive.apk
+7c0654fefa0d64ec69bbcc62038fdd9791f0192e2885814d1d8ac6adda13a9e8  teledrive.deb
+a87732c43d85a4902417bc59e044b60b36a0df51b0b61ad8182dbdb389f12a27  teledrive.dmg
+3a98a4bd983ff51423224ed8c7216d78cb84b986d5ad812e69fa8667625e12e9  teledrive.ipa
+02d7523f2baadc499f4791985166ef87b923cef30ddafa8d84a888db668f8e3d  teledrive.msi
+25e1b55e464af66ca223f0b0b1b4b1df201d4ea4170263ce0b4e2d6377cd1618  teledrive.rpm
 ```
 
 Verify binary integrity in terminal:
@@ -143,6 +143,11 @@ shasum -a 256 <filename>
 
 ## ✨ Features
 
+- **Network Drive (WebDAV, v0.1.8)**: Opt-in local `127.0.0.1:8747` WebDAV server with HTTP Basic Auth, OS-aware Quick Mount guides (macOS Finder, Windows Explorer, Linux Nautilus `gio mount`, VLC), and one-click credential copy (#90, #229).
+- **Loopback HTTP 206 Streaming & System Player (v0.1.8)**: Instant video/audio seeking with a buffered progress bar and desktop **Open in System Player** handoff for VLC and other external players (#262).
+- **Telegram Inbox Sync (v0.1.8)**: Automatically imports files uploaded or forwarded directly in Telegram into `/From Telegram` (#159, #261), alongside manual sync (#239), GramJS alert/ID-0 (#240), and pagination fixes (#241).
+- **Instant Multi-File Uploads & Native OS Drag-Out (v0.1.8)**: Zero-stall uploads with native lazy pickers on Desktop (`@tauri-apps/plugin-dialog`), Android (`ACTION_OPEN_DOCUMENT` / `FileChannel`), and iOS (`PHPickerViewController` + APFS clonefile), multi-connection MTProto upload worker pool (up to 4 sockets in Fast preset), pause/resume/cancel controls, and desktop OS drag-out via the `drag` crate (#242, #255, #256, #277–#280).
+- **Trash Tree View, Self-Hosted Fonts & Mobile Polish (v0.1.8)**: Deleted backup files now appear in Trash with a structured tree view (#253, #254), safe storage recalculation, self-hosted variable Inter WOFF2 fonts with 10 fewer GPU `backdrop-blur` layers (#248, #260), 44×44px mobile icon hit targets, Dependabot security fixes (#250), and stabilized iOS CI builds (#271–#276).
 - **Multi-Account Switching & Channel Isolation (v0.1.7)**: Sign in to multiple Telegram accounts, switch seamlessly from **Settings → Telegram Account**, and keep per-channel IndexedDB/`localStorage` caches isolated without interrupting active transfers.
 - **Folder Management, Move Picker & Recursive Drag-and-Drop (v0.1.7)**: Organize files with the searchable **Move to** folder tree dialog, quick **New Folder** toolbar actions, native recursive folder drag-and-drop, batch upload retries, and fixed infinite-scroll pagination for large directories.
 - **Android Background Transfers & Cross-OS Notifications (v0.1.7)**: Keep uploads, downloads, and backups running when backgrounded via the Android foreground service (`WakeLock` / `WifiLock`), with unified native OS notifications and hardened large-file upload resilience.
