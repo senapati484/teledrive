@@ -79,6 +79,11 @@
 **[▶️ YouTube で視聴する：「I Turned Telegram Into Unlimited Cloud Storage」](https://youtu.be/4AiMn7HSlFg)**  
 *完全実演動画：直接 MTProto ファイルストリーミング、複数ページ PDF ビューアー、CSV データ解析、CodeMirror 6 コードエディター、フォルダー自動バックアップ。*
 
+<br/>
+
+**トピック別 YouTube ショート:**  
+📱 **概要:** [*「Storage Full? Turn Telegram Into Your Cloud Drive」*](https://youtube.com/shorts/4-FxCzzUVKE) · **iOS インストール手順:** [*「iPhone Won't Open teledrive.ipa? Install It FREE」*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ Telegram はプライベートチャンネルで実質無制限のクラウド�
 - **仮想ドライブ設計**：階層フォルダー、高速検索、お気に入り、アーカイブ、ゴミ箱は、チャンネルにピン留めされた gzip 圧縮 Schema v3 カタログで管理され、ローカル IndexedDB にキャッシュされます。
 - **クライアントサイド秘匿性＆安全な保管庫**：ログイン認証情報はアトミックな Rust キーバリューストア / Tauri Stronghold スナップショットに保持され、アップロードファイルは任意のゼロ知識 `TDE1` PBKDF2-SHA256 + AES-256-GCM で保護されます。
 - **マルチアカウント対応**：セッションとローカル保管庫を完全分離した状態で、複数の電話番号アカウントをワンクリックで切り替え可能です。
+
+> 📱 **概要ショート動画（Short）:** [*「Storage Full? Turn Telegram Into Your Cloud Drive」*](https://youtube.com/shorts/4-FxCzzUVKE) — *中継サーバー不要の直接 MTProto ストレージ。*
 
 ---
 
@@ -109,7 +116,8 @@ Telegram はプライベートチャンネルで実質無制限のクラウド�
 | **Android** | ユニバーサル APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | サイドロードパッケージ (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 全パッケージ、ミラーリンク、暗号化チェックサムは [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) または [**teledrive.space**](https://teledrive.space) でご確認いただけます。
+> 🌐 全パッケージ、ミラーリンク、暗号化チェックサムは [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) または [**teledrive.space**](https://teledrive.space) でご確認いただけます。  
+> 📱 **iOS に `teledrive.ipa` をインストールしますか？** 無料のショート動画手順を見る：[*「iPhone Won't Open teledrive.ipa? Install It FREE」*](https://youtube.com/shorts/_Kcn0Rzaz5E)（Mac/Windows の Sideloadly、信頼とデベロッパモード、または SideStore + WireGuard）。
 
 <details>
 <summary>🔐 <b>SHA-256 暗号化チェックサムの検証 (v0.1.7)</b></summary>

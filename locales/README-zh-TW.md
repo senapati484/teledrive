@@ -79,6 +79,11 @@
 **[▶️ 在 YouTube 上觀看：「I Turned Telegram Into Unlimited Cloud Storage」](https://youtu.be/4AiMn7HSlFg)**  
 *完整實機展示：直連 MTProto 檔案串流傳輸、多頁 PDF 預覽、CSV 試算表資料分析、內建 CodeMirror 6 程式碼編輯器以及資料夾自動備份。*
 
+<br/>
+
+**依主題瀏覽 YouTube 短片（Shorts）：**  
+📱 **概覽：** [*「Storage Full? Turn Telegram Into Your Cloud Drive」*](https://youtube.com/shorts/4-FxCzzUVKE) · **iOS 安裝教學：** [*「iPhone Won't Open teledrive.ipa? Install It FREE」*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ Telegram 在私有頻道中提供了近乎無限的雲端儲存容量，但缺�
 - **虛擬雲端硬碟工作流程**：多階層資料夾、即時搜尋、星號標記、封存與垃圾桶均由置頂於頻道內的 gzip 壓縮 Schema v3 目錄索引統一管理，並由本地 IndexedDB 進行高速快取。
 - **用戶端隱私與加密保險箱**：本地登入憑證儲存在原子的 Rust 鍵值保險箱 / Tauri Stronghold 快照中，上傳檔案支援可選的零知識 `TDE1` PBKDF2-SHA256 + AES-256-GCM 端對端加密。
 - **多帳號無縫切換**：支援在多個電話號碼之間快速切換，工作階段與本地加密儲存完全隔離。
+
+> 📱 **速覽短片（Short）：** [*「Storage Full? Turn Telegram Into Your Cloud Drive」*](https://youtube.com/shorts/4-FxCzzUVKE) — *直連 MTProto 雲端硬碟，無中繼代理伺服器。*
 
 ---
 
@@ -109,7 +116,8 @@ Telegram 在私有頻道中提供了近乎無限的雲端儲存容量，但缺�
 | **Android** | 通用 APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | 側載安裝包 (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 所有套件、映像檔下載位址及加密校驗碼均可在 [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) 或 [**teledrive.space**](https://teledrive.space) 取得。
+> 🌐 所有套件、映像檔下載位址及加密校驗碼均可在 [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) 或 [**teledrive.space**](https://teledrive.space) 取得。  
+> 📱 **在 iOS 上安裝 `teledrive.ipa`？** 觀看免費分步短片教學：[*「iPhone Won't Open teledrive.ipa? Install It FREE」*](https://youtube.com/shorts/_Kcn0Rzaz5E)（Mac/Windows 使用 Sideloadly、信任憑證與開發者模式，或 SideStore + WireGuard）。
 
 <details>
 <summary>🔐 <b>驗證 SHA-256 加密雜湊校驗碼 (v0.1.7)</b></summary>

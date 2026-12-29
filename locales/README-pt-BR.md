@@ -79,6 +79,11 @@ Sem custos de servidor. Sem assinaturas mensais. Criptografia MTProto direta par
 **[▶️ Assistir no YouTube: «I Turned Telegram Into Unlimited Cloud Storage»](https://youtu.be/4AiMn7HSlFg)**  
 *Demonstração completa em vídeo: streaming direto MTProto, visualizador de PDF multipáginas, inspeção de tabelas CSV, editor de código CodeMirror 6 e backup automatizado de diretórios.*
 
+<br/>
+
+**YouTube Shorts rápidos por tópico:**  
+📱 **Visão geral:** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) · **Guia de instalação iOS:** [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ O Telegram oferece armazenamento em nuvem virtualmente ilimitado em canais priva
 - **Drive Virtual**: Pastas aninhadas, busca instantânea, itens favoritos, arquivo e lixeira são indexados em um catálogo Schema v3 compactado em gzip, fixado no seu canal e armazenado localmente em cache no IndexedDB.
 - **Privacidade do Lado do Cliente e Cofre Seguro**: As credenciais locais residem em um cofre Rust atômico / snapshot do Tauri Stronghold, com criptografia opcional de conhecimento zero `TDE1` PBKDF2-SHA256 + AES-256-GCM para os arquivos enviados.
 - **Múltiplas Contas**: Alterne sem atrito entre vários números de telefone com isolamento completo de sessões e cofres locais.
+
+> 📱 **Visão geral rápida (Short):** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) — *armazenamento direto MTProto sem servidor intermediário.*
 
 ---
 
@@ -109,7 +116,8 @@ Versão mais recente: **v0.1.7** · Instaladores nativos pré-compilados para as
 | **Android** | APK Universal (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | Pacote Sideload (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 Catálogo completo de pacotes, links espelho e checksums criptográficos estão disponíveis no [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) ou em [**teledrive.space**](https://teledrive.space).
+> 🌐 Catálogo completo de pacotes, links espelho e checksums criptográficos estão disponíveis no [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) ou em [**teledrive.space**](https://teledrive.space).  
+> 📱 **Instalando o `teledrive.ipa` no iOS?** Assista ao Short passo a passo gratuito: [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Sideloadly no Mac/Windows, Confiar e Modo Desenvolvedor, ou SideStore + WireGuard).
 
 <details>
 <summary>🔐 <b>Verificar checksums criptográficos SHA-256 (v0.1.7)</b></summary>

@@ -79,6 +79,11 @@ Zero server costs. Zero subscriptions. Direct MTProto encryption straight to Tel
 **[▶️ Watch on YouTube: "I Turned Telegram Into Unlimited Cloud Storage"](https://youtu.be/4AiMn7HSlFg)**  
 *Full video walkthrough demonstrating direct MTProto file streaming, multi-page PDF viewing, CSV inspection, CodeMirror 6 code editor, and automated directory backups.*
 
+<br/>
+
+**Quick YouTube Shorts by Topic:**  
+📱 **Overview:** [*"Storage Full? Turn Telegram Into Your Cloud Drive"*](https://youtube.com/shorts/4-FxCzzUVKE) · **iOS Install Guide:** [*"iPhone Won't Open teledrive.ipa? Install It FREE"*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ Telegram offers virtually unlimited cloud storage in private channels, but lacks
 - **Virtual Drive**: Nested directories, instant search, starred files, archive, and trash are indexed in a gzipped Schema v3 catalog pinned inside your channel and cached locally in IndexedDB.
 - **Client-Side Privacy & Vault**: Local credentials reside in an atomic Rust key-value vault / Tauri Stronghold snapshot, with optional zero-knowledge `TDE1` AES-256-GCM encryption for uploaded files.
 - **Multi-Account**: Switch between multiple phone numbers with complete session and local vault isolation.
+
+> 📱 **Quick Overview Short:** [*"Storage Full? Turn Telegram Into Your Cloud Drive"*](https://youtube.com/shorts/4-FxCzzUVKE) — *60-second look at direct MTProto storage with no middle server.*
 
 ---
 
@@ -109,7 +116,8 @@ Latest release: **v0.1.7** · Pre-compiled native binaries across 5 platforms:
 | **Android** | Universal APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | Sideload Package (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 Full package catalog, mirror links, and cryptographic checksums are available on [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) or [**teledrive.space**](https://teledrive.space).
+> 🌐 Full package catalog, mirror links, and cryptographic checksums are available on [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) or [**teledrive.space**](https://teledrive.space).  
+> 📱 **Installing `teledrive.ipa` on iOS?** Watch the free step-by-step Short: [*"iPhone Won't Open teledrive.ipa? Install It FREE"*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Sideloadly on Mac/Windows, Trust & Developer Mode, or SideStore + WireGuard).
 
 <details>
 <summary>🔐 <b>Verify SHA-256 Cryptographic Checksums (v0.1.7)</b></summary>

@@ -79,6 +79,11 @@ Tanpa biaya server. Tanpa biaya langganan. Enkripsi MTProto langsung ke Telegram
 **[▶️ Tonton di YouTube: «I Turned Telegram Into Unlimited Cloud Storage»](https://youtu.be/4AiMn7HSlFg)**  
 *Panduan video lengkap: streaming file MTProto langsung, penampil PDF multipage, inspeksi tabel CSV, editor kode CodeMirror 6, dan pencadangan folder otomatis.*
 
+<br/>
+
+**YouTube Shorts Singkat per Topik:**  
+📱 **Ringkasan:** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) · **Panduan Instal iOS:** [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ Telegram menyediakan penyimpanan cloud yang praktis tanpa batas di saluran priva
 - **Drive Virtual**: Folder bertingkat, pencarian instan, file berbintang, arsip, dan tempat sampah diindeks dalam katalog Schema v3 terkompresi gzip yang disematkan di saluran Anda serta disimpan di IndexedDB lokal.
 - **Privasi Sisi Klien & Brankas Aman**: Kredensial lokal tersimpan dalam brankas Rust atomik / snapshot Tauri Stronghold, dengan enkripsi zero-knowledge opsional `TDE1` PBKDF2-SHA256 + AES-256-GCM untuk file yang diunggah.
 - **Multi-Akun**: Beralih antar-nomor telepon secara mulus dengan isolasi sesi dan brankas lokal penuh.
+
+> 📱 **Ringkasan Singkat (Short):** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) — *penyimpanan MTProto langsung tanpa server perantara.*
 
 ---
 
@@ -109,7 +116,8 @@ Versi terbaru: **v0.1.7** · Installer native bawaan yang telah dikompilasi untu
 | **Android** | APK Universal (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | Paket Sideload (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 Katalog paket lengkap, mirror tautan, dan checksum kriptografi tersedia di [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) atau [**teledrive.space**](https://teledrive.space).
+> 🌐 Katalog paket lengkap, mirror tautan, dan checksum kriptografi tersedia di [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) atau [**teledrive.space**](https://teledrive.space).  
+> 📱 **Memasang `teledrive.ipa` di iOS?** Tonton Short panduan gratis langkah demi langkah: [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Sideloadly di Mac/Windows, Trust & Developer Mode, atau SideStore + WireGuard).
 
 <details>
 <summary>🔐 <b>Verifikasi Checksum Kriptografi SHA-256 (v0.1.7)</b></summary>
