@@ -61,6 +61,7 @@ export interface SelectedFile {
   size: number;
   path?: string;
   androidLazyId?: string;
+  iosLazyId?: string;
   data?: Uint8Array;
   type: string;
 }

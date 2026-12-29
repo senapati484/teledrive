@@ -52,6 +52,12 @@ import {
   releaseAndroidLazyFile,
   type AndroidLazyUploadSource,
 } from "./androidLazyFile";
+import {
+  isIosLazyUploadSource,
+  prepareIosLazyPhoto,
+  releaseIosLazyPhoto,
+  type IosLazyPhotoHandle,
+} from "./iosLazyPhoto";
 
 // ---------------------------------------------------------------------------
 // MIME type inference from file extension
@@ -585,8 +591,32 @@ export async function processQueue(): Promise<void> {
         try {
           throwIfControlAborted();
           let fileSource: string | File | AndroidLazyUploadSource;
+          let resolvedName = item.name;
+          let resolvedSize = item.size;
+          const iosLazyId = isIosLazyUploadSource(item.file) ? item.file.iosLazyId : null;
 
-          if (item.file && typeof item.file === "object" && "path" in item.file && item.file.path) {
+          if (iosLazyId) {
+            const prepared = await prepareIosLazyPhoto(iosLazyId);
+            throwIfControlAborted();
+            if (!prepared.path || prepared.size <= 0) {
+              releaseIosLazyPhoto(iosLazyId);
+              throw new Error(`Could not prepare "${item.name}" for upload (empty or missing media).`);
+            }
+            fileSource = prepared.path;
+            resolvedName = (prepared.name || item.name).normalize("NFC");
+            resolvedSize = prepared.size;
+            updateQueueItem(item.id, {
+              name: resolvedName,
+              size: resolvedSize,
+              file: {
+                name: resolvedName,
+                size: resolvedSize,
+                path: prepared.path,
+                iosLazyId,
+                type: prepared.mime || getMimeFromExtension(resolvedName),
+              },
+            });
+          } else if (item.file && typeof item.file === "object" && "path" in item.file && item.file.path) {
             fileSource = item.file.path;
           } else if (isAndroidLazyUploadSource(item.file)) {
             fileSource = item.file;
@@ -645,10 +675,10 @@ export async function processQueue(): Promise<void> {
           const candidateFiles = useFileStore.getState().files;
           const preHash = hasUploadDuplicateSizeCandidate(
             candidateFiles,
-            item.size,
+            resolvedSize,
             shouldEncrypt
           )
-            ? await computeUploadSourceSha256(fileSource, item.size)
+            ? await computeUploadSourceSha256(fileSource, resolvedSize)
             : null;
           let message: any = null;
           let resolvedHash: string | null = preHash;
@@ -660,8 +690,8 @@ export async function processQueue(): Promise<void> {
             const match = findUploadDuplicateMatch(
               useFileStore.getState().files,
               destinationFolder,
-              item.name,
-              item.size,
+              resolvedName,
+              resolvedSize,
               preHash,
               shouldEncrypt
             );
@@ -670,11 +700,14 @@ export async function processQueue(): Promise<void> {
               if (isAndroidLazyUploadSource(fileSource)) {
                 releaseAndroidLazyFile(fileSource.androidLazyId);
               }
+              if (iosLazyId) {
+                releaseIosLazyPhoto(iosLazyId);
+              }
               updateQueueItem(item.id, { status: "done", progress: 100 });
               toast.info(
                 i18n.t("messages:upload.duplicateSkipped", {
-                  name: item.name,
-                  defaultValue: `"${item.name}" already exists in this folder with identical content.`,
+                  name: resolvedName,
+                  defaultValue: `"${resolvedName}" already exists in this folder with identical content.`,
                 })
               );
               return;
@@ -686,7 +719,7 @@ export async function processQueue(): Promise<void> {
                   activeChannelId,
                   match.existing,
                   destinationFolder,
-                  item.name
+                  resolvedName
                 );
                 message = cloned.message;
                 uploadedSegments = cloned.segments;
@@ -721,8 +754,8 @@ export async function processQueue(): Promise<void> {
           const checkpointKey = buildUploadCheckpointKey({
             channelId: activeChannelId,
             folderPath: destinationFolder,
-            name: item.name,
-            size: item.size,
+            name: resolvedName,
+            size: resolvedSize,
             sourceKey,
           });
           control.checkpointKey = checkpointKey;
@@ -730,12 +763,12 @@ export async function processQueue(): Promise<void> {
 
           if (!clonedZeroByte) {
             const wantHashInUpload =
-              !preHash && item.size <= MANUAL_UPLOAD_HASH_CAP_BYTES;
+              !preHash && resolvedSize <= MANUAL_UPLOAD_HASH_CAP_BYTES;
 
             const uploadResult = await uploadFileToTelegram(
               activeChannelId,
-              item.name,
-              item.size,
+              resolvedName,
+              resolvedSize,
               fileSource,
               destinationFolder,
               (uploaded, total) => {
@@ -831,8 +864,8 @@ export async function processQueue(): Promise<void> {
 
           const newFile: TeleFile = {
             id: item.id,
-            name: item.name,
-            size: item.size,
+            name: resolvedName,
+            size: resolvedSize,
             mime: mimeType,
             folderPath: destinationFolder,
             messageId: message.id,
@@ -878,6 +911,9 @@ export async function processQueue(): Promise<void> {
 
           if (isAndroidLazyUploadSource(fileSource)) {
             releaseAndroidLazyFile(fileSource.androidLazyId);
+          }
+          if (iosLazyId) {
+            releaseIosLazyPhoto(iosLazyId);
           }
           updateQueueItem(item.id, { status: "done", progress: 100 });
           useSupportStore.getState().incrementUploadCount();
@@ -1022,6 +1058,9 @@ export function cancelUploadItem(itemId: string): boolean {
   }
   if (isAndroidLazyUploadSource(item.file)) {
     releaseAndroidLazyFile(item.file.androidLazyId);
+  }
+  if (isIosLazyUploadSource(item.file)) {
+    releaseIosLazyPhoto(item.file.iosLazyId);
   }
   removeFromQueue(itemId);
 
@@ -1216,6 +1255,7 @@ export async function enqueueNativePathsForUpload(
 type UploadQueueInput =
   | File
   | AndroidLazyUploadSource
+  | IosLazyPhotoHandle
   | { name: string; size: number; path: string; type: string; relativePath?: string };
 
 export type UploadQueueEntry =

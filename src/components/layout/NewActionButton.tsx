@@ -6,8 +6,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FolderPlus, Upload, Folder } from "lucide-react";
-import { triggerFilePicker, triggerFolderPicker } from "@/lib/upload/fileSelector";
+import { FolderPlus, Upload, Folder, Images } from "lucide-react";
+import {
+  triggerFilePicker,
+  triggerFolderPicker,
+  triggerPhotoPicker,
+} from "@/lib/upload/fileSelector";
+import { getPlatform } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 // Google Drive multi-color Plus icon
@@ -39,10 +44,16 @@ export const NewActionButton = React.memo(function NewActionButton({
 }: NewActionButtonProps) {
   const [open, setOpen] = useState(false);
   const { t } = useTranslation("drive");
+  const isIos = getPlatform() === "ios";
 
   const handleCreateFolder = () => {
     setOpen(false);
     window.dispatchEvent(new CustomEvent("teledrive-trigger-create-folder"));
+  };
+
+  const handleUploadPhotos = () => {
+    setOpen(false);
+    triggerPhotoPicker();
   };
 
   const handleUploadFile = () => {
@@ -95,6 +106,18 @@ export const NewActionButton = React.memo(function NewActionButton({
           <span>{t("newMenu.newFolder")}</span>
         </DropdownMenuItem>
         <div className="h-px bg-slate-200/70 dark:bg-white/[0.06] my-1.5" />
+        {isIos && (
+          <DropdownMenuItem
+            onSelect={(e) => {
+              e.preventDefault();
+              handleUploadPhotos();
+            }}
+            className="rounded-xl text-xs font-semibold px-3.5 py-2.5 cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] flex items-center gap-3 text-[#1f1f1f] dark:text-[#e3e3e3]"
+          >
+            <Images className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa]" />
+            <span>{t("newMenu.photoUpload", "Photos & Videos")}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={(e) => {
             e.preventDefault();
