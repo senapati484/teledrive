@@ -657,7 +657,7 @@
     "modelHint": "No heavy model is bundled or downloaded automatically. Future ~5 MB int8 recognition packs remain strictly opt-in.",
     "clearIndex": "Clear face index",
     "clustersTitle": "Local people groups",
-    "clustersEmpty": "No local people groups yet. Detected faces stay organized here once embeddings are extracted.",
+    "clustersEmpty": "No local people groups yet. Detected faces appear here once your photos are scanned.",
     "unnamed": "Unnamed person",
     "namePlaceholder": "Enter name",
     "clusterMeta": "{{count}} faces · {{kernels}} angle/lighting kernels",

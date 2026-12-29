@@ -207,7 +207,7 @@ export default function PeopleSection() {
       </div>
 
       {/* Stats + Lightweight Controls */}
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
         <div className="grid grid-cols-3 gap-3 text-center">
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06]">
             <p className="text-lg font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
@@ -247,8 +247,15 @@ export default function PeopleSection() {
               </p>
             </div>
           </div>
-          <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-700/40 shrink-0">
-            0 KB
+          <span
+            className={cn(
+              "text-[11px] font-medium px-2.5 py-0.5 rounded-full border shrink-0",
+              supported
+                ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-700/40"
+                : "bg-slate-100 dark:bg-white/[0.06] text-[#444746] dark:text-[#C4C7C5] border-slate-200/80 dark:border-white/[0.08]",
+            )}
+          >
+            {supported ? "0 KB" : t("people.unavailableBadge", "Unavailable")}
           </span>
         </div>
 
@@ -287,9 +294,13 @@ export default function PeopleSection() {
         <div className="flex flex-col gap-3 pt-3 border-t border-slate-200/80 dark:border-white/[0.06]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
-              {photoCandidateCount > 0
-                ? `${photoCandidateCount} existing photo(s) eligible · scans tiny thumbnails only`
-                : t("people.modelHint")}
+              {!supported
+                ? photoCandidateCount > 0
+                  ? `${photoCandidateCount} photo(s) in Drive · ${t("people.scanUnavailableHint", "scanning requires Android or a Chromium browser.")}`
+                  : t("people.scanUnavailableHint", "Scanning requires Android or a Chromium browser.")
+                : photoCandidateCount > 0
+                  ? `${photoCandidateCount} existing photo(s) eligible · scans tiny thumbnails only`
+                  : t("people.modelHint")}
             </p>
             <div className="flex items-center gap-2 shrink-0">
               {scanning ? (
@@ -300,7 +311,7 @@ export default function PeopleSection() {
                   className="rounded-full text-xs h-9 px-3.5 cursor-pointer"
                 >
                   <Square className="h-3 w-3 mr-1.5" />
-                  Stop
+                  {t("people.stopScan", "Stop")}
                 </Button>
               ) : (
                 <Button
@@ -310,7 +321,7 @@ export default function PeopleSection() {
                   className="rounded-full text-xs h-9 px-3.5 bg-[#0B57D0] hover:bg-[#0842A0] text-white cursor-pointer"
                 >
                   <ScanFace className="h-3.5 w-3.5 mr-1.5" />
-                  Scan photos
+                  {t("people.scanPhotos", "Scan photos")}
                 </Button>
               )}
               <Button
@@ -349,7 +360,7 @@ export default function PeopleSection() {
       </div>
 
       {/* People clusters */}
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-center gap-2">
           <Users className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8]" />
           <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
@@ -357,7 +368,7 @@ export default function PeopleSection() {
           </h4>
         </div>
         {clusters.length === 0 ? (
-          <p className="text-xs text-[#747775] italic">{t("people.clustersEmpty")}</p>
+          <p className="text-xs text-[#747775] dark:text-[#8E918F] italic">{t("people.clustersEmpty")}</p>
         ) : (
           <ul className="space-y-2">
             {clusters.map((cluster) => {
@@ -392,10 +403,10 @@ export default function PeopleSection() {
                             if (e.key === "Enter") void handleSaveRename(cluster.id);
                           }}
                         />
-                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => void handleSaveRename(cluster.id)}>
+                        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={t("people.saveName", "Save name")} onClick={() => void handleSaveRename(cluster.id)}>
                           <Check className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setEditingId(null)}>
+                        <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={t("people.cancelRename", "Cancel rename")} onClick={() => setEditingId(null)}>
                           <X className="h-3.5 w-3.5" />
                         </Button>
                       </div>
