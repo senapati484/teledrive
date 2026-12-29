@@ -1,0 +1,181 @@
+{
+  "loading": "লোড হচ্ছে…",
+  "downloadInstead": "এর বদলে ডাউনলোড করুন",
+  "truncatedNotice": "--- [প্রিভিউ কাটা হয়েছে: ফাইলটি 3MB সীমার চেয়ে বড়] ---",
+  "errors": {
+    "offlineUnavailable": "আপনি এখন অফলাইনে আছেন এবং এই ফাইলটি 'অফলাইনে উপলব্ধ' হিসেবে সংরক্ষিত নয়। খুলতে ইন্টারনেটে সংযোগ করুন।",
+    "downloadFailed": "ফাইল ডাউনলোড ব্যর্থ হয়েছে।"
+  },
+  "toast": {
+    "preparingSystemViewer": "সিস্টেম ভিউয়ারের জন্য ডকুমেন্ট প্রস্তুত হচ্ছে...",
+    "openedInSystemViewer": "সিস্টেম ভিউয়ারে ডকুমেন্ট খোলা হয়েছে।",
+    "systemViewerFailed": "সিস্টেম ভিউয়ার খোলা যায়নি। এর বদলে ডাউনলোড হচ্ছে...",
+    "saved": "\"{{name}}\" সফলভাবে সংরক্ষিত হয়েছে!",
+    "saveFailed": "সেভ ব্যর্থ: {{message}}",
+    "unknownError": "অজানা ত্রুটি",
+    "copied": "ক্লিপবোর্ডে কপি হয়েছে",
+    "jsonFormatted": "JSON ফরম্যাট হয়েছে",
+    "invalidJson": "অবৈধ JSON: {{message}}"
+  },
+  "topbar": {
+    "editing": "সম্পাদনা চলছে",
+    "saved": "সংরক্ষিত",
+    "cancel": "বাতিল",
+    "saving": "সেভ হচ্ছে…",
+    "save": "সেভ",
+    "formatJsonTitle": "JSON ফরম্যাট করুন",
+    "format": "ফরম্যাট",
+    "disableWrap": "ওয়ার্ড র‍্যাপ বন্ধ করুন",
+    "enableWrap": "ওয়ার্ড র‍্যাপ চালু করুন",
+    "fontSizeTitle": "ফন্ট সাইজ: {{size}}px (পরিবর্তন করতে ক্লিক করুন)",
+    "copyTitle": "ক্লিপবোর্ডে কপি করুন",
+    "runTitle": "O2 কোড এডিটরে চালান",
+    "run": "চালান",
+    "editTitle": "ফাইল সম্পাদনা করুন",
+    "edit": "সম্পাদনা",
+    "toggleDetails": "বিস্তারিত দেখান/লুকান",
+    "openInSystemViewerTitle": "সিস্টেমের ডিফল্ট PDF ভিউয়ারে খুলুন",
+    "openInSystemViewer": "সিস্টেম ভিউয়ারে খুলুন",
+    "download": "ডাউনলোড",
+    "close": "বন্ধ করুন"
+  },
+  "viewMode": {
+    "preview": "প্রিভিউ",
+    "source": "সোর্স",
+    "table": "টেবিল",
+    "raw": "র",
+    "vector": "ভেক্টর",
+    "code": "কোড"
+  },
+  "image": {
+    "zoomOut": "জুম আউট",
+    "zoomIn": "জুম ইন",
+    "resetZoom": "জুম রিসেট / ফিট",
+    "rotateCounterClockwise": "বামে ঘোরান",
+    "rotateClockwise": "ডানে ঘোরান",
+    "toggleGrid": "গ্রিড ব্যাকগ্রাউন্ড টগল",
+    "convertingHeic": "ছবির প্রিভিউ রূপান্তর হচ্ছে…",
+    "decodeErrorDescription": "এই ছবির ফরম্যাটটি সরাসরি ব্রাউজারে দেখানো যায় না। সিস্টেম ফটো ভিউয়ারে খুলুন বা ডাউনলোড করুন।"
+  },
+  "details": {
+    "title": "ফাইলের বিবরণ",
+    "name": "নাম",
+    "dimensions": "মাপ",
+    "loadingDimensions": "লোড হচ্ছে...",
+    "fileSize": "ফাইলের আকার",
+    "mimeType": "MIME টাইপ",
+    "path": "পাথ",
+    "uploadedAt": "আপলোডের সময়"
+  },
+  "media": {
+    "play": "চালান",
+    "pause": "বিরতি",
+    "mute": "মিউট",
+    "unmute": "আনমিউট",
+    "fullscreen": "ফুলস্ক্রিন করুন",
+    "exitFullscreen": "ফুলস্ক্রিন বন্ধ করুন",
+    "playbackSpeed": "প্লেব্যাক গতি",
+    "seek": "খুঁজুন",
+    "volume": "ভলিউম",
+    "skipBack": "১০ সেকেন্ড পেছনে",
+    "skipForward": "১০ সেকেন্ড সামনে",
+    "audioTrack": "অডিও ট্র্যাক",
+    "decodeErrorDescription": "এই মিডিয়া ফরম্যাট বা কোডেক বিল্ট-ইন প্লেয়ারে চালানো যায় না। সিস্টেম মিডিয়া প্লেয়ারে খুলুন বা ডাউনলোড করুন।",
+    "openInSystemPlayer": "সিস্টেম প্লেয়ারে খুলুন"
+  },
+  "archive": {
+    "badge": "{{ext}} আর্কাইভ",
+    "description": "কমপ্রেসড আর্কাইভ সরাসরি প্রিভিউ করা যায় না। সিস্টেম আর্কাইভ অ্যাপে খুলুন বা ডাউনলোড করুন।",
+    "openInSystem": "সিস্টেম অ্যাপে খুলুন",
+    "download": "আর্কাইভ ডাউনলোড",
+    "entryTooLarge": "ফাইলটি 25 MB প্রিভিউ সীমার চেয়ে বড়। লোকালি দেখতে Extract করুন।",
+    "extractFailed": "ফাইল বের করা যায়নি।",
+    "binaryEntryNotice": "বাইনারি ফাইল সরাসরি দেখানো যায় না। দেখতে Extract করুন।",
+    "backToList": "ফাইল তালিকায় ফিরুন",
+    "summary": "{{count}}টি ফাইল · আনপ্যাকড {{unpacked}} (কমপ্রেসড {{packed}})",
+    "searchPlaceholder": "আর্কাইভ ফাইল ফিল্টার করুন…",
+    "noMatchingEntries": "ফিল্টারের সাথে কোনো ফাইল মেলেনি।",
+    "extractFile": "ফাইল বের করুন"
+  },
+  "unsupported": {
+    "description": "এই ফাইল ধরনের জন্য ইন-অ্যাপ প্রিভিউ নেই। ডিফল্ট সিস্টেম অ্যাপে খুলুন বা ডাউনলোড করুন।",
+    "openInSystem": "সিস্টেম অ্যাপে খুলুন",
+    "download": "ফাইল ডাউনলোড"
+  },
+  "status": {
+    "words_one": "{{count, number}} শব্দ",
+    "words_other": "{{count, number}} শব্দ",
+    "readingTime_one": "{{count}} মিনিট পড়া",
+    "readingTime_other": "{{count}} মিনিট পড়া",
+    "rows_one": "{{count, number}} সারি",
+    "rows_other": "{{count, number}} সারি",
+    "lines_one": "{{count, number}} লাইন",
+    "lines_other": "{{count, number}} লাইন",
+    "wrapOn": "র‍্যাপ: চালু",
+    "wrapOff": "র‍্যাপ: বন্ধ",
+    "cursor": "Ln {{line}}, Col {{col}}",
+    "editorInfo": "Tab: 2 spaces · UTF-8 · LF"
+  },
+  "pdfErrorBoundary": {
+    "title": "PDF ভিউয়ারে ত্রুটি দেখা দিয়েছে",
+    "description": "PDF রেন্ডার করা যায়নি। রিলোড করে চেষ্টা করুন।",
+    "retry": "আবার চেষ্টা করুন"
+  },
+  "pdf": {
+    "loading": "PDF ডকুমেন্ট লোড হচ্ছে",
+    "preparing": "আপনার ডকুমেন্ট প্রস্তুত হচ্ছে...",
+    "errorTitle": "ডকুমেন্ট প্রিভিউ করা যাচ্ছে না",
+    "openInSystemViewer": "সিস্টেম ভিউয়ারে খুলুন",
+    "noDocument": "কোনো ডকুমেন্ট লোড হয়নি।",
+    "errors": {
+      "noData": "কোনো ডকুমেন্ট ডেটা পাওয়া যায়নি।",
+      "invalid": "এই ফাইলটি ক্ষতিগ্রস্ত বা বৈধ PDF নয়।",
+      "passwordProtected": "এই PDF পাসওয়ার্ড-সুরক্ষিত। পাসওয়ার্ড-সুরক্ষিত PDF সমর্থিত নয়।",
+      "engineUnavailable": "PDF ইঞ্জিন পাওয়া যাচ্ছে না। অ্যাপটি রিলোড করুন।",
+      "loadFailed": "PDF ডকুমেন্ট লোড ব্যর্থ হয়েছে। ফাইলটি ক্ষতিগ্রস্ত হতে পারে।"
+    },
+    "toolbar": {
+      "previousPage": "আগের পৃষ্ঠা (↑ / PageUp)",
+      "jumpToPage": "পৃষ্ঠায় যেতে ক্লিক করুন",
+      "nextPage": "পরবর্তী পৃষ্ঠা (↓ / PageDown)",
+      "zoomOut": "জুম আউট (Ctrl+-)",
+      "resetZoom": "100%-এ রিসেট (Ctrl+0)",
+      "zoomIn": "জুম ইন (Ctrl+=)",
+      "fitWidth": "প্রস্থে ফিট করুন",
+      "fitPage": "পুরো পৃষ্ঠা ফিট",
+      "fit": "ফিট",
+      "rotate": "ডানে ঘোরান",
+      "print": "ডকুমেন্ট প্রিন্ট করুন",
+      "openInSystemAppTitle": "ডিফল্ট PDF অ্যাপে খুলুন",
+      "systemViewer": "সিস্টেম ভিউয়ার"
+    }
+  },
+  "csv": {
+    "toast": {
+      "copied": "সেলের মান ক্লিপবোর্ডে কপি হয়েছে"
+    },
+    "filterPlaceholder_one": "{{count}}টি সারি ফিল্টার করুন…",
+    "filterPlaceholder_other": "{{count}}টি সারি ফিল্টার করুন…",
+    "clear": "পরিষ্কার",
+    "rowsShown_one": "{{count}}-টির মধ্যে {{shown}}টি সারি",
+    "rowsShown_other": "{{count}}-টির মধ্যে {{shown}}টি সারি",
+    "columns_one": "{{count}}টি কলাম",
+    "columns_other": "{{count}}টি কলাম",
+    "empty": "খালি ডেটাসেট",
+    "columnFallback": "কলাম {{letter}}",
+    "cellTitle": "{{value}} (কপি করতে ক্লিক করুন)"
+  },
+  "codeEditor": {
+    "loading": "এডিটর লোড হচ্ছে…"
+  },
+  "syntaxHighlighter": {
+    "ariaLabel": "কোড ভিউয়ার",
+    "largeFile_one": "বড় ফাইল ({{count, number}} লাইন) — পারফরম্যান্সের জন্য সিনট্যাক্স হাইলাইটিং বন্ধ রাখা হয়েছে",
+    "largeFile_other": "বড় ফাইল ({{count, number}} লাইন) — পারফরম্যান্সের জন্য সিনট্যাক্স হাইলাইটিং বন্ধ রাখা হয়েছে"
+  },
+  "document": {
+    "slideLabel": "স্লাইড {{number}} / {{total}}",
+    "emptySlide": "খালি স্লাইড",
+    "speakerNotes": "নোট:"
+  }
+}

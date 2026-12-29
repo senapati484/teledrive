@@ -1,0 +1,170 @@
+{
+  "logoAlt": "TeleDrive লোগো",
+  "actions": {
+    "close": "বন্ধ করুন"
+  },
+  "splash": {
+    "connecting": "Telegram-এ সংযোগ হচ্ছে..."
+  },
+  "nav": {
+    "myDrive": "আমার ড্রাইভ",
+    "recent": "সাম্প্রতিক",
+    "starred": "স্টার করা",
+    "archived": "আর্কাইভ",
+    "trash": "ট্র্যাশ",
+    "backups": "ব্যাকআপ",
+    "settings": "সেটিংস"
+  },
+  "header": {
+    "searchPlaceholder": "ড্রাইভে খুঁজুন",
+    "switchToLight": "লাইট থিমে যান",
+    "switchToDark": "ডার্ক থিমে যান",
+    "settings": "সেটিংস"
+  },
+  "indexQueue": {
+    "saveFailedTitle": "ইনডেক্স সেভ ব্যর্থ হয়েছে — আবার চেষ্টা করতে ক্লিক করুন",
+    "liveSyncTitle": "লাইভ মাল্টি-ডিভাইস সিঙ্ক",
+    "backupSnapshotTitle": "ব্যাকআপ চলছে",
+    "saveFailed": "সেভ ব্যর্থ",
+    "retryingIn": "{{seconds}} সেকেন্ড পর আবার চেষ্টা",
+    "synced": "সিঙ্ক হয়েছে",
+    "backupInProgress": "ব্যাকআপ চলছে",
+    "syncing": "সিঙ্ক হচ্ছে",
+    "retry": "আবার চেষ্টা করুন"
+  },
+  "dropOverlay": {
+    "title": "আমার ড্রাইভে আপলোড করতে ফাইল ছাড়ুন",
+    "description": "তৎক্ষণাৎ আপলোড শুরু করতে ছেড়ে দিন",
+    "titleWithFolders": "আপলোড করতে ফাইল বা ফোল্ডার ছাড়ুন"
+  },
+  "offlineBanner": "আপনি এখন অফলাইনে আছেন। কিছু ফিচার কাজ নাও করতে পারে।",
+  "shortcuts": {
+    "title": "কীবোর্ড শর্টকাট",
+    "navigationGroup": "নেভিগেশন ও অনুসন্ধান",
+    "focusSearch": "সার্চে ফোকাস",
+    "focusSearchKeys": "/ অথবা {{modKey}}F",
+    "clearSelection": "নির্বাচন বাতিল / ব্লার",
+    "scrollToTop": "উপরে স্ক্রল",
+    "scrollToBottom": "নিচে স্ক্রল",
+    "showHelp": "শর্টকাট সহায়তা দেখান",
+    "selectionGroup": "নির্বাচিত আইটেমের অ্যাকশন",
+    "selectAll": "সব নির্বাচন করুন",
+    "moveToTrash": "ট্র্যাশে সরান",
+    "rename": "নাম পরিবর্তন করুন",
+    "download": "ফাইল ডাউনলোড করুন"
+  },
+  "sidebar": {
+    "storage": "স্টোরেজ",
+    "usedOfUnlimited": "সীমাহীনের মধ্যে <strong>{{size}}</strong> ব্যবহৃত",
+    "telegramCloudStorage": "Telegram ক্লাউড স্টোরেজ"
+  },
+  "newMenu": {
+    "ariaLabel": "নতুন আইটেম",
+    "new": "নতুন",
+    "newFolder": "নতুন ফোল্ডার",
+    "fileUpload": "ফাইল আপলোড",
+    "folderUpload": "ফোল্ডার আপলোড"
+  },
+  "search": {
+    "placeholder": "ড্রাইভে খুঁজুন",
+    "matchingHeader": "মিলে যাওয়া ফাইল ও ফোল্ডার",
+    "folder": "ফোল্ডার",
+    "fileIn": "ফাইল • {{location}}",
+    "noResults": "কোনো মিল পাওয়া যায়নি"
+  },
+  "upload": {
+    "failed_one": "{{count}}টি আপলোড ব্যর্থ হয়েছে",
+    "failed_other": "{{count}}টি আপলোড ব্যর্থ হয়েছে",
+    "complete_one": "{{count}}টি আপলোড সম্পন্ন হয়েছে",
+    "complete_other": "{{count}}টি আপলোড সম্পন্ন হয়েছে",
+    "uploadingItems_one": "{{count}}টি আইটেম আপলোড হচ্ছে ({{percent}}%)",
+    "uploadingItems_other": "{{count}}টি আইটেম আপলোড হচ্ছে ({{percent}}%)",
+    "expand": "বড় করুন",
+    "collapse": "ছোট করুন",
+    "close": "বন্ধ করুন",
+    "queued": "সারিতে আছে",
+    "uploading": "আপলোড হচ্ছে...",
+    "paused": "বিরতিতে",
+    "pause": "বিরতি দিন",
+    "resume": "চালিয়ে যান",
+    "cancel": "বাতিল করুন",
+    "pauseAll": "সব বিরতি দিন",
+    "resumeAll": "সব চালিয়ে যান",
+    "retry": "আবার চেষ্টা করুন",
+    "remove": "সরান",
+    "retryAllFailed": "ব্যর্থগুলো আবার চেষ্টা ({{count}})"
+  },
+  "backup": {
+    "scanning": "ফোল্ডার স্ক্যান হচ্ছে…",
+    "phase": {
+      "connecting": "Telegram-এ সংযোগ হচ্ছে…",
+      "scanning": "ফোল্ডার স্ক্যান হচ্ছে…",
+      "comparing": "পরিবর্তন যাচাই হচ্ছে…",
+      "saving": "ব্যাকআপ ক্যাটালগ সেভ হচ্ছে…"
+    },
+    "comparingProgress": "{{total}}-টির মধ্যে {{processed}}-টি ফাইল যাচাই হয়েছে",
+    "catalogRetry": "Telegram অপেক্ষা করতে বলেছে · পরবর্তী চেষ্টায় {{remaining}} বাকি",
+    "fileTransfer": "চলমান ফাইল: {{percent}}% পাঠানো হয়েছে",
+    "backingUp": "ব্যাকআপ চলছে — {{uploaded}} / {{total}}",
+    "completeUploaded_one": "ব্যাকআপ সম্পন্ন — {{count}}টি ফাইল আপলোড হয়েছে",
+    "completeUploaded_other": "ব্যাকআপ সম্পন্ন — {{count}}টি ফাইল আপলোড হয়েছে",
+    "completeNothingChanged": "ব্যাকআপ সম্পন্ন — কোনো পরিবর্তন নেই",
+    "partial": "সতর্কতাসহ ব্যাকআপ শেষ হয়েছে",
+    "cancelled": "ব্যাকআপ বাতিল হয়েছে",
+    "failed": "ব্যাকআপ ব্যর্থ হয়েছে",
+    "retryRateLimit": "চেষ্টা {{attempt}}/{{maxAttempts}} — Telegram রেট লিমিট, {{seconds}} সেকেন্ড অপেক্ষা",
+    "waitingTelegram": "Telegram-এর জন্য অপেক্ষা: {{time}} পর্যন্ত ({{remaining}} বাকি)। ব্যাকআপ নিজে থেকেই চলবে।",
+    "retryNetwork": "চেষ্টা {{attempt}}/{{maxAttempts}} — নেটওয়ার্ক সমস্যা, {{seconds}} সেকেন্ড অপেক্ষা",
+    "readingFolders": "ডিস্ক থেকে ফোল্ডার পড়া হচ্ছে",
+    "summaryUploaded_one": "{{count}}টি আপলোড",
+    "summaryUploaded_other": "{{count}}টি আপলোড",
+    "summaryUnchanged_one": "{{count}}টি অপরিবর্তিত",
+    "summaryUnchanged_other": "{{count}}টি অপরিবর্তিত",
+    "summaryFailed_one": "{{count}}টি ব্যর্থ",
+    "summaryFailed_other": "{{count}}টি ব্যর্থ",
+    "summaryDeleted_one": "{{count}}টি ডিস্ক থেকে সরানো হয়েছে",
+    "summaryDeleted_other": "{{count}}টি ডিস্ক থেকে সরানো হয়েছে",
+    "summaryMissing_one": "{{count}}টি ফোল্ডার পাওয়া যায়নি",
+    "summaryMissing_other": "{{count}}টি ফোল্ডার পাওয়া যায়নি",
+    "resumeAnytime": "যেকোনো সময় আবার শুরু করতে পারেন।",
+    "cancel": "ব্যাকআপ বাতিল করুন",
+    "dismiss": "বাদ দিন"
+  },
+  "errorBoundary": {
+    "title": "কিছু একটা সমস্যা হয়েছে",
+    "description": "একটি অপ্রত্যাশিত ত্রুটি ঘটেছে। চালিয়ে যেতে অ্যাপটি রিলোড করুন।",
+    "reload": "অ্যাপ রিলোড করুন"
+  },
+  "notFound": {
+    "title": "404 - পেজ পাওয়া যায়নি",
+    "description": "আপনি যে পেজটি খুঁজছেন সেটি নেই।",
+    "goToMyDrive": "আমার ড্রাইভে যান"
+  },
+  "transfers": {
+    "active_one": "{{count}}টি ট্রান্সফার চলছে",
+    "active_other": "{{count}}টি ট্রান্সফার চলছে",
+    "complete_one": "{{count}}টি ট্রান্সফার সম্পন্ন",
+    "complete_other": "{{count}}টি ট্রান্সফার সম্পন্ন",
+    "failed_one": "{{count}}টি ট্রান্সফার ব্যর্থ",
+    "failed_other": "{{count}}টি ট্রান্সফার ব্যর্থ",
+    "pausedSummary_one": "{{count}}টি ট্রান্সফার বিরতিতে",
+    "pausedSummary_other": "{{count}}টি ট্রান্সফার বিরতিতে",
+    "downloads": "ডাউনলোড",
+    "uploads": "আপলোড",
+    "pause": "বিরতি",
+    "resume": "চালান",
+    "cancel": "ডাউনলোড বাতিল",
+    "remove": "সরান",
+    "downloading": "ডাউনলোড হচ্ছে",
+    "paused": "বিরতিতে",
+    "done": "ডাউনলোড সম্পন্ন",
+    "cancelled": "বাতিল",
+    "failedStatus": "ব্যর্থ",
+    "retry": "আবার চেষ্টা করুন",
+    "androidBatteryHint": "মিনিমাইজ থাকলেও ট্রান্সফার চালু রাখতে আনরেস্ট্রিক্টেড ব্যাটারি চালু করুন",
+    "androidAllow": "অনুমতি দিন",
+    "batchActive": "আপলোড হচ্ছে {{done}}/{{total}} ({{percent}}%)",
+    "uploadsBatchHeader": "আপলোড ({{done}}/{{total}})",
+    "moreItems": "সারিতে আরও +{{count}}টি আইটেম"
+  }
+}

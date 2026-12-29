@@ -36,7 +36,9 @@ import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { useAppLockStore } from "@/stores/appLockStore";
 
 import { cn, safeDecodeURIComponent } from "@/lib/utils";
-import { bootstrapTeleDrive, retryIndexNow } from "@/lib/telegram/bootstrap";
+import { retryIndexNow } from "@/lib/telegram/bootstrap";
+import { runManualSync } from "@/lib/sync/manualSync";
+import { toast } from "sonner";
 import { isBackupItem } from "@/lib/backup/visibility";
 import { triggerFilePicker, triggerFolderPicker } from "@/lib/upload/fileSelector";
 import { collectDroppedFilesAndFolders } from "@/lib/upload/droppedFiles";
@@ -187,12 +189,14 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
           onClick={() => {
             const fn = (window as any).__teledriveRetryIndex;
             const phone = useAuthStore.getState().phoneNumber;
-            if (typeof fn === "function" && phone) {
+            if (typeof fn === "function") {
               import("@/lib/secure/vault").then(({ getSecret, channelIdKey, VAULT_KEY_CHANNEL_ID }) =>
-                getSecret(channelIdKey(phone))
+                (phone ? getSecret(channelIdKey(phone)) : Promise.resolve(null))
                   .then((cid) => cid || getSecret(VAULT_KEY_CHANNEL_ID))
-                  .then((cid) => cid && fn(cid))
-                  .catch(() => fn(phone))
+                  .then((cid) => {
+                    if (cid) fn(cid);
+                  })
+                  .catch(() => {})
               );
             }
           }}
@@ -309,10 +313,20 @@ export default function DriveLayout() {
     useFileStore.getState().clearSelection();
   }, [actionableSidebarPaths, archiveMultiple, moveMultipleFilesOrFolders, moveMultipleToTrash, starMultiple]);
 
-  // Pull-to-refresh states
+  // Pull-to-refresh & left-edge sidebar swipe states
   const [pullProgress, setPullProgress] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [sidebarDragProgress, setSidebarDragProgress] = useState<number | null>(null);
   const touchStartRef = useRef(0);
+  const edgeSwipeRef = useRef<{
+    mode: "none" | "opening" | "closing";
+    startX: number;
+    startY: number;
+    startTime: number;
+    committed: boolean;
+  }>({ mode: "none", startX: 0, startY: 0, startTime: 0, committed: false });
+  const SIDEBAR_EDGE_PX = 28;
+  const SIDEBAR_DRAWER_WIDTH = 280;
 
   // Intercept browser/webview back button (popstate)
   useEffect(() => {
@@ -508,9 +522,24 @@ export default function DriveLayout() {
 
     const handleRefreshFiles = async () => {
       try {
-        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
+        const result = await runManualSync({ phoneNumber });
+        if (result.status === "synced") {
+          toast.success(t("indexQueue.synced", "Synced"));
+        } else if (result.status === "incomplete") {
+          toast.warning(
+            t(
+              "messages:indexLoad.bannerTitle",
+              "Drive index temporarily unavailable"
+            )
+          );
+        }
       } catch (err) {
         logger.error("Refresh failed:", err);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t("settings:account.toasts.syncFailed", "Sync failed")
+        );
       }
     };
 
@@ -551,8 +580,20 @@ export default function DriveLayout() {
   }, [archiveMultiple, moveMultipleFilesOrFolders, moveMultipleToTrash, phoneNumber, starMultiple]);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    const mainEl = e.currentTarget;
-    if (mainEl.scrollTop === 0) {
+    if (e.touches.length === 1 && isMobile && !sidebarOpen && e.touches[0].clientX <= SIDEBAR_EDGE_PX) {
+      edgeSwipeRef.current = {
+        mode: "opening",
+        startX: e.touches[0].clientX,
+        startY: e.touches[0].clientY,
+        startTime: Date.now(),
+        committed: false,
+      };
+      touchStartRef.current = 0;
+      return;
+    }
+    edgeSwipeRef.current.mode = "none";
+    const main = e.currentTarget;
+    if (main.scrollTop === 0) {
       touchStartRef.current = e.touches[0].clientY;
     } else {
       touchStartRef.current = 0;
@@ -560,6 +601,27 @@ export default function DriveLayout() {
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
+    const swipe = edgeSwipeRef.current;
+    if (swipe.mode === "opening" && e.touches.length === 1) {
+      const dx = e.touches[0].clientX - swipe.startX;
+      const dy = e.touches[0].clientY - swipe.startY;
+      if (!swipe.committed) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+          swipe.mode = "none";
+          return;
+        }
+        if (dx > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+          swipe.committed = true;
+        } else {
+          return;
+        }
+      }
+      if (e.cancelable) e.preventDefault();
+      const progress = Math.max(0, Math.min(1, dx / SIDEBAR_DRAWER_WIDTH));
+      setSidebarDragProgress(progress);
+      return;
+    }
+
     if (touchStartRef.current === 0 || isRefreshing) return;
     const currentY = e.touches[0].clientY;
     const deltaY = currentY - touchStartRef.current;
@@ -574,7 +636,25 @@ export default function DriveLayout() {
     }
   };
 
-  const handleTouchEnd = async () => {
+  const handleTouchEnd = async (e: React.TouchEvent) => {
+    const swipe = edgeSwipeRef.current;
+    if (swipe.mode === "opening") {
+      const committed = swipe.committed;
+      swipe.mode = "none";
+      swipe.committed = false;
+      setSidebarDragProgress(null);
+      if (committed) {
+        const endX = e.changedTouches?.[0]?.clientX ?? swipe.startX;
+        const dx = endX - swipe.startX;
+        const dt = Math.max(1, Date.now() - swipe.startTime);
+        const velocity = dx / dt;
+        if (dx > SIDEBAR_DRAWER_WIDTH * 0.3 || velocity > 0.35) {
+          setSidebarOpen(true);
+        }
+      }
+      return;
+    }
+
     if (touchStartRef.current === 0 || isRefreshing) return;
     touchStartRef.current = 0;
     
@@ -582,9 +662,24 @@ export default function DriveLayout() {
       setIsRefreshing(true);
       setPullProgress(100);
       try {
-        await bootstrapTeleDrive(undefined, phoneNumber ?? "");
+        const result = await runManualSync({ phoneNumber });
+        if (result.status === "synced") {
+          toast.success(t("indexQueue.synced", "Synced"));
+        } else if (result.status === "incomplete") {
+          toast.warning(
+            t(
+              "messages:indexLoad.bannerTitle",
+              "Drive index temporarily unavailable"
+            )
+          );
+        }
       } catch (err) {
         logger.error("Failed to refresh:", err);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : t("settings:account.toasts.syncFailed", "Sync failed")
+        );
       } finally {
         setIsRefreshing(false);
         setPullProgress(0);
@@ -732,12 +827,20 @@ export default function DriveLayout() {
     return items;
   }, [archivedCount, starredCount, totalCount, trashCount, backupCount, isPro, t]);
 
-  const mobileNavTabs = useMemo(() => [
-    { label: t("nav.myDrive"), icon: HardDrive, path: "/drive/my-drive" },
-    { label: t("nav.starred"), icon: Star, path: "/drive/starred" },
-    { label: t("nav.recent"), icon: Clock, path: "/drive/recent" },
-    { label: t("nav.settings"), icon: Settings, path: "/settings" },
-  ], [t]);
+  const mobileNavTabs = useMemo(() => {
+    const tabs = [
+      { label: t("nav.myDrive"), icon: HardDrive, path: "/drive/my-drive" },
+    ];
+    if (isPro) {
+      tabs.push({ label: t("nav.backups"), icon: Shield, path: "/drive/backups" });
+    }
+    tabs.push(
+      { label: t("nav.starred"), icon: Star, path: "/drive/starred" },
+      { label: t("nav.recent"), icon: Clock, path: "/drive/recent" },
+      { label: t("nav.settings"), icon: Settings, path: "/settings" },
+    );
+    return tabs;
+  }, [isPro, t]);
 
   // Derive the current page label for the mobile header title
   const currentPageTitle = useMemo(() => {
@@ -817,6 +920,54 @@ export default function DriveLayout() {
                   <SheetContent
                     side="left"
                     showCloseButton={false}
+                    onTouchStart={(e) => {
+                      if (e.touches.length !== 1) return;
+                      edgeSwipeRef.current = {
+                        mode: "closing",
+                        startX: e.touches[0].clientX,
+                        startY: e.touches[0].clientY,
+                        startTime: Date.now(),
+                        committed: false,
+                      };
+                    }}
+                    onTouchMove={(e) => {
+                      const swipe = edgeSwipeRef.current;
+                      if (swipe.mode !== "closing" || e.touches.length !== 1) return;
+                      const dx = e.touches[0].clientX - swipe.startX;
+                      const dy = e.touches[0].clientY - swipe.startY;
+                      if (!swipe.committed) {
+                        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+                          swipe.mode = "none";
+                          return;
+                        }
+                        if (dx < -8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+                          swipe.committed = true;
+                        } else {
+                          return;
+                        }
+                      }
+                      const clamped = Math.max(-SIDEBAR_DRAWER_WIDTH, Math.min(0, dx));
+                      e.currentTarget.style.transition = "none";
+                      e.currentTarget.style.transform = `translate3d(${clamped}px, 0, 0)`;
+                    }}
+                    onTouchEnd={(e) => {
+                      const swipe = edgeSwipeRef.current;
+                      if (swipe.mode !== "closing") return;
+                      const committed = swipe.committed;
+                      swipe.mode = "none";
+                      swipe.committed = false;
+                      e.currentTarget.style.transition = "";
+                      e.currentTarget.style.transform = "";
+                      if (committed) {
+                        const endX = e.changedTouches?.[0]?.clientX ?? swipe.startX;
+                        const dx = endX - swipe.startX;
+                        const dt = Math.max(1, Date.now() - swipe.startTime);
+                        const velocity = dx / dt;
+                        if (dx < -SIDEBAR_DRAWER_WIDTH * 0.25 || velocity < -0.35) {
+                          setSidebarOpen(false);
+                        }
+                      }
+                    }}
                     className="w-[280px] max-w-[82vw] p-0 pt-[var(--safe-area-top,0px)] bg-background flex flex-col border-r border-slate-200/60 dark:border-white/[0.04]"
                   >
                     <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200/50 dark:border-white/[0.04]">
@@ -856,7 +1007,8 @@ export default function DriveLayout() {
                   className="flex-1 min-w-0 flex items-center text-left text-xs sm:text-sm text-[#444746] dark:text-[#8e918f] font-normal truncate cursor-pointer select-none"
                 >
                   <span className="truncate">
-                    {location.pathname.startsWith("/drive/folder/")
+                    {location.pathname.startsWith("/drive/folder/") ||
+                    location.pathname.startsWith("/drive/backups")
                       ? currentPageTitle
                       : t("search.placeholder", "Search in Drive")}
                   </span>
@@ -1040,13 +1192,14 @@ export default function DriveLayout() {
             const Icon = item.icon;
             const isActive =
               location.pathname === item.path ||
-              (item.path === "/drive/my-drive" && location.pathname.startsWith("/drive/folder/"));
+              (item.path === "/drive/my-drive" && location.pathname.startsWith("/drive/folder/")) ||
+              (item.path === "/drive/backups" && location.pathname.startsWith("/drive/backups"));
             return (
               <Link
                 key={item.label}
                 to={item.path}
                 className={cn(
-                  "flex flex-col items-center justify-center flex-1 max-w-[80px] h-full transition-colors cursor-pointer",
+                  "flex flex-col items-center justify-center flex-1 max-w-[76px] min-w-0 h-full transition-colors cursor-pointer",
                   isActive
                     ? "text-[#0b57d0] dark:text-[#a8c7fa] font-semibold"
                     : "text-[#444746] dark:text-[#c4c7c5]"
@@ -1054,13 +1207,13 @@ export default function DriveLayout() {
               >
                 <div
                   className={cn(
-                    "px-3.5 sm:px-4.5 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
+                    "px-2.5 sm:px-4.5 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
                     isActive && "bg-[#c2e7ff] dark:bg-[#004a77]"
                   )}
                 >
                   <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
                 </div>
-                <span className="text-[11px] font-medium tracking-tight truncate max-w-[72px] text-center">
+                <span className="text-[11px] font-medium tracking-tight truncate max-w-[68px] text-center">
                   {item.label}
                 </span>
               </Link>
@@ -1148,6 +1301,49 @@ export default function DriveLayout() {
         </DialogContent>
       </Dialog>
       <RecoveryDialog />
+      {isMobile && !sidebarOpen && sidebarDragProgress !== null && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 pointer-events-none"
+        >
+          <div
+            className="absolute inset-0 bg-black"
+            style={{ opacity: sidebarDragProgress * 0.45 }}
+          />
+          <div
+            className="absolute top-0 bottom-0 left-0 w-[280px] max-w-[82vw] bg-background border-r border-slate-200/60 dark:border-white/[0.06] shadow-2xl pt-[var(--safe-area-top,0px)] flex flex-col will-change-transform"
+            style={{
+              transform: `translate3d(${(sidebarDragProgress - 1) * SIDEBAR_DRAWER_WIDTH}px, 0, 0)`,
+            }}
+          >
+            <div className="px-5 py-3.5 flex items-center gap-2.5 border-b border-slate-200/50 dark:border-white/[0.04]">
+              <img
+                src="/teledrive.png"
+                alt={t("logoAlt")}
+                className="h-8 w-8 object-contain shrink-0"
+              />
+              <span className="text-xl font-bold tracking-tight text-foreground">
+                TeleDrive
+              </span>
+            </div>
+            <DriveSidebar
+              navItems={navItems}
+              formattedUsedSize={formattedUsedSize}
+              isMobile={isMobile}
+              isTouchInput={isTouchInput}
+              setSidebarOpen={setSidebarOpen}
+              draggedItemIds={draggedItemIds}
+              actionableSidebarPaths={actionableSidebarPaths}
+              sidebarDragOverPath={sidebarDragOverPath}
+              setSidebarDragOverPath={setSidebarDragOverPath}
+              handleSidebarDragOver={handleSidebarDragOver}
+              handleSidebarDragEnter={handleSidebarDragEnter}
+              handleSidebarDragLeave={handleSidebarDragLeave}
+              handleSidebarDrop={handleSidebarDrop}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

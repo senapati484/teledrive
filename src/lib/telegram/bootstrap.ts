@@ -47,6 +47,25 @@ import {
 } from "../storage/tombstones";
 import i18n from "@/i18n";
 
+const GET_MESSAGES_ID_BATCH = 100;
+
+async function fetchLiveMessageIds(
+  client: ReturnType<typeof getClient>,
+  channelId: string,
+  ids: number[],
+): Promise<Set<number>> {
+  const live = new Set<number>();
+  for (let i = 0; i < ids.length; i += GET_MESSAGES_ID_BATCH) {
+    const batch = ids.slice(i, i + GET_MESSAGES_ID_BATCH);
+    const messages = await client.getMessages(channelId, { ids: batch });
+    for (const message of messages ?? []) {
+      const id = Number((message as { id?: unknown })?.id);
+      if (Number.isFinite(id) && id > 0) live.add(id);
+    }
+  }
+  return live;
+}
+
 /**
  * Retry Telegram document deletion for local tombstones whose background
  * cleanup failed earlier (crash, FLOOD_WAIT, network). Tombstones keep the
@@ -508,15 +527,9 @@ async function bootstrapTeleDriveInner(
     // and collapse same-path duplicates. Running it before the scan lets the
     // scan re-add an old id that the manifest already replaced.
     try {
-      const manifest = await ensureManifest(channelId, async (ids) => {
-        const messages = await client.getMessages(channelId, { ids });
-        const live = new Set<number>();
-        for (const message of messages ?? []) {
-          const id = Number((message as { id?: unknown })?.id);
-          if (Number.isFinite(id) && id > 0) live.add(id);
-        }
-        return live;
-      });
+      const manifest = await ensureManifest(channelId, (ids) =>
+        fetchLiveMessageIds(client, channelId, ids),
+      );
       const current = useFileStore.getState().files;
       const reconciled = filterSupersededBackupFiles(manifest, current);
       if (reconciled.changed) {
@@ -546,9 +559,10 @@ async function bootstrapTeleDriveInner(
         .filter((id: number) => Number.isFinite(id) && id > 0);
       if (observedIds.length > 0) {
         const maxId = observedIds.reduce((a: number, b: number) => Math.max(a, b), 0);
-        useFileStore.getState().setLastIndexMsgId(maxId);
+        const nextHighWater = Math.max(useFileStore.getState().lastIndexMsgId, maxId);
+        useFileStore.getState().setLastIndexMsgId(nextHighWater);
         await invoke("log_vault_state", {
-          state: `BOOTSTRAP_LAST_INDEX_MSG_ID set=${maxId}`,
+          state: `BOOTSTRAP_LAST_INDEX_MSG_ID set=${nextHighWater}`,
         }).catch(() => {});
       }
     } catch (cursorErr) {
@@ -650,16 +664,9 @@ async function mergeBackupManifestSync(
   // gates on the same sentinel and we want consistent behavior.
   let manifest;
   try {
-    manifest = await ensureManifest(channelId, async (ids) => {
-      const client = getClient();
-      const messages = await client.getMessages(channelId, { ids });
-      const live = new Set<number>();
-      for (const message of messages ?? []) {
-        const id = Number((message as { id?: unknown })?.id);
-        if (Number.isFinite(id) && id > 0) live.add(id);
-      }
-      return live;
-    });
+    manifest = await ensureManifest(channelId, (ids) =>
+      fetchLiveMessageIds(getClient(), channelId, ids),
+    );
   } catch (err) {
     logger.warn("[bootstrap] manifest load threw; skipping merge:", err);
     return { files: existingFiles, changed: false };

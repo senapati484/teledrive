@@ -21,10 +21,17 @@ import { useFileStore } from "@/stores/fileStore";
 import { useLicenseStore } from "@/stores/licenseStore";
 import { useUIStore } from "@/stores/uiStore";
 import {
+  runSyncTickOnce,
   setRemoteSyncInterval,
   startRemoteSync,
   stopRemoteSync,
 } from "@/lib/sync/remoteSync";
+import {
+  startRealtimeChannelSync,
+  stopRealtimeChannelSync,
+} from "@/lib/sync/realtimeListener";
+import { bootstrapTeleDrive } from "@/lib/telegram/bootstrap";
+import { restoreSession } from "@/lib/telegram/restoreSession";
 import {
   applyIntervalChange,
   BACKUP_ON_CHANGE,
@@ -34,6 +41,7 @@ import {
 } from "@/lib/backup/scheduler";
 import { watchBackupFolders } from "@/lib/backup/watch";
 import { getStorageChannelId } from "@/lib/telegram/channelManager";
+import { initMemoryGuard } from "@/lib/runtime/memoryGuard";
 
 export default function RemoteSyncOrchestrator(): null {
   const { pathname } = useLocation();
@@ -50,6 +58,12 @@ export default function RemoteSyncOrchestrator(): null {
   useEffect(() => {
     setRemoteSyncInterval(syncIntervalMs);
   }, [syncIntervalMs]);
+
+  // Effect 0 — listen for Android low-memory callbacks so thumbnail caches
+  // drop immediately when the OS requests memory pressure relief.
+  useEffect(() => {
+    return initMemoryGuard();
+  }, []);
 
   // Effect 1 — bootstrap listener for backup ticks. Runs once on mount,
   // tears down on unmount.
@@ -96,12 +110,30 @@ export default function RemoteSyncOrchestrator(): null {
       indexLoadState !== "ready" ||
       !bootstrapComplete
     ) {
+      stopRealtimeChannelSync();
       stopRemoteSync();
       return;
     }
 
     let cancelled = false;
     let retryHandle: ReturnType<typeof setTimeout> | null = null;
+    let lastWakeSyncAt = 0;
+
+    async function runWakeSync(): Promise<void> {
+      if (cancelled) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastWakeSyncAt < 3_000) return;
+      lastWakeSyncAt = now;
+      try {
+        const phone = useAuthStore.getState().phoneNumber;
+        const channelId = await getStorageChannelId(phone);
+        if (cancelled || !channelId) return;
+        await runSyncTickOnce(channelId);
+      } catch (err) {
+        logger.debug("[RemoteSyncOrchestrator] wake sync skipped:", err);
+      }
+    }
 
     async function tryStart(): Promise<void> {
       if (cancelled) return;
@@ -111,6 +143,7 @@ export default function RemoteSyncOrchestrator(): null {
         if (cancelled) return;
         if (channelId) {
           startRemoteSync(channelId, useUIStore.getState().syncIntervalMs);
+          startRealtimeChannelSync(channelId);
         } else {
           retryHandle = setTimeout(tryStart, 5000);
         }
@@ -125,12 +158,71 @@ export default function RemoteSyncOrchestrator(): null {
 
     void tryStart();
 
+    // Immediately pull changes from other devices when resuming the mobile app,
+    // regaining window focus, or coming back online (WebView throttles timers).
+    const onWake = () => {
+      if (useUIStore.getState().syncIntervalMs <= 0) return;
+      void runWakeSync();
+    };
+    window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
+    document.addEventListener("visibilitychange", onWake);
+
     return () => {
       cancelled = true;
       if (retryHandle) clearTimeout(retryHandle);
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+      stopRealtimeChannelSync();
       stopRemoteSync();
     };
   }, [isAuthenticated, pathname, indexLoadState, bootstrapComplete]);
+
+  // Effect 3c — recover from an offline launch (restoreSession kept the session
+  // but returned false because of a transient network failure, leaving
+  // indexLoadState stuck in "loading"). Retry on reconnect or app foreground.
+  useEffect(() => {
+    if (!isAuthenticated || pathname === "/auth" || indexLoadState !== "loading") {
+      return;
+    }
+    let cancelled = false;
+    let inFlight = false;
+    let lastAttemptAt = 0;
+
+    const retryOfflineBootstrap = () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastAttemptAt < 5_000) return;
+      lastAttemptAt = now;
+      inFlight = true;
+      void (async () => {
+        try {
+          const phone = useAuthStore.getState().phoneNumber ?? "";
+          const restored = await restoreSession();
+          if (!cancelled && restored) {
+            await bootstrapTeleDrive(undefined, phone);
+          }
+        } catch (err) {
+          logger.debug("[RemoteSyncOrchestrator] offline bootstrap retry failed:", err);
+        } finally {
+          inFlight = false;
+        }
+      })();
+    };
+
+    window.addEventListener("online", retryOfflineBootstrap);
+    window.addEventListener("focus", retryOfflineBootstrap);
+    document.addEventListener("visibilitychange", retryOfflineBootstrap);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", retryOfflineBootstrap);
+      window.removeEventListener("focus", retryOfflineBootstrap);
+      document.removeEventListener("visibilitychange", retryOfflineBootstrap);
+    };
+  }, [isAuthenticated, pathname, indexLoadState]);
 
   // Effect 3b — resume uploads that were queued while discovery was still
   // loading or incomplete. processQueue leaves them pending by design.

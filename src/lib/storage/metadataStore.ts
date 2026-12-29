@@ -650,6 +650,8 @@ export type DiscoveryResult =
       savedAt: number;
       format: 1 | 2;
       chunks: ParsedIndexChunk[];
+      /** True when chunk 0 is confirmed present in Telegram's pinned filter. */
+      chunk0Pinned?: boolean;
     }
   | { status: "incomplete"; reason: DiscoveryIncompleteReason };
 
@@ -664,9 +666,12 @@ function mergeChunkFiles(chunks: ParsedIndexChunk[]): TeleFile[] {
 function readyFromChunks(
   chunks: ParsedIndexChunk[],
   texts: Map<number, string>,
-  format: 1 | 2
+  format: 1 | 2,
+  pinnedIds?: Set<number>
 ): DiscoveryResult {
   const ordered = [...chunks].sort((a, b) => a.chunkIndex - b.chunkIndex);
+  const chunk0Pinned =
+    ordered.length > 0 && pinnedIds ? pinnedIds.has(ordered[0].msgId) : undefined;
   return {
     status: "ready",
     files: mergeChunkFiles(ordered),
@@ -675,6 +680,7 @@ function readyFromChunks(
     savedAt: epochTimestamp(ordered),
     format,
     chunks: ordered,
+    ...(chunk0Pinned !== undefined ? { chunk0Pinned } : {}),
   };
 }
 
@@ -683,19 +689,56 @@ function messageTextOf(msg: any): string {
   return typeof text === "string" ? text : "";
 }
 
-const INITIAL_FETCH_TIMEOUT_MS = 5000;
-const MANIFEST_FETCH_TIMEOUT_MS = 5000;
-const SEARCH_BUDGET_MS = 15_000;
-const HISTORY_BUDGET_MS = 30_000;
+const INITIAL_FETCH_TIMEOUT_MS = 10_000;
+const MANIFEST_FETCH_TIMEOUT_MS = 12_000;
+const SEARCH_BUDGET_MS = 25_000;
+const HISTORY_BUDGET_MS = 60_000;
 const SEARCH_MAX_PAGES = 20;
 const HISTORY_MAX_MESSAGES = 10_000;
 const MAX_MANIFEST_ATTEMPTS = 3;
+const MAX_MANIFEST_FETCH_ROUNDS = 3;
+
+const PINNED_MAX_PAGES = 5;
+
+async function fetchPinnedMessagesPaginated(
+  client: ReturnType<typeof getClient>,
+  peer: any
+): Promise<any[]> {
+  const all: any[] = [];
+  const seen = new Set<number>();
+  let offsetId = 0;
+  for (let page = 0; page < PINNED_MAX_PAGES; page++) {
+    const batch = await withTimeout(
+      client.getMessages(peer, {
+        filter: new Api.InputMessagesFilterPinned(),
+        limit: 100,
+        ...(offsetId > 0 ? { offsetId } : {}),
+      }),
+      INITIAL_FETCH_TIMEOUT_MS,
+      "client.getMessages(pinned)"
+    );
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    let oldest = offsetId;
+    let added = 0;
+    for (const msg of batch) {
+      const id = Number(msg?.id);
+      if (!Number.isFinite(id) || id <= 0 || seen.has(id)) continue;
+      seen.add(id);
+      all.push(msg);
+      added++;
+      oldest = oldest === 0 ? id : Math.min(oldest, id);
+    }
+    if (batch.length < 100 || added === 0 || (offsetId > 0 && oldest >= offsetId)) break;
+    offsetId = oldest;
+  }
+  return all;
+}
 
 /**
- * Discovers the live index. Reads pinned + recent messages, then follows the
- * manifest of the newest valid v2 chunk 0, then falls back to Telegram search
- * and finally paginated history. Never writes to Telegram and never mutates
- * the store, so an incomplete result cannot damage the cached index.
+ * Discovers the live index. Reads pinned (paginated) + recent messages, then
+ * follows the manifest of the newest valid v2 chunk 0, then falls back to
+ * Telegram search and finally paginated history. Never writes to Telegram and
+ * never mutates the store, so an incomplete result cannot damage the cache.
  */
 export async function discoverIndex(channelId: string): Promise<DiscoveryResult> {
   logger.log("INDEX_DISCOVERY_START");
@@ -732,14 +775,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
   };
 
   const [pinnedRes, recentRes] = await Promise.allSettled([
-    withTimeout(
-      client.getMessages(peer, {
-        filter: new Api.InputMessagesFilterPinned(),
-        limit: 100,
-      }),
-      INITIAL_FETCH_TIMEOUT_MS,
-      "client.getMessages(pinned)"
-    ),
+    fetchPinnedMessagesPaginated(client, peer),
     withTimeout(
       client.getMessages(peer, { limit: 100 }),
       INITIAL_FETCH_TIMEOUT_MS,
@@ -749,10 +785,15 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
 
   let pinned: any[] = [];
   let recent: any[] = [];
+  const pinnedIds = new Set<number>();
   if (pinnedRes.status === "fulfilled" && Array.isArray(pinnedRes.value)) {
     pinned = pinnedRes.value;
     fetchSucceeded = true;
     addMessages(pinned);
+    for (const m of pinned) {
+      const id = Number(m?.id);
+      if (Number.isFinite(id) && id > 0) pinnedIds.add(id);
+    }
   } else if (pinnedRes.status === "rejected") {
     fetchFailed = true;
     logger.warn("[metadataStore] discoverIndex: pinned fetch failed:", pinnedRes.reason);
@@ -782,15 +823,23 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       const windowBatches = batches.slice(i, i + CHUNK_FETCH_CONCURRENCY);
       await Promise.allSettled(
         windowBatches.map(async (batch) => {
-          try {
-            const result = await withTimeout(
-              client.getMessages(peer, { ids: batch }),
-              MANIFEST_FETCH_TIMEOUT_MS,
-              "client.getMessages(ids)"
-            );
-            if (Array.isArray(result)) addMessages(result);
-          } catch (err) {
-            logger.warn("[metadataStore] discoverIndex: chunk id fetch failed:", err);
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              const result = await withTimeout(
+                client.getMessages(peer, { ids: batch }),
+                MANIFEST_FETCH_TIMEOUT_MS,
+                "client.getMessages(ids)"
+              );
+              if (Array.isArray(result)) addMessages(result);
+              break;
+            } catch (err) {
+              const isLast = attempt === 2;
+              if (isLast) {
+                logger.warn("[metadataStore] discoverIndex: chunk id fetch failed:", err);
+              } else {
+                await new Promise((r) => setTimeout(r, 800));
+              }
+            }
           }
         })
       );
@@ -821,7 +870,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
     const candidates = collectCandidates(parsed);
     const legacy = candidates.find((c): c is LegacyCandidate => c.kind === "legacy");
     if (legacy && candidates[0] === legacy) {
-      return readyFromChunks(legacy.chunks, texts, legacy.format);
+      return readyFromChunks(legacy.chunks, texts, legacy.format, pinnedIds);
     }
 
     const manifests = candidates.filter(
@@ -833,7 +882,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       const missing = candidate.ids.filter((id) => !messagesById.has(id));
       if (missing.length > 0) {
         const rounds = fetchedManifestRounds.get(candidate.chunk0.msgId) ?? 0;
-        if (rounds < 2) {
+        if (rounds < MAX_MANIFEST_FETCH_ROUNDS) {
           fetchedManifestRounds.set(candidate.chunk0.msgId, rounds + 1);
           await fetchChunkMessages(candidate.ids);
         }
@@ -848,15 +897,15 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
       if (ordered) {
         const effective = epochTimestamp(ordered);
         if (legacy && legacy.timestamp > effective) {
-          return readyFromChunks(legacy.chunks, texts, legacy.format);
+          return readyFromChunks(legacy.chunks, texts, legacy.format, pinnedIds);
         }
-        return readyFromChunks(ordered, texts, 2);
+        return readyFromChunks(ordered, texts, 2, pinnedIds);
       }
       partialManifestAt = Math.max(partialManifestAt, candidate.timestamp);
     }
 
     if (legacy && legacy.timestamp > partialManifestAt) {
-      return readyFromChunks(legacy.chunks, texts, legacy.format);
+      return readyFromChunks(legacy.chunks, texts, legacy.format, pinnedIds);
     }
     return null;
   };
@@ -1045,7 +1094,7 @@ export type IndexLoadOutcome =
  */
 export async function loadIndexOutcome(
   channelId: string,
-  options: { preserveReadyOnIncomplete?: boolean } = {},
+  options: { preserveReadyOnIncomplete?: boolean; skipHealSave?: boolean } = {},
 ): Promise<IndexLoadOutcome> {
   const result = await discoverIndex(channelId);
   const store = useFileStore.getState();
@@ -1080,7 +1129,23 @@ export async function loadIndexOutcome(
     if (maxChosenMsgId > 0) {
       store.setLastIndexMsgId(maxChosenMsgId);
     }
-    getIndexQueue(channelId).setKnownIndex(result.ids, result.texts, result.chunks);
+    getIndexQueue(channelId).setKnownIndex(
+      result.ids,
+      result.texts,
+      result.chunks,
+      result.chunk0Pinned
+    );
+    // Auto-pin an incoming unpinned live chunk 0 (e.g. written by another device)
+    // and clear stale older pinned chunk 0s so future cold starts lock onto the
+    // newest epoch immediately. Never runs during read-only background polls.
+    if (!options.skipHealSave && result.chunk0Pinned === false) {
+      const queue = getIndexQueue(channelId) as {
+        ensureChunk0Pinned?: () => Promise<boolean>;
+      };
+      if (typeof queue?.ensureChunk0Pinned === "function") {
+        void queue.ensureChunk0Pinned().catch(() => {});
+      }
+    }
   }
 
   try {
@@ -1099,10 +1164,14 @@ export async function loadIndexOutcome(
   }
 
   const visibleFiles = filterDeletedMessages(channelId, result.files);
-  const files = await healAndSave(
-    channelId,
-    collapseDuplicateFolders(dedupeByContentKey(dedupeByMessageId(visibleFiles)))
+  const deduped = collapseDuplicateFolders(
+    dedupeByContentKey(dedupeByMessageId(visibleFiles))
   );
+  // Read-only background sync polls must never write back to Telegram or race
+  // another device that is actively committing a newer epoch.
+  const files = options.skipHealSave
+    ? reconstructMissingFolders(deduped, channelId).healedFiles
+    : await healAndSave(channelId, deduped);
   return { status: "ready", files, savedAt: result.savedAt };
 }
 
@@ -1127,6 +1196,8 @@ export async function loadIndex(channelId: string): Promise<TeleFile[]> {
  * against one `getMessages({ ids })` call lets remote sync reload the
  * authoritative snapshot when another device renames, trashes, or deletes.
  */
+const REVISION_FETCH_BATCH = 100;
+
 export async function hasIndexRevisionChanged(
   channelId: string,
 ): Promise<boolean> {
@@ -1142,27 +1213,37 @@ export async function hasIndexRevisionChanged(
     return false;
   }
 
-  let messages: any[] = [];
+  const byId = new Map<number, any>();
   try {
-    messages = await withTimeout(
-      client.getMessages(peer, { ids: known.ids }),
-      5000,
-      "client.getMessages(index revision)",
-    );
+    // Telegram caps getMessages({ ids }) calls (~100-200 IDs); batch so large
+    // (>100-chunk) indexes never falsely report missing chunks and loop forever.
+    for (let i = 0; i < known.ids.length; i += REVISION_FETCH_BATCH) {
+      const batch = known.ids.slice(i, i + REVISION_FETCH_BATCH);
+      const messages = await withTimeout(
+        client.getMessages(peer, { ids: batch }),
+        5000,
+        "client.getMessages(index revision)",
+      );
+      for (const msg of messages ?? []) {
+        const id = Number(msg?.id);
+        if (Number.isFinite(id) && id > 0) byId.set(id, msg);
+      }
+    }
   } catch (err) {
     logger.warn("[metadataStore] index revision: getMessages failed:", err);
     return false;
   }
 
-  const byId = new Map<number, any>();
-  for (const msg of messages ?? []) {
-    const id = Number(msg?.id);
-    if (Number.isFinite(id) && id > 0) byId.set(id, msg);
-  }
-
   for (let i = 0; i < known.ids.length; i++) {
     const msg = byId.get(known.ids[i]);
-    if (!msg) return true; // chunk deleted / replaced by a newer epoch
+    if (
+      !msg ||
+      msg.className === "MessageEmpty" ||
+      msg._ === "messageEmpty" ||
+      msg.empty === true
+    ) {
+      return true; // chunk deleted / replaced by a newer epoch
+    }
     const text = msg.text ?? msg.message;
     const knownText = known.texts[i];
     if (typeof knownText === "string" && knownText.length > 0) {
@@ -1252,14 +1333,16 @@ export async function loadIndexIncremental(
   const chosenSet = pickCoherentIndexSet(fresh);
   if (!chosenSet) {
     // If the slice contains any index chunk (e.g. a partial multi-chunk save
-    // or a newly added chunk whose chunk 0 was edited in place), keep the
-    // cursor behind it so the next poll does not skip past unread metadata.
+    // or a newly added chunk whose chunk 0 was edited in place), OR the 200-msg
+    // window truncated older unseen messages, keep the cursor behind it so the
+    // next poll does not skip past unread metadata.
     const sawIndexChunk = fresh.some((m: any) =>
       messageTextOf(m).includes("teledrive_index")
     );
+    const truncated = msgs.length >= 200;
     return {
       files: [],
-      highestMsgId: sawIndexChunk ? sinceMsgId : highestMsgId,
+      highestMsgId: sawIndexChunk || truncated ? sinceMsgId : highestMsgId,
     };
   }
 
