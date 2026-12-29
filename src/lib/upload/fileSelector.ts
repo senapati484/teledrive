@@ -2,6 +2,10 @@ import {
   addFilesToUploadQueue,
   enqueueNativePathsForUpload,
 } from "./uploadManager";
+import {
+  isAndroidLazyPickerAvailable,
+  pickAndroidFilesLazy,
+} from "./androidLazyFile";
 import { getPlatform } from "@/lib/platform";
 import { isTauriRuntime } from "@/lib/runtime/bridge";
 import { logger } from "@/lib/logger";
@@ -31,6 +35,18 @@ export async function triggerFilePicker(): Promise<void> {
       return;
     } catch (err) {
       logger.warn("[fileSelector] Native file dialog failed, falling back to HTML input:", err);
+    }
+  }
+
+  if (isTauriRuntime() && getPlatform() === "android" && isAndroidLazyPickerAvailable()) {
+    try {
+      const picked = await pickAndroidFilesLazy();
+      if (picked.length > 0) {
+        addFilesToUploadQueue(picked);
+      }
+      return;
+    } catch (err) {
+      logger.warn("[fileSelector] Android lazy picker failed, falling back to HTML input:", err);
     }
   }
 

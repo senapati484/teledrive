@@ -37,6 +37,11 @@ import {
   saveUploadCheckpoint,
   type UploadCheckpoint,
 } from "../upload/uploadCheckpoints";
+import {
+  isAndroidLazyUploadSource,
+  readAndroidLazyChunk,
+  type AndroidLazyUploadSource,
+} from "../upload/androidLazyFile";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
 import { buildUploadCaption } from "../storage/channelFileParser";
 import type { TeleFileEncryption, TeleFileSegment } from "../types";
@@ -184,11 +189,18 @@ export async function detectAccountIsPremium(): Promise<boolean | null> {
 }
 
 async function readUploadChunk(
-  filePathOrFile: string | File,
+  filePathOrFile: string | File | AndroidLazyUploadSource,
   isPathInput: boolean,
   start: number,
   end: number
 ): Promise<Uint8Array> {
+  if (isAndroidLazyUploadSource(filePathOrFile)) {
+    return await readAndroidLazyChunk(
+      filePathOrFile.androidLazyId,
+      start,
+      end - start
+    );
+  }
   if (isPathInput) {
     // Read the chunk via the Rust command. This bypasses the JS
     // plugin-fs scope restrictions (capability files) which would
@@ -351,7 +363,7 @@ export async function uploadFileToTelegram(
   channelId: string,
   fileName: string,
   fileSize: number,
-  filePathOrFile: string | File,
+  filePathOrFile: string | File | AndroidLazyUploadSource,
   folderPath: string = "/",
   onProgress?: UploadProgressCallback,
   onRetry?: UploadRetryCallback,

@@ -59,7 +59,8 @@ export interface TeleFile {
 export interface SelectedFile {
   name: string;
   size: number;
-  path: string;
+  path?: string;
+  androidLazyId?: string;
   data?: Uint8Array;
   type: string;
 }
