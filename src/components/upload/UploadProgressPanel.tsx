@@ -717,12 +717,15 @@ export function UploadProgressPanel() {
                       <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f] tabular-nums">
                         {(item.status === "uploading" || item.status === "paused") &&
                         item.uploadedBytes !== undefined &&
-                        item.uploadedBytes > 0 ? (
+                        item.uploadedBytes > 0 &&
+                        item.size > 0 ? (
                           <span>
                             {formatBytes(item.uploadedBytes)}
                             <span className="text-[#c4c7c5] dark:text-[#5f6368] mx-1">/</span>
                             {formatBytes(item.size)}
                           </span>
+                        ) : item.size < 0 ? (
+                          <span>{t("upload.preparing", "Preparing…")}</span>
                         ) : (
                           <span>{formatBytes(item.size)}</span>
                         )}
