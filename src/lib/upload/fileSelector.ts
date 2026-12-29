@@ -12,6 +12,28 @@ import { logger } from "@/lib/logger";
  * treat it as a trusted, connected DOM element without dismissing it prematurely.
  */
 export async function triggerFilePicker(): Promise<void> {
+  if (isTauriRuntime() && getPlatform() === "desktop") {
+    try {
+      const { open: tauriOpenDialog } = await import("@tauri-apps/plugin-dialog");
+      const selected = await tauriOpenDialog({
+        directory: false,
+        multiple: true,
+      });
+      if (!selected) {
+        return;
+      }
+      const paths = (Array.isArray(selected) ? selected : [selected]).filter(
+        (p): p is string => typeof p === "string" && p.trim().length > 0
+      );
+      if (paths.length > 0) {
+        await enqueueNativePathsForUpload(paths);
+      }
+      return;
+    } catch (err) {
+      logger.warn("[fileSelector] Native file dialog failed, falling back to HTML input:", err);
+    }
+  }
+
   return new Promise<void>((resolve) => {
     const input = document.createElement("input");
     input.type = "file";

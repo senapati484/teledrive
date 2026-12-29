@@ -257,4 +257,41 @@ describe("uploadFileToTelegram pause, resume, and cancel (#242 item 5)", () => {
     expect(useFileStore.getState().uploadQueue.find((u) => u.id === "u2")).toBeUndefined();
     expect(useFileStore.getState().uploadQueue.find((u) => u.id === "u3")?.status).toBe("done");
   });
+
+  it("uploads chunk 0 before thumbPromise resolves and awaits it only before sendFile", async () => {
+    const payload = new Uint8Array(64 * 1024);
+    const fakeFile = new File([payload], "photo.jpg", { type: "image/jpeg" });
+
+    let resolveThumb!: (bytes: Uint8Array | null) => void;
+    const thumbPromise = new Promise<Uint8Array | null>((resolve) => {
+      resolveThumb = resolve;
+    });
+
+    const events: string[] = [];
+    invokeMock.mockImplementation(async () => {
+      events.push("chunk");
+      // Resolve thumbnail only after chunk 0 has already been sent!
+      resolveThumb(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]));
+      return true;
+    });
+    sendFileMock.mockImplementation(async (_peer: any, opts: any) => {
+      events.push(opts?.thumb ? "sendFile:withThumb" : "sendFile:noThumb");
+      return { id: 902 };
+    });
+
+    await uploadFileToTelegram(
+      "-100123",
+      "photo.jpg",
+      payload.length,
+      fakeFile,
+      "/",
+      undefined,
+      undefined,
+      false,
+      null,
+      { thumbPromise }
+    );
+
+    expect(events).toEqual(["chunk", "sendFile:withThumb"]);
+  });
 });

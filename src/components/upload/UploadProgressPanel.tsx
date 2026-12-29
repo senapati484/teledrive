@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { logger } from "@/lib/logger";
 import { useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
@@ -115,71 +115,139 @@ export function UploadProgressPanel() {
     }
   }, [uploadQueue.length, downloads.length]);
 
+  const stats = useMemo(() => {
+    let uploadingCount = 0;
+    let uploadPendingCount = 0;
+    let uploadPausedCount = 0;
+    let uploadDone = 0;
+    let uploadError = 0;
+    let uploadCancelled = 0;
+    let progressSum = 0;
+
+    const uploadingRows: typeof uploadQueue = [];
+    const pausedRows: typeof uploadQueue = [];
+    const errorRows: typeof uploadQueue = [];
+    const pendingRows: typeof uploadQueue = [];
+    const doneRows: typeof uploadQueue = [];
+
+    for (let i = 0; i < uploadQueue.length; i++) {
+      const item = uploadQueue[i];
+      if (item.status === "done") {
+        uploadDone++;
+        progressSum += 100;
+        doneRows.push(item);
+      } else {
+        progressSum += item.progress;
+        if (item.status === "uploading") {
+          uploadingCount++;
+          uploadingRows.push(item);
+        } else if (item.status === "pending") {
+          uploadPendingCount++;
+          pendingRows.push(item);
+        } else if (item.status === "paused") {
+          uploadPausedCount++;
+          pausedRows.push(item);
+        } else if (item.status === "error") {
+          uploadError++;
+          errorRows.push(item);
+        } else if (item.status === "cancelled") {
+          uploadCancelled++;
+        }
+      }
+    }
+
+    let downloadActiveCount = 0;
+    let downloadPausedCount = 0;
+    let downloadDone = 0;
+    let downloadError = 0;
+    let downloadCancelled = 0;
+
+    for (let i = 0; i < downloads.length; i++) {
+      const item = downloads[i];
+      if (item.status === "done") {
+        downloadDone++;
+        progressSum += 100;
+      } else {
+        progressSum += item.progress;
+        if (item.status === "downloading" || item.status === "saving") {
+          downloadActiveCount++;
+        } else if (item.status === "paused") {
+          downloadPausedCount++;
+        } else if (item.status === "error") {
+          downloadError++;
+        } else if (item.status === "cancelled") {
+          downloadCancelled++;
+        }
+      }
+    }
+
+    const totalCount = uploadQueue.length + downloads.length;
+    const activeCount = uploadingCount + downloadActiveCount;
+    const pausedCount = uploadPausedCount + downloadPausedCount;
+    const doneCount = uploadDone + downloadDone;
+    const errorCount = uploadError + downloadError;
+    const hasActiveDownloads = downloadActiveCount + downloadPausedCount > 0;
+    const isAllFinished =
+      pausedCount === 0 &&
+      uploadPendingCount === 0 &&
+      activeCount === 0 &&
+      doneCount + errorCount + uploadCancelled + downloadCancelled === totalCount;
+    const overallProgressPercent = totalCount > 0 ? Math.round(progressSum / totalCount) : 0;
+
+    const MAX_VISIBLE_UPLOAD_ROWS = 60;
+    const prioritized = [
+      ...uploadingRows,
+      ...pausedRows,
+      ...errorRows,
+      ...pendingRows,
+      ...doneRows,
+    ];
+    const visibleUploads = prioritized.slice(0, MAX_VISIBLE_UPLOAD_ROWS);
+    const hiddenUploadCount = Math.max(0, prioritized.length - visibleUploads.length);
+
+    return {
+      uploadingCount,
+      uploadPendingCount,
+      uploadPausedCount,
+      uploadDone,
+      uploadError,
+      activeCount,
+      pausedCount,
+      doneCount,
+      errorCount,
+      totalCount,
+      hasActiveDownloads,
+      isAllFinished,
+      overallProgressPercent,
+      visibleUploads,
+      hiddenUploadCount,
+    };
+  }, [uploadQueue, downloads]);
+
   if (!isVisible || (uploadQueue.length === 0 && downloads.length === 0)) {
     return null;
   }
 
-  const uploadingCount = uploadQueue.filter(
-    (item) => item.status === "uploading"
-  ).length;
-  const uploadPendingCount = uploadQueue.filter(
-    (item) => item.status === "pending"
-  ).length;
-  const uploadPausedCount = uploadQueue.filter(
-    (item) => item.status === "paused"
-  ).length;
-  const activeDownloads = downloads.filter(
-    (item) =>
-      item.status === "downloading" ||
-      item.status === "paused" ||
-      item.status === "saving"
-  );
-  const uploadDone = uploadQueue.filter((item) => item.status === "done").length;
-  const uploadError = uploadQueue.filter(
-    (item) => item.status === "error"
-  ).length;
-  const downloadDone = downloads.filter((item) => item.status === "done").length;
-  const downloadError = downloads.filter(
-    (item) => item.status === "error"
-  ).length;
-
-  const activeCount =
-    uploadingCount +
-    downloads.filter(
-      (item) => item.status === "downloading" || item.status === "saving"
-    ).length;
-  const pausedCount =
-    uploadPausedCount +
-    downloads.filter((item) => item.status === "paused").length;
-  const doneCount = uploadDone + downloadDone;
-  const errorCount = uploadError + downloadError;
-  const totalCount = uploadQueue.length + downloads.length;
-
-  const isAllFinished =
-    pausedCount === 0 &&
-    uploadPendingCount === 0 &&
-    activeCount === 0 &&
-    doneCount +
-      errorCount +
-      uploadQueue.filter((item) => item.status === "cancelled").length +
-      downloads.filter((item) => item.status === "cancelled").length ===
-      totalCount;
-
-  const progressItems = [
-    ...uploadQueue.map((item) => (item.status === "done" ? 100 : item.progress)),
-    ...downloads.map((item) =>
-      item.status === "done" ? 100 : item.progress
-    ),
-  ];
-  const overallProgressPercent = progressItems.length
-    ? Math.round(
-        progressItems.reduce((acc, value) => acc + value, 0) /
-          progressItems.length
-      )
-    : 0;
+  const {
+    uploadingCount,
+    uploadPendingCount,
+    uploadPausedCount,
+    uploadDone,
+    uploadError,
+    activeCount,
+    pausedCount,
+    doneCount,
+    errorCount,
+    totalCount,
+    hasActiveDownloads,
+    isAllFinished,
+    overallProgressPercent,
+    visibleUploads,
+    hiddenUploadCount,
+  } = stats;
 
   const handleClose = () => {
-    const hasActive = activeCount > 0 || activeDownloads.length > 0 || uploadPausedCount > 0;
+    const hasActive = activeCount > 0 || hasActiveDownloads || uploadPausedCount > 0;
     clearQueue();
     clearFinishedDownloads();
     if (!hasActive) setIsVisible(false);
@@ -474,16 +542,6 @@ export function UploadProgressPanel() {
           })}
 
           {uploadQueue.length > 0 && (() => {
-            const MAX_VISIBLE_UPLOAD_ROWS = 60;
-            const prioritized = [
-              ...uploadQueue.filter((i) => i.status === "uploading"),
-              ...uploadQueue.filter((i) => i.status === "paused"),
-              ...uploadQueue.filter((i) => i.status === "error"),
-              ...uploadQueue.filter((i) => i.status === "pending"),
-              ...uploadQueue.filter((i) => i.status === "done"),
-            ];
-            const visibleUploads = prioritized.slice(0, MAX_VISIBLE_UPLOAD_ROWS);
-            const hiddenUploadCount = Math.max(0, prioritized.length - visibleUploads.length);
             const canPauseAll = uploadingCount + uploadPendingCount > 0;
             const canResumeAll = uploadPausedCount > 0;
             return (

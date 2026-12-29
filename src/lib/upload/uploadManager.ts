@@ -117,6 +117,112 @@ export function getMimeFromExtension(fileName: string): string {
 let uploadCommitChain = Promise.resolve();
 let indexSaveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let activeSavingChannelId: string | null = null;
+let lastCacheFlushAtMs = 0;
+
+const CACHE_FLUSH_THROTTLE_MS = 2000;
+const CHANNEL_ID_CACHE_TTL_MS = 15_000;
+const BATCH_TOAST_THRESHOLD = 5;
+const MAX_CONCURRENT_UPLOAD_THUMBS = 2;
+
+let cachedChannelEntry: { phoneKey: string; channelId: string; atMs: number } | null = null;
+let activeUploadThumbWorkers = 0;
+const pendingUploadThumbTasks: Array<() => void> = [];
+
+function logVaultStateAsync(state: string): void {
+  void invoke("log_vault_state", { state }).catch(() => {});
+}
+
+function scheduleQueueKick(): void {
+  if (typeof queueMicrotask === "function") {
+    queueMicrotask(() => {
+      void processQueue();
+    });
+  } else {
+    void Promise.resolve().then(() => {
+      void processQueue();
+    });
+  }
+}
+
+function runBoundedUploadThumbnail(
+  file: File,
+  fileName: string,
+  mimeType: string
+): Promise<Uint8Array | null> {
+  return new Promise<Uint8Array | null>((resolve) => {
+    let settled = false;
+    let started = false;
+    const finish = (bytes: Uint8Array | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(bytes);
+    };
+
+    const timer = setTimeout(() => finish(null), 3000);
+
+    const run = () => {
+      if (settled) {
+        clearTimeout(timer);
+        drainUploadThumbQueue();
+        return;
+      }
+      started = true;
+      activeUploadThumbWorkers++;
+      void generateUploadThumbnail(file, fileName, mimeType)
+        .then((bytes) => finish(bytes))
+        .catch(() => finish(null))
+        .finally(() => {
+          clearTimeout(timer);
+          activeUploadThumbWorkers = Math.max(0, activeUploadThumbWorkers - 1);
+          drainUploadThumbQueue();
+        });
+    };
+
+    pendingUploadThumbTasks.push(run);
+    drainUploadThumbQueue();
+    // If cancelled by timeout before starting, `run()` checks `settled` immediately.
+    if (!started && settled) {
+      clearTimeout(timer);
+    }
+  });
+}
+
+function drainUploadThumbQueue(): void {
+  while (
+    activeUploadThumbWorkers < MAX_CONCURRENT_UPLOAD_THUMBS &&
+    pendingUploadThumbTasks.length > 0
+  ) {
+    const next = pendingUploadThumbTasks.shift()!;
+    next();
+  }
+}
+
+async function resolveActiveChannelId(): Promise<string | null> {
+  const { phoneNumber, activeAccountId } = useAuthStore.getState();
+  const phoneKey = `${activeAccountId ?? ""}:${phoneNumber ?? "__default__"}`;
+  const now = Date.now();
+  if (
+    cachedChannelEntry &&
+    cachedChannelEntry.phoneKey === phoneKey &&
+    now - cachedChannelEntry.atMs < CHANNEL_ID_CACHE_TTL_MS
+  ) {
+    return cachedChannelEntry.channelId;
+  }
+
+  let channelId: string | null = null;
+  if (phoneNumber) {
+    channelId = await getSecret(channelIdKey(phoneNumber));
+  }
+  if (!channelId) {
+    channelId = await getSecret(VAULT_KEY_CHANNEL_ID);
+  }
+  if (channelId) {
+    cachedChannelEntry = { phoneKey, channelId, atMs: now };
+  } else {
+    cachedChannelEntry = null;
+  }
+  return channelId;
+}
 
 export function hasPendingUploadIndexSave(): boolean {
   return indexSaveDebounceTimer !== null;
@@ -163,10 +269,12 @@ export function scheduleUploadIndexSave(channelId: string, immediate = false): v
   const hasMoreUploads = uploadQueue.some((i) => i.status === "uploading" || i.status === "pending");
 
   if (immediate || !hasMoreUploads) {
+    lastCacheFlushAtMs = Date.now();
     runSave();
   } else {
     // Persist the uncommitted upload locally right away so closing/restarting
-    // or recalculating during the 1.5s debounce window never loses finished files.
+    // or recalculating during the 1.5s debounce window never loses finished files,
+    // while throttling full snapshot serialization during large batches.
     const queue = getIndexQueue(channelId) as { getKnownEpoch?: () => number };
     const baseSavedAt =
       typeof queue?.getKnownEpoch === "function" ? queue.getKnownEpoch() : 0;
@@ -175,8 +283,16 @@ export function scheduleUploadIndexSave(channelId: string, immediate = false): v
       baseSavedAt,
       at: Date.now(),
     });
-    useFileStore.getState().flushFileCacheNow();
-    indexSaveDebounceTimer = setTimeout(runSave, 1500);
+    const now = Date.now();
+    if (now - lastCacheFlushAtMs >= CACHE_FLUSH_THROTTLE_MS) {
+      lastCacheFlushAtMs = now;
+      useFileStore.getState().flushFileCacheNow();
+    }
+    indexSaveDebounceTimer = setTimeout(() => {
+      lastCacheFlushAtMs = Date.now();
+      useFileStore.getState().flushFileCacheNow();
+      runSave();
+    }, 1500);
   }
 }
 
@@ -360,9 +476,9 @@ export async function processQueue(): Promise<void> {
       return;
     }
 
-    await invoke("log_vault_state", {
-      state: `PROCESS_QUEUE: pending=${pendingItems.length} uploading=${uploadingItems.length} total=${uploadQueue.length}`
-    }).catch(() => {});
+    logVaultStateAsync(
+      `PROCESS_QUEUE: pending=${pendingItems.length} uploading=${uploadingItems.length} total=${uploadQueue.length}`
+    );
 
     // If nothing is uploading or pending, ensure any pending index save is flushed immediately!
     if (uploadingItems.length === 0 && pendingItems.length === 0 && activeSavingChannelId) {
@@ -386,21 +502,13 @@ export async function processQueue(): Promise<void> {
       return;
     }
 
-    await invoke("log_vault_state", { state: "PROCESS_QUEUE: Fetching channelId from vault..." }).catch(() => {});
     let channelId: string | null = null;
     try {
-      const { phoneNumber } = useAuthStore.getState();
-      if (phoneNumber) {
-        channelId = await getSecret(channelIdKey(phoneNumber));
-      }
-      if (!channelId) {
-        channelId = await getSecret(VAULT_KEY_CHANNEL_ID);
-      }
-      await invoke("log_vault_state", { state: `PROCESS_QUEUE: Fetched channelId = ${channelId}` }).catch(() => {});
+      channelId = await resolveActiveChannelId();
     } catch (err: any) {
-      await invoke("log_vault_state", {
-        state: `PROCESS_QUEUE_VAULT_ERR: ${err?.message || JSON.stringify(err)}`
-      }).catch(() => {});
+      logVaultStateAsync(
+        `PROCESS_QUEUE_VAULT_ERR: ${err?.message || JSON.stringify(err)}`
+      );
       isProcessing = false;
       scheduleQueueRetry();
       return;
@@ -408,7 +516,7 @@ export async function processQueue(): Promise<void> {
 
     if (!channelId) {
       toast.error(i18n.t("messages:upload.channelNotConfigured"));
-      await invoke("log_vault_state", { state: "PROCESS_QUEUE: channelId is empty/null" }).catch(() => {});
+      logVaultStateAsync("PROCESS_QUEUE: channelId is empty/null");
       isProcessing = false;
       return;
     }
@@ -435,9 +543,7 @@ export async function processQueue(): Promise<void> {
       itemsToStart.push(candidate);
     }
 
-    await invoke("log_vault_state", {
-      state: `PROCESS_QUEUE: Starting ${itemsToStart.length} uploads`
-    }).catch(() => {});
+    logVaultStateAsync(`PROCESS_QUEUE: Starting ${itemsToStart.length} uploads`);
 
     // Immediately set status to uploading to prevent double processing in concurrent processQueue calls.
     // Preserve prior progress on resumed items so the bar does not flash back to 0%.
@@ -587,15 +693,12 @@ export async function processQueue(): Promise<void> {
             }
           }
 
-          // Do not upload plaintext image/video thumbnails when E2EE mode is active,
-          // and cap thumbnail generation at 3s so backgrounded WebView media decode never stalls upload start.
-          const thumbBytes =
+          // Kick off thumbnail generation in parallel with chunk uploads (bounded to 2
+          // concurrent canvas decodes) and only await it right before client.sendFile().
+          const thumbPromise: Promise<Uint8Array | null> | undefined =
             !shouldEncrypt && !clonedZeroByte && fileSource instanceof File
-              ? await Promise.race([
-                  generateUploadThumbnail(fileSource, item.name, mimeType).catch(() => null),
-                  new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000)),
-                ])
-              : null;
+              ? runBoundedUploadThumbnail(fileSource, item.name, mimeType)
+              : undefined;
 
           const sourceKey =
             fileSource instanceof File
@@ -677,7 +780,7 @@ export async function processQueue(): Promise<void> {
                 });
               },
               wantHashInUpload,
-              thumbBytes,
+              null,
               {
                 checkpointKey,
                 allowMultiSegment: true,
@@ -688,6 +791,7 @@ export async function processQueue(): Promise<void> {
                 workerConnections: preset.workerConnections,
                 signal: control.controller.signal,
                 abortReason: () => control.reason,
+                thumbPromise,
               }
             );
 
@@ -701,8 +805,16 @@ export async function processQueue(): Promise<void> {
             }
           }
 
-          if (thumbBytes && thumbBytes.length > 0 && message?.id) {
-            void seedThumbnailCache(activeChannelId, Number(message.id), thumbBytes).catch(() => {});
+          if (thumbPromise && message?.id) {
+            const msgId = Number(message.id);
+            void thumbPromise
+              .then((bytes) => {
+                if (bytes && bytes.length > 0) {
+                  return seedThumbnailCache(activeChannelId, msgId, bytes);
+                }
+                return null;
+              })
+              .catch(() => {});
           }
 
           const newFile: TeleFile = {
@@ -754,11 +866,29 @@ export async function processQueue(): Promise<void> {
 
           updateQueueItem(item.id, { status: "done", progress: 100 });
           useSupportStore.getState().incrementUploadCount();
-          toast.success(i18n.t("messages:upload.success", { name: item.name }));
+          const currentQueueAfterDone = useFileStore.getState().uploadQueue;
+          if (currentQueueAfterDone.length <= BATCH_TOAST_THRESHOLD) {
+            toast.success(i18n.t("messages:upload.success", { name: item.name }));
+          } else {
+            const stillRemaining = currentQueueAfterDone.some(
+              (q) => q.status === "pending" || q.status === "uploading" || q.status === "paused"
+            );
+            if (!stillRemaining) {
+              const doneTotal = currentQueueAfterDone.filter((q) => q.status === "done").length;
+              if (doneTotal > 0) {
+                toast.success(
+                  i18n.t("messages:upload.batchComplete", {
+                    count: doneTotal,
+                    defaultValue: `Uploaded ${doneTotal} files`,
+                  })
+                );
+              }
+            }
+          }
 
-          await invoke("log_vault_state", {
-            state: `UPLOAD_INDEX_OK name=${item.name} files=${optimisticFiles.length}`,
-          }).catch(() => {});
+          logVaultStateAsync(
+            `UPLOAD_INDEX_OK name=${item.name} files=${optimisticFiles.length}`
+          );
           logEvent({
             type: "file.uploaded",
             payload: { name: item.name, size: Number(newFile.size) || 0 },
@@ -853,9 +983,7 @@ export function resumeUploadItem(itemId: string): boolean {
     eta: undefined,
     error: undefined,
   });
-  setTimeout(() => {
-    void processQueue();
-  }, 50);
+  scheduleQueueKick();
   return true;
 }
 
@@ -879,9 +1007,7 @@ export function cancelUploadItem(itemId: string): boolean {
   }
   removeFromQueue(itemId);
 
-  setTimeout(() => {
-    void processQueue();
-  }, 50);
+  scheduleQueueKick();
   return true;
 }
 
@@ -919,9 +1045,7 @@ export function resumeAllUploads(): number {
     return resumed > 0 ? { uploadQueue: nextQueue } : state;
   });
   if (resumed > 0) {
-    setTimeout(() => {
-      void processQueue();
-    }, 50);
+    scheduleQueueKick();
   }
   return resumed;
 }
@@ -943,9 +1067,7 @@ export function retryUploadItem(itemId: string): boolean {
     eta: undefined,
     uploadedBytes: 0,
   });
-  setTimeout(() => {
-    void processQueue();
-  }, 50);
+  scheduleQueueKick();
   return true;
 }
 
@@ -971,9 +1093,7 @@ export function retryAllFailedUploads(): number {
     return retried > 0 ? { uploadQueue: nextQueue } : state;
   });
   if (retried > 0) {
-    setTimeout(() => {
-      void processQueue();
-    }, 50);
+    scheduleQueueKick();
   }
   return retried;
 }
@@ -1232,9 +1352,6 @@ export function addFilesToUploadQueue(
 
   if (queuedItems.length > 0) {
     addManyToQueue(queuedItems);
-    // Trigger processor shortly after batch enqueue completes
-    setTimeout(() => {
-      void processQueue();
-    }, 50);
+    scheduleQueueKick();
   }
 }

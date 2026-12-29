@@ -96,21 +96,26 @@ function readEntryAsFile(entry: DropEntryLike): Promise<File | null> {
   });
 }
 
+const DROP_FILE_READ_CONCURRENCY = 8;
+
+interface PendingDropFileEntry {
+  entry: DropEntryLike;
+  relativePath?: string;
+}
+
 async function walkDropEntry(
   entry: DropEntryLike,
   parentRelPath: string,
-  out: CollectedDropTree
+  out: CollectedDropTree,
+  pendingFiles: PendingDropFileEntry[]
 ): Promise<void> {
   const relPath = parentRelPath ? `${parentRelPath}/${entry.name}` : entry.name;
 
   if (entry.isFile) {
-    const file = await readEntryAsFile(entry);
-    if (file) {
-      out.files.push({
-        file,
-        relativePath: parentRelPath ? relPath : undefined,
-      });
-    }
+    pendingFiles.push({
+      entry,
+      relativePath: parentRelPath ? relPath : undefined,
+    });
     return;
   }
 
@@ -121,8 +126,40 @@ async function walkDropEntry(
       return;
     }
     for (const child of children) {
-      await walkDropEntry(child, relPath, out);
+      await walkDropEntry(child, relPath, out, pendingFiles);
     }
+  }
+}
+
+async function resolvePendingDropFiles(
+  pendingFiles: PendingDropFileEntry[],
+  out: CollectedDropTree
+): Promise<void> {
+  if (pendingFiles.length === 0) return;
+  const resolved: Array<CollectedDropFile | null> = new Array(pendingFiles.length).fill(null);
+  let cursor = 0;
+
+  const workers = Array.from(
+    { length: Math.min(DROP_FILE_READ_CONCURRENCY, pendingFiles.length) },
+    async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= pendingFiles.length) return;
+        const item = pendingFiles[idx];
+        const file = await readEntryAsFile(item.entry);
+        if (file) {
+          resolved[idx] = {
+            file,
+            relativePath: item.relativePath,
+          };
+        }
+      }
+    }
+  );
+
+  await Promise.all(workers);
+  for (const item of resolved) {
+    if (item) out.files.push(item);
   }
 }
 
@@ -151,9 +188,11 @@ export async function collectDroppedFilesAndFolders(
   }
 
   if (entries.length > 0) {
+    const pendingFiles: PendingDropFileEntry[] = [];
     for (const entry of entries) {
-      await walkDropEntry(entry, "", result);
+      await walkDropEntry(entry, "", result, pendingFiles);
     }
+    await resolvePendingDropFiles(pendingFiles, result);
     return result;
   }
 
