@@ -79,6 +79,11 @@
 **[▶️ YouTube पर देखें: «I Turned Telegram Into Unlimited Cloud Storage»](https://youtu.be/4AiMn7HSlFg)**  
 *संपूर्ण वीडियो वॉकथ्रू: प्रत्यक्ष MTProto फ़ाइल स्ट्रीमिंग, बहु-पृष्ठ PDF व्यूअर, CSV डेटा विश्लेषण, CodeMirror 6 कोड एडिटर और स्वचालित फ़ोल्डर बैकअप।*
 
+<br/>
+
+**विषय के अनुसार त्वरित YouTube Shorts:**  
+📱 **अवलोकन:** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) · **iOS इंस्टॉल गाइड:** [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@
 - **वर्चुअल ड्राइव**: नेस्टेड फ़ोल्डर, त्वरित खोज, पसंदीदा, संग्रह और ट्रैश आपके चैनल में पिन किए गए gzip-संपीड़ित स्कीमा v3 कैटलॉग में अनुक्रमित होते हैं और IndexedDB में स्थानीय रूप से कैश किए जाते हैं।
 - **क्लाइंट-साइड गोपनीयता और सुरक्षित वॉल्ट**: स्थानीय क्रेडेंशियल एक परमाणु रस्ट कुंजी-मान वॉल्ट / टौरी स्ट्रॉन्गहोल्ड स्नैपशॉट में रहते हैं, जिसमें अपलोड की गई फ़ाइलों के लिए वैकल्पिक शून्य-ज्ञान `TDE1` PBKDF2-SHA256 + AES-256-GCM एन्क्रिप्शन शामिल है।
 - **मल्टी-अकाउंट सपोर्ट**: पूर्ण सत्र और स्थानीय वॉल्ट अलगाव के साथ कई फ़ोन नंबरों के बीच निर्बाध रूप से स्विच करें।
+
+> 📱 **त्वरित अवलोकन (Short):** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) — *बिना किसी मध्यस्थ सर्वर के सीधा MTProto स्टोरेज।*
 
 ---
 
@@ -109,7 +116,8 @@
 | **Android** | यूनिवर्सल APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | साइडलोड पैकेज (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 संपूर्ण पैकेज कैटलॉग, मिरर लिंक और चेकसम [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) या [**teledrive.space**](https://teledrive.space) पर उपलब्ध हैं।
+> 🌐 संपूर्ण पैकेज कैटलॉग, मिरर लिंक और चेकसम [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) या [**teledrive.space**](https://teledrive.space) पर उपलब्ध हैं।  
+> 📱 **iOS पर `teledrive.ipa` इंस्टॉल करना चाहते हैं?** मुफ़्त स्टेप-बाय-स्टेप Short देखें: [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Mac/Windows पर Sideloadly, Trust और Developer Mode, या SideStore + WireGuard)।
 
 <details>
 <summary>🔐 <b>SHA-256 क्रिप्टोग्राफ़िक चेकसम सत्यापित करें (v0.1.7)</b></summary>

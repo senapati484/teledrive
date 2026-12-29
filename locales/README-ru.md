@@ -79,6 +79,11 @@
 **[▶️ Смотреть на YouTube: «I Turned Telegram Into Unlimited Cloud Storage»](https://youtu.be/4AiMn7HSlFg)**  
 *Полный видеообзор: прямая передача файлов по MTProto, многостраничный просмотр PDF, анализ таблиц CSV, редактор кода CodeMirror 6 и автоматическое резервное копирование папок.*
 
+<br/>
+
+**Короткие YouTube Shorts по темам:**  
+📱 **Обзор:** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) · **Установка на iOS:** [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E)
+
 </div>
 
 ---
@@ -91,6 +96,8 @@ Telegram предоставляет практически неограниче�
 - **Виртуальный Диск**: Вложенные каталоги, мгновенный поиск, избранное, архив и корзина индексируются в сжатом gzip каталоге Schema v3, закрепленном в вашем канале и кэшируемом локально в IndexedDB.
 - **Локальная Конфиденциальность и Безопасное Хранилище**: Учетные данные хранятся в атомарном Rust key-value хранилище / снимке Tauri Stronghold, с возможностью включения сквозного шифрования с нулевым разглашением `TDE1` PBKDF2-SHA256 + AES-256-GCM.
 - **Мульти-Аккаунт**: Удобное переключение между несколькими номерами телефонов с полной изоляцией сессий и локальных хранилищ.
+
+> 📱 **Короткий обзор (Short):** [*«Storage Full? Turn Telegram Into Your Cloud Drive»*](https://youtube.com/shorts/4-FxCzzUVKE) — *прямое хранилище по MTProto без промежуточных серверов.*
 
 ---
 
@@ -109,7 +116,8 @@ Telegram предоставляет практически неограниче�
 | **Android** | Универсальный APK (`.apk`) | [**teledrive.apk**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.apk/download) | Android 8.0+ (ARM64, ARMv7a, x86_64) | 48.3 MB |
 | **iOS** | Пакет Sideload (`.ipa`) | [**teledrive.ipa**](https://sourceforge.net/projects/teledrive/files/v0.1.7/teledrive.ipa/download) | iOS 15.0+ (AltStore / TrollStore / SideStore) | 23.8 MB |
 
-> 🌐 Полный каталог пакетов, зеркала и контрольные суммы доступны на [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) или на [**teledrive.space**](https://teledrive.space).
+> 🌐 Полный каталог пакетов, зеркала и контрольные суммы доступны на [**SourceForge**](https://sourceforge.net/projects/teledrive/files/v0.1.7/) или на [**teledrive.space**](https://teledrive.space).  
+> 📱 **Ставите `teledrive.ipa` на iOS?** Смотрите бесплатный пошаговый Short: [*«iPhone Won't Open teledrive.ipa? Install It FREE»*](https://youtube.com/shorts/_Kcn0Rzaz5E) (Sideloadly на Mac/Windows, Доверять и Режим разработчика, или SideStore + WireGuard).
 
 <details>
 <summary>🔐 <b>Проверка криптографических контрольных сумм SHA-256 (v0.1.7)</b></summary>
