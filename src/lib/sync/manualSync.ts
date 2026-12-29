@@ -6,7 +6,7 @@ import {
   loadIndexOutcome,
   type DiscoveryIncompleteReason,
 } from "../storage/metadataStore";
-import { readPendingMarker } from "../storage/pendingIndex";
+import { clearPendingMarker, readPendingMarker } from "../storage/pendingIndex";
 import { filterDeletedMessages } from "../storage/tombstones";
 import { bootstrapTeleDrive } from "../telegram/bootstrap";
 import {
@@ -60,7 +60,7 @@ export type ManualSyncResult =
       channelId: string;
     };
 
-function getBusyReason(
+function getActiveWriteBusyReason(
   channelId: string,
   ignoreSyncingFlag = false,
 ): ManualSyncBusyReason | null {
@@ -78,15 +78,23 @@ function getBusyReason(
   if (!ignoreSyncingFlag && store.isSyncing) {
     return "save-pending";
   }
-  if (
-    hasPendingUploadIndexSave() ||
-    hasUncommittedIndexWork(channelId) ||
-    Boolean(readPendingMarker(channelId))
-  ) {
+  if (hasPendingUploadIndexSave() || hasUncommittedIndexWork(channelId)) {
     return "save-pending";
   }
   const queueState = store.indexQueueState;
   if (queueState !== "idle" && queueState !== "syncing-remote") {
+    return "save-pending";
+  }
+  return null;
+}
+
+function getBusyReason(
+  channelId: string,
+  ignoreSyncingFlag = false,
+): ManualSyncBusyReason | null {
+  const active = getActiveWriteBusyReason(channelId, ignoreSyncingFlag);
+  if (active) return active;
+  if (readPendingMarker(channelId)) {
     return "save-pending";
   }
   return null;
@@ -159,9 +167,13 @@ export async function runManualSync(
   await ensureTelegramReady();
   const channelId = await resolveChannelForSync(phoneNumber, options.channelId);
 
-  const busy = getBusyReason(channelId);
-  if (busy) {
-    return { status: "busy", reason: busy, channelId };
+  const activeBusy = getActiveWriteBusyReason(channelId);
+  if (activeBusy) {
+    return { status: "busy", reason: activeBusy, channelId };
+  }
+  const staleMarker = readPendingMarker(channelId);
+  if (staleMarker && staleMarker.baseSavedAt <= 0) {
+    return { status: "busy", reason: "save-pending", channelId };
   }
 
   const store = useFileStore.getState();
@@ -171,6 +183,9 @@ export async function runManualSync(
   try {
     const needsBootstrap = !isIndexReady() || !store.bootstrapComplete;
     if (needsBootstrap) {
+      if (staleMarker) {
+        return { status: "busy", reason: "save-pending", channelId };
+      }
       const bootstrappedChannelId = canonicalChannelId(
         (await bootstrapTeleDrive(undefined, phoneNumber)) || channelId,
       );
@@ -211,6 +226,7 @@ export async function runManualSync(
 
     const outcome = await loadIndexOutcome(channelId, {
       preserveReadyOnIncomplete: true,
+      skipHealSave: true,
     });
     if (outcome.status !== "ready") {
       return {
@@ -218,6 +234,16 @@ export async function runManualSync(
         reason: outcome.reason,
         channelId,
       };
+    }
+
+    // If a leftover pending marker existed while nothing is active in memory,
+    // clear it once Telegram proves a strictly newer epoch already landed.
+    if (staleMarker) {
+      if (outcome.savedAt > staleMarker.baseSavedAt) {
+        clearPendingMarker(channelId);
+      } else {
+        return { status: "busy", reason: "save-pending", channelId };
+      }
     }
 
     // Re-check guards after awaiting Telegram so we never clobber local work
@@ -231,7 +257,9 @@ export async function runManualSync(
     }
 
     const visibleRemote = filterDeletedMessages(channelId, outcome.files);
-    await useFileStore.getState().setRemoteSnapshot(visibleRemote, filesBefore);
+    await useFileStore
+      .getState()
+      .setRemoteSnapshot(visibleRemote, filesBefore, channelId);
 
     startRemoteSync(channelId, getRemoteSyncInterval());
 

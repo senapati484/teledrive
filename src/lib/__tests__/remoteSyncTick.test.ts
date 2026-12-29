@@ -99,7 +99,10 @@ describe("remote sync tick", () => {
 
     expect(useFileStore.getState().files.map((f) => f.id)).toContain("remote");
     expect(h.incrementalCalls).toBe(0);
-    expect(h.outcomeOptions[0]).toEqual({ preserveReadyOnIncomplete: true });
+    expect(h.outcomeOptions[0]).toEqual({
+      preserveReadyOnIncomplete: true,
+      skipHealSave: true,
+    });
   });
 
   it("replaces (not merges) when a new index epoch appears", async () => {

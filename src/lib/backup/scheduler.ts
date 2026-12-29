@@ -37,6 +37,10 @@ import { getBackupScheduleEnabledAt, useLicenseStore } from "@/stores/licenseSto
 import { useAuthStore } from "@/stores/authStore";
 import { channelIdKey, getSecret } from "../secure/vault";
 import { isWebRuntime } from "../runtime/bridge";
+import {
+  isDeviceCharging,
+  isDeviceOnUnmeteredNetwork,
+} from "../runtime/androidBackground";
 
 export const BACKUP_ON_CHANGE = 0;
 const ON_CHANGE_RESCAN_MINUTES = 360;
@@ -171,6 +175,10 @@ export async function checkDueBackup(): Promise<boolean> {
   const folders = useLicenseStore.getState().backupFolders;
   if (!interval || interval <= 0 || !folders.paths?.length) return false;
   if (!isIndexReady()) return false;
+
+  const rules = useLicenseStore.getState().backupRules;
+  if (rules?.wifiOnly && !isDeviceOnUnmeteredNetwork()) return false;
+  if (rules?.chargingOnly && !(await isDeviceCharging())) return false;
 
   const channelId = await resolveChannelId();
   if (!channelId) return false;

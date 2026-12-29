@@ -20,7 +20,7 @@ import {
   loadIndexIncremental,
   loadIndexOutcome,
 } from "../storage/metadataStore";
-import { hasUncommittedIndexWork } from "../storage/indexQueue";
+import { getIndexQueue, hasUncommittedIndexWork } from "../storage/indexQueue";
 import { readPendingMarker } from "../storage/pendingIndex";
 import { logger } from "@/lib/logger";
 import { withTelegramRetry } from "../telegram/rateLimit";
@@ -163,6 +163,7 @@ async function reloadAuthoritativeSnapshot(
   const filesBefore = useFileStore.getState().files;
   const outcome = await loadIndexOutcome(channelId, {
     preserveReadyOnIncomplete: true,
+    skipHealSave: true,
   });
   if (outcome.status !== "ready") return { applied: false, changed: false };
   if (!canReplaceLocalState(channelId)) return { applied: false, changed: false };
@@ -179,7 +180,11 @@ async function reloadAuthoritativeSnapshot(
   // by the older remote read.
   await useFileStore
     .getState()
-    .setRemoteSnapshot(filterDeletedMessages(channelId, outcome.files), filesBefore);
+    .setRemoteSnapshot(
+      filterDeletedMessages(channelId, outcome.files),
+      filesBefore,
+      channelId,
+    );
   const diff = diffFileLists(filesBefore, useFileStore.getState().files);
   return { applied: true, changed: diff.changed };
 }
@@ -258,6 +263,20 @@ async function runOneTick(
       if (canAdvanceCursor && result.highestMsgId > lastMsgId) {
         if (!stillCurrent()) return false;
         useFileStore.getState().setLastIndexMsgId(result.highestMsgId);
+      } else if (
+        result.files.length === 0 &&
+        !getIndexQueue(channelId).getKnownIndexMeta()?.ids.length &&
+        canReplaceLocalState(channelId) &&
+        useFileStore.getState().files.length === 0
+      ) {
+        // An empty local drive has no known index chunk IDs yet; if another
+        // device created the first index and then uploaded >200 files, minId
+        // misses chunk 0. Fall back to authoritative discovery.
+        const reload = await reloadAuthoritativeSnapshot(
+          channelId,
+          requireCurrentLoop ? generation : undefined,
+        );
+        mergedAny = reload.changed;
       }
     }
   } catch (err) {

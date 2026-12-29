@@ -137,8 +137,19 @@ function base64ToBytes(encoded: string): Uint8Array {
  * gzip + base64 keeps the same JSON payload but packs far more files into each
  * Telegram message, so a 500-file index is ~8-10 messages instead of 47.
  */
+export function stripLocalOnlyFields(file: TeleFile): TeleFile {
+  if (!("offline" in file) || file.offline === undefined) return file;
+  const { offline: _offline, ...rest } = file;
+  return rest;
+}
+
 export function serializeChunk(chunk: IndexChunkPayload): string {
-  const json = JSON.stringify(chunk);
+  // Never persist device-local flags (like `offline`) inside the shared Telegram index.
+  const sanitizedChunk: IndexChunkPayload = {
+    ...chunk,
+    files: chunk.files.map(stripLocalOnlyFields),
+  };
+  const json = JSON.stringify(sanitizedChunk);
   const compressed = gzipSync(strToU8(json), { level: 6 });
   return COMPRESSED_PREFIX + bytesToBase64(compressed);
 }
@@ -182,7 +193,7 @@ export function parseIndexMessage(msg: any): ParsedIndexChunk | null {
 
   const files = (data.files as TeleFile[])
     .filter((f) => f && typeof f.id === "string" && f.id.length > 0)
-    .map((f) => ({ ...f, folderPath: normalizeFolderPath(f.folderPath) }));
+    .map((f) => stripLocalOnlyFields({ ...f, folderPath: normalizeFolderPath(f.folderPath) }));
 
   let chunkMsgIds: number[] | undefined;
   if (Array.isArray(data.chunkMsgIds)) {

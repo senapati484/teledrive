@@ -28,6 +28,9 @@ class TransferForegroundService : Service() {
 
     const val ACTION_UPDATE_STATE = "com.teledrive.app.action.UPDATE_TRANSFER_STATE"
     const val ACTION_STOP = "com.teledrive.app.action.STOP_TRANSFER_SERVICE"
+    const val ACTION_PAUSE = "com.teledrive.app.action.PAUSE_TRANSFERS"
+    const val ACTION_RESUME = "com.teledrive.app.action.RESUME_TRANSFERS"
+    const val ACTION_CANCEL = "com.teledrive.app.action.CANCEL_TRANSFERS"
 
     const val EXTRA_TITLE = "title"
     const val EXTRA_BODY = "body"
@@ -42,6 +45,9 @@ class TransferForegroundService : Service() {
 
     @Volatile
     var isAppForeground: Boolean = true
+
+    @Volatile
+    var onTransferAction: ((String) -> Unit)? = null
 
     fun cancelCompletionNotification(context: Context) {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -100,9 +106,28 @@ class TransferForegroundService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
-      stopForegroundServiceInternal()
-      return START_NOT_STICKY
+    when (intent?.action) {
+      ACTION_STOP -> {
+        stopForegroundServiceInternal()
+        return START_NOT_STICKY
+      }
+      ACTION_PAUSE -> {
+        onTransferAction?.invoke("pause")
+        return START_NOT_STICKY
+      }
+      ACTION_RESUME -> {
+        onTransferAction?.invoke("resume")
+        return START_NOT_STICKY
+      }
+      ACTION_CANCEL -> {
+        val handler = onTransferAction
+        if (handler != null) {
+          handler.invoke("cancel")
+        } else {
+          stopForegroundServiceInternal()
+        }
+        return START_NOT_STICKY
+      }
     }
 
     val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
@@ -136,6 +161,18 @@ class TransferForegroundService : Service() {
     }
 
     return START_NOT_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    if (isTransferActive) {
+      postCompletionNotification(
+        applicationContext,
+        "Transfer paused",
+        "App closed mid-transfer. Tap TeleDrive to check progress or resume."
+      )
+    }
+    stopForegroundServiceInternal()
+    super.onTaskRemoved(rootIntent)
   }
 
   override fun onDestroy() {
@@ -188,6 +225,24 @@ class TransferForegroundService : Service() {
       null
     }
 
+    val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    } else {
+      PendingIntent.FLAG_UPDATE_CURRENT
+    }
+    val pausePi = PendingIntent.getService(
+      this,
+      1,
+      Intent(this, TransferForegroundService::class.java).apply { action = ACTION_PAUSE },
+      piFlags
+    )
+    val cancelPi = PendingIntent.getService(
+      this,
+      2,
+      Intent(this, TransferForegroundService::class.java).apply { action = ACTION_CANCEL },
+      piFlags
+    )
+
     return NotificationCompat.Builder(this, CHANNEL_TRANSFERS)
       .setSmallIcon(smallIcon)
       .apply {
@@ -207,6 +262,8 @@ class TransferForegroundService : Service() {
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .setProgress(100, progress, indeterminate)
+      .addAction(0, "Pause", pausePi)
+      .addAction(0, "Cancel", cancelPi)
       .setContentIntent(createLaunchPendingIntent(this))
       .build()
   }

@@ -74,6 +74,7 @@ import {
   startLoopbackMediaStream,
 } from "@/lib/telegram/mediaStreamBridge";
 import { EncryptionError } from "@/lib/secure/e2ee";
+import { getCachedThumbnailUrl } from "@/lib/files/thumbnails";
 import { getFileMessageIds } from "@/lib/files/segmentHelpers";
 import { enqueueSave } from "@/lib/storage/indexQueue";
 import {
@@ -2315,41 +2316,55 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       {/* ── Main content ──────────────────────────────────────────────────── */}
       <div className="flex-1 overflow-hidden relative" style={{ background: colors.bg }}>
 
-        {/* Loading */}
-        {loading && (
-          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
-            <Loader2 className="h-7 w-7 animate-spin text-blue-500" />
-            <div className="flex flex-col items-center gap-2">
-              <span
-                className="text-[11px] font-bold font-mono uppercase tracking-widest"
-                style={{ color: colors.muted }}
-              >
-                {progress > 0 ? t("loading") : (t("connecting", "Connecting...") || "Connecting...")}
-              </span>
-              <div
-                className="w-44 h-1.5 rounded-full overflow-hidden relative shadow-xs"
-                style={{ background: colors.progressTrack }}
-              >
-                {progress > 0 ? (
-                  <div
-                    className="h-full rounded-full bg-blue-500 transition-all duration-300 ease-out"
-                    style={{ width: `${Math.min(100, Math.max(progress, 6))}%` }}
-                  />
-                ) : (
-                  <div
-                    className="h-full w-2/5 rounded-full bg-blue-500 animate-indeterminate"
-                  />
-                )}
+        {/* Loading — show cached thumbnail immediately for Google Photos-like instant preview */}
+        {loading && (() => {
+          const instantThumb =
+            isImage && currentFile ? getCachedThumbnailUrl(currentFile) : undefined;
+          return (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 overflow-hidden">
+            {instantThumb && (
+              <img
+                src={instantThumb}
+                alt={currentFile?.name ?? ""}
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-contain scale-105 blur-md opacity-60 pointer-events-none select-none"
+              />
+            )}
+            <div className="relative z-10 flex flex-col items-center gap-3 px-5 py-4 rounded-2xl bg-background/70 backdrop-blur-md">
+              <Loader2 className="h-7 w-7 animate-spin text-blue-500" />
+              <div className="flex flex-col items-center gap-2">
+                <span
+                  className="text-[11px] font-bold font-mono uppercase tracking-widest"
+                  style={{ color: colors.muted }}
+                >
+                  {progress > 0 ? t("loading") : (t("connecting", "Connecting...") || "Connecting...")}
+                </span>
+                <div
+                  className="w-44 h-1.5 rounded-full overflow-hidden relative shadow-xs"
+                  style={{ background: colors.progressTrack }}
+                >
+                  {progress > 0 ? (
+                    <div
+                      className="h-full rounded-full bg-blue-500 transition-all duration-300 ease-out"
+                      style={{ width: `${Math.min(100, Math.max(progress, 6))}%` }}
+                    />
+                  ) : (
+                    <div
+                      className="h-full w-2/5 rounded-full bg-blue-500 animate-indeterminate"
+                    />
+                  )}
+                </div>
+                <span
+                  className="text-[11px] font-mono font-medium"
+                  style={{ color: colors.muted }}
+                >
+                  {progress > 0 ? `${Math.round(progress)}%` : "···"}
+                </span>
               </div>
-              <span
-                className="text-[11px] font-mono font-medium"
-                style={{ color: colors.muted }}
-              >
-                {progress > 0 ? `${Math.round(progress)}%` : "···"}
-              </span>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Error */}
         {!loading && error && (

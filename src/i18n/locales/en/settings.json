@@ -10,6 +10,7 @@
     "language": "Language",
     "storage": "Storage",
     "about": "About",
+    "people": "People (Local)",
     "encryption": "Encryption",
     "security": "Security & App Lock",
     "general": "General",
@@ -94,6 +95,50 @@
   "backup": {
     "title": "Device Backup",
     "description": "Pick folders on this computer to automatically mirror to your private Telegram storage channel.",
+    "descriptionMobile": "Pick folders on this phone to back up to your private Telegram storage channel.",
+    "explainer": {
+      "title": "Backup vs. Drive Sync",
+      "body": "<strong>Device Backup</strong> creates a one-way copy from this device into <code>/TeleDrive Backups</code>. <strong>My Drive</strong> stays synced both ways across all your devices."
+    },
+    "androidReadiness": {
+      "title": "Android permissions & background setup",
+      "description": "Allow storage access and unrestricted battery so TeleDrive can read folders and keep backups running reliably.",
+      "storage": "Storage access",
+      "battery": "Unrestricted battery",
+      "notifications": "Notifications",
+      "grant": "Enable",
+      "ready": "Ready"
+    },
+    "rules": {
+      "title": "Backup rules",
+      "description": "Choose which file types to back up and when automatic runs are allowed.",
+      "filterLabel": "Content to back up",
+      "all": "All files",
+      "media": "Photos & Videos",
+      "documents": "Documents",
+      "wifiOnly": "Wi-Fi only (automatic runs)",
+      "wifiOnlyHint": "Skip scheduled backups while on metered mobile data.",
+      "chargingOnly": "Charging only (automatic runs)",
+      "chargingOnlyHint": "Wait until the device is plugged in before automatic backups start."
+    },
+    "preview": {
+      "button": "Check missing & duplicates",
+      "scanning": "Checking…",
+      "summary": "{{count}} matching files ({{size}})",
+      "folderCount": "{{count}} files · {{size}}",
+      "folderMissing": "{{count}} missing",
+      "backedUpPill": "{{count}} backed up",
+      "duplicatesPill": "{{count}} duplicates skipped",
+      "missingPill": "{{count}} not backed up",
+      "missingListTitle": "Missing / not backed up yet ({{count}})",
+      "duplicateListTitle": "Already in Drive — will link without duplicating ({{count}})",
+      "removedListTitle": "Removed from device, safe in Telegram ({{count}})",
+      "backupMissingNow": "Back up missing now",
+      "moreItems": "+{{count}} more",
+      "missing": "Unavailable",
+      "failed": "Could not scan selected folders."
+    },
+    "mobileScheduleHint": "On mobile, scheduled backups run when you open TeleDrive after the selected interval has passed.",
     "folders": {
       "title": "Source folders",
       "saving": "saving…",
@@ -123,8 +168,9 @@
     },
     "excludes": {
       "title": "Exclude patterns",
+      "advanced": "Advanced: exclude patterns",
       "description": "Glob patterns relative to a source folder. Supports <code>*</code>, <code>**</code>, and <code>?</code>. Examples: <code>node_modules</code>, <code>*.tmp</code>.",
-      "empty": "No excludes. Everything in your source folders will be backed up.",
+      "empty": "No excludes. Everything matching your backup rule will be backed up.",
       "placeholder": "e.g. *.tmp or node_modules",
       "add": "Add"
     },
@@ -195,7 +241,9 @@
       "maxExcludes_one": "At most {{count}} exclude pattern.",
       "maxExcludes_other": "At most {{count}} exclude patterns.",
       "pickerFailed": "Could not open folder picker",
-      "noFolders": "Pick at least one source folder first"
+      "noFolders": "Pick at least one source folder first",
+      "appRequired": "Local folder backups require the desktop or mobile app.",
+      "folderOverlap": "This folder overlaps with \"{{path}}\". Remove the overlapping entry to avoid duplicate backups."
     },
     "androidPermission": {
       "title": "Android storage access required",
@@ -589,6 +637,37 @@
       "invalidFields": "Check host, port, and secret.",
       "saveFailed": "Could not apply proxy settings.",
       "clearFailed": "Could not disable proxy."
+    }
+  },
+  "people": {
+    "title": "People & Local Faces",
+    "description": "Lightweight on-device face detection with zero cloud uploads and zero extra app bloat.",
+    "privacyTitle": "100% On-Device & Lightweight",
+    "privacyBody": "Face detections, tiny 96×96 WebP crops, and person groups stay exclusively in local IndexedDB on this device. Nothing is ever sent to Telegram or any server.",
+    "stats": {
+      "photos": "Photos indexed",
+      "faces": "Faces found",
+      "people": "People groups"
+    },
+    "engineLabel": "Built-in local detector",
+    "engineReady": "Ready on this device (no background model download)",
+    "engineUnavailable": "Use the Android app (or Chromium Shape Detection) for local scanning",
+    "chargingOnly": "Scan only while charging",
+    "chargingOnlyHint": "Prevents battery drain during background thumbnail indexing.",
+    "modelHint": "No heavy model is bundled or downloaded automatically. Future ~5 MB int8 recognition packs remain strictly opt-in.",
+    "clearIndex": "Clear face index",
+    "clustersTitle": "Local people groups",
+    "clustersEmpty": "No local people groups yet. Detected faces stay organized here once embeddings are extracted.",
+    "unnamed": "Unnamed person",
+    "namePlaceholder": "Enter name",
+    "clusterMeta": "{{count}} faces · {{kernels}} angle/lighting kernels",
+    "rename": "Rename person",
+    "merge": "Merge with another group",
+    "mergeHere": "Merge here",
+    "toasts": {
+      "cleared": "Local face index cleared.",
+      "merged": "Merged people groups locally.",
+      "mergeBlocked": "Cannot merge: these two faces appeared together in the same photo."
     }
   },
   "webdav": {

@@ -144,6 +144,86 @@ export function pathMatchesExclude(
  * directory boundaries — a slightly different call site makes intent
  * clearer in the walker.
  */
+export const MAX_BACKUP_FOLDERS = 10;
+export const MAX_BACKUP_EXCLUDES = 30;
+
+export type BackupFileFilter = "all" | "media" | "documents";
+
+export interface BackupRules {
+  fileFilter: BackupFileFilter;
+  wifiOnly: boolean;
+  chargingOnly: boolean;
+}
+
+export const DEFAULT_BACKUP_RULES: BackupRules = {
+  fileFilter: "all",
+  wifiOnly: false,
+  chargingOnly: false,
+};
+
+const MEDIA_EXTENSIONS = new Set([
+  "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff",
+  "raw", "dng", "cr2", "nef", "arw", "svg", "mp4", "mkv", "mov", "avi", "webm",
+  "m4v", "3gp", "3g2", "mts", "m2ts", "wmv", "flv", "mpg", "mpeg",
+]);
+
+const DOCUMENT_EXTENSIONS = new Set([
+  "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+  "rtf", "txt", "md", "csv", "tsv", "json", "xml", "yaml", "yml", "epub",
+  "zip", "rar", "7z", "tar", "gz",
+]);
+
+function fileExtension(relPath: string): string {
+  const normalized = normalizeRelativePath(relPath);
+  const slash = normalized.lastIndexOf("/");
+  const base = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+}
+
+/**
+ * Checks whether a relative path matches the selected backup content rule.
+ */
+export function matchesBackupFileFilter(
+  relPath: string,
+  filter: BackupFileFilter,
+): boolean {
+  if (filter === "all") return true;
+  const ext = fileExtension(relPath);
+  if (!ext) return false;
+  if (filter === "media") return MEDIA_EXTENSIONS.has(ext);
+  return DOCUMENT_EXTENSIONS.has(ext);
+}
+
+function normalizeRootForOverlap(p: string): string {
+  const slash = p.trim().replace(/\\/g, "/").replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  // Windows drive paths are case-insensitive; POSIX paths stay case-sensitive.
+  return /^[A-Za-z]:\//.test(slash) || /^[A-Za-z]:$/.test(slash)
+    ? slash.toLowerCase()
+    : slash;
+}
+
+/**
+ * Returns the first existing folder that contains or is contained by `candidate`,
+ * preventing duplicate backups when users select nested presets (e.g. Download
+ * and Download/Telegram).
+ */
+export function findOverlappingFolder(
+  existingPaths: string[],
+  candidate: string,
+): string | null {
+  const next = normalizeRootForOverlap(candidate);
+  if (!next) return null;
+  for (const existing of existingPaths) {
+    const cur = normalizeRootForOverlap(existing);
+    if (!cur || cur === next) continue;
+    if (next.startsWith(`${cur}/`) || cur.startsWith(`${next}/`)) {
+      return existing;
+    }
+  }
+  return null;
+}
+
 export function directoryShouldBeExcluded(
   relDirPath: string,
   excludes: string[],

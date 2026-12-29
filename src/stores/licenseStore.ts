@@ -9,6 +9,13 @@
  * persisted in localStorage directly by this store.
  */
 import { create } from 'zustand';
+import {
+  DEFAULT_BACKUP_RULES,
+  MAX_BACKUP_EXCLUDES,
+  MAX_BACKUP_FOLDERS,
+  type BackupFileFilter,
+  type BackupRules,
+} from '@/lib/backup/sourceFolders';
 
 export type Plan = 'FREE' | 'PRO';
 
@@ -41,6 +48,8 @@ export type LicenseResponse = License;
 interface LicenseState {
   plan: Plan;
   backupFolders: BackupFoldersPayload;
+  /** Content filter and network/charging rules for device backup. */
+  backupRules: BackupRules;
   /**
    * Delete local files from the backup folders once they are safely in
    * Telegram. Desktop only; off by default.
@@ -64,6 +73,7 @@ interface LicenseState {
   revokeDeviceById: (_deviceId: string) => Promise<void>;
   setProSchedule: (intervalMinutes: number | null) => Promise<void>;
   setProBackupFolders: (folders: BackupFoldersPayload) => Promise<void>;
+  setBackupRules: (rules: Partial<BackupRules>) => void;
   setAutoDeleteAfterBackup: (enabled: boolean) => void;
 }
 
@@ -71,6 +81,32 @@ const BACKUP_FOLDERS_KEY = 'teledrive_backup_folders';
 const BACKUP_SCHEDULE_KEY = 'teledrive_backup_schedule';
 const BACKUP_SCHEDULE_ENABLED_AT_KEY = 'teledrive_backup_schedule_enabled_at';
 const BACKUP_AUTO_DELETE_KEY = 'teledrive_backup_auto_delete';
+const BACKUP_RULES_KEY = 'teledrive_backup_rules';
+
+function isValidFileFilter(value: unknown): value is BackupFileFilter {
+  return value === 'all' || value === 'media' || value === 'documents';
+}
+
+function loadBackupRules(): BackupRules {
+  try {
+    const raw = localStorage.getItem(BACKUP_RULES_KEY);
+    if (!raw) return { ...DEFAULT_BACKUP_RULES };
+    const parsed = JSON.parse(raw) as Partial<BackupRules>;
+    return {
+      fileFilter: isValidFileFilter(parsed?.fileFilter) ? parsed.fileFilter : 'all',
+      wifiOnly: Boolean(parsed?.wifiOnly),
+      chargingOnly: Boolean(parsed?.chargingOnly),
+    };
+  } catch {
+    return { ...DEFAULT_BACKUP_RULES };
+  }
+}
+
+function saveBackupRules(rules: BackupRules): void {
+  try {
+    localStorage.setItem(BACKUP_RULES_KEY, JSON.stringify(rules));
+  } catch { /* ignore */ }
+}
 
 function loadAutoDelete(): boolean {
   try {
@@ -142,6 +178,7 @@ export function getBackupScheduleEnabledAt(): number | null {
 export const useLicenseStore = create<LicenseState>((set, _get) => ({
   plan: 'PRO',
   backupFolders: loadBackupFolders(),
+  backupRules: loadBackupRules(),
   autoDeleteAfterBackup: loadAutoDelete(),
   backendReachable: false,
   jwt: null,
@@ -177,11 +214,28 @@ export const useLicenseStore = create<LicenseState>((set, _get) => ({
   setProBackupFolders: async (folders) => {
     if (!Array.isArray(folders.paths) || !Array.isArray(folders.excludes)) return;
     const next: BackupFoldersPayload = {
-      paths: folders.paths.filter((p) => typeof p === 'string' && p.length > 0).slice(0, 10),
-      excludes: folders.excludes.filter((p) => typeof p === 'string' && p.length > 0).slice(0, 30),
+      paths: folders.paths.filter((p) => typeof p === 'string' && p.length > 0).slice(0, MAX_BACKUP_FOLDERS),
+      excludes: folders.excludes.filter((p) => typeof p === 'string' && p.length > 0).slice(0, MAX_BACKUP_EXCLUDES),
     };
     saveBackupFolders(next);
     set({ backupFolders: next });
+  },
+
+  setBackupRules: (patch) => {
+    set((prev) => {
+      const next: BackupRules = {
+        fileFilter: isValidFileFilter(patch.fileFilter)
+          ? patch.fileFilter
+          : prev.backupRules.fileFilter,
+        wifiOnly: typeof patch.wifiOnly === 'boolean' ? patch.wifiOnly : prev.backupRules.wifiOnly,
+        chargingOnly:
+          typeof patch.chargingOnly === 'boolean'
+            ? patch.chargingOnly
+            : prev.backupRules.chargingOnly,
+      };
+      saveBackupRules(next);
+      return { backupRules: next };
+    });
   },
 
   setAutoDeleteAfterBackup: (enabled) => {
@@ -195,6 +249,7 @@ export function __resetLicenseStoreForTests(): void {
   useLicenseStore.setState({
     plan: 'FREE',
     backupFolders: { paths: [], excludes: [] },
+    backupRules: { ...DEFAULT_BACKUP_RULES },
     autoDeleteAfterBackup: false,
     backendReachable: false,
     jwt: null,

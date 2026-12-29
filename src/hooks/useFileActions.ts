@@ -24,6 +24,7 @@ import { useAuthStore } from "../stores/authStore";
 import { TeleFile } from "../lib/types";
 import { toast } from "sonner";
 import { cacheFileOffline, removeOfflineCache } from "../lib/storage/offlineStorage";
+import { setFileOfflineLocal } from "../lib/storage/offlineRegistry";
 import {
   clearDeletedMessages,
   recordDeletedMessages,
@@ -774,16 +775,19 @@ export function useFileActions() {
           toast.success(t("actions.offline.unavailable", { name: file.name }));
         }
 
-        // Update the offline flag through the same optimistic + queue path
-        // as every other action. This way a flood-wait on the index write
-        // doesn't block the user, and the toggle stays consistent with the
-        // visible files array.
+        // Persist offline availability strictly on this device — never write
+        // local cache flags to the shared Telegram catalog index.
+        setFileOfflineLocal(channelId, file.id, nextOffline);
         const updatedFiles = useFileStore
           .getState()
           .files.map((f) =>
             f.id === file.id ? { ...f, offline: nextOffline } : f
           );
-        await applyOptimistic(channelId, updatedFiles, { eventType: "file.offlineToggled", eventPayload: { name: file.name, offline: nextOffline } });
+        useFileStore.getState().setFiles(updatedFiles);
+        logEvent({
+          type: "file.offlineToggled",
+          payload: { name: file.name, offline: nextOffline },
+        });
       } catch (err: unknown) {
         logger.error("Failed to toggle offline availability:", err);
         toast.error(getErrorMessage(err, t("actions.offline.failed")));

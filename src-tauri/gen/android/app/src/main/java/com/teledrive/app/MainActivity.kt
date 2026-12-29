@@ -6,8 +6,12 @@ import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -20,6 +24,7 @@ import android.util.Base64
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONObject
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -57,9 +62,44 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    TransferForegroundService.onTransferAction = { action ->
+      dispatchTransferActionEvent(action)
+    }
     webView.addJavascriptInterface(AndroidStorageBridge(), "TeleDriveAndroidStorage")
     webView.addJavascriptInterface(AndroidTransferBridge(), "TeleDriveAndroidTransfers")
     webView.addJavascriptInterface(AndroidPickerBridge(), "TeleDriveAndroidPicker")
+    webView.addJavascriptInterface(LocalFaceDetectorBridge(this), "TeleDriveAndroidFaces")
+  }
+
+  private fun dispatchTransferActionEvent(action: String) {
+    val webView = appWebView ?: return
+    val safe = when (action) {
+      "pause", "resume", "cancel" -> action
+      else -> return
+    }
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:android-transfer-action',{detail:{action:'$safe'}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
+  }
+
+  private fun dispatchForegroundServiceError(message: String) {
+    val webView = appWebView ?: return
+    val quoted = JSONObject.quote(message)
+      .replace("\u2028", "\\u2028")
+      .replace("\u2029", "\\u2029")
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:android-fgs-error',{detail:{message:$quoted}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
   }
 
   override fun onResume() {
@@ -265,8 +305,9 @@ class MainActivity : TauriActivity() {
               }
             }
           }
-        } catch (_: Exception) {
-          // Do not crash on OS background-start edge cases; transfers continue best-effort.
+        } catch (err: Exception) {
+          // Surface background-start failures so JS does not assume FGS is protecting transfers.
+          dispatchForegroundServiceError(err.message ?: err.javaClass.simpleName)
         }
       }
     }
@@ -308,6 +349,41 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun isAppInForeground(): Boolean {
       return TransferForegroundService.isAppForeground
+    }
+
+    @JavascriptInterface
+    fun isOnUnmeteredNetwork(): Boolean {
+      return try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          val network = cm.activeNetwork ?: return false
+          val caps = cm.getNetworkCapabilities(network) ?: return false
+          caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } else {
+          @Suppress("DEPRECATION")
+          val info = cm.activeNetworkInfo ?: return false
+          @Suppress("DEPRECATION")
+          info.isConnected && info.type == ConnectivityManager.TYPE_WIFI
+        }
+      } catch (_: Exception) {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun isCharging(): Boolean {
+      return try {
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+          ?: return true
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+          status == BatteryManager.BATTERY_STATUS_FULL
+      } catch (_: Exception) {
+        true
+      }
     }
 
     @JavascriptInterface
@@ -610,8 +686,33 @@ class MainActivity : TauriActivity() {
     keepWebViewAliveIfTransferring()
   }
 
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+      dispatchLowMemoryEvent(level)
+    }
+  }
+
+  override fun onLowMemory() {
+    super.onLowMemory()
+    dispatchLowMemoryEvent(TRIM_MEMORY_COMPLETE)
+  }
+
+  private fun dispatchLowMemoryEvent(level: Int) {
+    val webView = appWebView ?: return
+    webView.post {
+      try {
+        webView.evaluateJavascript(
+          "window.dispatchEvent(new CustomEvent('teledrive:low-memory',{detail:{level:$level}}))",
+          null
+        )
+      } catch (_: Exception) {}
+    }
+  }
+
   override fun onDestroy() {
     mainHandler.removeCallbacks(keepAliveRunnable)
+    TransferForegroundService.onTransferAction = null
     if (isFinishing) {
       TransferForegroundService.isTransferActive = false
       lazyPickedUris.clear()

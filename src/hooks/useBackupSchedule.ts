@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLicenseStore } from "@/stores/licenseStore";
+import { useAuthStore } from "@/stores/authStore";
 import { useFileStore } from "@/stores/fileStore";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
 import {
@@ -38,11 +39,13 @@ export interface UseBackupSchedule {
 
 export function useBackupSchedule(): UseBackupSchedule {
   const license = useLicenseStore((s) => s.license);
+  const phoneNumber = useAuthStore((s) => s.phoneNumber);
   const lastBackupAt = useFileStore((s) => s.lastBackupAt);
   const indexQueueState = useFileStore((s) => s.indexQueueState);
   const setProSchedule = useLicenseStore((s) => s.setProSchedule);
   const finishedAt = useBackupProgressStore((s) => s.finishedAt);
   const [lastRun, setLastRun] = useState<BackupLastRun | null>(null);
+  const [lastRunLoaded, setLastRunLoaded] = useState(false);
 
   const intervalMinutes = useMemo<BackupIntervalMinutes>(() => {
     const v = license?.scheduledBackupIntervalMinutes;
@@ -51,13 +54,17 @@ export function useBackupSchedule(): UseBackupSchedule {
 
   useEffect(() => {
     let cancelled = false;
+    setLastRunLoaded(false);
     void loadBackupLastRun().then((next) => {
-      if (!cancelled) setLastRun(next);
+      if (!cancelled) {
+        setLastRun(next);
+        setLastRunLoaded(true);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [finishedAt, license?.scheduledBackupIntervalMinutes]);
+  }, [finishedAt, license?.scheduledBackupIntervalMinutes, phoneNumber]);
 
   const setIntervalMinutes = useCallback(
     async (minutes: BackupIntervalMinutes) => {
@@ -75,7 +82,7 @@ export function useBackupSchedule(): UseBackupSchedule {
   return {
     intervalMinutes,
     isPro: true, // All users have full backup access
-    lastBackupAt: lastBackupAt ?? lastRun?.lastSuccessAt ?? null,
+    lastBackupAt: lastRunLoaded ? (lastRun?.lastSuccessAt ?? null) : (lastBackupAt ?? lastRun?.lastSuccessAt ?? null),
     lastAttemptAt: lastRun?.lastAttemptAt ?? null,
     lastResult: lastRun?.lastResult ?? null,
     isRunning: indexQueueState === "backup-running",

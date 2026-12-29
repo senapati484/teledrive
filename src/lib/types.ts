@@ -81,4 +81,6 @@ export interface UploadItem {
   eta?: number;
   /** Bytes uploaded so far — updated during upload */
   uploadedBytes?: number;
+  /** Optional part-level upload checkpoint key for persistent resume UI */
+  checkpointKey?: string;
 }

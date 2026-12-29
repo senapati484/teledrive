@@ -64,6 +64,14 @@ import {
   type ManifestVersion,
   type BackupRunSummary,
 } from "./manifest";
+import {
+  DEFAULT_BACKUP_RULES,
+  matchesBackupFileFilter,
+} from "./sourceFolders";
+import {
+  isDeviceCharging,
+  isDeviceOnUnmeteredNetwork,
+} from "@/lib/runtime/androidBackground";
 import { sanitizeFolderSegment, walkSourceFolders, type WalkResult } from "./walker";
 import { detectOS, getDeviceName } from "../secure/deviceInfo";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
@@ -281,6 +289,7 @@ export async function runBackup(opts: RunBackupOptions): Promise<BackupRunResult
 async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> {
   const startedAt = Date.now();
   const folders = useLicenseStore.getState().backupFolders ?? { paths: [], excludes: [] };
+  const rules = useLicenseStore.getState().backupRules ?? DEFAULT_BACKUP_RULES;
 
   const baseResult: BackupRunResult = {
     triggeredBy: opts.triggeredBy,
@@ -297,6 +306,27 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     durationMs: 0,
     finishedAt: 0,
   };
+
+  if (opts.triggeredBy !== "manual") {
+    if (rules.wifiOnly && !isDeviceOnUnmeteredNetwork()) {
+      return {
+        ...baseResult,
+        status: "cancelled",
+        error: "Skipped automatic backup: waiting for Wi-Fi / unmetered network.",
+        durationMs: Date.now() - startedAt,
+        finishedAt: Date.now(),
+      };
+    }
+    if (rules.chargingOnly && !(await isDeviceCharging())) {
+      return {
+        ...baseResult,
+        status: "cancelled",
+        error: "Skipped automatic backup: waiting for device to charge.",
+        durationMs: Date.now() - startedAt,
+        finishedAt: Date.now(),
+      };
+    }
+  }
 
   if (!folders.paths || folders.paths.length === 0) {
     return {
@@ -466,6 +496,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
   const movedDestinations = new Set<string>();
   if (indexReady && moveCandidates.size) {
     const possibleMoves = diff.toUpload.filter((file) =>
+      matchesBackupFileFilter(file.relPath, rules.fileFilter) &&
       !manifest.entries[file.absPath] && file.size <= hashSizeCap &&
       moveCandidates.has(moveCandidateKey(file.absPath, file.size)));
     for (const [i, file] of possibleMoves.entries()) {
@@ -592,7 +623,11 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     }
   }
 
-  const uploadFiles = diff.toUpload.filter((file) => !movedDestinations.has(file.absPath));
+  const uploadFiles = diff.toUpload.filter(
+    (file) =>
+      !movedDestinations.has(file.absPath) &&
+      matchesBackupFileFilter(file.relPath, rules.fileFilter),
+  );
   const totalToUpload = uploadFiles.length;
   for (let i = 0; indexReady && !indexPaused && i < totalToUpload; i++) {
     if (opts.signal?.aborted) {
@@ -797,6 +832,16 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       });
 
       const queueRateLimited = Boolean(isChannelQueueRateLimited?.(channelId));
+      // Flush the Telegram index periodically mid-run so an Android background
+      // kill or low-memory stop never leaves dozens of uploaded files invisible.
+      if (
+        !queueRateLimited &&
+        filesUploaded > 0 &&
+        filesUploaded % 5 === 0 &&
+        i < totalToUpload - 1
+      ) {
+        await flushBackupIndexSave(channelId).catch(() => {});
+      }
       if (queueRateLimited && i < totalToUpload - 1) {
         // Telegram rate limit active on the index queue; give it a breather to cool down
         await interruptibleSleep(Math.min(BACKUP_BREATHER_MS * 2, 5_000), opts.signal);
@@ -914,7 +959,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     filesDeleted = await deleteBackedUpFiles(
       channelId,
       folders.paths,
-      walk.files,
+      walk.files.filter((file) => matchesBackupFileFilter(file.relPath, rules.fileFilter)),
       manifest,
       verifyMessageIds,
     );
@@ -1041,55 +1086,101 @@ function computeUploadTarget(
 
 /**
  * Link a local file to a copy that is already in the channel instead of
- * uploading it again. This keeps a lost or rebuilt manifest (new install,
- * corrupt file) from duplicating the whole backup.
+ * uploading it again.
  *
- * A candidate must sit at the same location with the same name and size.
- * When it carries a content hash, the local file must hash the same; without
- * one, it must have been uploaded after the local file was last modified.
+ * Tier 1: exact same location (`folderPath` + `name` + `size`), matching content
+ * hash when present or `uploadedAt >= mtimeMs`.
+ * Tier 2: cross-drive / cross-device duplicate check — any unencrypted file
+ * anywhere in the channel (My Drive or another device backup) with matching
+ * `size` AND verified `SHA-256` hash. Prevents duplicates when starting a
+ * fresh backup or changing folder paths without risking false positives.
  */
-async function adoptExistingUpload(
+export async function adoptExistingUpload(
   channelId: string,
   folderPath: string,
   fileName: string,
   file: { absPath: string; size: number; mtimeMs: number },
   hashSizeCap: number,
 ): Promise<ManifestEntryV2 | null> {
-  const candidates = useFileStore
+  const allChannelFiles = useFileStore
     .getState()
     .files.filter(
       (f) =>
         f.channelId === channelId &&
-        f.folderPath === folderPath &&
-        f.name === fileName &&
-        f.size === file.size &&
         !f.trashed &&
         typeof f.messageId === "number" &&
         f.messageId > 0,
+    );
+
+  const exactCandidates = allChannelFiles
+    .filter(
+      (f) =>
+        f.folderPath === folderPath &&
+        f.name === fileName &&
+        f.size === file.size,
     )
     .sort((a, b) => b.uploadedAt - a.uploadedAt);
-  if (candidates.length === 0) return null;
 
   let localHash: string | null = null;
-  if (candidates.some((c) => c.hash) && file.size <= hashSizeCap) {
+  let hashAttempted = false;
+  const ensureLocalHash = async (): Promise<string | null> => {
+    if (hashAttempted) return localHash;
+    hashAttempted = true;
+    if (file.size <= 0 || file.size > hashSizeCap) return null;
     try {
       localHash = await hashLocalFile(file.absPath);
     } catch (err) {
       logger.warn(`[backup.runner] could not hash ${fileName} for re-linking:`, err);
     }
+    return localHash;
+  };
+
+  if (exactCandidates.length > 0) {
+    if (exactCandidates.some((c) => c.hash)) {
+      await ensureLocalHash();
+    }
+    const match = exactCandidates.find((c) =>
+      c.hash && localHash ? c.hash === localHash : c.uploadedAt >= file.mtimeMs,
+    );
+    if (match) {
+      return {
+        mtimeMs: file.mtimeMs,
+        size: file.size,
+        messageId: match.messageId,
+        folderPath: match.folderPath,
+        uploadedAt: new Date(match.uploadedAt).toISOString(),
+        ...(match.hash ? { hash: match.hash } : {}),
+        ...(match.segments ? { segments: match.segments } : {}),
+      };
+    }
   }
-  const match = candidates.find((c) =>
-    c.hash && localHash ? c.hash === localHash : c.uploadedAt >= file.mtimeMs,
-  );
-  if (!match) return null;
+
+  // Tier 2: cross-drive / cross-device content SHA-256 deduplication.
+  if (file.size <= 0 || file.size > hashSizeCap) return null;
+  const crossCandidates = allChannelFiles
+    .filter(
+      (f) =>
+        !f.enc &&
+        f.size === file.size &&
+        typeof f.hash === "string" &&
+        f.hash.length > 0,
+    )
+    .sort((a, b) => b.uploadedAt - a.uploadedAt);
+  if (crossCandidates.length === 0) return null;
+
+  const computedHash = await ensureLocalHash();
+  if (!computedHash) return null;
+
+  const hashMatch = crossCandidates.find((c) => c.hash === computedHash);
+  if (!hashMatch) return null;
   return {
     mtimeMs: file.mtimeMs,
     size: file.size,
-    messageId: match.messageId,
-    folderPath,
-    uploadedAt: new Date(match.uploadedAt).toISOString(),
-    ...(match.hash ? { hash: match.hash } : {}),
-    ...(match.segments ? { segments: match.segments } : {}),
+    messageId: hashMatch.messageId,
+    folderPath: hashMatch.folderPath,
+    uploadedAt: new Date(hashMatch.uploadedAt).toISOString(),
+    hash: computedHash,
+    ...(hashMatch.segments ? { segments: hashMatch.segments } : {}),
   };
 }
 
