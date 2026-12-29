@@ -488,6 +488,25 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
     Ok(())
 }
 
+fn decode_media_stream_body(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(raw) => Ok(raw.clone()),
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_u64()
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or_else(|| {
+                        "Expected byte array payload for push_media_stream_chunk.".to_string()
+                    })
+            })
+            .collect(),
+        tauri::ipc::InvokeBody::Json(_) => Err(
+            "Expected raw binary payload or byte array for push_media_stream_chunk.".to_string(),
+        ),
+    }
+}
+
 #[tauri::command]
 pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let request_id = request
@@ -502,10 +521,7 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
         .and_then(|v| v.to_str().ok())
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let bytes: Vec<u8> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
-        tauri::ipc::InvokeBody::Json(_) => Vec::new(),
-    };
+    let bytes = decode_media_stream_body(request.body())?;
 
     let registry = match current_registry() {
         Some(reg) => reg,
@@ -618,5 +634,28 @@ mod tests {
         assert!(constant_time_eq("abc123", "abc123"));
         assert!(!constant_time_eq("abc123", "abc124"));
         assert!(!constant_time_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn decodes_raw_and_json_media_stream_bodies() {
+        use tauri::ipc::InvokeBody;
+
+        assert_eq!(
+            decode_media_stream_body(&InvokeBody::Raw(vec![0, 1, 2, 255])).unwrap(),
+            vec![0, 1, 2, 255]
+        );
+        assert_eq!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!([1, 2, 255]))).unwrap(),
+            vec![1, 2, 255]
+        );
+        assert!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!([])))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(decode_media_stream_body(&InvokeBody::Json(serde_json::json!([256]))).is_err());
+        assert!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!({"bytes": [1]}))).is_err()
+        );
     }
 }
