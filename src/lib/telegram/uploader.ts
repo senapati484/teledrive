@@ -292,6 +292,11 @@ export interface UploadAdvancedOptions {
    * for the full cooldown. Short cooldowns are still waited out normally.
    */
   floodWaitAbortSeconds?: number;
+  /**
+   * Optional in-flight thumbnail generation promise awaited only right before
+   * `client.sendFile()` so chunk 0 starts uploading immediately.
+   */
+  thumbPromise?: Promise<Uint8Array | null>;
 }
 
 /**
@@ -367,7 +372,9 @@ export async function uploadFileToTelegram(
   let workerPool: UploadWorkerPoolHandle | null = null;
   try {
     if (targetWorkerConnections > 1) {
-      workerPool = await acquireUploadWorkerPool(targetWorkerConnections);
+      workerPool = await acquireUploadWorkerPool(targetWorkerConnections, {
+        nonBlocking: true,
+      });
     }
     const allowMultiSegment = advanced?.allowMultiSegment ?? true;
   const isEncrypted = Boolean(advanced?.encryptionKey);
@@ -817,9 +824,16 @@ export async function uploadFileToTelegram(
       });
 
       const finalizeLabel = "client.sendFile";
+      const resolvedThumbBytes =
+        i === 0 && !isEncrypted
+          ? thumbBytes ??
+            (advanced?.thumbPromise
+              ? await advanced.thumbPromise.catch(() => null)
+              : null)
+          : null;
       const thumbFile =
-        i === 0 && !isEncrypted && thumbBytes && thumbBytes.length > 0
-          ? buildTelegramThumbFile(thumbBytes)
+        resolvedThumbBytes && resolvedThumbBytes.length > 0
+          ? buildTelegramThumbFile(resolvedThumbBytes)
           : undefined;
 
       const sendFileOnRetry =

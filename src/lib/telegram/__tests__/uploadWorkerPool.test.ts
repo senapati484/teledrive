@@ -194,4 +194,34 @@ describe("uploadWorkerPool (#4b)", () => {
     expect(client.invoke).toHaveBeenCalledTimes(1);
     pool.release();
   });
+
+  it("returns immediately in nonBlocking mode and picks up extra workers once connected", async () => {
+    let resolveWorker!: (s: UploadWorkerSender) => void;
+    const extraWorker = makeFakeSender("delayed-w1");
+    const factory = vi.fn(
+      () =>
+        new Promise<UploadWorkerSender>((resolve) => {
+          resolveWorker = resolve;
+        })
+    );
+    __configureUploadWorkerPoolForTests({ senderFactory: factory });
+
+    const client = {
+      invoke: vi.fn(async () => "primary"),
+      invokeWithSender: vi.fn(async () => "worker"),
+    };
+
+    const pool = await acquireUploadWorkerPool(2, { nonBlocking: true });
+    expect(pool.healthyConnectionCount()).toBe(1);
+    expect(await pool.invokePart(client, { filePart: 0 })).toBe("primary");
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+
+    resolveWorker(extraWorker);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pool.healthyConnectionCount()).toBe(2);
+    pool.release();
+  });
 });

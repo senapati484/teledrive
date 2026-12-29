@@ -218,21 +218,35 @@ function selectSlot(nowMs: number, allowExtras: boolean): WorkerSlot {
   return best;
 }
 
+export interface AcquireUploadWorkerPoolOptions {
+  /**
+   * When true, returns immediately so chunk 0 starts on the already-connected
+   * primary client while extra worker sockets warm up in the background.
+   */
+  nonBlocking?: boolean;
+}
+
 /**
  * Acquires a reference-counted handle to the shared MTProto upload worker pool.
  * Safe to call when running under mocked unit test clients that only implement
  * `client.invoke()` (falls back transparently to the primary client).
  */
 export async function acquireUploadWorkerPool(
-  targetTotalConnections: number
+  targetTotalConnections: number,
+  options?: AcquireUploadWorkerPoolOptions
 ): Promise<UploadWorkerPoolHandle> {
   clearIdleTimer();
   activeUsers++;
   const allowExtras = targetTotalConnections > 1;
   if (allowExtras) {
-    await ensureWorkerConnections(targetTotalConnections).catch((err) => {
+    const warmup = ensureWorkerConnections(targetTotalConnections).catch((err) => {
       logger.warn("[uploadWorkerPool] Extra worker init failed; using primary:", err);
     });
+    if (options?.nonBlocking) {
+      void warmup;
+    } else {
+      await warmup;
+    }
   }
 
   let released = false;
