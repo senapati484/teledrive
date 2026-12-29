@@ -129,15 +129,21 @@ jobs:
           make install
           lipo -info "$SODIUM_PREFIX/lib/libsodium.a"
 
-          # xcodebuild strips non-allowlisted shell env vars (including SODIUM_LIB_DIR) when
-          # invoking the "Build Rust Code" script phase. Cargo natively reads [env] from
-          # src-tauri/.cargo/config.toml (found walking up from src-tauri/gen/apple/).
-          mkdir -p "$GITHUB_WORKSPACE/src-tauri/.cargo"
-          cat > "$GITHUB_WORKSPACE/src-tauri/.cargo/config.toml" <<EOF
+          # xcodebuild strips non-allowlisted shell env vars (including SODIUM_LIB_DIR), and
+          # `npm run -- tauri ios xcode-script` invokes cargo with cwd at repo root using
+          # `--manifest-path src-tauri/Cargo.toml` (so Cargo does NOT walk into src-tauri/.cargo/).
+          # Write [env] to both $CARGO_HOME/config.toml (always read regardless of cwd) and
+          # repo-root .cargo/config.toml so libsodium-sys-stable always sees SODIUM_LIB_DIR.
+          CFG_DIR="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p "$CFG_DIR" "$GITHUB_WORKSPACE/.cargo"
+          for cfg in "$CFG_DIR/config.toml" "$GITHUB_WORKSPACE/.cargo/config.toml"; do
+            cat > "$cfg" <<EOF
           [env]
           SODIUM_LIB_DIR = { value = "$SODIUM_PREFIX/lib", force = true }
           EOF
-          cat "$GITHUB_WORKSPACE/src-tauri/.cargo/config.toml"
+            echo "=== $cfg ==="
+            cat "$cfg"
+          done
 
       - name: Build iOS App (Device - aarch64)
         id: build_device
