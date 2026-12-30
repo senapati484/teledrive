@@ -159,7 +159,7 @@ export default function WhatsNewDialog() {
               </div>
               <div className="space-y-0.5 min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap min-w-0">
-                  <DialogTitle className="text-base sm:text-[17px] font-bold tracking-tight text-slate-900 dark:text-white leading-snug">
+                  <DialogTitle className="text-base sm:text-lg font-bold tracking-tight text-foreground leading-snug">
                     {t("whatsNew.title")}
                   </DialogTitle>
                   {version && (

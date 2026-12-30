@@ -102,7 +102,7 @@ export function ChangePasscodeDialog({
       <DialogContent className="max-w-sm sm:max-w-md">
         <DialogHeader>
           <div className="flex items-center gap-2.5 pr-8">
-            <div className="h-9 w-9 rounded-xl bg-[#E8F0FE] dark:bg-[#004A77]/40 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-xl bg-[#E8F0FE] dark:bg-[#004A77]/40 text-primary flex items-center justify-center shrink-0">
               <KeyRound className="h-4.5 w-4.5" />
             </div>
             <DialogTitle className="pr-0">
@@ -135,7 +135,7 @@ export function ChangePasscodeDialog({
                 onChange={(e) => setCurrentPass(e.target.value)}
                 placeholder="••••"
                 required
-                className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+                className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-muted/40 focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
               />
             </div>
           )}
@@ -155,7 +155,7 @@ export function ChangePasscodeDialog({
               onChange={(e) => setNewPass(e.target.value)}
               placeholder="••••"
               required
-              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-muted/40 focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
           </div>
 
@@ -174,7 +174,7 @@ export function ChangePasscodeDialog({
               onChange={(e) => setConfirmPass(e.target.value)}
               placeholder="••••"
               required
-              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="h-10 rounded-xl text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-muted/40 focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
             />
           </div>
 

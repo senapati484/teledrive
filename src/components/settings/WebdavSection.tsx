@@ -180,10 +180,10 @@ export default function WebdavSection() {
   return (
     <div className="space-y-6 select-none">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
           {t("webdav.title", "Network Drive (WebDAV)")}
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {t(
             "webdav.description",
             "Expose your TeleDrive as a local WebDAV drive you can mount in Finder, File Explorer, Nautilus, or VLC."
@@ -192,15 +192,15 @@ export default function WebdavSection() {
       </div>
 
       {/* Main Server Card */}
-      <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+      <div className="p-4 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">
+            <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
               <Server className="h-4.5 w-4.5" />
             </div>
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <span className="text-sm font-semibold text-foreground">
                   {t("webdav.enable.title", "Enable local WebDAV server")}
                 </span>
                 <span
@@ -208,7 +208,7 @@ export default function WebdavSection() {
                     "inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full",
                     status.running
                       ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                      : "bg-slate-100 dark:bg-white/[0.06] text-[#444746] dark:text-[#C4C7C5]"
+                      : "bg-slate-100 dark:bg-white/[0.06] text-muted-foreground"
                   )}
                 >
                   <span
@@ -225,7 +225,7 @@ export default function WebdavSection() {
                     : t("webdav.status.stopped", "Stopped")}
                 </span>
               </div>
-              <p className="text-xs text-[#747775] dark:text-[#8E918F] leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {t(
                   "webdav.enable.description",
                   "Runs only while TeleDrive is open. Binds to 127.0.0.1 and requires HTTP Basic auth."
@@ -245,7 +245,7 @@ export default function WebdavSection() {
               disabled={isSaving}
               onClick={handleToggle}
               className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f] disabled:opacity-60 disabled:cursor-not-allowed",
+                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-60 disabled:cursor-not-allowed",
                 status.enabled ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
               )}
             >
@@ -393,7 +393,7 @@ export default function WebdavSection() {
               <KeyRound className="h-4 w-4" />
             </Button>
           </div>
-          <p className="text-[11px] text-[#747775] dark:text-[#8E918F]">
+          <p className="text-[11px] text-muted-foreground">
             {t(
               "webdav.fields.passwordHint",
               "An empty password is replaced with a random 24-character password the first time the server starts."
@@ -426,9 +426,9 @@ export default function WebdavSection() {
         </div>
 
         {/* OS-aware Quick Mount Guide */}
-        <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.06] bg-[#F0F4F9] dark:bg-[#060709] p-4 space-y-3">
+        <div className="rounded-xl border border-border/70 bg-muted/60 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <span className="text-xs font-semibold text-foreground">
               {t("webdav.guide.title", "How to connect")}
             </span>
             <div
@@ -448,8 +448,8 @@ export default function WebdavSection() {
                     className={cn(
                       "px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50",
                       active
-                        ? "bg-[#C2E7FF] dark:bg-[#004A77] text-[#001D35] dark:text-[#C2E7FF] font-semibold"
-                        : "text-[#444746] dark:text-[#C4C7C5] hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                        ? "bg-[#C2E7FF] dark:bg-[#004A77] text-accent-foreground font-semibold"
+                        : "text-muted-foreground hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
                     )}
                   >
                     {tab.label}
@@ -460,7 +460,7 @@ export default function WebdavSection() {
           </div>
 
           {guideTab === "macos" && (
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed select-text">
+            <p className="text-xs text-muted-foreground leading-relaxed select-text">
               {t(
                 "webdav.guide.macos",
                 "In Finder, press Cmd+K (Connect to Server), paste the Mount URL above, and sign in with your username and password."
@@ -468,7 +468,7 @@ export default function WebdavSection() {
             </p>
           )}
           {guideTab === "windows" && (
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed select-text">
+            <p className="text-xs text-muted-foreground leading-relaxed select-text">
               {t(
                 "webdav.guide.windows",
                 "Use RaiDrive, NetDrive, or rclone mount with WinFsp, then enter the Mount URL, username, and password."
@@ -477,14 +477,14 @@ export default function WebdavSection() {
           )}
           {guideTab === "linux" && (
             <div className="space-y-2">
-              <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed select-text">
+              <p className="text-xs text-muted-foreground leading-relaxed select-text">
                 {t(
                   "webdav.guide.linux",
                   "Open the dav:// address in Files/Nautilus or Dolphin, or mount it from a terminal:"
                 )}
               </p>
               <div className="flex items-center gap-2">
-                <code className="flex-1 min-w-0 truncate rounded-lg bg-white dark:bg-[#111214] border border-slate-200/80 dark:border-white/[0.08] px-2.5 py-1.5 text-[11px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3] select-text">
+                <code className="flex-1 min-w-0 truncate rounded-lg bg-white dark:bg-[#111214] border border-slate-200/80 dark:border-white/[0.08] px-2.5 py-1.5 text-[11px] font-mono text-foreground select-text">
                   gio mount {linuxDavUrl}
                 </code>
                 <Button
@@ -506,7 +506,7 @@ export default function WebdavSection() {
             </div>
           )}
           {guideTab === "vlc" && (
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed select-text">
+            <p className="text-xs text-muted-foreground leading-relaxed select-text">
               {t(
                 "webdav.guide.vlc",
                 "Open Network Stream (Cmd+N or Ctrl+N) in VLC, paste the Mount URL (or open any mounted file), and enter your username and password."
@@ -517,10 +517,10 @@ export default function WebdavSection() {
       </div>
 
       {/* Security Callout */}
-      <div className="select-text p-4 rounded-2xl border border-slate-200/60 dark:border-white/[0.06] bg-[#F0F4F9] dark:bg-[#060709] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+      <div className="select-text p-4 rounded-2xl border border-border/70 bg-muted/60 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
+        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <div className="space-y-1">
-          <p className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <p className="font-semibold text-foreground">
             {t("webdav.security.title", "Security notes")}
           </p>
           <p>

@@ -957,7 +957,7 @@ img, svg {
 }
 
 :is(.dark) .cm-editor .cm-gutters {
-  background-color: #060709;
+  background-color: #0a0a0a;
   border-right-color: rgba(255, 255, 255, 0.06);
   color: #6b7280;
 }

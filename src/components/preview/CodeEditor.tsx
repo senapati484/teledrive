@@ -126,7 +126,7 @@ const DARK_PALETTE: EditorPalette = {
   bg: "#000000",
   fg: "#d4d8e0",
   caret: "#8ab4f8",
-  gutterBg: "#060709",
+  gutterBg: "#0a0a0a",
   gutterBorder: "1px solid rgba(255, 255, 255, 0.06)",
   gutterFg: "#6b7280",
   activeGutterBg: "rgba(255, 255, 255, 0.05)",
@@ -199,8 +199,8 @@ function buildEditorTheme(dark: boolean, fontSize: number) {
         backgroundColor: dark ? "rgba(138, 180, 248, 0.14)" : "rgba(11, 87, 208, 0.12)",
       },
       ".cm-searchMatch": {
-        backgroundColor: dark ? "rgba(138, 180, 248, 0.24)" : "rgba(255, 224, 130, 0.55)",
-        outline: dark ? "1px solid rgba(138, 180, 248, 0.55)" : "1px solid #d97706",
+        backgroundColor: dark ? "rgba(168, 199, 250, 0.24)" : "rgba(249, 171, 0, 0.28)",
+        outline: dark ? "1px solid rgba(168, 199, 250, 0.55)" : "1px solid #f9ab00",
       },
       ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": {
         backgroundColor: palette.bracketBg,
@@ -221,7 +221,7 @@ function buildEditorTheme(dark: boolean, fontSize: number) {
       ".cm-tooltip": {
         backgroundColor: palette.tooltipBg,
         border: palette.tooltipBorder,
-        borderRadius: "8px",
+        borderRadius: "0.75rem",
         color: palette.tooltipFg,
       },
       ".cm-tooltip-autocomplete ul li[aria-selected]": {

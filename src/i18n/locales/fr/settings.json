@@ -232,7 +232,7 @@
         "description": "Synchronisation automatique avec l'apparence de votre système d'exploitation"
       }
     },
-    "callout": "<strong>Synchronisation des thèmes :</strong> TeleDrive utilise la palette de couleurs HSL de Google Drive en modes clair (`#F8FAFD`) et sombre (`#131314`), garantissant un contraste élevé et réduisant la fatigue oculaire."
+    "callout": "<strong>Synchronisation des thèmes :</strong> TeleDrive utilise la palette de couleurs HSL de Google Drive en modes clair (`#F8FAFD`) et sombre (`#000000`), garantissant un contraste élevé et réduisant la fatigue oculaire."
   },
   "storage": {
     "title": "Stockage et Cache",

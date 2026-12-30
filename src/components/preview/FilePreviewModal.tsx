@@ -2523,7 +2523,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           className="max-w-[92vw] sm:max-w-[85vw] max-h-[78dvh] sm:max-h-[80vh] object-contain pointer-events-none"
                           style={{
                             boxShadow: "0 25px 60px rgba(0,0,0,0.35)",
-                            borderRadius: "4px",
+                            borderRadius: "0.45rem",
                           }}
                         />
                       )}

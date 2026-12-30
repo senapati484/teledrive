@@ -396,7 +396,7 @@ export function MoveToDialog({
                 "browser.dialogs.moveTo.searchPlaceholder",
                 "Search folders..."
               )}
-              className="pl-8.5 pr-11 sm:pr-8 h-10 sm:h-9 text-base sm:text-[13px] rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="pl-8.5 pr-11 sm:pr-8 h-10 sm:h-9 text-base sm:text-[13px] rounded-xl border-border bg-muted/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
             />
             {searchQuery.length > 0 && (
               <button
@@ -415,7 +415,7 @@ export function MoveToDialog({
             ref={treeContainerRef}
             role="tree"
             aria-label={titleText}
-            className="max-h-60 min-h-[132px] overflow-y-auto rounded-xl border border-slate-200/85 dark:border-white/[0.07] bg-slate-50/45 dark:bg-[#060709] p-1.5 space-y-0.5"
+            className="max-h-60 min-h-[132px] overflow-y-auto rounded-xl border border-border/80 bg-muted/35 p-1.5 space-y-0.5"
           >
             {trimmedQuery ? (
               matchingFolders.length === 0 ? (
@@ -578,7 +578,7 @@ export function MoveToDialog({
           {creatingSubfolder && (
             <form
               onSubmit={handleCreateSubfolder}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/[0.08] bg-slate-50/70 dark:bg-[#060709] p-1.5"
+              className="flex items-center gap-1.5 rounded-xl border border-border/80 bg-muted/40 p-1.5"
             >
               <Input
                 value={newSubfolderName}

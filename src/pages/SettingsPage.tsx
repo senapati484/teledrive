@@ -13,6 +13,7 @@ import {
   Info,
   Languages,
   Lock,
+  LogOut,
   Shield,
   SlidersHorizontal,
   Smartphone,
@@ -43,6 +44,7 @@ import SecuritySection from "@/components/settings/SecuritySection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
+import { APP_VERSION } from "@/lib/telegram/config";
 
 type SectionType =
   | "account"
@@ -74,7 +76,7 @@ interface SectionGroup {
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { isCompact: isMobile, isTouchInput } = useViewportLayout();
   const rowHeightClass =
     isMobile || isTouchInput
@@ -222,9 +224,19 @@ export default function SettingsPage() {
   const ActiveComponent =
     allSections.find((s) => s.id === activeSection)?.component || TelegramAccountSection;
 
+  const handleDesktopSelect = (secId: SectionType) => {
+    setActiveSection(secId);
+    const params = new URLSearchParams(searchParams);
+    params.set("section", secId);
+    setSearchParams(params, { replace: true });
+  };
+
   const handleMobileSelect = (secId: SectionType) => {
     setActiveSection(secId);
     setMobileShowContent(true);
+    const params = new URLSearchParams(searchParams);
+    params.set("section", secId);
+    setSearchParams(params, { replace: true });
   };
 
   // Logout state
@@ -272,6 +284,9 @@ export default function SettingsPage() {
           onClick={() => {
             if (isMobile && mobileShowContent) {
               setMobileShowContent(false);
+              const params = new URLSearchParams(searchParams);
+              params.delete("section");
+              setSearchParams(params, { replace: true });
             } else {
               navigate("/drive/home");
             }
@@ -302,10 +317,10 @@ export default function SettingsPage() {
                 : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))]"
             }`}
           >
-            <div className="space-y-3 md:space-y-3">
+            <div className="space-y-3 md:space-y-3.5">
               {groups.map((group) => (
                 <div key={group.id} className="space-y-1.5 md:space-y-0.5">
-                  <p className="px-2 md:px-3.5 text-xs font-medium text-muted-foreground">
+                  <p className="px-2 md:px-3.5 text-[11px] font-medium text-muted-foreground tracking-wide">
                     {group.label}
                   </p>
                   <div className="rounded-2xl bg-card border border-border/80 divide-y divide-border/70 overflow-hidden md:rounded-none md:bg-transparent md:border-0 md:divide-y-0 md:space-y-0.5">
@@ -316,8 +331,9 @@ export default function SettingsPage() {
                         <button
                           key={sec.id}
                           type="button"
+                          aria-current={isSelected && !isMobile ? "page" : undefined}
                           onClick={() =>
-                            isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id)
+                            isMobile ? handleMobileSelect(sec.id) : handleDesktopSelect(sec.id)
                           }
                           className={`w-full flex items-center justify-between gap-3 px-3.5 ${rowHeightClass} md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                             isSelected && !isMobile
@@ -351,28 +367,19 @@ export default function SettingsPage() {
               ))}
             </div>
 
-            {/* Logout button pinned to bottom of sidebar */}
-            <div className="pt-4 mt-4 border-t border-border/60 mb-2">
+            {/* Logout button + subtle version readout pinned to bottom of sidebar */}
+            <div className="pt-3 mt-4 border-t border-border/60 mb-1 flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setLogoutDialogOpen(true)}
-                className={`w-full flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors text-left cursor-pointer`}
+                className={`flex-1 flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/25 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
               >
-                <svg
-                  className="h-4.5 w-4.5 shrink-0 text-rose-500"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-                  />
-                </svg>
+                <LogOut className="h-4.5 w-4.5 shrink-0" />
                 <span>{t("logout.button")}</span>
               </button>
+              <span className="hidden md:inline-block pr-2 text-[11px] font-mono text-muted-foreground/80 tabular-nums shrink-0">
+                v{APP_VERSION}
+              </span>
             </div>
           </aside>
         )}
@@ -399,19 +406,7 @@ export default function SettingsPage() {
         <DialogContent className="max-w-sm" showCloseButton={!isLoggingOut}>
           <DialogHeader className="items-center text-center">
             <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/60 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 mb-1">
-              <svg
-                className="h-5 w-5"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-                />
-              </svg>
+              <LogOut className="h-5 w-5" />
             </div>
             <DialogTitle className="pr-0 text-center">{t("logout.title")}</DialogTitle>
             <DialogDescription className="text-center">{t("logout.description")}</DialogDescription>

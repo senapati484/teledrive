@@ -293,7 +293,7 @@
         "description": "Automatically syncs with your operating system appearance"
       }
     },
-    "callout": "<strong>Theme Synchronization:</strong> TeleDrive uses Google Drive's curated HSL color tokens across both light (`#F8FAFD`) and dark (`#131314`) surfaces, ensuring high contrast and reduced eye strain."
+    "callout": "<strong>Theme Synchronization:</strong> TeleDrive uses Google Drive's curated HSL color tokens across both light (`#F8FAFD`) and dark (`#000000`) surfaces, ensuring high contrast and reduced eye strain."
   },
   "storage": {
     "title": "Storage",

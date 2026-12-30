@@ -216,7 +216,7 @@
         "description": "Synchronisiert sich automatisch mit Ihrem Betriebssystem"
       }
     },
-    "callout": "<strong>Design-Synchronisation:</strong> TeleDrive verwendet die Farbtokens von Google Drive für helle (`#F8FAFD`) und dunkle (`#131314`) Oberflächen, um hohen Kontrast und geringe Augenbelastung zu gewährleisten."
+    "callout": "<strong>Design-Synchronisation:</strong> TeleDrive verwendet die Farbtokens von Google Drive für helle (`#F8FAFD`) und dunkle (`#000000`) Oberflächen, um hohen Kontrast und geringe Augenbelastung zu gewährleisten."
   },
   "storage": {
     "title": "Speicher",

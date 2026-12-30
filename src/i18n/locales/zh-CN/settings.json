@@ -216,7 +216,7 @@
         "description": "自动与您的操作系统外观同步"
       }
     },
-    "callout": "<strong>主题同步</strong>：TeleDrive 在浅色 (`#F8FAFD`) 和深色 (`#131314`) 表面上使用 Google Drive 精选的 HSL 颜色标记，确保高对比度并减少眼睛疲劳。"
+    "callout": "<strong>主题同步</strong>：TeleDrive 在浅色 (`#F8FAFD`) 和深色 (`#000000`) 表面上使用 Google Drive 精选的 HSL 颜色标记，确保高对比度并减少眼睛疲劳。"
   },
   "storage": {
     "title": "贮存",

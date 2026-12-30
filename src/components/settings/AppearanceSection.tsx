@@ -28,7 +28,7 @@ export default function AppearanceSection() {
       description: t("appearance.themes.dark.description"),
       preview: {
         bg: "bg-[#000000]",
-        surface: "bg-[#0c0d0f] border-white/[0.06]",
+        surface: "bg-[#111214] border-white/[0.06]",
         sidebar: "bg-[#0a0a0a] border-white/[0.06]",
         accent: "bg-[#1a73e8]",
       },
@@ -40,7 +40,7 @@ export default function AppearanceSection() {
       description: t("appearance.themes.system.description"),
       preview: {
         bg: "bg-gradient-to-r from-[#F8FAFD] to-[#000000]",
-        surface: "bg-gradient-to-r from-white to-[#0c0d0f] border-slate-300 dark:border-white/[0.06]",
+        surface: "bg-gradient-to-r from-white to-[#111214] border-slate-300 dark:border-white/[0.06]",
         sidebar: "bg-gradient-to-r from-[#F8FAFD] to-[#0a0a0a]",
         accent: "bg-[#0B57D0]",
       },
@@ -50,20 +50,20 @@ export default function AppearanceSection() {
   return (
     <div className="space-y-6 select-none">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
           {t("appearance.title")}
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {t("appearance.description")}
         </p>
       </div>
 
-      <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4 sm:space-y-5">
+      <div className="p-4 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-4 sm:space-y-5">
         <div>
-          <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <h3 className="text-sm font-semibold text-foreground">
             {t("appearance.themeMode.title")}
           </h3>
-          <p className="text-xs text-[#747775] dark:text-[#8E918F] mt-0.5">
+          <p className="text-xs text-muted-foreground mt-0.5">
             {t("appearance.themeMode.description")}
           </p>
         </div>
@@ -78,10 +78,10 @@ export default function AppearanceSection() {
                 type="button"
                 aria-pressed={isSelected}
                 className={cn(
-                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-all duration-200 cursor-pointer relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-all duration-200 cursor-pointer relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   isSelected
-                    ? "bg-[#C2E7FF]/25 dark:bg-[#004A77]/40 border-[#0B57D0] dark:border-[#1a73e8] shadow-xs"
-                    : "bg-[#F0F4F9]/60 dark:bg-[#060709] border-slate-200/80 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.1] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04]"
+                    ? "bg-accent/30 border-primary shadow-xs"
+                    : "bg-muted/60 border-border/80 hover:border-slate-300 dark:hover:border-white/[0.1] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04]"
                 )}
                 onClick={() => setTheme(opt.value)}
               >
@@ -107,21 +107,21 @@ export default function AppearanceSection() {
                 {/* Title & selection indicator */}
                 <div className="flex items-center justify-between w-full pt-0.5">
                   <div className="flex items-center gap-2">
-                    <Icon className={cn("h-4 w-4", isSelected ? "text-[#0B57D0] dark:text-[#8ab4f8]" : "text-[#444746] dark:text-[#C4C7C5]")} />
-                    <span className={cn("text-xs font-semibold", isSelected ? "text-[#001D35] dark:text-[#C2E7FF]" : "text-[#1F1F1F] dark:text-[#E3E3E3]")}>
+                    <Icon className={cn("h-4 w-4", isSelected ? "text-primary" : "text-muted-foreground")} />
+                    <span className={cn("text-xs font-semibold", isSelected ? "text-accent-foreground" : "text-foreground")}>
                       {opt.label}
                     </span>
                   </div>
 
                   <div className={cn(
                     "h-4 w-4 rounded-full flex items-center justify-center transition-all",
-                    isSelected ? "bg-[#0B57D0] text-white dark:bg-[#1a73e8] dark:text-white" : "border border-slate-300 dark:border-white/[0.1]"
+                    isSelected ? "bg-primary text-primary-foreground" : "border border-slate-300 dark:border-white/[0.1]"
                   )}>
                     {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
                   </div>
                 </div>
 
-                <p className="text-[11px] text-[#747775] dark:text-[#8E918F] leading-tight line-clamp-2">
+                <p className="text-[11px] text-muted-foreground leading-tight line-clamp-2">
                   {opt.description}
                 </p>
               </button>
@@ -131,8 +131,8 @@ export default function AppearanceSection() {
       </div>
 
       {/* Info Callout */}
-      <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+      <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
+        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <p><Trans t={t} i18nKey="appearance.callout" components={{ strong: <strong /> }} /></p>
       </div>
     </div>
