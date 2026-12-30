@@ -22,6 +22,7 @@ import {
   CheckCircle,
   Check,
   Plus,
+  Play,
   MoreHorizontal,
   Shield,
   AlertTriangle,
@@ -70,7 +71,7 @@ import {
   type SizeRangeFilter,
 } from "@/lib/search/searchEngine";
 import { getFileCategory } from "@/lib/files/fileUtils";
-import { computeFolderItemCounts, getFullFolderPath } from "@/lib/files/storageBreakdown";
+import { computeFolderItemCounts, getFullFolderPath, isGalleryVideo } from "@/lib/files/storageBreakdown";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import {
   getCachedThumbnailUrl,
@@ -96,29 +97,10 @@ import { formatFileSize } from "@/lib/files/formatSize";
 export { formatFileSize };
 
 // ---------------------------------------------------------------------------
-// Utility: cached date formatting & string sorting collator
-// Reusing Intl instances eliminates thousands of heavy ICU engine initializations.
+// Utility: cached date formatting (re-exported for existing consumers)
 // ---------------------------------------------------------------------------
-const shortDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
-const fullDateFormatterCache = new Map<string, Intl.DateTimeFormat>();
-
-export function formatShortDate(timestamp: number, locale: string): string {
-  let fmt = shortDateFormatterCache.get(locale);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-    shortDateFormatterCache.set(locale, fmt);
-  }
-  return fmt.format(timestamp);
-}
-
-export function formatFullDate(timestamp: number, locale: string): string {
-  let fmt = fullDateFormatterCache.get(locale);
-  if (!fmt) {
-    fmt = new Intl.DateTimeFormat(locale);
-    fullDateFormatterCache.set(locale, fmt);
-  }
-  return fmt.format(timestamp);
-}
+import { formatShortDate, formatFullDate } from "@/lib/files/formatDate";
+export { formatShortDate, formatFullDate };
 
 export interface ScrollMetrics {
   scrollTop: number;
@@ -522,6 +504,7 @@ const FileGridCard = React.memo(function FileGridCard({
   onOfflineToggle,
   onGetInfo,
 }: FileGridCardProps) {
+  const isVideo = isGalleryVideo(file);
   return (
     <FileContextMenu
       file={file}
@@ -548,137 +531,120 @@ const FileGridCard = React.memo(function FileGridCard({
         onTouchMove={onTouchEndItem}
         style={{ animationDelay: `${Math.min(foldersCount + index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex flex-col rounded-2xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer overflow-hidden text-left select-none h-44 sm:h-50 md:h-52 bg-white dark:bg-[#111214] hover:bg-[#f8fafd] dark:hover:bg-[#161719] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
+          "group relative flex flex-col rounded-2xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer overflow-hidden text-left select-none h-48 sm:h-52 bg-card hover:bg-muted/35 border border-border/85 hover:border-border hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
           isSelected
-            ? "bg-[#c2e7ff]/30 dark:bg-[#004a77]/30 ring-2 ring-inset ring-[#0b57d0] dark:ring-[#a8c7fa] border-transparent shadow-xs"
+            ? "bg-accent/25 ring-2 ring-inset ring-ring border-transparent shadow-xs"
             : "",
           isBeingDragged && "opacity-40"
         )}
       >
-        {thumbSrc ? (
-          <>
-            {/* Clean edge-to-edge rounded thumbnail preview */}
-            <div className="flex-1 mx-1.5 mt-1.5 rounded-xl bg-[#f0f4f9] dark:bg-[#0a0a0a] relative overflow-hidden">
-              <img
-                src={thumbSrc}
-                alt={file.name}
-                loading="lazy"
-                className="w-full h-full object-cover pointer-events-none"
-                onError={() => onThumbError(file, thumbSrc)}
-              />
-              <div
-                className={cn(
-                  "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full bg-black/50 text-white",
-                  isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                )}
-                data-no-drag
-                onClick={(e) => e.stopPropagation()}
-              >
-                <FileActionsMenu
-                  file={file}
-                  triggerClassName="relative h-7 w-7 text-white dark:text-white hover:bg-black/30 dark:hover:bg-black/30 hover:text-white before:content-[''] before:absolute before:-inset-2 sm:before:hidden"
-                  onPreview={onPreview}
-                  onEdit={onEdit}
-                  onDownload={onDownload}
-                  onRename={onRename}
-                  onMoveTo={onMoveTo}
-                  onStarToggle={onStarToggle}
-                  onTrash={onTrash}
-                  onDeletePermanently={onDeletePermanently}
-                  onArchive={onArchive}
-                  onUnarchive={onUnarchive}
-                  onOfflineToggle={onOfflineToggle}
-                  onGetInfo={onGetInfo}
-                />
+        {/* Unified full-bleed top preview well (media & documents share the exact same rhythm) */}
+        <div
+          className={cn(
+            "flex-1 mx-1.5 mt-1.5 rounded-xl relative overflow-hidden flex items-center justify-center",
+            thumbSrc
+              ? "bg-muted"
+              : "bg-muted/75 border border-border/45"
+          )}
+        >
+          {thumbSrc ? (
+            <img
+              src={thumbSrc}
+              alt={file.name}
+              loading="lazy"
+              className="w-full h-full object-cover pointer-events-none"
+              onError={() => onThumbError(file, thumbSrc)}
+            />
+          ) : isVideo ? (
+            <div className="flex flex-col items-center justify-center gap-1.5 pointer-events-none select-none">
+              <div className="h-11 w-11 rounded-full bg-card border border-border/70 flex items-center justify-center shadow-xs">
+                <Play className="h-5 w-5 text-primary fill-primary/20 ml-0.5" />
               </div>
-              {file.starred && (
-                <Star className="absolute bottom-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs pointer-events-none" />
-              )}
-              {file.offline && (
-                <CheckCircle className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 text-emerald-400 fill-black/45 shrink-0 pointer-events-none" />
-              )}
             </div>
+          ) : (
+            <div className="w-16 h-20 bg-card rounded-md shadow-xs border border-border/80 p-2 flex flex-col items-center justify-between pointer-events-none select-none">
+              <div className="w-full space-y-1 mt-0.5 opacity-40">
+                <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
+                <div className="h-0.5 bg-muted-foreground rounded-full w-4/5" />
+                <div className="h-0.5 bg-muted-foreground rounded-full w-3/5" />
+              </div>
+              <div className="my-auto py-0.5">
+                <FileIcon name={file.name} mime={file.mime} size="md" bare />
+              </div>
+              <div className="w-full space-y-1 mb-0.5 opacity-30">
+                <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
+                <div className="h-0.5 bg-muted-foreground rounded-full w-2/3" />
+              </div>
+            </div>
+          )}
 
-            {/* Compact bottom name + size/date footer */}
-            <div className="px-2.5 pt-2 pb-2 pointer-events-none shrink-0 space-y-0.5">
-              <p className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate leading-tight">
-                {file.name}
-              </p>
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[#444746] dark:text-[#8e918f] tabular-nums leading-tight">
-                <span>{formattedSize}</span>
-                <span className="truncate">{formattedDate}</span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Top bar with mini typed icon, title, and action menu */}
-            <div className="flex items-center justify-between gap-1 px-2.5 sm:px-3 pt-2.5 pb-1.5 shrink-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 pointer-events-none">
-                <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
-                <p className="text-[11px] sm:text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
-                  {file.name}
-                </p>
-              </div>
-              <div
-                className={cn(
-                  "shrink-0 transition-opacity",
-                  isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                )}
-                data-no-drag
-                onClick={(e) => e.stopPropagation()}
-              >
-                <FileActionsMenu
-                  file={file}
-                  triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
-                  onPreview={onPreview}
-                  onEdit={onEdit}
-                  onDownload={onDownload}
-                  onRename={onRename}
-                  onMoveTo={onMoveTo}
-                  onStarToggle={onStarToggle}
-                  onTrash={onTrash}
-                  onDeletePermanently={onDeletePermanently}
-                  onArchive={onArchive}
-                  onUnarchive={onUnarchive}
-                  onOfflineToggle={onOfflineToggle}
-                  onGetInfo={onGetInfo}
-                />
-              </div>
-            </div>
-
-            {/* Centered Document Preview Canvas */}
-            <div className="flex-1 bg-[#f8fafd] dark:bg-[#0a0a0a] mx-2.5 rounded-xl border border-slate-100 dark:border-white/[0.06] flex items-center justify-center relative overflow-hidden pointer-events-none">
-              <div className="w-16 h-20 bg-white dark:bg-[#161719] rounded-md shadow-xs border border-slate-200/80 dark:border-white/[0.04] p-2 flex flex-col items-center justify-between pointer-events-none select-none">
-                <div className="w-full space-y-1 mt-0.5 opacity-40">
-                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
-                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-4/5" />
-                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-3/5" />
-                </div>
-                <div className="my-auto py-0.5">
-                  <FileIcon name={file.name} mime={file.mime} size="md" bare />
-                </div>
-                <div className="w-full space-y-1 mb-0.5 opacity-30">
-                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
-                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-2/3" />
-                </div>
-              </div>
-
-              {file.starred && (
-                <Star className="absolute top-2 right-2 h-4 w-4 fill-amber-400 text-amber-400 drop-shadow-xs" />
+          {/* Always-discoverable top-right three-dot actions menu (non-Gallery sections) */}
+          <div
+            className={cn(
+              "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full",
+              thumbSrc
+                ? "bg-black/45 hover:bg-black/65 text-white ring-1 ring-white/20"
+                : "bg-card/90 hover:bg-muted border border-border/60 text-muted-foreground",
+              isMobile ? "opacity-100" : "opacity-85 group-hover:opacity-100 focus-within:opacity-100"
+            )}
+            data-no-drag
+            onClick={(e) => e.stopPropagation()}
+          >
+            <FileActionsMenu
+              file={file}
+              triggerClassName={cn(
+                "relative h-7 w-7 before:content-[''] before:absolute before:-inset-2 sm:before:hidden",
+                thumbSrc
+                  ? "text-white dark:text-white hover:bg-black/25 dark:hover:bg-black/25 hover:text-white"
+                  : "text-muted-foreground hover:text-foreground hover:bg-transparent"
               )}
-              {file.offline && (
-                <CheckCircle className="absolute top-2 left-2 h-4 w-4 text-emerald-500 fill-emerald-500/20 shrink-0" />
-              )}
-            </div>
+              onPreview={onPreview}
+              onEdit={onEdit}
+              onDownload={onDownload}
+              onRename={onRename}
+              onMoveTo={onMoveTo}
+              onStarToggle={onStarToggle}
+              onTrash={onTrash}
+              onDeletePermanently={onDeletePermanently}
+              onArchive={onArchive}
+              onUnarchive={onUnarchive}
+              onOfflineToggle={onOfflineToggle}
+              onGetInfo={onGetInfo}
+            />
+          </div>
 
-            {/* Bottom details footer */}
-            <div className="px-3 py-2 flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f] pointer-events-none shrink-0 font-normal tabular-nums">
-              <span>{formattedSize}</span>
-              <span>{formattedDate}</span>
-            </div>
-          </>
-        )}
+          {file.offline && (
+            <span
+              className={cn(
+                "absolute top-1.5 left-1.5 inline-flex items-center justify-center h-5.5 w-5.5 rounded-full pointer-events-none",
+                thumbSrc ? "bg-black/45" : "bg-card/85 border border-border/50"
+              )}
+            >
+              <CheckCircle className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+            </span>
+          )}
+
+          {thumbSrc && isVideo && (
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/65 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none pointer-events-none">
+              <Play className="h-2.5 w-2.5 fill-white" />
+            </span>
+          )}
+
+          {file.starred && (
+            <Star className="absolute bottom-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs pointer-events-none" />
+          )}
+        </div>
+
+        {/* Unified 2-line bottom footer */}
+        <div className="px-2.5 pt-2 pb-2.5 pointer-events-none shrink-0 space-y-0.5">
+          <p className="text-xs font-medium text-foreground truncate leading-tight">
+            {file.name}
+          </p>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums leading-tight">
+            <span>{formattedSize}</span>
+            <span className="truncate">{formattedDate}</span>
+          </div>
+        </div>
       </div>
     </FileContextMenu>
   );

@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
+  CheckCircle,
   ChevronRight,
   Clock,
   CloudCheck,
@@ -20,16 +21,27 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FileIcon } from "@/components/files/FileIcon";
 import { FolderIcon } from "@/components/files/FolderIcon";
+import { FileActionsMenu } from "@/components/files/FileActionsMenu";
 import { formatFileSize } from "@/lib/files/formatSize";
+import { formatShortDate } from "@/lib/files/formatDate";
 import { SegmentedStorageBar } from "@/components/layout/SegmentedStorageBar";
 import { useFileStore } from "@/stores/fileStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
 import { useLicenseStore } from "@/stores/licenseStore";
 import { useFileThumbnails } from "@/hooks/useFileThumbnails";
+import { useFileActions } from "@/hooks/useFileActions";
 import {
   computeFolderItemCounts,
   computeStorageBreakdown,
@@ -42,7 +54,8 @@ import { cn } from "@/lib/utils";
 import type { TeleFile } from "@/lib/types";
 
 export default function HomePage() {
-  const { t } = useTranslation("drive");
+  const { t, i18n } = useTranslation("drive");
+  const { t: tf } = useTranslation("files");
   const navigate = useNavigate();
   const files = useFileStore((s) => s.files);
   const displayName = useAuthStore((s) => s.displayName);
@@ -52,6 +65,18 @@ export default function HomePage() {
   const backupUploaded = useBackupProgressStore((s) => s.uploaded);
   const backupTotal = useBackupProgressStore((s) => s.total);
   const backupLastResult = useBackupProgressStore((s) => s.lastResult);
+
+  const {
+    renameFile,
+    toggleStar,
+    moveToTrash,
+    archiveFile,
+    unarchiveFile,
+    toggleOffline,
+  } = useFileActions();
+
+  const [renameTarget, setRenameTarget] = useState<TeleFile | null>(null);
+  const [renameValue, setRenameValue] = useState("");
 
   const breakdown = useMemo(() => computeStorageBreakdown(files), [files]);
   const folderCounts = useMemo(() => computeFolderItemCounts(files), [files]);
@@ -120,6 +145,31 @@ export default function HomePage() {
 
   const openPreview = (file: TeleFile) => {
     window.dispatchEvent(new CustomEvent("teledrive-preview-file", { detail: file }));
+  };
+
+  const handleEdit = (file: TeleFile) => {
+    window.dispatchEvent(new CustomEvent("teledrive-edit-file", { detail: file }));
+  };
+
+  const handleDownload = (file: TeleFile) => {
+    window.dispatchEvent(new CustomEvent("teledrive-download-file", { detail: file }));
+  };
+
+  const openRename = (file: TeleFile) => {
+    setRenameTarget(file);
+    setRenameValue(file.name);
+  };
+
+  const submitRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed || trimmed === renameTarget.name) {
+      setRenameTarget(null);
+      return;
+    }
+    await renameFile(renameTarget.id, trimmed);
+    setRenameTarget(null);
   };
 
   const openFolder = (folder: TeleFile) => {
@@ -209,7 +259,7 @@ export default function HomePage() {
             })}
           </div>
 
-          {/* Recent Activity Shelf — 4:3 Drive cards with document sheet fallback */}
+          {/* Recent Activity Shelf — Unified rounded media/doc cards with top-right 3-dot menu */}
           <section aria-labelledby="home-recent-heading" className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h2
@@ -250,63 +300,124 @@ export default function HomePage() {
                 {recentFiles.slice(0, 6).map((file) => {
                   const thumb = getThumbSrc(file);
                   const isVideo = isGalleryVideo(file);
+                  const dateLabel = formatShortDate(file.uploadedAt, i18n.language);
                   return (
-                    <button
+                    <div
                       key={file.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => openPreview(file)}
-                      className="group w-[196px] sm:w-[216px] lg:w-auto shrink-0 snap-start rounded-2xl bg-card border border-border/80 hover:border-primary/40 overflow-hidden text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openPreview(file);
+                        }
+                      }}
+                      className="group relative flex flex-col w-[204px] sm:w-[220px] lg:w-auto h-48 sm:h-52 shrink-0 snap-start rounded-2xl bg-card border border-border/85 hover:border-border hover:shadow-md overflow-hidden text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      {/* Compact header line (Drive card signature) */}
-                      <div className="flex items-center gap-2 px-3 pt-2.5 pb-2">
-                        <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
-                        <span className="text-xs font-medium text-foreground truncate flex-1">
-                          {file.name}
-                        </span>
-                        {file.starred && (
-                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0" />
+                      {/* Full-bleed rounded top preview well */}
+                      <div
+                        className={cn(
+                          "flex-1 mx-1.5 mt-1.5 rounded-xl overflow-hidden relative flex items-center justify-center",
+                          thumb
+                            ? "bg-muted"
+                            : "bg-muted/75 border border-border/45"
                         )}
-                      </div>
-
-                      {/* 4:3 preview well */}
-                      <div className="relative aspect-[4/3] mx-2.5 mb-2 rounded-xl overflow-hidden bg-muted/70 border border-border/50 flex items-center justify-center">
+                      >
                         {thumb ? (
                           <img
                             src={thumb}
                             alt={file.name}
                             loading="lazy"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-cover pointer-events-none"
                             onError={() => handleThumbError(file, thumb)}
                           />
+                        ) : isVideo ? (
+                          <div className="h-11 w-11 rounded-full bg-card border border-border/70 flex items-center justify-center shadow-xs pointer-events-none">
+                            <Play className="h-5 w-5 text-primary fill-primary/20 ml-0.5" />
+                          </div>
                         ) : (
-                          <div className="w-14 h-18 bg-card rounded-md border border-border/80 p-2 flex flex-col items-center justify-between">
-                            <div className="w-full space-y-1 opacity-40">
+                          <div className="w-16 h-20 bg-card rounded-md shadow-xs border border-border/80 p-2 flex flex-col items-center justify-between pointer-events-none select-none">
+                            <div className="w-full space-y-1 mt-0.5 opacity-40">
                               <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
-                              <div className="h-0.5 bg-muted-foreground rounded-full w-3/4" />
+                              <div className="h-0.5 bg-muted-foreground rounded-full w-4/5" />
+                              <div className="h-0.5 bg-muted-foreground rounded-full w-3/5" />
                             </div>
-                            <FileIcon name={file.name} mime={file.mime} size="sm" bare />
-                            <div className="w-full h-0.5 bg-muted-foreground/30 rounded-full" />
+                            <div className="my-auto py-0.5">
+                              <FileIcon name={file.name} mime={file.mime} size="md" bare />
+                            </div>
+                            <div className="w-full space-y-1 mb-0.5 opacity-30">
+                              <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
+                              <div className="h-0.5 bg-muted-foreground rounded-full w-2/3" />
+                            </div>
                           </div>
                         )}
-                        {isVideo && (
-                          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-medium leading-none">
-                            <Play className="h-2.5 w-2.5 fill-white" />
-                            {t("home.videoBadge", "Video")}
+
+                        {/* Always-discoverable top-right three-dot actions menu */}
+                        <div
+                          className={cn(
+                            "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full",
+                            thumb
+                              ? "bg-black/45 hover:bg-black/65 text-white ring-1 ring-white/20"
+                              : "bg-card/90 hover:bg-muted border border-border/60 text-muted-foreground",
+                            "opacity-100 sm:opacity-85 sm:group-hover:opacity-100 sm:focus-within:opacity-100"
+                          )}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                        >
+                          <FileActionsMenu
+                            file={file}
+                            triggerClassName={cn(
+                              "relative h-7 w-7 before:content-[''] before:absolute before:-inset-2 sm:before:hidden",
+                              thumb
+                                ? "text-white dark:text-white hover:bg-black/25 dark:hover:bg-black/25 hover:text-white"
+                                : "text-muted-foreground hover:text-foreground hover:bg-transparent"
+                            )}
+                            onPreview={openPreview}
+                            onEdit={handleEdit}
+                            onDownload={handleDownload}
+                            onRename={openRename}
+                            onStarToggle={toggleStar}
+                            onTrash={moveToTrash}
+                            onArchive={archiveFile}
+                            onUnarchive={unarchiveFile}
+                            onOfflineToggle={toggleOffline}
+                          />
+                        </div>
+
+                        {file.offline && (
+                          <span
+                            className={cn(
+                              "absolute top-1.5 left-1.5 inline-flex items-center justify-center h-5.5 w-5.5 rounded-full pointer-events-none",
+                              thumb ? "bg-black/45" : "bg-card/85 border border-border/50"
+                            )}
+                          >
+                            <CheckCircle className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                           </span>
+                        )}
+
+                        {thumb && isVideo && (
+                          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/65 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none pointer-events-none">
+                            <Play className="h-2.5 w-2.5 fill-white" />
+                          </span>
+                        )}
+
+                        {file.starred && (
+                          <Star className="absolute bottom-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs pointer-events-none" />
                         )}
                       </div>
 
-                      {/* Quiet single metadata line */}
-                      <div className="px-3 pb-2.5 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-                        <span>{formatFileSize(file.size)}</span>
-                        {file.offline && (
-                          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                            <Pin className="h-3 w-3" />
-                            {t("nav.offlineShort", "Offline")}
-                          </span>
-                        )}
+                      {/* Unified 2-line bottom footer */}
+                      <div className="px-2.5 pt-2 pb-2.5 pointer-events-none shrink-0 space-y-0.5">
+                        <p className="text-xs font-medium text-foreground truncate leading-tight">
+                          {file.name}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums leading-tight">
+                          <span>{formatFileSize(file.size)}</span>
+                          <span className="truncate">{dateLabel}</span>
+                        </div>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -353,7 +464,10 @@ export default function HomePage() {
                           {folder.name}
                         </p>
                         <p className="text-[11px] text-muted-foreground tabular-nums mt-0.5 truncate">
-                          {t("home.folders.itemCount", { count, defaultValue: count === 1 ? "1 item" : "{{count}} items" })}
+                          {t("home.folders.itemCount", {
+                            count,
+                            defaultValue: count === 1 ? "1 item" : "{{count}} items",
+                          })}
                         </p>
                       </div>
                     </button>
@@ -366,7 +480,6 @@ export default function HomePage() {
 
         {/* Right Vault Rail — Private Channel Health & Storage Composition */}
         <aside className="space-y-4">
-          {/* Private Telegram Channel & Backup Status (Quiet Vault, no teal clone block) */}
           <section
             aria-label={t("home.backup.sectionLabel", "Backup status")}
             className={cn(
@@ -430,7 +543,6 @@ export default function HomePage() {
 
             {backupActive && <Progress value={backupProgressPct} className="h-1.5" />}
 
-            {/* Quiet Vault metrics strip */}
             <div className="flex items-center justify-between gap-2 pt-3 border-t border-border/60 text-xs text-muted-foreground tabular-nums">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-[#1e8e3e] dark:bg-[#81c995]" />
@@ -456,7 +568,6 @@ export default function HomePage() {
             </div>
           </section>
 
-          {/* Compact Vault Storage Composition Panel (no oversized hero-number template) */}
           <section
             aria-labelledby="home-storage-heading"
             className="p-4 sm:p-5 rounded-2xl bg-card border border-border/80 space-y-4"
@@ -496,6 +607,45 @@ export default function HomePage() {
           </section>
         </aside>
       </div>
+
+      {/* Inline Rename Dialog for Home Recent card 3-dot menu */}
+      <Dialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <form onSubmit={submitRename} className="space-y-4">
+            <DialogHeader>
+              <DialogTitle>{tf("menu.rename", "Rename")}</DialogTitle>
+            </DialogHeader>
+            <Input
+              autoFocus
+              aria-label={tf("browser.dialogs.rename.placeholder", "New name")}
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+            />
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setRenameTarget(null)}
+                className="cursor-pointer"
+              >
+                {tf("browser.dialogs.rename.cancel", "Cancel")}
+              </Button>
+              <Button
+                type="submit"
+                disabled={!renameValue.trim() || renameValue.trim() === renameTarget?.name}
+                className="cursor-pointer"
+              >
+                {tf("browser.dialogs.rename.save", "Save")}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

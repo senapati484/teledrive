@@ -390,9 +390,9 @@ export default function GalleryPage() {
                         </div>
                       )}
 
-                      {/* Bottom-left video pill (distinct placement & styling) */}
-                      {isVideo && (
-                        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-medium leading-none">
+                      {/* Bottom-left video pill (only when a thumbnail exists, avoiding double play icon) */}
+                      {thumb && isVideo && (
+                        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none">
                           <Play className="h-2.5 w-2.5 fill-white" />
                           <span className="hidden sm:inline">{t("home.videoBadge", "Video")}</span>
                         </span>
