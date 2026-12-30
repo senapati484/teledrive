@@ -5,6 +5,7 @@ import {
   clampFloodWait,
   isTransportRetryError,
   parseFloodWaitSeconds,
+  sleepWithSignal,
 } from "./rateLimit";
 
 export const MAX_UPLOAD_WORKER_CONNECTIONS = 4;
@@ -25,9 +26,20 @@ interface WorkerSlot {
   broken: boolean;
 }
 
+export interface InvokePartOptions {
+  /** AbortSignal used to cancel waiting during an account-wide FLOOD_WAIT cooldown. */
+  signal?: AbortSignal;
+  /** Optional ceiling (ms) for waiting out an all-sockets cooldown before failing fast. */
+  maxCooldownWaitMs?: number;
+}
+
 export interface UploadWorkerPoolHandle {
   /** Dispatches an upload chunk RPC across the least-loaded healthy MTProto connection. */
-  invokePart: <T>(primaryClient: any, request: any) => Promise<T>;
+  invokePart: <T>(
+    primaryClient: any,
+    request: any,
+    options?: InvokePartOptions
+  ) => Promise<T>;
   /** Number of currently healthy connections (including primary). */
   healthyConnectionCount: () => number;
   /** Releases this upload's hold on the pool; idle extra workers disconnect automatically. */
@@ -184,7 +196,10 @@ async function ensureWorkerConnections(targetTotal: number): Promise<void> {
   await spawnPromise;
 }
 
-function selectSlot(nowMs: number, allowExtras: boolean): WorkerSlot {
+function selectSlotWithCooldown(
+  nowMs: number,
+  allowExtras: boolean
+): { slot: WorkerSlot; waitMs: number } {
   pruneBrokenWorkers();
   const primarySlot: WorkerSlot = {
     id: 0,
@@ -199,10 +214,25 @@ function selectSlot(nowMs: number, allowExtras: boolean): WorkerSlot {
     ? [primarySlot, ...extraWorkers]
     : [primarySlot];
 
-  if (candidates.length === 1) return primarySlot;
-
   const ready = candidates.filter((c) => nowMs >= c.cooldownUntilMs);
-  const pool = ready.length > 0 ? ready : candidates;
+  let waitMs = 0;
+  let pool: WorkerSlot[];
+  if (ready.length > 0) {
+    pool = ready;
+  } else {
+    // Every connection is in FLOOD_WAIT cooldown. Pick the one that unlocks
+    // soonest and report the wait so callers pause instead of hammering Telegram.
+    let earliest = candidates[0].cooldownUntilMs;
+    for (let i = 1; i < candidates.length; i++) {
+      if (candidates[i].cooldownUntilMs < earliest) {
+        earliest = candidates[i].cooldownUntilMs;
+      }
+    }
+    waitMs = Math.max(0, earliest - nowMs);
+    pool = candidates.filter((c) => c.cooldownUntilMs === earliest);
+  }
+
+  if (pool.length === 1) return { slot: pool[0], waitMs };
 
   // Start at round-robin offset so ties spread chunks evenly across sockets.
   const start = roundRobinCursor % pool.length;
@@ -215,7 +245,7 @@ function selectSlot(nowMs: number, allowExtras: boolean): WorkerSlot {
       best = candidate;
     }
   }
-  return best;
+  return { slot: best, waitMs };
 }
 
 export interface AcquireUploadWorkerPoolOptions {
@@ -251,10 +281,35 @@ export async function acquireUploadWorkerPool(
 
   let released = false;
 
-  const invokePart = async <T>(primaryClient: any, request: any): Promise<T> => {
+  const invokePart = async <T>(
+    primaryClient: any,
+    request: any,
+    options?: InvokePartOptions
+  ): Promise<T> => {
     const canUseExtras =
       allowExtras && typeof primaryClient?.invokeWithSender === "function";
-    const slot = selectSlot(Date.now(), canUseExtras);
+    let selection = selectSlotWithCooldown(Date.now(), canUseExtras);
+
+    if (selection.waitMs > 0) {
+      if (
+        options?.maxCooldownWaitMs !== undefined &&
+        selection.waitMs > options.maxCooldownWaitMs
+      ) {
+        const waitSec = Math.max(1, Math.ceil(selection.waitMs / 1000));
+        const err = new Error(
+          `Telegram FLOOD_WAIT_${waitSec}: requested a ${waitSec}s cooldown`
+        ) as Error & { code: string; floodSeconds: number; floodWaitSeconds: number };
+        err.name = "FloodWaitAbortError";
+        err.code = "FLOOD_WAIT_ABORT";
+        err.floodSeconds = waitSec;
+        err.floodWaitSeconds = waitSec;
+        throw err;
+      }
+      await sleepWithSignal(selection.waitMs, options?.signal);
+      selection = selectSlotWithCooldown(Date.now(), canUseExtras);
+    }
+
+    const slot = selection.slot;
 
     if (slot.isPrimary || !slot.sender) {
       primaryInFlight++;

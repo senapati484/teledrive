@@ -269,11 +269,14 @@ export function isUploadAbortError(
  * waiting out a long Telegram `FLOOD_WAIT`.
  */
 export class FloodWaitAbortError extends Error {
+  readonly code = "FLOOD_WAIT_ABORT";
   readonly floodSeconds: number;
+  readonly floodWaitSeconds: number;
   constructor(floodSeconds: number) {
-    super(`Telegram requested a ${floodSeconds}s cooldown`);
+    super(`Telegram FLOOD_WAIT_${floodSeconds}: requested a ${floodSeconds}s cooldown`);
     this.name = "FloodWaitAbortError";
     this.floodSeconds = floodSeconds;
+    this.floodWaitSeconds = floodSeconds;
   }
 }
 
@@ -601,8 +604,27 @@ export async function uploadFileToTelegram(
       };
       signal?.addEventListener("abort", onAbortListener, { once: true });
 
+      // Segment-local AbortController lets a FloodWaitAbortError cancel sibling
+      // in-flight chunk retries immediately instead of leaking RPCs to Telegram.
+      const partAbortController = new AbortController();
+      const forwardCallerAbort = () => {
+        if (!partAbortController.signal.aborted) {
+          partAbortController.abort(signal?.reason ?? makeAbortError());
+        }
+      };
+      if (signal?.aborted) {
+        forwardCallerAbort();
+      } else {
+        signal?.addEventListener("abort", forwardCallerAbort, { once: true });
+      }
+      const partSignal = partAbortController.signal;
+      const maxCooldownWaitMs =
+        advanced?.floodWaitAbortSeconds !== undefined
+          ? Math.max(0, advanced.floodWaitAbortSeconds * 1000)
+          : undefined;
+
       const dispatchPart = async (partIndex: number, wireBytes: Uint8Array) => {
-        while (inFlight.size >= partConcurrency && !abortedError && !signal?.aborted) {
+        while (inFlight.size >= partConcurrency && !abortedError && !partSignal.aborted) {
           const racers: Promise<unknown>[] = [Promise.race(inFlight)];
           if (abortRacePromise) racers.push(abortRacePromise);
           await Promise.race(racers).catch((err) => {
@@ -614,7 +636,7 @@ export async function uploadFileToTelegram(
         if (signal?.aborted && !abortedError) {
           abortedError = makeAbortError();
         }
-        if (abortedError) return;
+        if (abortedError || partSignal.aborted) return;
 
         const chunkLabel = `${isBigSeg ? "SaveBigFilePart" : "SaveFilePart"}(${partIndex}/${segTotalParts})`;
         let retriedThisPart = false;
@@ -635,20 +657,26 @@ export async function uploadFileToTelegram(
                     bytes: Buffer.from(wireBytes),
                   });
               const rpc = workerPool
-                ? workerPool.invokePart(client, req)
+                ? workerPool.invokePart(client, req, {
+                    signal: partSignal,
+                    maxCooldownWaitMs,
+                  })
                 : client.invoke(req);
               return withTimeout(rpc, CHUNK_TIMEOUT_MS, chunkLabel);
             },
             chunkLabel,
             5,
             (e) => {
-              if (signal?.aborted) return;
+              if (partSignal.aborted) return;
               if (
                 e.floodSeconds !== null &&
                 advanced?.floodWaitAbortSeconds !== undefined &&
                 e.floodSeconds > advanced.floodWaitAbortSeconds
               ) {
-                throw new FloodWaitAbortError(e.floodSeconds);
+                const abortErr = new FloodWaitAbortError(e.floodSeconds);
+                if (!abortedError) abortedError = abortErr;
+                partAbortController.abort(abortErr);
+                throw abortErr;
               }
               retriedThisPart = true;
               if (shouldThrottleOnRetry(e) && partConcurrency > 1) {
@@ -660,10 +688,10 @@ export async function uploadFileToTelegram(
                 label: chunkLabel,
               });
             },
-            signal
+            partSignal
           );
 
-          if (signal?.aborted) return;
+          if (partSignal.aborted) return;
 
           if (!retriedThisPart) {
             const recovered = nextConcurrencyAfterCleanAck(
@@ -691,6 +719,9 @@ export async function uploadFileToTelegram(
         })()
           .catch((err) => {
             if (!abortedError) abortedError = err;
+            if (err?.code === "FLOOD_WAIT_ABORT" && !partAbortController.signal.aborted) {
+              partAbortController.abort(err);
+            }
           })
           .finally(() => {
             inFlight.delete(task);
@@ -811,6 +842,7 @@ export async function uploadFileToTelegram(
         }
       } finally {
         signal?.removeEventListener("abort", onAbortListener);
+        signal?.removeEventListener("abort", forwardCallerAbort);
       }
 
       throwIfAborted();

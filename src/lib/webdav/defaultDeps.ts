@@ -156,7 +156,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
     getIndexBackoffMs: (channelId) =>
       isChannelQueueRateLimited(channelId) ? 2000 : 0,
     metadataCommitDeadlineMs: DEFAULT_METADATA_COMMIT_DEADLINE_MS,
-    floodWaitAbortSeconds: 10,
+    floodWaitAbortSeconds: 30,
 
     describeConflict: () => null,
     validateSize: async (size) => {
