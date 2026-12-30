@@ -5,6 +5,7 @@ import {
 } from "@/lib/runtime/backgroundKeepAlive";
 
 let wakeLockSentinel: any = null;
+let pendingRequest: Promise<void> | null = null;
 let activeLocksCount = 0;
 let listenerAttached = false;
 
@@ -12,14 +13,27 @@ async function requestLock(): Promise<void> {
   if (typeof navigator === "undefined" || !("wakeLock" in navigator)) {
     return;
   }
-  try {
-    wakeLockSentinel = await (navigator as any).wakeLock.request("screen");
-    wakeLockSentinel.addEventListener("release", () => {
-      wakeLockSentinel = null;
-    });
-  } catch (err) {
-    logger.debug("[WakeLock] Failed to acquire screen wake lock:", err);
-  }
+  if (pendingRequest) return pendingRequest;
+  pendingRequest = (async () => {
+    try {
+      const sentinel = await (navigator as any).wakeLock.request("screen");
+      if (activeLocksCount === 0) {
+        await sentinel.release().catch(() => {});
+        return;
+      }
+      wakeLockSentinel = sentinel;
+      sentinel.addEventListener("release", () => {
+        if (wakeLockSentinel === sentinel) {
+          wakeLockSentinel = null;
+        }
+      });
+    } catch (err) {
+      logger.debug("[WakeLock] Failed to acquire screen wake lock:", err);
+    } finally {
+      pendingRequest = null;
+    }
+  })();
+  return pendingRequest;
 }
 
 function handleVisibilityChange(): void {

@@ -371,7 +371,6 @@ export async function setCustomStorageChannel(
   }
   const resolvedId = canonicalChannelId(peerId);
   await saveSecret(phoneKey, resolvedId);
-  await saveSecret(VAULT_KEY_CHANNEL_ID, resolvedId);
   logger.info(`[channelManager] Bound custom storage channel: ${resolvedId} for ${phoneKey}`);
   return resolvedId;
 }

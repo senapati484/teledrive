@@ -254,21 +254,25 @@ export async function runRemoteThumbnailFaceScan(params: {
     const thumbUrls = new Map<string, string>();
     await new Promise<void>((resolve) => {
       let settled = false;
+      let cancel: (() => void) | null = null;
       const finish = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        cancel();
+        signal?.removeEventListener("abort", onAbort);
+        cancel?.();
         resolve();
       };
+      const onAbort = () => finish();
       const timer = setTimeout(finish, 18_000);
-      const cancel = requestFileThumbnails(pending, (fileId, url) => {
+      signal?.addEventListener("abort", onAbort, { once: true });
+      cancel = requestFileThumbnails(pending, (fileId, url) => {
         thumbUrls.set(fileId, url);
         if (thumbUrls.size >= pending.length || signal?.aborted || abortedForMemory) {
           finish();
         }
       });
-      if (signal?.aborted) finish();
+      if (signal?.aborted || abortedForMemory) finish();
     });
 
     let scanned = 0;

@@ -215,7 +215,15 @@ export const useAppLockStore = create<AppLockStoreState>((set, get) => ({
     if (!current) return;
     const updated: StoredAppLockConfig = {
       ...current,
-      ...partial,
+      ...(partial.autoLockMinutes !== undefined
+        ? { autoLockMinutes: partial.autoLockMinutes }
+        : {}),
+      ...(partial.lockOnMinimize !== undefined
+        ? { lockOnMinimize: partial.lockOnMinimize }
+        : {}),
+      ...(partial.privacyShield !== undefined
+        ? { privacyShield: partial.privacyShield }
+        : {}),
       updatedAt: Date.now(),
     };
     await saveAppLockConfig(updated);
@@ -269,8 +277,8 @@ export const useAppLockStore = create<AppLockStoreState>((set, get) => ({
     }
 
     if (!state.storedConfig) {
-      set({ isLocked: false });
-      return { success: true };
+      // Fail closed when lock is enabled but stored configuration is missing/corrupt.
+      return { success: false, error: "invalid_passcode" };
     }
 
     const isValid = await verifyPasscode(passcode, state.storedConfig);
