@@ -16,6 +16,25 @@
     "network": "網路與代理",
     "webdav": "網路磁碟機"
   },
+  "navSub": {
+    "account": "Telegram 工作階段、同步、帳戶",
+    "backup": "資料夾、排程、規則",
+    "people": "本機人臉分組",
+    "security": "應用程式鎖、生物辨識、加密",
+    "general": "通知、傳輸、啟動",
+    "network": "MTProxy、SOCKS5、路由",
+    "webdav": "掛載本機 WebDAV 磁碟機",
+    "appearance": "佈景主題、深色模式、版面配置",
+    "language": "12 種內建語言",
+    "storage": "快取、重新計算、使用量",
+    "about": "版本、更新、授權"
+  },
+  "groups": {
+    "accountVault": "帳戶與保險庫",
+    "securityNetwork": "安全性與連線",
+    "preferences": "偏好設定",
+    "info": "關於"
+  },
   "language": {
     "title": "語言",
     "description": "選擇在 TeleDrive 介面中使用的語言。",
@@ -266,11 +285,20 @@
       "ownerBadge": "擁有者",
       "adminBadge": "管理員",
       "switchedToast": "已切換儲存頻道並同步檔案。",
-      "switchFailed": "無法切換儲存頻道。"
+      "switchFailed": "無法切換儲存頻道。",
+      "retry": "重試",
+      "loadFailed": "無法載入您的 Telegram 頻道。請在上方貼上 ID 或連結。",
+      "emptyList": "找不到符合條件的管理頻道。請在上方貼上頻道連結、@username 或 -100 ID。"
     },
     "sync": {
       "importTelegramTitle": "顯示透過 Telegram 上傳的檔案",
-      "importTelegramDescription": "自動將從 Telegram 直接傳送到儲存頻道的檔案、影片與相片匯入到 From Telegram 資料夾。"
+      "importTelegramDescription": "自動將從 Telegram 直接傳送到儲存頻道的檔案、影片與相片匯入到 From Telegram 資料夾。",
+      "justNow": "剛剛",
+      "minutesAgo": "{{count}} 分鐘前",
+      "lastSynced": "上次檢查：{{time}}",
+      "manualHint": "自動輪詢已暫停，請使用「立即同步」取得其他裝置的變更。",
+      "importEnabledToast": "已啟用 Telegram 自動匯入 — 正在檢查新檔案。",
+      "importPausedToast": "已暫停從 Telegram 自動匯入。"
     }
   },
   "about": {

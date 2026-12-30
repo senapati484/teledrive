@@ -13,7 +13,92 @@
     "archived": "Diarsipkan",
     "trash": "Sampah",
     "backups": "Cadangan",
-    "settings": "Pengaturan"
+    "settings": "Pengaturan",
+    "home": "Beranda",
+    "filesShort": "File",
+    "gallery": "Galeri",
+    "mobileNavLabel": "Navigasi utama",
+    "offlineShort": "Offline"
+  },
+  "home": {
+    "title": "Beranda",
+    "greetingNamed": "Hai, {{name}}",
+    "subtitle": "Semua isi drive Telegram Anda, sekilas.",
+    "openFiles": "Buka file",
+    "seeAll": "Lihat semua",
+    "videoBadge": "Video",
+    "backup": {
+      "sectionLabel": "Status pencadangan",
+      "runningTitle": "Mencadangkan ke Telegram",
+      "runningBody": "{{uploaded}} dari {{total}} file diunggah",
+      "scanningBody": "Memeriksa folder cadangan untuk perubahan.",
+      "attentionTitle": "Pencadangan perlu perhatian",
+      "attentionBody": "Beberapa file gagal diunggah. Periksa pengaturan pencadangan Anda.",
+      "readyTitle": "Tercadangkan",
+      "setupTitle": "Lindungi folder Anda",
+      "setupBody": "Pilih folder untuk disimpan dengan aman di channel pribadi Telegram Anda.",
+      "manageCta": "Lihat cadangan",
+      "reviewCta": "Periksa cadangan",
+      "manageFoldersCta": "Pilih folder",
+      "setupCta": "Pilih folder",
+      "readyBody_one": "1 folder disinkronkan langsung ke channel pribadi Anda.",
+      "readyBody_other": "{{count}} folder disinkronkan langsung ke channel pribadi Anda."
+    },
+    "recent": {
+      "title": "Terbaru",
+      "emptyTitle": "Belum ada file terbaru",
+      "emptyBody": "Unggah foto, video, atau dokumen untuk langsung melihatnya di sini."
+    },
+    "storage": {
+      "title": "Penyimpanan",
+      "barLabel": "Pembagian penyimpanan menurut jenis file",
+      "details": "Detail",
+      "videos": "Video",
+      "photos": "Foto",
+      "documents": "Dokumen",
+      "audio": "Audio",
+      "other": "Lainnya",
+      "fileCount_one": "1 file · Cloud Telegram Tanpa Batas",
+      "fileCount_other": "{{count}} file · Cloud Telegram Tanpa Batas"
+    },
+    "folders": {
+      "title": "Folder",
+      "itemCount_one": "1 item",
+      "itemCount_other": "{{count}} item"
+    },
+    "offlineCount": "{{count}} offline"
+  },
+  "gallery": {
+    "title": "Galeri",
+    "filterLabel": "Filter galeri",
+    "smartAlbum": "Pintar",
+    "backToAlbums": "Kembali ke album",
+    "compactGrid": "Beralih ke kisi ringkas",
+    "comfortableGrid": "Beralih ke thumbnail lebih besar",
+    "loadMore": "Muat lagi ({{remaining}} tersisa)",
+    "emptyTitle": "Galeri Anda kosong",
+    "emptyBody": "Foto dan video yang diunggah di mana saja di TeleDrive otomatis muncul di sini berdasarkan tanggal dan album.",
+    "uploadMedia": "Unggah foto",
+    "tabs": {
+      "all": "Semua",
+      "photos": "Foto",
+      "videos": "Video",
+      "albums": "Album"
+    },
+    "dates": {
+      "today": "Hari ini",
+      "yesterday": "Kemarin",
+      "thisWeek": "Minggu ini",
+      "earlier": "Sebelumnya"
+    },
+    "albums": {
+      "videos": "Video",
+      "screenshots": "Tangkapan layar"
+    },
+    "itemCount_one": "1 item",
+    "itemCount_other": "{{count}} item",
+    "albumCount_one": "1 album",
+    "albumCount_other": "{{count}} album"
   },
   "header": {
     "switchToLight": "Beralih ke Tema Terang",

@@ -1042,37 +1042,39 @@ export default function BackupSection() {
             </div>
 
             <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <Wifi className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
-                  <div>
-                    <p id="backup-wifi-label" className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
-                      {t("backup.rules.wifiOnly")}
-                    </p>
-                    <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
-                      {t("backup.rules.wifiOnlyHint")}
-                    </p>
+              {isMobile && (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Wifi className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+                    <div>
+                      <p id="backup-wifi-label" className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                        {t("backup.rules.wifiOnly")}
+                      </p>
+                      <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
+                        {t("backup.rules.wifiOnlyHint")}
+                      </p>
+                    </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={backupRules.wifiOnly}
-                  aria-labelledby="backup-wifi-label"
-                  onClick={() => setBackupRules({ wifiOnly: !backupRules.wifiOnly })}
-                  className={cn(
-                    "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]",
-                    backupRules.wifiOnly ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/[0.15]",
-                  )}
-                >
-                  <span
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={backupRules.wifiOnly}
+                    aria-labelledby="backup-wifi-label"
+                    onClick={() => setBackupRules({ wifiOnly: !backupRules.wifiOnly })}
                     className={cn(
-                      "inline-block h-5 w-5 rounded-full bg-white shadow transition-transform",
-                      backupRules.wifiOnly ? "translate-x-5" : "translate-x-0.5",
+                      "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]",
+                      backupRules.wifiOnly ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/[0.15]",
                     )}
-                  />
-                </button>
-              </div>
+                  >
+                    <span
+                      className={cn(
+                        "inline-block h-5 w-5 rounded-full bg-white shadow transition-transform",
+                        backupRules.wifiOnly ? "translate-x-5" : "translate-x-0.5",
+                      )}
+                    />
+                  </button>
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
@@ -1111,7 +1113,7 @@ export default function BackupSection() {
       </div>
 
       {/* Collapsible Exclude patterns Card */}
-      <div className="p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
         <button
           type="button"
           onClick={() => setExcludesOpen((open) => !open)}

@@ -16,6 +16,25 @@
     "network": "Red y Proxy",
     "webdav": "Unidad de red"
   },
+  "navSub": {
+    "account": "Sesión de Telegram, sincronización, cuentas",
+    "backup": "Carpetas, programación, reglas",
+    "people": "Agrupación local de rostros",
+    "security": "Bloqueo, biometría, cifrado",
+    "general": "Notificaciones, transferencias, inicio",
+    "network": "MTProxy, SOCKS5, enrutamiento",
+    "webdav": "Montar unidad WebDAV local",
+    "appearance": "Tema, modo oscuro, diseño",
+    "language": "12 idiomas integrados",
+    "storage": "Caché, recálculo, uso",
+    "about": "Versión, actualizaciones, licencia"
+  },
+  "groups": {
+    "accountVault": "Cuenta y bóveda",
+    "securityNetwork": "Seguridad y conectividad",
+    "preferences": "Preferencias",
+    "info": "Acerca de"
+  },
   "language": {
     "title": "Idioma",
     "description": "Elige el idioma utilizado en la interfaz, los menús y las notificaciones de TeleDrive.",
@@ -290,11 +309,20 @@
       "ownerBadge": "Propietario",
       "adminBadge": "Admin",
       "switchedToast": "Canal cambiado y archivos sincronizados.",
-      "switchFailed": "No se pudo cambiar el canal de almacenamiento."
+      "switchFailed": "No se pudo cambiar el canal de almacenamiento.",
+      "retry": "Reintentar",
+      "loadFailed": "No se pudieron cargar tus canales de Telegram. Pega un ID o enlace arriba.",
+      "emptyList": "No se encontraron canales de administrador válidos. Pega un enlace, @usuario o ID -100 arriba."
     },
     "sync": {
       "importTelegramTitle": "Mostrar archivos subidos desde Telegram",
-      "importTelegramDescription": "Importa automáticamente archivos, videos y fotos enviados directamente a tu canal de almacenamiento desde Telegram a la carpeta From Telegram."
+      "importTelegramDescription": "Importa automáticamente archivos, videos y fotos enviados directamente a tu canal de almacenamiento desde Telegram a la carpeta From Telegram.",
+      "justNow": "ahora mismo",
+      "minutesAgo": "hace {{count}} min",
+      "lastSynced": "Última comprobación: {{time}}",
+      "manualHint": "La comprobación automática está en pausa. Usa Sincronizar ahora para actualizar.",
+      "importEnabledToast": "Importaciones automáticas de Telegram activadas — buscando archivos nuevos.",
+      "importPausedToast": "Importaciones automáticas de Telegram en pausa."
     }
   },
   "about": {

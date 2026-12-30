@@ -16,6 +16,25 @@
     "network": "ネットワークとプロキシ",
     "webdav": "ネットワークドライブ"
   },
+  "navSub": {
+    "account": "Telegram セッション、同期、アカウント",
+    "backup": "フォルダ、スケジュール、ルール",
+    "people": "端末内での顔グループ化",
+    "security": "アプリロック、生体認証、暗号化",
+    "general": "通知、転送、起動設定",
+    "network": "MTProxy、SOCKS5、ルーティング",
+    "webdav": "ローカル WebDAV ドライブをマウント",
+    "appearance": "テーマ、ダークモード、レイアウト",
+    "language": "12 の内蔵言語",
+    "storage": "キャッシュ、再計算、使用量",
+    "about": "バージョン、更新、ライセンス"
+  },
+  "groups": {
+    "accountVault": "アカウントと保管庫",
+    "securityNetwork": "セキュリティと接続",
+    "preferences": "設定",
+    "info": "このアプリについて"
+  },
   "language": {
     "title": "言語",
     "description": "TeleDrive インターフェース全体で使用する言語を選択します。",
@@ -266,11 +285,20 @@
       "ownerBadge": "オーナー",
       "adminBadge": "管理者",
       "switchedToast": "ストレージチャンネルを切り替え、ファイルを同期しました。",
-      "switchFailed": "ストレージチャンネルを切り替えられませんでした。"
+      "switchFailed": "ストレージチャンネルを切り替えられませんでした。",
+      "retry": "再試行",
+      "loadFailed": "Telegram チャンネルを読み込めませんでした。上で ID またはリンクを貼り付けてください。",
+      "emptyList": "対象の管理チャンネルが見つかりません。上でリンク、@username、または -100 ID を貼り付けてください。"
     },
     "sync": {
       "importTelegramTitle": "Telegram 経由でアップロードされたファイルを表示",
-      "importTelegramDescription": "Telegram からストレージチャンネルへ直接送信されたファイル・動画・写真を自動で From Telegram フォルダに取り込みます。"
+      "importTelegramDescription": "Telegram からストレージチャンネルへ直接送信されたファイル・動画・写真を自動で From Telegram フォルダに取り込みます。",
+      "justNow": "たった今",
+      "minutesAgo": "{{count}}分前",
+      "lastSynced": "最終確認: {{time}}",
+      "manualHint": "自動同期は一時停止中です。「今すぐ同期」で他の端末の変更を取得できます。",
+      "importEnabledToast": "Telegram からの自動インポートを有効にしました。確認中…",
+      "importPausedToast": "Telegram からの自動インポートを一時停止しました。"
     }
   },
   "about": {

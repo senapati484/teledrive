@@ -17,6 +17,25 @@
     "network": "Network & Proxy",
     "webdav": "Network Drive"
   },
+  "navSub": {
+    "account": "Telegram session, sync, accounts",
+    "backup": "Folders, schedule, rules",
+    "people": "On-device face grouping",
+    "security": "App lock, biometrics, encryption",
+    "general": "Notifications, transfers, startup",
+    "network": "MTProxy, SOCKS5, routing",
+    "webdav": "Mount local WebDAV drive",
+    "appearance": "Theme, dark mode, layout",
+    "language": "12 built-in app languages",
+    "storage": "Cache, recalculation, usage",
+    "about": "Version, updates, license"
+  },
+  "groups": {
+    "accountVault": "Account & Vault",
+    "securityNetwork": "Security & Connectivity",
+    "preferences": "Preferences",
+    "info": "About"
+  },
   "language": {
     "title": "Language",
     "description": "Choose the language used across the TeleDrive interface, menus, and notifications.",
@@ -341,7 +360,13 @@
       "busySaving": "Another sync or save is already running. Try again in a moment.",
       "incomplete": "Couldn't load the full index from Telegram. Check your connection and try again.",
       "importTelegramTitle": "Show files uploaded via Telegram",
-      "importTelegramDescription": "Automatically import files, videos, and photos sent directly to your storage channel from Telegram into a From Telegram folder."
+      "importTelegramDescription": "Automatically import files, videos, and photos sent directly to your storage channel from Telegram into a From Telegram folder.",
+      "justNow": "just now",
+      "minutesAgo": "{{count}}m ago",
+      "lastSynced": "Last checked {{time}}",
+      "manualHint": "Automatic polling is paused. Use Sync now to pull changes from other devices.",
+      "importEnabledToast": "Automatic Telegram imports enabled — checking for new files.",
+      "importPausedToast": "Automatic imports from Telegram paused."
     },
     "channel": {
       "title": "Telegram Storage Channel",
@@ -355,7 +380,10 @@
       "ownerBadge": "Owner",
       "adminBadge": "Admin",
       "switchedToast": "Switched storage channel and synced files.",
-      "switchFailed": "Could not switch storage channel."
+      "switchFailed": "Could not switch storage channel.",
+      "retry": "Retry",
+      "loadFailed": "Couldn't load your Telegram channels. Paste an ID or link above.",
+      "emptyList": "No eligible admin channels found. Paste a channel link, @username, or -100 ID above."
     }
   },
   "about": {
@@ -657,7 +685,7 @@
     "modelHint": "No heavy model is bundled or downloaded automatically. Future ~5 MB int8 recognition packs remain strictly opt-in.",
     "clearIndex": "Clear face index",
     "clustersTitle": "Local people groups",
-    "clustersEmpty": "No local people groups yet. Detected faces stay organized here once embeddings are extracted.",
+    "clustersEmpty": "No local people groups yet. Detected faces appear here once your photos are scanned.",
     "unnamed": "Unnamed person",
     "namePlaceholder": "Enter name",
     "clusterMeta": "{{count}} faces · {{kernels}} angle/lighting kernels",

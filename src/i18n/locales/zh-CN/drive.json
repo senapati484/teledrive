@@ -13,7 +13,92 @@
     "archived": "已存档",
     "trash": "回收站",
     "backups": "备份",
-    "settings": "设置"
+    "settings": "设置",
+    "home": "首页",
+    "filesShort": "文件",
+    "gallery": "相册",
+    "mobileNavLabel": "主导航",
+    "offlineShort": "离线"
+  },
+  "home": {
+    "title": "首页",
+    "greetingNamed": "你好，{{name}}",
+    "subtitle": "Telegram 云盘概览，一目了然。",
+    "openFiles": "打开文件",
+    "seeAll": "查看全部",
+    "videoBadge": "视频",
+    "backup": {
+      "sectionLabel": "备份状态",
+      "runningTitle": "正在备份到 Telegram",
+      "runningBody": "已上传 {{uploaded}} / {{total}} 个文件",
+      "scanningBody": "正在检查备份文件夹的变更。",
+      "attentionTitle": "备份需要处理",
+      "attentionBody": "部分文件未能上传，请检查您的备份设置。",
+      "readyTitle": "已备份",
+      "setupTitle": "保护您的文件夹",
+      "setupBody": "选择要安全镜像到 Telegram 私密频道的文件夹。",
+      "manageCta": "查看备份",
+      "reviewCta": "检查备份",
+      "manageFoldersCta": "选择文件夹",
+      "setupCta": "选择文件夹",
+      "readyBody_one": "1 个文件夹已直接同步到您的私密频道。",
+      "readyBody_other": "{{count}} 个文件夹已直接同步到您的私密频道。"
+    },
+    "recent": {
+      "title": "最近",
+      "emptyTitle": "暂无最近文件",
+      "emptyBody": "上传照片、视频或文档后，它们会立即显示在这里。"
+    },
+    "storage": {
+      "title": "存储空间",
+      "barLabel": "按文件类型划分的存储空间",
+      "details": "详情",
+      "videos": "视频",
+      "photos": "照片",
+      "documents": "文档",
+      "audio": "音频",
+      "other": "其他",
+      "fileCount_one": "1 个文件 · Telegram 无限云盘",
+      "fileCount_other": "{{count}} 个文件 · Telegram 无限云盘"
+    },
+    "folders": {
+      "title": "文件夹",
+      "itemCount_one": "1 项",
+      "itemCount_other": "{{count}} 项"
+    },
+    "offlineCount": "{{count}} 项离线"
+  },
+  "gallery": {
+    "title": "相册",
+    "filterLabel": "相册筛选",
+    "smartAlbum": "智能",
+    "backToAlbums": "返回相册",
+    "compactGrid": "切换为紧凑网格",
+    "comfortableGrid": "切换为大图缩略图",
+    "loadMore": "加载更多（剩余 {{remaining}} 项）",
+    "emptyTitle": "您的相册为空",
+    "emptyBody": "在 TeleDrive 任意位置上传的照片和视频都会自动按日期和相册整理在此处。",
+    "uploadMedia": "上传照片",
+    "tabs": {
+      "all": "全部",
+      "photos": "照片",
+      "videos": "视频",
+      "albums": "相册"
+    },
+    "dates": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "thisWeek": "本周",
+      "earlier": "更早"
+    },
+    "albums": {
+      "videos": "视频",
+      "screenshots": "截图"
+    },
+    "itemCount_one": "1 项",
+    "itemCount_other": "{{count}} 项",
+    "albumCount_one": "1 个相册",
+    "albumCount_other": "{{count}} 个相册"
   },
   "header": {
     "switchToLight": "切换到浅色主题",

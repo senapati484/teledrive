@@ -20,6 +20,8 @@ import BackupsPage from "./pages/BackupsPage";
 import BackupsFolderPage from "./pages/BackupsFolderPage";
 
 // Lazy pages
+const HomePage = lazy(() => import("./pages/HomePage"));
+const GalleryPage = lazy(() => import("./pages/GalleryPage"));
 const DriveLayout = lazy(() => import("./components/layout/DriveLayout"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const AuthPage = lazy(() => import("./pages/AuthPage"));
@@ -88,7 +90,7 @@ function SplashLoader({
           )}
         </div>
         {hasDeterminate && (
-          <span className="text-[10px] font-mono font-medium text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] font-mono font-medium text-muted-foreground">
             {Math.round(progress)}%
           </span>
         )}
@@ -111,7 +113,7 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
   return !isAuthenticated || isAddAccount ? (
     <>{children}</>
   ) : (
-    <Navigate to="/drive/my-drive" replace />
+    <Navigate to="/drive/home" replace />
   );
 }
 
@@ -249,7 +251,7 @@ function App() {
       <Suspense fallback={<LoadingFallback />}>
         <Routes>
           {/* Redirect root to /drive */}
-          <Route path="/" element={<Navigate to="/drive/my-drive" replace />} />
+          <Route path="/" element={<Navigate to="/drive/home" replace />} />
 
           {/* Guest routes (Auth) */}
           <Route
@@ -270,8 +272,10 @@ function App() {
               </ProtectedRoute>
             }
           >
-            <Route index element={<Navigate to="my-drive" replace />} />
+            <Route index element={<Navigate to="home" replace />} />
+            <Route path="home" element={<HomePage />} />
             <Route path="my-drive" element={<DriveBrowserPage root />} />
+            <Route path="gallery" element={<GalleryPage />} />
             <Route path="recent" element={<RecentPage />} />
             <Route path="starred" element={<StarredPage />} />
             <Route path="trash" element={<TrashPage />} />

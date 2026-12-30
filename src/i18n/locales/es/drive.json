@@ -13,7 +13,92 @@
     "archived": "Archivados",
     "trash": "Papelera",
     "backups": "Copias de seguridad",
-    "settings": "Ajustes"
+    "settings": "Ajustes",
+    "home": "Inicio",
+    "filesShort": "Archivos",
+    "gallery": "Galería",
+    "mobileNavLabel": "Navegación principal",
+    "offlineShort": "Sin conexión"
+  },
+  "home": {
+    "title": "Inicio",
+    "greetingNamed": "Hola, {{name}}",
+    "subtitle": "Todo en tu unidad de Telegram, de un vistazo.",
+    "openFiles": "Abrir archivos",
+    "seeAll": "Ver todo",
+    "videoBadge": "Vídeo",
+    "backup": {
+      "sectionLabel": "Estado de la copia de seguridad",
+      "runningTitle": "Guardando copia en Telegram",
+      "runningBody": "{{uploaded}} de {{total}} archivos subidos",
+      "scanningBody": "Comprobando cambios en tus carpetas de copia.",
+      "attentionTitle": "La copia requiere atención",
+      "attentionBody": "Algunos archivos no se pudieron subir. Revisa tus ajustes de copia.",
+      "readyTitle": "Respaldado",
+      "setupTitle": "Protege tus carpetas",
+      "setupBody": "Elige carpetas para mantenerlas seguras en tu canal privado de Telegram.",
+      "manageCta": "Ver copia",
+      "reviewCta": "Revisar copia",
+      "manageFoldersCta": "Elegir carpetas",
+      "setupCta": "Elegir carpetas",
+      "readyBody_one": "1 carpeta sincronizada con tu canal privado.",
+      "readyBody_other": "{{count}} carpetas sincronizadas con tu canal privado."
+    },
+    "recent": {
+      "title": "Recientes",
+      "emptyTitle": "Aún no hay archivos recientes",
+      "emptyBody": "Sube fotos, vídeos o documentos para verlos aquí al instante."
+    },
+    "storage": {
+      "title": "Almacenamiento",
+      "barLabel": "Uso de almacenamiento por tipo de archivo",
+      "details": "Detalles",
+      "videos": "Vídeos",
+      "photos": "Fotos",
+      "documents": "Documentos",
+      "audio": "Audio",
+      "other": "Otros",
+      "fileCount_one": "1 archivo · Nube ilimitada de Telegram",
+      "fileCount_other": "{{count}} archivos · Nube ilimitada de Telegram"
+    },
+    "folders": {
+      "title": "Carpetas",
+      "itemCount_one": "1 elemento",
+      "itemCount_other": "{{count}} elementos"
+    },
+    "offlineCount": "{{count}} sin conexión"
+  },
+  "gallery": {
+    "title": "Galería",
+    "filterLabel": "Filtro de galería",
+    "smartAlbum": "Inteligente",
+    "backToAlbums": "Volver a álbumes",
+    "compactGrid": "Cambiar a cuadrícula compacta",
+    "comfortableGrid": "Cambiar a miniaturas más grandes",
+    "loadMore": "Cargar más ({{remaining}} restantes)",
+    "emptyTitle": "Tu galería está vacía",
+    "emptyBody": "Las fotos y vídeos subidos en TeleDrive aparecen aquí automáticamente organizados por fecha y álbumes.",
+    "uploadMedia": "Subir fotos",
+    "tabs": {
+      "all": "Todo",
+      "photos": "Fotos",
+      "videos": "Vídeos",
+      "albums": "Álbumes"
+    },
+    "dates": {
+      "today": "Hoy",
+      "yesterday": "Ayer",
+      "thisWeek": "Esta semana",
+      "earlier": "Anteriores"
+    },
+    "albums": {
+      "videos": "Vídeos",
+      "screenshots": "Capturas de pantalla"
+    },
+    "itemCount_one": "1 elemento",
+    "itemCount_other": "{{count}} elementos",
+    "albumCount_one": "1 álbum",
+    "albumCount_other": "{{count}} álbumes"
   },
   "header": {
     "switchToLight": "Cambiar a tema claro",

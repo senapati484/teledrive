@@ -7,13 +7,98 @@
     "connecting": "Connecting to Telegram..."
   },
   "nav": {
+    "home": "Home",
     "myDrive": "My Drive",
+    "filesShort": "Files",
+    "gallery": "Gallery",
     "recent": "Recent",
     "starred": "Starred",
     "archived": "Archived",
     "trash": "Trash",
     "backups": "Backups",
-    "settings": "Settings"
+    "settings": "Settings",
+    "mobileNavLabel": "Primary navigation",
+    "offlineShort": "Offline"
+  },
+  "home": {
+    "title": "Home",
+    "greetingNamed": "Hi, {{name}}",
+    "subtitle": "Everything in your Telegram drive, at a glance.",
+    "openFiles": "Open files",
+    "seeAll": "See all",
+    "videoBadge": "Video",
+    "backup": {
+      "sectionLabel": "Backup status",
+      "runningTitle": "Backing up to Telegram",
+      "runningBody": "{{uploaded}} of {{total}} files uploaded",
+      "scanningBody": "Checking your backup folders for changes.",
+      "attentionTitle": "Backup needs attention",
+      "attentionBody": "Some files could not be uploaded. Review your backup settings.",
+      "readyTitle": "Backed up",
+      "setupTitle": "Protect your folders",
+      "setupBody": "Choose folders to keep safely mirrored in your private Telegram channel.",
+      "manageCta": "View backup",
+      "reviewCta": "Review backup",
+      "manageFoldersCta": "Choose folders",
+      "setupCta": "Choose folders",
+      "readyBody_one": "1 folder synced directly to your private channel.",
+      "readyBody_other": "{{count}} folders synced directly to your private channel."
+    },
+    "recent": {
+      "title": "Recent",
+      "emptyTitle": "No recent files yet",
+      "emptyBody": "Upload photos, videos, or documents to see them here instantly."
+    },
+    "storage": {
+      "title": "Storage",
+      "barLabel": "Storage breakdown by file type",
+      "details": "Details",
+      "videos": "Videos",
+      "photos": "Photos",
+      "documents": "Documents",
+      "audio": "Audio",
+      "other": "Other",
+      "fileCount_one": "1 file · Unlimited Telegram Cloud",
+      "fileCount_other": "{{count}} files · Unlimited Telegram Cloud"
+    },
+    "folders": {
+      "title": "Folders",
+      "itemCount_one": "1 item",
+      "itemCount_other": "{{count}} items"
+    },
+    "offlineCount": "{{count}} offline"
+  },
+  "gallery": {
+    "title": "Gallery",
+    "filterLabel": "Gallery filter",
+    "smartAlbum": "Smart",
+    "backToAlbums": "Back to albums",
+    "compactGrid": "Switch to compact grid",
+    "comfortableGrid": "Switch to larger thumbnails",
+    "loadMore": "Load more ({{remaining}} remaining)",
+    "emptyTitle": "Your gallery is empty",
+    "emptyBody": "Photos and videos uploaded anywhere in TeleDrive automatically appear here, organized by date and albums.",
+    "uploadMedia": "Upload photos",
+    "tabs": {
+      "all": "All",
+      "photos": "Photos",
+      "videos": "Videos",
+      "albums": "Albums"
+    },
+    "dates": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "thisWeek": "This week",
+      "earlier": "Earlier"
+    },
+    "albums": {
+      "videos": "Videos",
+      "screenshots": "Screenshots"
+    },
+    "itemCount_one": "1 item",
+    "itemCount_other": "{{count}} items",
+    "albumCount_one": "1 album",
+    "albumCount_other": "{{count}} albums"
   },
   "header": {
     "searchPlaceholder": "Search in Drive",

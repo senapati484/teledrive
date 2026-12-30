@@ -13,7 +13,92 @@
     "archived": "Archiviert",
     "trash": "Müll",
     "backups": "Backups",
-    "settings": "Einstellungen"
+    "settings": "Einstellungen",
+    "home": "Start",
+    "filesShort": "Dateien",
+    "gallery": "Galerie",
+    "mobileNavLabel": "Hauptnavigation",
+    "offlineShort": "Offline"
+  },
+  "home": {
+    "title": "Start",
+    "greetingNamed": "Hallo, {{name}}",
+    "subtitle": "Alles in deinem Telegram-Drive auf einen Blick.",
+    "openFiles": "Dateien öffnen",
+    "seeAll": "Alle anzeigen",
+    "videoBadge": "Video",
+    "backup": {
+      "sectionLabel": "Sicherungsstatus",
+      "runningTitle": "Sicherung auf Telegram läuft",
+      "runningBody": "{{uploaded}} von {{total}} Dateien hochgeladen",
+      "scanningBody": "Sicherungsordner werden auf Änderungen geprüft.",
+      "attentionTitle": "Sicherung benötigt Aufmerksamkeit",
+      "attentionBody": "Einige Dateien konnten nicht hochgeladen werden. Prüfe deine Sicherungseinstellungen.",
+      "readyTitle": "Gesichert",
+      "setupTitle": "Ordner schützen",
+      "setupBody": "Wähle Ordner aus, die sicher in deinem privaten Telegram-Kanal gespiegelt werden.",
+      "manageCta": "Sicherung ansehen",
+      "reviewCta": "Sicherung prüfen",
+      "manageFoldersCta": "Ordner wählen",
+      "setupCta": "Ordner wählen",
+      "readyBody_one": "1 Ordner direkt mit deinem privaten Kanal synchronisiert.",
+      "readyBody_other": "{{count}} Ordner direkt mit deinem privaten Kanal synchronisiert."
+    },
+    "recent": {
+      "title": "Zuletzt verwendet",
+      "emptyTitle": "Noch keine letzten Dateien",
+      "emptyBody": "Lade Fotos, Videos oder Dokumente hoch, um sie hier sofort zu sehen."
+    },
+    "storage": {
+      "title": "Speicher",
+      "barLabel": "Speicherbelegung nach Dateityp",
+      "details": "Details",
+      "videos": "Videos",
+      "photos": "Fotos",
+      "documents": "Dokumente",
+      "audio": "Audio",
+      "other": "Sonstiges",
+      "fileCount_one": "1 Datei · Unbegrenzte Telegram-Cloud",
+      "fileCount_other": "{{count}} Dateien · Unbegrenzte Telegram-Cloud"
+    },
+    "folders": {
+      "title": "Ordner",
+      "itemCount_one": "1 Element",
+      "itemCount_other": "{{count}} Elemente"
+    },
+    "offlineCount": "{{count}} offline"
+  },
+  "gallery": {
+    "title": "Galerie",
+    "filterLabel": "Galeriefilter",
+    "smartAlbum": "Smart",
+    "backToAlbums": "Zurück zu Alben",
+    "compactGrid": "Kompaktes Raster wählen",
+    "comfortableGrid": "Größere Vorschaubilder wählen",
+    "loadMore": "Mehr laden ({{remaining}} übrig)",
+    "emptyTitle": "Deine Galerie ist leer",
+    "emptyBody": "Fotos und Videos, die du in TeleDrive hochlädst, erscheinen hier automatisch nach Datum und Alben sortiert.",
+    "uploadMedia": "Fotos hochladen",
+    "tabs": {
+      "all": "Alle",
+      "photos": "Fotos",
+      "videos": "Videos",
+      "albums": "Alben"
+    },
+    "dates": {
+      "today": "Heute",
+      "yesterday": "Gestern",
+      "thisWeek": "Diese Woche",
+      "earlier": "Früher"
+    },
+    "albums": {
+      "videos": "Videos",
+      "screenshots": "Screenshots"
+    },
+    "itemCount_one": "1 Element",
+    "itemCount_other": "{{count}} Elemente",
+    "albumCount_one": "1 Album",
+    "albumCount_other": "{{count}} Alben"
   },
   "header": {
     "switchToLight": "Wechseln Sie zum Lichtthema",

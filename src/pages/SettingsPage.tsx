@@ -1,9 +1,23 @@
 import { useState } from "react";
 import { logger } from "@/lib/logger";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Users, Cloud } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Cloud,
+  Eye,
+  Globe,
+  HardDrive,
+  Info,
+  Languages,
+  Lock,
+  Shield,
+  SlidersHorizontal,
+  Smartphone,
+  Users,
+} from "lucide-react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { isWebdavSupported } from "@/lib/webdav/settings";
@@ -28,99 +42,185 @@ import PeopleSection from "@/components/settings/PeopleSection";
 import SecuritySection from "@/components/settings/SecuritySection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
+import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 
-type SectionType = "account" | "backup" | "people" | "security" | "general" | "network" | "webdav" | "appearance" | "language" | "storage" | "about";
+type SectionType =
+  | "account"
+  | "backup"
+  | "people"
+  | "security"
+  | "general"
+  | "network"
+  | "webdav"
+  | "appearance"
+  | "language"
+  | "storage"
+  | "about";
+
+interface SectionItem {
+  id: SectionType;
+  label: string;
+  subtitle: string;
+  icon: typeof Smartphone;
+  component: React.ComponentType;
+}
+
+interface SectionGroup {
+  id: string;
+  label: string;
+  items: SectionItem[];
+}
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { isCompact: isMobile, isTouchInput } = useViewportLayout();
-  const rowHeightClass = isMobile || isTouchInput ? "h-12 md:h-11" : "h-12 md:h-10";
+  const rowHeightClass =
+    isMobile || isTouchInput
+      ? "min-h-[52px] py-2 md:min-h-0 md:py-0 md:h-10"
+      : "min-h-[52px] py-2 md:min-h-0 md:py-0 md:h-9.5";
 
-  // Default active section is Telegram Account
-  const [activeSection, setActiveSection] = useState<SectionType>("account");
+  const requestedSection = searchParams.get("section") as SectionType | null;
+  const validSections: SectionType[] = [
+    "account",
+    "backup",
+    "people",
+    "security",
+    "general",
+    "network",
+    "webdav",
+    "appearance",
+    "language",
+    "storage",
+    "about",
+  ];
+  const initialSection: SectionType =
+    requestedSection && validSections.includes(requestedSection)
+      ? requestedSection
+      : "account";
 
-  // For mobile navigation flow: nav list -> tap -> shows content screen with a back button to nav list
-  const [mobileShowContent, setMobileShowContent] = useState(false);
+  const [activeSection, setActiveSection] = useState<SectionType>(initialSection);
+  const [mobileShowContent, setMobileShowContent] = useState(
+    Boolean(requestedSection && validSections.includes(requestedSection))
+  );
 
-  const sections = [
+  // Quiet Vault grouping — uniform monochrome iconography (Single Cobalt Rule)
+  const groups: SectionGroup[] = [
     {
-      id: "account" as const,
-      label: t("nav.account"),
-      icon: Smartphone,
-      component: TelegramAccountSection,
+      id: "vault",
+      label: t("groups.accountVault", "Account & Vault"),
+      items: [
+        {
+          id: "account",
+          label: t("nav.account"),
+          subtitle: t("navSub.account", "Telegram session, sync, accounts"),
+          icon: Smartphone,
+          component: TelegramAccountSection,
+        },
+        {
+          id: "backup",
+          label: t("nav.backup"),
+          subtitle: t("navSub.backup", "Folders, schedule, rules"),
+          icon: Shield,
+          component: BackupSection,
+        },
+        {
+          id: "people",
+          label: t("nav.people", "People (Local)"),
+          subtitle: t("navSub.people", "On-device face grouping"),
+          icon: Users,
+          component: PeopleSection,
+        },
+      ],
     },
     {
-      id: "backup" as const,
-      label: t("nav.backup"),
-      icon: Shield,
-      component: BackupSection,
+      id: "security",
+      label: t("groups.securityNetwork", "Security & Connectivity"),
+      items: [
+        {
+          id: "security",
+          label: t("nav.security", "Security & App Lock"),
+          subtitle: t("navSub.security", "App lock, biometrics, encryption"),
+          icon: Lock,
+          component: SecuritySection,
+        },
+        ...(isProxySupported()
+          ? [
+              {
+                id: "network" as const,
+                label: t("nav.network", "Network & Proxy"),
+                subtitle: t("navSub.network", "MTProxy, SOCKS5, routing"),
+                icon: Globe,
+                component: NetworkSection,
+              },
+            ]
+          : []),
+        ...(isWebdavSupported()
+          ? [
+              {
+                id: "webdav" as const,
+                label: t("nav.webdav", "Network Drive"),
+                subtitle: t("navSub.webdav", "Mount local WebDAV drive"),
+                icon: Cloud,
+                component: WebdavSection,
+              },
+            ]
+          : []),
+      ],
     },
     {
-      id: "people" as const,
-      label: t("nav.people", "People (Local)"),
-      icon: Users,
-      component: PeopleSection,
+      id: "preferences",
+      label: t("groups.preferences", "Preferences"),
+      items: [
+        {
+          id: "general",
+          label: t("nav.general", "General"),
+          subtitle: t("navSub.general", "Notifications, transfers, startup"),
+          icon: SlidersHorizontal,
+          component: GeneralSection,
+        },
+        {
+          id: "appearance",
+          label: t("nav.appearance"),
+          subtitle: t("navSub.appearance", "Theme, dark mode, layout"),
+          icon: Eye,
+          component: AppearanceSection,
+        },
+        {
+          id: "language",
+          label: t("nav.language"),
+          subtitle: t("navSub.language", "12 built-in app languages"),
+          icon: Languages,
+          component: LanguageSection,
+        },
+        {
+          id: "storage",
+          label: t("nav.storage"),
+          subtitle: t("navSub.storage", "Cache, recalculation, usage"),
+          icon: HardDrive,
+          component: StorageSection,
+        },
+      ],
     },
     {
-      id: "security" as const,
-      label: t("nav.security", "Security & App Lock"),
-      icon: Lock,
-      component: SecuritySection,
-    },
-    {
-      id: "general" as const,
-      label: t("nav.general", "General"),
-      icon: SlidersHorizontal,
-      component: GeneralSection,
-    },
-    ...(isProxySupported()
-      ? [
-          {
-            id: "network" as const,
-            label: t("nav.network", "Network & Proxy"),
-            icon: Globe,
-            component: NetworkSection,
-          },
-        ]
-      : []),
-    ...(isWebdavSupported()
-      ? [
-          {
-            id: "webdav" as const,
-            label: t("nav.webdav", "Network Drive"),
-            icon: Cloud,
-            component: WebdavSection,
-          },
-        ]
-      : []),
-    {
-      id: "appearance" as const,
-      label: t("nav.appearance"),
-      icon: Eye,
-      component: AppearanceSection,
-    },
-    {
-      id: "language" as const,
-      label: t("nav.language"),
-      icon: Languages,
-      component: LanguageSection,
-    },
-    {
-      id: "storage" as const,
-      label: t("nav.storage"),
-      icon: HardDrive,
-      component: StorageSection,
-    },
-    {
-      id: "about" as const,
-      label: t("nav.about"),
-      icon: Info,
-      component: AboutSection,
+      id: "info",
+      label: t("groups.info", "About"),
+      items: [
+        {
+          id: "about",
+          label: t("nav.about"),
+          subtitle: t("navSub.about", "Version, updates, license"),
+          icon: Info,
+          component: AboutSection,
+        },
+      ],
     },
   ];
 
-  const ActiveComponent = sections.find((s) => s.id === activeSection)?.component || TelegramAccountSection;
+  const allSections = groups.flatMap((g) => g.items);
+  const ActiveComponent =
+    allSections.find((s) => s.id === activeSection)?.component || TelegramAccountSection;
 
   const handleMobileSelect = (secId: SectionType) => {
     setActiveSection(secId);
@@ -161,20 +261,19 @@ export default function SettingsPage() {
     }
   };
 
-
   return (
     <div className="flex flex-col h-[100dvh] min-h-[100dvh] overflow-hidden bg-background text-foreground select-none">
       {/* Topbar Settings Header */}
-      <header className="flex items-center gap-3 px-4 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.08]">
+      <header className="flex items-center gap-3 px-4 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] shrink-0 bg-background border-b md:border-b-0 border-border/60">
         <Button
           variant="ghost"
           size="icon"
-          className="rounded-full h-10 w-10 hover:bg-[#EDF2FC] dark:hover:bg-[#1f2124] text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] cursor-pointer transition-colors"
+          className="rounded-full h-10 w-10 hover:bg-secondary text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
           onClick={() => {
             if (isMobile && mobileShowContent) {
               setMobileShowContent(false);
             } else {
-              navigate("/drive/my-drive");
+              navigate("/drive/home");
             }
           }}
           aria-label={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
@@ -184,9 +283,9 @@ export default function SettingsPage() {
         </Button>
         <div className="flex items-center gap-2.5">
           <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain shrink-0" />
-          <h1 className="text-lg font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">
             {isMobile && mobileShowContent
-              ? sections.find((s) => s.id === activeSection)?.label ?? t("page.title")
+              ? allSections.find((s) => s.id === activeSection)?.label ?? t("page.title")
               : t("page.title")}
           </h1>
         </div>
@@ -194,38 +293,70 @@ export default function SettingsPage() {
 
       {/* Main settings body */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Desktop Split View: Nav List */}
+        {/* Desktop Split View / Mobile Grouped Sheets */}
         {(!isMobile || !mobileShowContent) && (
-          <aside className="w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between">
-            <div className="space-y-1">
-              {sections.map((sec) => {
-                const Icon = sec.icon;
-                const isSelected = activeSection === sec.id;
-                return (
-                  <button
-                    key={sec.id}
-                    onClick={() => (isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id))}
-                    className={`w-full flex items-center justify-between gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-all active:scale-[0.99] md:active:scale-100 text-left cursor-pointer ${
-                      isSelected && !isMobile
-                        ? "bg-[#C2E7FF] dark:bg-[#004A77]/60 text-[#001D35] dark:text-[#C2E7FF] font-semibold"
-                        : "text-[#444746] dark:text-[#C4C7C5] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04] active:bg-[#F0F4F9] dark:active:bg-white/[0.06] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <Icon className={`h-5 w-5 md:h-4.5 md:w-4.5 shrink-0 ${isSelected && !isMobile ? "text-[#0B57D0] dark:text-[#8ab4f8]" : "text-[#444746] dark:text-[#C4C7C5]"}`} />
-                      <span className="truncate">{sec.label}</span>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-[#747775]/60 dark:text-[#9aa0a6]/60 shrink-0 md:hidden" />
-                  </button>
-                );
-              })}
+          <aside
+            className={`w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 flex flex-col justify-between ${
+              isMobile && !mobileShowContent
+                ? "pb-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+1.5rem)]"
+                : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))]"
+            }`}
+          >
+            <div className="space-y-3 md:space-y-3">
+              {groups.map((group) => (
+                <div key={group.id} className="space-y-1.5 md:space-y-0.5">
+                  <p className="px-2 md:px-3.5 text-xs font-medium text-muted-foreground">
+                    {group.label}
+                  </p>
+                  <div className="rounded-2xl bg-card border border-border/80 divide-y divide-border/70 overflow-hidden md:rounded-none md:bg-transparent md:border-0 md:divide-y-0 md:space-y-0.5">
+                    {group.items.map((sec) => {
+                      const Icon = sec.icon;
+                      const isSelected = activeSection === sec.id;
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          onClick={() =>
+                            isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id)
+                          }
+                          className={`w-full flex items-center justify-between gap-3 px-3.5 ${rowHeightClass} md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                            isSelected && !isMobile
+                              ? "bg-accent text-accent-foreground font-semibold"
+                              : "text-foreground md:text-muted-foreground hover:bg-muted md:hover:text-foreground"
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`h-8 w-8 md:h-auto md:w-auto rounded-lg md:rounded-none flex items-center justify-center shrink-0 md:bg-transparent ${
+                                isSelected && !isMobile
+                                  ? "text-accent-foreground"
+                                  : "bg-muted text-muted-foreground"
+                              }`}
+                            >
+                              <Icon className="h-4.5 w-4.5 shrink-0" />
+                            </span>
+                            <div className="min-w-0">
+                              <span className="block truncate">{sec.label}</span>
+                              <span className="block md:hidden text-xs font-normal text-muted-foreground truncate">
+                                {sec.subtitle}
+                              </span>
+                            </div>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-muted-foreground/70 shrink-0 md:hidden" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {/* Logout button pinned to bottom of sidebar */}
-            <div className="pt-4 border-t border-slate-200/60 dark:border-white/[0.08] mb-2">
+            <div className="pt-4 mt-4 border-t border-border/60 mb-2">
               <button
+                type="button"
                 onClick={() => setLogoutDialogOpen(true)}
-                className={`w-full flex items-center gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors text-left cursor-pointer`}
+                className={`w-full flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition-colors text-left cursor-pointer`}
               >
                 <svg
                   className="h-4.5 w-4.5 shrink-0 text-rose-500"
@@ -248,7 +379,7 @@ export default function SettingsPage() {
 
         {/* Settings Panel Content Area */}
         {(!isMobile || mobileShowContent) && (
-          <div className="flex-1 overflow-hidden md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] bg-surface dark:bg-surface border-0 md:border md:border-slate-200/60 md:dark:border-white/[0.08] shadow-xs flex flex-col">
+          <div className="flex-1 overflow-hidden md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] bg-surface border-0 md:border md:border-border/80 shadow-xs flex flex-col">
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 md:p-6 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(1.5rem,var(--safe-area-bottom,0px))]">
               <div key={activeSection} className="w-full max-w-4xl animate-fade-in">
                 <ActiveComponent />
@@ -282,18 +413,14 @@ export default function SettingsPage() {
                 />
               </svg>
             </div>
-            <DialogTitle className="pr-0 text-center">
-              {t("logout.title")}
-            </DialogTitle>
-            <DialogDescription className="text-center">
-              {t("logout.description")}
-            </DialogDescription>
+            <DialogTitle className="pr-0 text-center">{t("logout.title")}</DialogTitle>
+            <DialogDescription className="text-center">{t("logout.description")}</DialogDescription>
           </DialogHeader>
 
           <DialogFooter className="grid grid-cols-2 gap-2 sm:flex-row">
             <Button
               variant="ghost"
-              className="rounded-lg h-9 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
+              className="rounded-lg h-9 text-xs font-medium text-muted-foreground hover:bg-muted cursor-pointer"
               disabled={isLoggingOut}
               onClick={() => setLogoutDialogOpen(false)}
             >
@@ -307,8 +434,19 @@ export default function SettingsPage() {
               {isLoggingOut ? (
                 <span className="flex items-center gap-2">
                   <svg className="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    />
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8v8z"
+                    />
                   </svg>
                   {t("logout.loggingOut")}
                 </span>
@@ -320,6 +458,7 @@ export default function SettingsPage() {
         </DialogContent>
       </Dialog>
       <RecoveryDialog />
+      {isMobile && !mobileShowContent && <MobileBottomNav />}
     </div>
   );
 }

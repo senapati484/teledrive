@@ -3,6 +3,8 @@ import { Link, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { Cloud, Settings } from "lucide-react";
 import { NewActionButton } from "./NewActionButton";
+import { SegmentedStorageBar } from "./SegmentedStorageBar";
+import type { StorageBreakdown } from "@/lib/files/storageBreakdown";
 import { cn } from "@/lib/utils";
 
 interface DriveSidebarProps {
@@ -14,6 +16,7 @@ interface DriveSidebarProps {
     dropTarget: string | null;
   }>;
   formattedUsedSize: string;
+  storageBreakdown?: StorageBreakdown;
   isMobile: boolean;
   isTouchInput?: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -30,6 +33,7 @@ interface DriveSidebarProps {
 export const DriveSidebar = React.memo(function DriveSidebar({
   navItems,
   formattedUsedSize,
+  storageBreakdown,
   isMobile,
   isTouchInput = false,
   setSidebarOpen,
@@ -137,10 +141,14 @@ export const DriveSidebar = React.memo(function DriveSidebar({
           <span>{t("sidebar.storage")}</span>
         </div>
 
-        {/* Google style linear progress bar */}
-        <div className="w-full h-1 bg-[#e0e2ec] dark:bg-[#161719] rounded-full overflow-hidden">
-          <div className="h-full bg-[#0b57d0] dark:bg-[#a8c7fa] rounded-full w-2" />
-        </div>
+        {/* Segmented storage bar by category */}
+        {storageBreakdown ? (
+          <SegmentedStorageBar breakdown={storageBreakdown} variant="compact" />
+        ) : (
+          <div className="w-full h-1.5 bg-[#e0e2ec] dark:bg-[#161719] rounded-full overflow-hidden">
+            <div className="h-full bg-[#0b57d0] dark:bg-[#a8c7fa] rounded-full w-2" />
+          </div>
+        )}
 
         <div className="flex flex-col gap-0.5">
           <span className="text-xs text-[#444746] dark:text-[#c4c7c5]">

@@ -13,7 +13,92 @@
     "archived": "संग्रहीत",
     "trash": "ट्रैश",
     "backups": "बैकअप",
-    "settings": "सेटिंग्स"
+    "settings": "सेटिंग्स",
+    "home": "होम",
+    "filesShort": "फ़ाइलें",
+    "gallery": "गैलरी",
+    "mobileNavLabel": "मुख्य नेविगेशन",
+    "offlineShort": "ऑफ़लाइन"
+  },
+  "home": {
+    "title": "होम",
+    "greetingNamed": "नमस्ते, {{name}}",
+    "subtitle": "एक नज़र में आपके Telegram ड्राइव की सभी जानकारी।",
+    "openFiles": "फ़ाइलें खोलें",
+    "seeAll": "सभी देखें",
+    "videoBadge": "वीडियो",
+    "backup": {
+      "sectionLabel": "बैकअप स्थिति",
+      "runningTitle": "Telegram पर बैकअप जारी है",
+      "runningBody": "{{total}} में से {{uploaded}} फ़ाइलें अपलोड हुईं",
+      "scanningBody": "बदलावों के लिए बैकअप फ़ोल्डरों की जांच हो रही है।",
+      "attentionTitle": "बैकअप पर ध्यान देना ज़रूरी है",
+      "attentionBody": "कुछ फ़ाइलें अपलोड नहीं हो सकीं। अपनी बैकअप सेटिंग्स जांचें।",
+      "readyTitle": "बैकअप पूरा है",
+      "setupTitle": "अपने फ़ोल्डर सुरक्षित करें",
+      "setupBody": "अपने निजी Telegram चैनल में सुरक्षित रखने के लिए फ़ोल्डर चुनें।",
+      "manageCta": "बैकअप देखें",
+      "reviewCta": "बैकअप जांचें",
+      "manageFoldersCta": "फ़ोल्डर चुनें",
+      "setupCta": "फ़ोल्डर चुनें",
+      "readyBody_one": "1 फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक है।",
+      "readyBody_other": "{{count}} फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक हैं।"
+    },
+    "recent": {
+      "title": "हाल ही में",
+      "emptyTitle": "अभी कोई हालिया फ़ाइल नहीं है",
+      "emptyBody": "फ़ोटो, वीडियो या दस्तावेज़ अपलोड करते ही वे यहाँ दिखाई देंगे।"
+    },
+    "storage": {
+      "title": "स्टोरेज",
+      "barLabel": "फ़ाइल प्रकार के अनुसार स्टोरेज विभाजन",
+      "details": "विवरण",
+      "videos": "वीडियो",
+      "photos": "फ़ोटो",
+      "documents": "दस्तावेज़",
+      "audio": "ऑडियो",
+      "other": "अन्य",
+      "fileCount_one": "1 फ़ाइल · असीमित Telegram क्लाउड",
+      "fileCount_other": "{{count}} फ़ाइलें · असीमित Telegram क्लाउड"
+    },
+    "folders": {
+      "title": "फ़ोल्डर",
+      "itemCount_one": "1 आइटम",
+      "itemCount_other": "{{count}} आइटम"
+    },
+    "offlineCount": "{{count}} ऑफ़लाइन"
+  },
+  "gallery": {
+    "title": "गैलरी",
+    "filterLabel": "गैलरी फ़िल्टर",
+    "smartAlbum": "स्मार्ट",
+    "backToAlbums": "एल्बम पर वापस जाएं",
+    "compactGrid": "कॉम्पैक्ट ग्रिड पर जाएं",
+    "comfortableGrid": "बड़े थंबनेल पर जाएं",
+    "loadMore": "और लोड करें ({{remaining}} शेष)",
+    "emptyTitle": "आपकी गैलरी खाली है",
+    "emptyBody": "TeleDrive में कहीं भी अपलोड की गई फ़ोटो और वीडियो यहाँ तारीख और एल्बम के अनुसार दिखेंगी।",
+    "uploadMedia": "फ़ोटो अपलोड करें",
+    "tabs": {
+      "all": "सभी",
+      "photos": "फ़ोटो",
+      "videos": "वीडियो",
+      "albums": "एल्बम"
+    },
+    "dates": {
+      "today": "आज",
+      "yesterday": "कल",
+      "thisWeek": "इस सप्ताह",
+      "earlier": "पहले"
+    },
+    "albums": {
+      "videos": "वीडियो",
+      "screenshots": "स्क्रीनशॉट"
+    },
+    "itemCount_one": "1 आइटम",
+    "itemCount_other": "{{count}} आइटम",
+    "albumCount_one": "1 एल्बम",
+    "albumCount_other": "{{count}} एल्बम"
   },
   "header": {
     "switchToLight": "लाइट थीम पर स्विच करें",
