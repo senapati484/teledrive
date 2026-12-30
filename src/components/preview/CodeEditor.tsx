@@ -126,7 +126,7 @@ const DARK_PALETTE: EditorPalette = {
   bg: "#000000",
   fg: "#d4d8e0",
   caret: "#8ab4f8",
-  gutterBg: "#060709",
+  gutterBg: "#0a0a0a",
   gutterBorder: "1px solid rgba(255, 255, 255, 0.06)",
   gutterFg: "#6b7280",
   activeGutterBg: "rgba(255, 255, 255, 0.05)",

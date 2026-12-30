@@ -88,7 +88,7 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
 
   // ── Theme-derived values ─────────────────────────────────────────────────
   const bg         = isDark ? "#000000" : "#ffffff";
-  const gutterBg   = isDark ? "#060709" : "#f8fafd";
+  const gutterBg   = isDark ? "#0a0a0a" : "#f8fafd";
   const gutterText = isDark ? "#6b7280" : "#64748b";
   const gutterBdr  = isDark ? "rgba(255, 255, 255, 0.06)" : "#e2e8f0";
   const codeColor  = isDark ? "#d4d8e0" : "#24292f";

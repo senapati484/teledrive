@@ -28,7 +28,7 @@ export default function AppearanceSection() {
       description: t("appearance.themes.dark.description"),
       preview: {
         bg: "bg-[#000000]",
-        surface: "bg-[#0c0d0f] border-white/[0.06]",
+        surface: "bg-[#111214] border-white/[0.06]",
         sidebar: "bg-[#0a0a0a] border-white/[0.06]",
         accent: "bg-[#1a73e8]",
       },
@@ -40,7 +40,7 @@ export default function AppearanceSection() {
       description: t("appearance.themes.system.description"),
       preview: {
         bg: "bg-gradient-to-r from-[#F8FAFD] to-[#000000]",
-        surface: "bg-gradient-to-r from-white to-[#0c0d0f] border-slate-300 dark:border-white/[0.06]",
+        surface: "bg-gradient-to-r from-white to-[#111214] border-slate-300 dark:border-white/[0.06]",
         sidebar: "bg-gradient-to-r from-[#F8FAFD] to-[#0a0a0a]",
         accent: "bg-[#0B57D0]",
       },

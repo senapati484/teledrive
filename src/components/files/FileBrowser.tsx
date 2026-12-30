@@ -2716,7 +2716,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               onChange={(e) => setNewFolderName(e.target.value)}
               placeholder={t("browser.dialogs.createFolder.placeholder")}
               autoFocus
-              className="rounded-xl h-10 px-3.5 text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="rounded-xl h-10 px-3.5 text-base sm:text-[13px] border-border bg-muted/40 text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
             />
             <DialogFooter className="gap-2 justify-end">
               <Button
@@ -2751,7 +2751,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               onChange={(e) => setNewFileName(e.target.value)}
               placeholder={t("browser.dialogs.rename.placeholder")}
               autoFocus
-              className="rounded-xl h-10 px-3.5 text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#6e7170] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="rounded-xl h-10 px-3.5 text-base sm:text-[13px] border-border bg-muted/40 text-foreground placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
             />
             <DialogFooter className="gap-2 justify-end">
               <Button

@@ -83,7 +83,7 @@ export function BackupVersionList({ file, formatBytes, formatDateTime }: BackupV
           {t("info.versions.none", "No earlier versions kept for this file.")}
         </p>
       ) : (
-        <ul className="divide-y divide-slate-100 dark:divide-white/[0.06] rounded-xl border border-slate-200/70 dark:border-white/[0.06] bg-[#f8fafc] dark:bg-[#0c0d0f] text-xs">
+        <ul className="divide-y divide-border/60 rounded-xl border border-border/80 bg-muted/50 text-xs">
           {versions.map((version) => (
             <li key={version.messageId} className="flex items-center justify-between gap-3 px-3.5 py-2">
               <span className="text-[#444746] dark:text-[#c4c7c5]">

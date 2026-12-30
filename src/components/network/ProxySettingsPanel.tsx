@@ -220,7 +220,7 @@ export default function ProxySettingsPanel({
           "flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs",
           savedSettings.enabled
             ? "bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-500/25 text-emerald-900 dark:text-emerald-200"
-            : "bg-[#F0F4F9] dark:bg-[#060709] border-slate-200/80 dark:border-white/[0.06] text-[#444746] dark:text-[#C4C7C5]"
+            : "bg-muted/60 border-border/80 text-muted-foreground"
         )}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -304,7 +304,7 @@ export default function ProxySettingsPanel({
                 "network.linkInput.placeholder",
                 "tg://proxy?server=...&port=...&secret=... or t.me/proxy..."
               )}
-              className="w-full h-11 sm:h-9.5 pl-3 pr-9 text-base sm:text-xs rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+              className="w-full h-11 sm:h-9.5 pl-3 pr-9 text-base sm:text-xs rounded-xl border border-border bg-muted/50 text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <button
               type="button"
@@ -433,7 +433,7 @@ export default function ProxySettingsPanel({
                     setFormValues((prev) => ({ ...prev, host: e.target.value }))
                   }
                   placeholder="proxy.example.com"
-                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-border bg-muted/50 text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
               <div className="space-y-1">
@@ -455,7 +455,7 @@ export default function ProxySettingsPanel({
                     setFormValues((prev) => ({ ...prev, port: e.target.value }))
                   }
                   placeholder={String(PROXY_TYPE_DEFAULT_PORTS[formValues.proxyType])}
-                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs tabular-nums rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs tabular-nums rounded-xl border border-border bg-muted/50 text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
             </div>
@@ -477,7 +477,7 @@ export default function ProxySettingsPanel({
                     setFormValues((prev) => ({ ...prev, secret: e.target.value }))
                   }
                   placeholder="dd... / ee... or 32-char hex"
-                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs font-mono rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+                  className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs font-mono rounded-xl border border-border bg-muted/50 text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
               </div>
             ) : (
@@ -497,7 +497,7 @@ export default function ProxySettingsPanel({
                     onChange={(e) =>
                       setFormValues((prev) => ({ ...prev, username: e.target.value }))
                     }
-                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-border bg-muted/50 text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
                 <div className="space-y-1">
@@ -515,7 +515,7 @@ export default function ProxySettingsPanel({
                     onChange={(e) =>
                       setFormValues((prev) => ({ ...prev, password: e.target.value }))
                     }
-                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-slate-200 dark:border-white/[0.1] bg-[#F0F4F9] dark:bg-[#060709] text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50"
+                    className="w-full h-11 sm:h-9 px-3 text-base sm:text-xs rounded-xl border border-border bg-muted/50 text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
               </div>

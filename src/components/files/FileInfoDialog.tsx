@@ -107,20 +107,20 @@ export function FileInfoDialog({
           </div>
 
           {/* Core Metadata Grid */}
-          <dl className="divide-y divide-slate-100 dark:divide-white/[0.06] rounded-xl border border-slate-200/70 dark:border-white/[0.06] bg-[#f8fafc] dark:bg-[#0c0d0f] px-3.5 text-xs">
+          <dl className="divide-y divide-border/60 rounded-xl border border-border/80 bg-muted/50 px-3.5 text-xs">
             <div className="py-2.5 flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-[#747775] dark:text-[#8e918f] shrink-0">
+              <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
                 <HardDrive className="h-3.5 w-3.5" />
                 <span>{stats.isDirectory ? t("info.totalSize", "Total size") : t("info.size", "Size")}</span>
               </dt>
-              <dd className="font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] text-right">
+              <dd className="font-semibold text-foreground text-right">
                 {formatBytes(stats.totalBytes)}
               </dd>
             </div>
 
             {stats.isDirectory && (
               <div className="py-2.5 flex items-center justify-between gap-3">
-                <dt className="flex items-center gap-2 text-[#747775] dark:text-[#8e918f] shrink-0">
+                <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
                   <Folder className="h-3.5 w-3.5" />
                   <span>{t("info.contents", "Contents")}</span>
                 </dt>
@@ -135,7 +135,7 @@ export function FileInfoDialog({
             )}
 
             <div className="py-2.5 flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-[#747775] dark:text-[#8e918f] shrink-0">
+              <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
                 <FileText className="h-3.5 w-3.5" />
                 <span>{t("info.type", "Type")}</span>
               </dt>
@@ -145,7 +145,7 @@ export function FileInfoDialog({
             </div>
 
             <div className="py-2.5 flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-[#747775] dark:text-[#8e918f] shrink-0">
+              <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
                 <MapPin className="h-3.5 w-3.5" />
                 <span>{t("info.location", "Location")}</span>
               </dt>
@@ -155,7 +155,7 @@ export function FileInfoDialog({
             </div>
 
             <div className="py-2.5 flex items-center justify-between gap-3">
-              <dt className="flex items-center gap-2 text-[#747775] dark:text-[#8e918f] shrink-0">
+              <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
                 <Clock className="h-3.5 w-3.5" />
                 <span>{t("info.modified", "Last modified")}</span>
               </dt>

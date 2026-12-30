@@ -87,7 +87,7 @@ export function UnlockEncryptionDialog() {
               placeholder={t("encryption.passphrasePlaceholder", "Enter encryption passphrase")}
               aria-label={t("encryption.passphrasePlaceholder", "Enter encryption passphrase")}
               autoFocus
-              className="rounded-xl h-10 pr-11 sm:pr-10 text-base sm:text-[13px] border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+              className="rounded-xl h-10 pr-11 sm:pr-10 text-base sm:text-[13px] border-border bg-muted/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20"
             />
             <button
               type="button"
