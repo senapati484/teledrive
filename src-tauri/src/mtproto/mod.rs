@@ -1,0 +1,145 @@
+pub mod proxy_bridge;
+pub mod session;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use grammers_client::Client;
+use grammers_mtproto::transport;
+use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool};
+use grammers_session::storages::MemorySession;
+use grammers_tl_types as tl;
+use serde::Serialize;
+
+use crate::proxy::{ProxySettings, ProxyType};
+
+const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Result of the Phase 2 M0 headless native MTProto connectivity smoke test.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MtprotoSmokeResult {
+    pub ok: bool,
+    pub dc_id: i32,
+    pub route: String,
+    pub user_id: i64,
+    pub username: Option<String>,
+    pub is_premium: bool,
+    pub dc_option_count: usize,
+    pub latency_ms: u64,
+}
+
+/// Connects an existing GramJS/Telethon `StringSession` natively via `grammers-client`
+/// (with zero re-login and `NoRetries` so `FLOOD_WAIT` surfaces immediately), runs
+/// `help.GetConfig` + `users.GetFullUser`, and tears the pool down cleanly.
+pub async fn run_smoke_test(
+    api_id: i32,
+    session_string: &str,
+    proxy_settings: ProxySettings,
+) -> Result<MtprotoSmokeResult, String> {
+    let started = Instant::now();
+    let imported = session::decode_gramjs_string_session(session_string)?;
+    let mut session_data = session::to_session_data(&imported);
+    let home_dc = session_data.home_dc;
+
+    let use_bridge = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
+    let route_label = if use_bridge {
+        format!("{:?}", proxy_settings.proxy_type).to_ascii_lowercase()
+    } else {
+        "direct".to_string()
+    };
+
+    let mut bridge = if use_bridge {
+        let mut b = proxy_bridge::ProxyBridge::new(proxy_settings.clone());
+        if let Some(dc_opt) = session_data.dc_options.get_mut(&home_dc) {
+            let target_host = dc_opt.ipv4.ip().to_string();
+            let target_port = dc_opt.ipv4.port();
+            let local_addr = b.bind_dc(home_dc, target_host, target_port).await?;
+            dc_opt.ipv4 = local_addr;
+        }
+        Some(b)
+    } else {
+        None
+    };
+
+    let mem_session = Arc::new(MemorySession::from(session_data));
+    let is_mtproxy = use_bridge && proxy_settings.proxy_type == ProxyType::Mtproxy;
+
+    let params = ConnectionParams {
+        device_model: "TeleDrive Native M0".to_string(),
+        system_version: std::env::consts::OS.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        system_lang_code: "en".to_string(),
+        lang_code: "en".to_string(),
+        use_ipv6: false,
+        // Match PR #309: disable silent FLOOD_WAIT sleeping completely.
+        retry_policy: Box::new(NoRetries),
+        transport: if is_mtproxy {
+            Box::new(|| Box::new(transport::Abridged::new()))
+        } else {
+            Box::new(|| Box::new(transport::Full::new()))
+        },
+        ..Default::default()
+    };
+
+    let pool = SenderPool::with_configuration(Arc::clone(&mem_session), api_id, params);
+    let handle = pool.handle.clone();
+    let client = Client::new(pool.handle);
+    let runner_task = tokio::spawn(pool.runner.run());
+
+    let result = tokio::time::timeout(SMOKE_TIMEOUT, async {
+        let config_enum = client
+            .invoke(&tl::functions::help::GetConfig {})
+            .await
+            .map_err(|e| format!("help.GetConfig failed: {e}"))?;
+        let tl::enums::Config::Config(cfg) = config_enum;
+
+        let full_enum = client
+            .invoke(&tl::functions::users::GetFullUser {
+                id: tl::enums::InputUser::UserSelf,
+            })
+            .await
+            .map_err(|e| format!("users.GetFullUser failed: {e}"))?;
+        let tl::enums::users::UserFull::Full(full) = full_enum;
+
+        let (user_id, username, is_premium) = full
+            .users
+            .into_iter()
+            .find_map(|u| match u {
+                tl::enums::User::User(user) if user.is_self => {
+                    Some((user.id, user.username, user.premium))
+                }
+                _ => None,
+            })
+            .ok_or_else(|| "users.GetFullUser response did not contain self user.".to_string())?;
+
+        Ok::<MtprotoSmokeResult, String>(MtprotoSmokeResult {
+            ok: true,
+            dc_id: home_dc,
+            route: route_label,
+            user_id,
+            username,
+            is_premium,
+            dc_option_count: cfg.dc_options.len(),
+            latency_ms: started.elapsed().as_millis() as u64,
+        })
+    })
+    .await
+    .map_err(|_| "Native MTProto M0 smoke test timed out.".to_string())?;
+
+    handle.quit();
+    let _ = tokio::time::timeout(Duration::from_secs(3), runner_task).await;
+    drop(bridge.take());
+
+    result
+}
+
+/// Optional Phase 2 M0 Tauri command (only compiled when `--features native-mtproto` is set).
+#[tauri::command]
+pub async fn mtproto_m0_smoke_test(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+) -> Result<MtprotoSmokeResult, String> {
+    run_smoke_test(api_id, &session_string, proxy_settings).await
+}
