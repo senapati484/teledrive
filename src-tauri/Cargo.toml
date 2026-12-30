@@ -31,6 +31,7 @@ cc = "1.0"
 [features]
 default = []
 native-mtproto = [
+    "dep:aes-gcm",
     "dep:grammers-client",
     "dep:grammers-mtproto",
     "dep:grammers-mtsender",
@@ -56,6 +57,7 @@ ctr = "0.10"
 getrandom = "0.4"
 tokio = { version = "1", features = ["sync", "time", "net", "io-util"] }
 # Optional Phase 2 native Rust MTProto stack (disabled by default; enable via --features native-mtproto)
+aes-gcm = { version = "0.10", optional = true }
 grammers-client = { version = "0.12.0", optional = true, default-features = false }
 grammers-mtproto = { version = "0.12.0", optional = true, default-features = false }
 grammers-mtsender = { version = "0.12.0", optional = true, default-features = false }
