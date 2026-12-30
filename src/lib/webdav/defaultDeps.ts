@@ -15,8 +15,8 @@ import {
 } from "../storage/tombstones";
 import {
   enqueueSave,
+  getChannelQueueBackoffMs,
   IndexRetryExhaustedError,
-  isChannelQueueRateLimited,
 } from "../storage/indexQueue";
 import { streamTeleFileRangeToLocalPath } from "../telegram/downloader";
 import {
@@ -153,8 +153,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
     },
     mimeForName: getMimeFromExtension,
     prepareWrite: async () => {},
-    getIndexBackoffMs: (channelId) =>
-      isChannelQueueRateLimited(channelId) ? 2000 : 0,
+    getIndexBackoffMs: (channelId) => getChannelQueueBackoffMs(channelId),
     metadataCommitDeadlineMs: DEFAULT_METADATA_COMMIT_DEADLINE_MS,
     floodWaitAbortSeconds: 30,
 

@@ -4,6 +4,8 @@ import { getClient } from "./client";
 import { canonicalChannelId } from "./peerId";
 import {
   acquireUploadWorkerPool,
+  recordPrimaryFloodWait,
+  waitForPrimaryCooldown,
   type UploadWorkerPoolHandle,
 } from "./uploadWorkerPool";
 // NOTE: we deliberately do NOT import @tauri-apps/plugin-fs here. Its
@@ -643,7 +645,7 @@ export async function uploadFileToTelegram(
         let task!: Promise<void>;
         task = (async () => {
           await withTelegramRetry(
-            () => {
+            async () => {
               const req = isBigSeg
                 ? new Api.upload.SaveBigFilePart({
                     fileId: segFileId,
@@ -656,18 +658,26 @@ export async function uploadFileToTelegram(
                     filePart: partIndex,
                     bytes: Buffer.from(wireBytes),
                   });
-              const rpc = workerPool
-                ? workerPool.invokePart(client, req, {
-                    signal: partSignal,
-                    maxCooldownWaitMs,
-                  })
-                : client.invoke(req);
-              return withTimeout(rpc, CHUNK_TIMEOUT_MS, chunkLabel);
+              if (workerPool) {
+                // Cooldown sleep runs inside invokePart BEFORE timeoutMs starts,
+                // so a long FLOOD_WAIT never triggers a spurious 60s timeout error.
+                return workerPool.invokePart(client, req, {
+                  signal: partSignal,
+                  maxCooldownWaitMs,
+                  timeoutMs: CHUNK_TIMEOUT_MS,
+                  timeoutLabel: chunkLabel,
+                });
+              }
+              await waitForPrimaryCooldown({ signal: partSignal, maxCooldownWaitMs });
+              return withTimeout(client.invoke(req), CHUNK_TIMEOUT_MS, chunkLabel);
             },
             chunkLabel,
             5,
             (e) => {
               if (partSignal.aborted) return;
+              if (e.floodSeconds !== null && !workerPool) {
+                recordPrimaryFloodWait(e.floodSeconds);
+              }
               if (
                 e.floodSeconds !== null &&
                 advanced?.floodWaitAbortSeconds !== undefined &&
@@ -880,26 +890,27 @@ export async function uploadFileToTelegram(
           ? buildTelegramThumbFile(resolvedThumbBytes)
           : undefined;
 
-      const sendFileOnRetry =
-        onRetry || advanced?.floodWaitAbortSeconds !== undefined
-          ? (e: TelegramRetryEvent) => {
-              if (
-                e.floodSeconds !== null &&
-                advanced?.floodWaitAbortSeconds !== undefined &&
-                e.floodSeconds > advanced.floodWaitAbortSeconds
-              ) {
-                throw new FloodWaitAbortError(e.floodSeconds);
-              }
-              onRetry?.({
-                ...e,
-                label: finalizeLabel,
-              });
-            }
-          : undefined;
+      const sendFileOnRetry = (e: TelegramRetryEvent) => {
+        if (e.floodSeconds !== null) {
+          recordPrimaryFloodWait(e.floodSeconds);
+        }
+        if (
+          e.floodSeconds !== null &&
+          advanced?.floodWaitAbortSeconds !== undefined &&
+          e.floodSeconds > advanced.floodWaitAbortSeconds
+        ) {
+          throw new FloodWaitAbortError(e.floodSeconds);
+        }
+        onRetry?.({
+          ...e,
+          label: finalizeLabel,
+        });
+      };
 
       const sentMsg = await withTelegramRetry(
-        () =>
-          withTimeout(
+        async () => {
+          await waitForPrimaryCooldown({ signal, maxCooldownWaitMs });
+          return withTimeout(
             client.sendFile(canonicalChannelId(channelId), {
               file: inputFile,
               forceDocument: true,
@@ -909,7 +920,8 @@ export async function uploadFileToTelegram(
             }),
             SENDFILE_TIMEOUT_MS,
             finalizeLabel
-          ),
+          );
+        },
         finalizeLabel,
         3,
         sendFileOnRetry,

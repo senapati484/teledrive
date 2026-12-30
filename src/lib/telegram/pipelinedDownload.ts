@@ -1,6 +1,11 @@
 import bigInt from "big-integer";
 import { Api, errors, utils } from "telegram";
-import { parseFloodWaitSeconds, FLOOD_WAIT_CAP_SECONDS } from "./rateLimit";
+import {
+  parseFloodWaitSeconds,
+  FLOOD_WAIT_CAP_SECONDS,
+  sleepWithSignal,
+} from "./rateLimit";
+import { recordPrimaryFloodWait } from "./uploadWorkerPool";
 
 export const DEFAULT_DOWNLOAD_CHUNK_SIZE = 512 * 1024;
 export const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
@@ -228,8 +233,13 @@ export async function* iteratePipelinedDownloadParts(
         const floodSecs = parseFloodWaitSeconds(err);
         if (floodSecs !== null) {
           activeConcurrency = 1;
+          recordPrimaryFloodWait(floodSecs);
           const waitMs = Math.min(floodSecs, FLOOD_WAIT_CAP_SECONDS) * 1000;
-          await sleep(waitMs);
+          try {
+            await sleepWithSignal(waitMs, signal);
+          } catch {
+            throw new DOMException("Download aborted", "AbortError");
+          }
           continue;
         }
         if (err?.errorMessage === "FILEREF_UPGRADE_NEEDED" && !refreshedRef) {

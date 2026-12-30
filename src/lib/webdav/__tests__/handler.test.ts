@@ -745,6 +745,25 @@ describe("WebDAV handler", () => {
     expect(state.files.some((entry) => entry.name === "flood.bin")).toBe(false);
   });
 
+  it("attaches a capped Retry-After header for plain FLOOD_WAIT errors", async () => {
+    const { deps } = makeDeps(baseFiles());
+    deps.uploadFile = async () => {
+      throw new Error("Telegram returned FLOOD_WAIT_42");
+    };
+    const handler = createWebdavHandler(deps);
+    const response = await handler.handle(
+      request({
+        id: 1,
+        method: "PUT",
+        path: "/Docs/plain-flood.bin",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 128,
+      })
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers?.["Retry-After"]).toBe("10");
+  });
+
   it("returns opt-in Server-Timing phases for PUT", async () => {
     const { deps } = makeDeps(baseFiles());
     const handler = createWebdavHandler(deps);

@@ -453,6 +453,17 @@ class ChannelQueue {
     return this.retryTimer != null || this.stuckTimer != null;
   }
 
+  /** Remaining ms of an active Telegram FLOOD_WAIT (or 2s when stuck); 0 on brief transient retries. */
+  getBackoffMs(now = Date.now()): number {
+    if (this.serverRetryAt > now) {
+      return this.serverRetryAt - now;
+    }
+    if (this.stuckTimer != null) {
+      return 2000;
+    }
+    return 0;
+  }
+
   hasPendingWork(): boolean {
     return (
       this.pending !== null ||
@@ -1757,6 +1768,15 @@ export function retryQueue(channelId: string): void {
 export function isChannelQueueRateLimited(channelId: string): boolean {
   const q = queues.get(canonicalChannelId(channelId));
   return q ? q.isRateLimited() : false;
+}
+
+/**
+ * Remaining cooldown in ms for a genuine Telegram FLOOD_WAIT or stuck queue.
+ * Returns 0 for brief transient network retries so WebDAV doesn't needlessly drop mounts.
+ */
+export function getChannelQueueBackoffMs(channelId: string): number {
+  const q = queues.get(canonicalChannelId(channelId));
+  return q ? q.getBackoffMs() : 0;
 }
 
 /** Test-only: inject a commit implementation for a channel. */

@@ -31,6 +31,56 @@ export interface InvokePartOptions {
   signal?: AbortSignal;
   /** Optional ceiling (ms) for waiting out an all-sockets cooldown before failing fast. */
   maxCooldownWaitMs?: number;
+  /** RPC timeout applied strictly AFTER any cooldown sleep finishes. */
+  timeoutMs?: number;
+  /** Label included in timeout errors when `timeoutMs` is set. */
+  timeoutLabel?: string;
+}
+
+function makeFloodWaitAbortError(waitSec: number): Error {
+  const err = new Error(
+    `Telegram FLOOD_WAIT_${waitSec}: requested a ${waitSec}s cooldown`
+  ) as Error & { code: string; floodSeconds: number; floodWaitSeconds: number };
+  err.name = "FloodWaitAbortError";
+  err.code = "FLOOD_WAIT_ABORT";
+  err.floodSeconds = waitSec;
+  err.floodWaitSeconds = waitSec;
+  return err;
+}
+
+function withRpcTimeout<T>(promise: Promise<T>, timeoutMs: number | undefined, label: string): Promise<T> {
+  if (!timeoutMs || timeoutMs <= 0) return promise;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
+/** Records a FLOOD_WAIT on the shared primary MTProto connection. */
+export function recordPrimaryFloodWait(floodSeconds: number): void {
+  if (!Number.isFinite(floodSeconds) || floodSeconds <= 0) return;
+  primaryCooldownUntilMs = Math.max(
+    primaryCooldownUntilMs,
+    Date.now() + clampFloodWait(floodSeconds) * 1000
+  );
+}
+
+/**
+ * Waits abortably until the primary connection's FLOOD_WAIT cooldown expires.
+ * Fails fast with `FLOOD_WAIT_ABORT` when remaining wait exceeds `maxCooldownWaitMs`.
+ */
+export async function waitForPrimaryCooldown(options?: Pick<InvokePartOptions, "signal" | "maxCooldownWaitMs">): Promise<void> {
+  const waitMs = Math.max(0, primaryCooldownUntilMs - Date.now());
+  if (waitMs <= 0) return;
+  if (options?.maxCooldownWaitMs !== undefined && waitMs > options.maxCooldownWaitMs) {
+    throw makeFloodWaitAbortError(Math.max(1, Math.ceil(waitMs / 1000)));
+  }
+  await sleepWithSignal(waitMs, options?.signal);
 }
 
 export interface UploadWorkerPoolHandle {
@@ -295,33 +345,27 @@ export async function acquireUploadWorkerPool(
         options?.maxCooldownWaitMs !== undefined &&
         selection.waitMs > options.maxCooldownWaitMs
       ) {
-        const waitSec = Math.max(1, Math.ceil(selection.waitMs / 1000));
-        const err = new Error(
-          `Telegram FLOOD_WAIT_${waitSec}: requested a ${waitSec}s cooldown`
-        ) as Error & { code: string; floodSeconds: number; floodWaitSeconds: number };
-        err.name = "FloodWaitAbortError";
-        err.code = "FLOOD_WAIT_ABORT";
-        err.floodSeconds = waitSec;
-        err.floodWaitSeconds = waitSec;
-        throw err;
+        throw makeFloodWaitAbortError(Math.max(1, Math.ceil(selection.waitMs / 1000)));
       }
       await sleepWithSignal(selection.waitMs, options?.signal);
       selection = selectSlotWithCooldown(Date.now(), canUseExtras);
     }
 
     const slot = selection.slot;
+    const timeoutLabel = options?.timeoutLabel ?? "uploadPart";
 
     if (slot.isPrimary || !slot.sender) {
       primaryInFlight++;
       try {
-        return (await primaryClient.invoke(request)) as T;
+        return (await withRpcTimeout(
+          primaryClient.invoke(request),
+          options?.timeoutMs,
+          timeoutLabel
+        )) as T;
       } catch (err) {
         const floodSec = parseFloodWaitSeconds(err);
         if (floodSec !== null) {
-          primaryCooldownUntilMs = Math.max(
-            primaryCooldownUntilMs,
-            Date.now() + clampFloodWait(floodSec) * 1000
-          );
+          recordPrimaryFloodWait(floodSec);
         }
         throw err;
       } finally {
@@ -331,7 +375,11 @@ export async function acquireUploadWorkerPool(
 
     slot.inFlight++;
     try {
-      return (await primaryClient.invokeWithSender(request, slot.sender)) as T;
+      return (await withRpcTimeout(
+        primaryClient.invokeWithSender(request, slot.sender),
+        options?.timeoutMs,
+        timeoutLabel
+      )) as T;
     } catch (err) {
       const floodSec = parseFloodWaitSeconds(err);
       if (floodSec !== null) {
