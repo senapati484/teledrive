@@ -81,7 +81,7 @@ export default function SettingsPage() {
   const rowHeightClass =
     isMobile || isTouchInput
       ? "min-h-[52px] py-2 md:min-h-0 md:py-0 md:h-10"
-      : "min-h-[52px] py-2 md:min-h-0 md:py-0 md:h-9.5";
+      : "min-h-[52px] py-2 md:min-h-0 md:py-0 md:h-9";
 
   const requestedSection = searchParams.get("section") as SectionType | null;
   const validSections: SectionType[] = [
@@ -311,73 +311,86 @@ export default function SettingsPage() {
         {/* Desktop Split View / Mobile Grouped Sheets */}
         {(!isMobile || !mobileShowContent) && (
           <aside
-            className={`w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 flex flex-col justify-between ${
+            className={`w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3.5 py-2 md:pt-1 md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between gap-4 ${
               isMobile && !mobileShowContent
                 ? "pb-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+1.5rem)]"
-                : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))]"
+                : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)]"
             }`}
           >
-            <div className="space-y-3 md:space-y-3.5">
-              {groups.map((group) => (
-                <div key={group.id} className="space-y-1.5 md:space-y-0.5">
-                  <p className="px-2 md:px-3.5 text-[11px] font-medium text-muted-foreground tracking-wide">
-                    {group.label}
-                  </p>
-                  <div className="rounded-2xl bg-card border border-border/80 divide-y divide-border/70 overflow-hidden md:rounded-none md:bg-transparent md:border-0 md:divide-y-0 md:space-y-0.5">
-                    {group.items.map((sec) => {
-                      const Icon = sec.icon;
-                      const isSelected = activeSection === sec.id;
-                      return (
-                        <button
-                          key={sec.id}
-                          type="button"
-                          aria-current={isSelected && !isMobile ? "page" : undefined}
-                          onClick={() =>
-                            isMobile ? handleMobileSelect(sec.id) : handleDesktopSelect(sec.id)
-                          }
-                          className={`w-full flex items-center justify-between gap-3 px-3.5 ${rowHeightClass} md:rounded-full text-sm font-medium transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-                            isSelected && !isMobile
-                              ? "bg-accent text-accent-foreground font-semibold"
-                              : "text-foreground md:text-muted-foreground hover:bg-muted md:hover:text-foreground"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span
-                              className={`h-8 w-8 md:h-auto md:w-auto rounded-lg md:rounded-none flex items-center justify-center shrink-0 md:bg-transparent ${
-                                isSelected && !isMobile
-                                  ? "text-accent-foreground"
-                                  : "bg-muted text-muted-foreground"
-                              }`}
-                            >
-                              <Icon className="h-4.5 w-4.5 shrink-0" />
-                            </span>
-                            <div className="min-w-0">
-                              <span className="block truncate">{sec.label}</span>
-                              <span className="block md:hidden text-xs font-normal text-muted-foreground truncate">
-                                {sec.subtitle}
+            <nav aria-label={t("page.title")} className="space-y-4 md:space-y-3.5">
+              {groups.map((group, groupIdx) => {
+                const headingId = `settings-group-${group.id}`;
+                return (
+                  <div
+                    key={group.id}
+                    role="group"
+                    aria-labelledby={headingId}
+                    className={
+                      groupIdx > 0 ? "md:pt-3.5 md:border-t md:border-border/60" : undefined
+                    }
+                  >
+                    <p
+                      id={headingId}
+                      className="px-2.5 md:px-3.5 mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground select-none"
+                    >
+                      {group.label}
+                    </p>
+                    <div className="rounded-2xl bg-card border border-border/80 divide-y divide-border/70 overflow-hidden md:rounded-none md:bg-transparent md:border-0 md:divide-y-0 md:space-y-0.5">
+                      {group.items.map((sec) => {
+                        const Icon = sec.icon;
+                        const isSelected = activeSection === sec.id;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            aria-current={isSelected && !isMobile ? "page" : undefined}
+                            onClick={() =>
+                              isMobile ? handleMobileSelect(sec.id) : handleDesktopSelect(sec.id)
+                            }
+                            className={`group w-full flex items-center justify-between gap-3 px-3.5 ${rowHeightClass} md:rounded-full text-[13.5px] transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                              isSelected && !isMobile
+                                ? "bg-accent text-accent-foreground font-semibold"
+                                : "font-medium text-foreground md:text-foreground/80 hover:bg-muted md:hover:text-foreground"
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`h-8 w-8 md:h-auto md:w-auto rounded-lg md:rounded-none flex items-center justify-center shrink-0 md:bg-transparent transition-colors ${
+                                  isSelected && !isMobile
+                                    ? "text-accent-foreground"
+                                    : "bg-muted text-muted-foreground md:group-hover:text-foreground"
+                                }`}
+                              >
+                                <Icon className="h-4.5 w-4.5 shrink-0" />
                               </span>
+                              <div className="min-w-0">
+                                <span className="block truncate leading-tight">{sec.label}</span>
+                                <span className="block md:hidden text-xs font-normal text-muted-foreground truncate mt-0.5">
+                                  {sec.subtitle}
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                          <ChevronRight className="h-4 w-4 text-muted-foreground/70 shrink-0 md:hidden" />
-                        </button>
-                      );
-                    })}
+                            <ChevronRight className="h-4 w-4 text-muted-foreground/70 shrink-0 md:hidden" />
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                );
+              })}
+            </nav>
 
             {/* Logout button + subtle version readout pinned to bottom of sidebar */}
-            <div className="pt-3 mt-4 border-t border-border/60 mb-1 flex items-center justify-between gap-2">
+            <div className="pt-3 border-t border-border/60 mb-1 flex items-center justify-between gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setLogoutDialogOpen(true)}
-                className={`flex-1 flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/25 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+                className={`flex-1 flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-[13.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/25 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
               >
                 <LogOut className="h-4.5 w-4.5 shrink-0" />
                 <span>{t("logout.button")}</span>
               </button>
-              <span className="hidden md:inline-block pr-2 text-[11px] font-mono text-muted-foreground/80 tabular-nums shrink-0">
+              <span className="hidden md:inline-block pr-2.5 text-[11px] font-mono text-muted-foreground/75 tabular-nums shrink-0">
                 v{APP_VERSION}
               </span>
             </div>
