@@ -1,7 +1,13 @@
 import { Api, type TelegramClient } from "telegram";
 import { Raw } from "telegram/events";
 import { logger } from "@/lib/logger";
-import { getClient, registerClientTeardownListener } from "../telegram/client";
+import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "../telegram/client";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  listenNativeRemoteUpdates,
+  startNativeRealtimeSync,
+} from "../telegram/nativeBackend";
 import { canonicalChannelId, rawChannelId } from "../telegram/peerId";
 import { runSyncTickOnce } from "./remoteSync";
 import { useUIStore } from "@/stores/uiStore";
@@ -16,6 +22,7 @@ interface RealtimeState {
   handler: ((update: unknown) => void) | null;
   eventBuilder: Raw | null;
   teardownUnsub: (() => void) | null;
+  nativeUnlisten: (() => void) | null;
   debounceTimer: ReturnType<typeof setTimeout> | null;
   lastTickAt: number;
   inFlight: boolean;
@@ -29,6 +36,7 @@ const state: RealtimeState = {
   handler: null,
   eventBuilder: null,
   teardownUnsub: null,
+  nativeUnlisten: null,
   debounceTimer: null,
   lastTickAt: 0,
   inFlight: false,
@@ -122,6 +130,10 @@ export function stopRealtimeChannelSync(): void {
     state.teardownUnsub();
     state.teardownUnsub = null;
   }
+  if (state.nativeUnlisten) {
+    state.nativeUnlisten();
+    state.nativeUnlisten = null;
+  }
   state.channelId = null;
   state.targetRawId = null;
   state.client = null;
@@ -192,4 +204,28 @@ export function startRealtimeChannelSync(channelId: string): void {
   state.teardownUnsub = registerClientTeardownListener(() => {
     stopRealtimeChannelSync();
   });
+
+  // Also pump updates from the native Rust MTProto runtime when enabled.
+  if (getMtprotoBackendMode() === "rust") {
+    void (async () => {
+      if (!(await isNativeMtprotoAvailable())) return;
+      const creds = getActiveNativeCredentials();
+      if (!creds || state.channelId !== canonical) return;
+      try {
+        const unlisten = await listenNativeRemoteUpdates((delta) => {
+          if (delta.channelId === state.targetRawId) {
+            scheduleRealtimeTick();
+          }
+        });
+        if (state.channelId !== canonical) {
+          unlisten();
+          return;
+        }
+        state.nativeUnlisten = unlisten;
+        await startNativeRealtimeSync(creds);
+      } catch (err) {
+        logger.debug("[realtimeSync] native Rust update pump unavailable:", err);
+      }
+    })();
+  }
 }

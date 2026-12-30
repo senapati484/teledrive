@@ -4,7 +4,13 @@ import { logger } from "@/lib/logger";
 import { isTauriRuntime } from "../runtime/bridge";
 import { resolveChannelInputPeer } from "../storage/metadataStore";
 import type { TeleFile } from "../types";
-import { getClient, registerClientTeardownListener } from "./client";
+import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "./client";
+import { canonicalChannelId } from "./peerId";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  registerNativeMediaStream,
+} from "./nativeBackend";
 import { iteratePipelinedDownloadParts } from "./pipelinedDownload";
 
 export interface RegisteredMediaStream {
@@ -215,6 +221,54 @@ export async function startLoopbackMediaStream(
   file: TeleFile,
   mime: string
 ): Promise<LoopbackMediaStreamHandle> {
+  // Zero-JS native Rust loopback HTTP 206 streaming (survives WebView throttling).
+  if (
+    !file.enc &&
+    getMtprotoBackendMode() === "rust" &&
+    (await isNativeMtprotoAvailable())
+  ) {
+    const creds = getActiveNativeCredentials();
+    if (creds) {
+      try {
+        const client = getClient();
+        const peer: any = await client
+          .getInputEntity(canonicalChannelId(file.channelId))
+          .catch(() => null);
+        if (peer?.channelId != null && peer?.accessHash != null) {
+          const reg = await registerNativeMediaStream(
+            creds,
+            {
+              channel: {
+                channelId: peer.channelId.toString(),
+                accessHash: peer.accessHash.toString(),
+              },
+              messageIds:
+                file.segments && file.segments.length > 0
+                  ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+                  : [Number(file.messageId)],
+              plainSize: file.size,
+            },
+            mime,
+            file.name
+          );
+          let disposed = false;
+          const dispose = async () => {
+            if (disposed) return;
+            disposed = true;
+            try {
+              await invoke("unregister_media_stream", { streamId: reg.streamId });
+            } catch {
+              // Best-effort cleanup during unmount.
+            }
+          };
+          return { streamId: reg.streamId, url: reg.url, dispose };
+        }
+      } catch (nativeErr) {
+        logger.warn("[mediaStreamBridge] native Rust stream failed, falling back:", nativeErr);
+      }
+    }
+  }
+
   await ensureListeners();
   const reg = await invoke<RegisteredMediaStream>("register_media_stream", {
     totalSize: file.size,

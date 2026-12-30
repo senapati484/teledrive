@@ -14,7 +14,15 @@ import {
 import { concatChunks, downloadEta, downloadPercent, downloadSpeed } from "../transfer/downloadMath";
 import { normalizeFolderPath } from "../utils";
 import type { TeleFile } from "../types";
-import { getClient } from "./client";
+import { getActiveNativeCredentials, getClient } from "./client";
+import { canonicalChannelId } from "./peerId";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  zipDownloadNative,
+  type NativeChannelRef,
+  type NativeZipEntrySpec,
+} from "./nativeBackend";
 import {
   getWriteBatchBytes,
   iterateTelegramPlainChunks,
@@ -264,6 +272,77 @@ export async function downloadSelectionAsZip(
 
   const BROWSER_ZIP_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
   const zipAbortController = new AbortController();
+
+  // Zero-JS native Rust ZIP pipeline (Telegram -> grammers -> ZipSession -> disk).
+  if (
+    inTauri &&
+    targetPath &&
+    !targetPath.startsWith("content://") &&
+    keyBySalt.size === 0 &&
+    getMtprotoBackendMode() === "rust" &&
+    (await isNativeMtprotoAvailable())
+  ) {
+    const creds = getActiveNativeCredentials();
+    if (creds) {
+      try {
+        const client = getClient();
+        const channelCache = new Map<string, NativeChannelRef>();
+        const nativeEntries: NativeZipEntrySpec[] = [];
+        let allResolved = true;
+        for (const entry of entries) {
+          let ch = channelCache.get(entry.file.channelId);
+          if (!ch) {
+            const peer: any = await client
+              .getInputEntity(canonicalChannelId(entry.file.channelId))
+              .catch(() => null);
+            if (peer?.channelId == null || peer?.accessHash == null) {
+              allResolved = false;
+              break;
+            }
+            ch = {
+              channelId: peer.channelId.toString(),
+              accessHash: peer.accessHash.toString(),
+            };
+            channelCache.set(entry.file.channelId, ch);
+          }
+          const msgIds =
+            entry.file.segments && entry.file.segments.length > 0
+              ? entry.file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+              : [Number(entry.file.messageId)];
+          nativeEntries.push({
+            entryName: entry.archivePath,
+            mtimeUnix: entry.file.uploadedAt ? Math.floor(entry.file.uploadedAt / 1000) : null,
+            file: {
+              channel: ch,
+              messageIds: msgIds,
+              plainSize: Math.max(0, Number(entry.file.size) || 0),
+            },
+          });
+        }
+        if (allResolved && nativeEntries.length > 0) {
+          const bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries);
+          unregisterExternalTransferControl(jobId);
+          useTransferStore.getState().updateDownload(jobId, {
+            status: "done",
+            progress: 100,
+            receivedBytes: bytesWritten,
+            speed: undefined,
+            eta: undefined,
+          });
+          toast.success(
+            i18n.t("messages:download.zipSuccess", {
+              name: archiveName,
+              defaultValue: `Saved "${archiveName}"`,
+            })
+          );
+          return;
+        }
+      } catch (nativeZipErr) {
+        logger.warn("[zipDownloader] native Rust zip pipeline failed, falling back:", nativeZipErr);
+      }
+    }
+  }
+
   const useNativeRustZip =
     inTauri && Boolean(targetPath) && !targetPath!.startsWith("content://");
   let nativeZipId: string | null = null;

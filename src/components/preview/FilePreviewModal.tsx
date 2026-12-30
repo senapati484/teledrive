@@ -7,7 +7,7 @@
  * Edit mode  → CodeEditor (CodeMirror 6, lazy, theme-aware via Compartment)
  * Binary     → native <img>, <video>, <audio>, <iframe>
  */
-import { useState, useEffect, useCallback, useMemo, useRef, Component, ReactNode } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, Component, ReactNode } from "react";
 import { logger } from "@/lib/logger";
 import {
   ArrowClockwise as RotateCw,
@@ -98,6 +98,7 @@ import {
   AUDIO_EXTS,
   ARCHIVE_EXTS,
   UNRENDERABLE_IMAGE_EXTS,
+  QUICKLOOK_PREVIEW_EXTS,
   NON_PREVIEWABLE_BINARY_EXTS,
   RICH_DOCUMENT_EXTS,
   SPREADSHEET_WORKBOOK_EXTS,
@@ -142,6 +143,7 @@ import { CsvTableViewer } from "./CsvTableViewer";
 import { PdfViewer } from "./PdfViewer";
 import { RichDocumentSheet } from "./RichDocumentSheet";
 import { ArchiveExplorer } from "./ArchiveExplorer";
+const HexBinaryViewer = lazy(() => import("./HexBinaryViewer"));
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
@@ -267,6 +269,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const [presentationSlides, setPresentationSlides] = useState<ExtractedSlide[] | null>(null);
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryInfo[] | null>(null);
   const [extraPreview, setExtraPreview] = useState<ExtraPreviewData | null>(null);
+  const [binaryPrefix, setBinaryPrefix] = useState<Uint8Array | null>(null);
+  const [quickLookPosterUrl, setQuickLookPosterUrl] = useState<string | null>(null);
 
   // ── Multi-format View Mode states ───────────────────────────────────────
   const [mdViewMode, setMdViewMode]     = useState<"preview" | "source">("preview");
@@ -887,6 +891,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       setPresentationSlides(null);
       setArchiveEntries(null);
       setExtraPreview(null);
+      setBinaryPrefix(null);
+      setQuickLookPosterUrl(null);
       setMdViewMode("preview"); setHtmlViewMode("preview"); setCsvViewMode("table"); setSvgViewMode("image");
       setWrapLines(false); setCopiedCode(false);
       pdfBufferRef.current = null;
@@ -955,6 +961,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           !isPresentation &&
           !isExtraPreview &&
           !isInspectableArchive);
+      const isQuickLookCandidate =
+        QUICKLOOK_PREVIEW_EXTS.has(ext) && file.size > 0 && file.size <= 60 * 1024 * 1024;
       const isUnrenderableImage =
         isImageFile &&
         UNRENDERABLE_IMAGE_EXTS.has(ext) &&
@@ -963,10 +971,61 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         !mimeLower.startsWith("image/webp");
       const isTauri = typeof window !== "undefined" && Boolean((window as any).__TAURI_INTERNALS__);
 
+      const loadBinaryHexPrefix = async () => {
+        const HEX_PREFIX_BYTES = 64 * 1024;
+        try {
+          let bytes: Uint8Array;
+          if (file.offline && isTauri) {
+            bytes = await readOfflineCachePrefix(file.id, HEX_PREFIX_BYTES);
+          } else if (file.offline) {
+            const full = await readOfflineCache(file.id);
+            bytes = full.subarray(0, HEX_PREFIX_BYTES);
+          } else {
+            const res = await downloadFilePrefixToBuffer(
+              file.channelId,
+              file.messageId,
+              HEX_PREFIX_BYTES,
+              (pct) => { if (current) setProgress(pct); },
+              abortController.signal,
+              buildDownloadOpts(file)
+            );
+            bytes = res.data;
+          }
+          if (current && !abortController.signal.aborted && bytes.length > 0) {
+            setBinaryPrefix(bytes);
+          }
+        } catch {
+          /* fall back cleanly to metadata card */
+        }
+      };
+
       try {
-        // 1. Instant 0-download handling for non-inspectable archives, installers,
-        //    legacy binary formats, oversized rich containers, and camera RAW/PSD images.
+        // 1a. Try native macOS QuickLook poster for legacy Office, iWork, 3D, AI/EPS, etc.
         if (isKnownBinaryNoPreview) {
+          if (isTauri && isQuickLookCandidate) {
+            try {
+              const localPath =
+                file.offline && (await isCachedOffline(file.id))
+                  ? await getOfflineFilePath(file.id)
+                  : await streamToPreviewCache(file);
+              if (!current || abortController.signal.aborted) return;
+              if (localPath) {
+                cachedMediaPathRef.current = localPath;
+                const posterPath = await invoke<string | null>(
+                  "convert_image_for_preview",
+                  { sourcePath: localPath, maxDimension: 2048 }
+                ).catch(() => null);
+                if (!current || abortController.signal.aborted) return;
+                if (posterPath) {
+                  setQuickLookPosterUrl(convertFileSrc(posterPath));
+                  return;
+                }
+              }
+            } catch (qlErr) {
+              logger.warn("[FilePreviewModal] QuickLook poster failed:", qlErr);
+            }
+          }
+          await loadBinaryHexPrefix();
           return;
         }
         if (isUnrenderableImage || (isHeicFile && isTauri)) {
@@ -998,7 +1057,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             }
           }
           if (isUnrenderableImage) {
-            if (current) setImageError(true);
+            await loadBinaryHexPrefix();
+            if (current && !abortController.signal.aborted) setImageError(true);
             return;
           }
         }
@@ -1177,7 +1237,10 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           );
           if (!current || abortController.signal.aborted) return;
           if (!decodeTextBuffer(sniff.data.subarray(0, 4096)).isText) {
-            if (current) setProgress(100);
+            if (current) {
+              setBinaryPrefix(sniff.data);
+              setProgress(100);
+            }
             return;
           }
           const textPrefix = await downloadFilePrefixToBuffer(
@@ -1410,6 +1473,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             setEditContent(text);
             setIsEditMode(true);
           }
+        } else if (!isImageFile && !isSvgFile && sliceBuffer.length > 0 && current) {
+          setBinaryPrefix(sliceBuffer.subarray(0, 64 * 1024));
         }
       } catch (err: any) {
         if (err?.name === "AbortError" || abortController.signal.aborted) {
@@ -2563,6 +2628,27 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             {/* IMAGE / SVG VECTOR */}
             {(isImage || isSvgImageView) && (
               imageError && !isConvertingHeic ? (
+                binaryPrefix && binaryPrefix.length > 0 ? (
+                  <Suspense fallback={null}>
+                    <HexBinaryViewer
+                      fileName={currentFile.name}
+                      mimeType={currentFile.mime}
+                      totalSize={currentFile.size}
+                      bytes={binaryPrefix}
+                      isDark={isDark}
+                      onQuickLook={
+                        typeof navigator !== "undefined" &&
+                        /mac/i.test(navigator.userAgent) &&
+                        typeof window !== "undefined" &&
+                        Boolean((window as any).__TAURI_INTERNALS__)
+                          ? handleQuickLook
+                          : undefined
+                      }
+                      onOpenSystemApp={handleOpenInSystemApp}
+                      onDownload={handleDownload}
+                    />
+                  </Suspense>
+                ) : (
                 <div className="w-full h-full flex items-center justify-center p-6">
                   <div
                     className="flex flex-col items-center max-w-md w-full p-8 rounded-3xl text-center shadow-sm"
@@ -2606,6 +2692,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     </div>
                   </div>
                 </div>
+                )
               ) : (
                 <div className="w-full h-full flex relative overflow-hidden">
                   {/* HEIC Conversion overlay */}
@@ -3434,7 +3521,38 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             )}
 
             {/* ARCHIVE PREVIEW CARD (non-inspectable / oversized) */}
-            {isArchive && !isArchiveExplorer && !textContent && !contentUrl && (
+            {quickLookPosterUrl && !isImage && !isSvgImageView && (
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 overflow-auto">
+                <img
+                  src={quickLookPosterUrl}
+                  alt={currentFile.name}
+                  className="max-w-full max-h-full object-contain rounded-2xl shadow-lg border border-border/60 bg-white dark:bg-[#141518]"
+                />
+              </div>
+            )}
+
+            {isArchive && !quickLookPosterUrl && !isArchiveExplorer && !textContent && !contentUrl && (
+              binaryPrefix && binaryPrefix.length > 0 ? (
+                <Suspense fallback={null}>
+                  <HexBinaryViewer
+                    fileName={currentFile.name}
+                    mimeType={currentFile.mime}
+                    totalSize={currentFile.size}
+                    bytes={binaryPrefix}
+                    isDark={isDark}
+                    onQuickLook={
+                      typeof navigator !== "undefined" &&
+                      /mac/i.test(navigator.userAgent) &&
+                      typeof window !== "undefined" &&
+                      Boolean((window as any).__TAURI_INTERNALS__)
+                        ? handleQuickLook
+                        : undefined
+                    }
+                    onOpenSystemApp={handleOpenInSystemApp}
+                    onDownload={handleDownload}
+                  />
+                </Suspense>
+              ) : (
               <div className="w-full h-full flex items-center justify-center p-6">
                 <div
                   className="flex flex-col items-center max-w-md w-full p-8 rounded-3xl text-center shadow-sm"
@@ -3478,10 +3596,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   </div>
                 </div>
               </div>
+              )
             )}
 
             {/* UNSUPPORTED BINARY FILE */}
-            {!isImage &&
+            {!quickLookPosterUrl &&
+              !isImage &&
               !isSvgImageView &&
               !isVideo &&
               !isAudio &&
@@ -3495,6 +3615,27 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               !isArchive &&
               !isArchiveExplorer &&
               !isExtraPreviewView && (
+              binaryPrefix && binaryPrefix.length > 0 ? (
+                <Suspense fallback={null}>
+                  <HexBinaryViewer
+                    fileName={currentFile.name}
+                    mimeType={currentFile.mime}
+                    totalSize={currentFile.size}
+                    bytes={binaryPrefix}
+                    isDark={isDark}
+                    onQuickLook={
+                      typeof navigator !== "undefined" &&
+                      /mac/i.test(navigator.userAgent) &&
+                      typeof window !== "undefined" &&
+                      Boolean((window as any).__TAURI_INTERNALS__)
+                        ? handleQuickLook
+                        : undefined
+                    }
+                    onOpenSystemApp={handleOpenInSystemApp}
+                    onDownload={handleDownload}
+                  />
+                </Suspense>
+              ) : (
               <div className="w-full h-full flex items-center justify-center p-6">
                 <div
                   className="flex flex-col items-center max-w-md w-full p-8 rounded-3xl text-center shadow-sm"
@@ -3550,6 +3691,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   </div>
                 </div>
               </div>
+              )
             )}
           </div>
         )}

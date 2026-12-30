@@ -1,4 +1,12 @@
-import { getClient } from "./client";
+import { getActiveNativeCredentials, getClient } from "./client";
+import {
+  downloadFileNative,
+  downloadPrefixNative,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  type NativeChannelRef,
+  type NativeCredentials,
+} from "./nativeBackend";
 import { logger } from "@/lib/logger";
 import { canonicalChannelId } from "./peerId";
 import { getPlatform } from "../platform";
@@ -672,6 +680,29 @@ export async function downloadFileFromTelegram(
  * Streams a Telegram file (single or multi-segment, plain or E2EE) directly to
  * a local filesystem path in bounded batches without buffering in JavaScript RAM.
  */
+async function tryResolveNativeChannel(
+  channelId: string
+): Promise<{ creds: NativeCredentials; channel: NativeChannelRef } | null> {
+  if (getMtprotoBackendMode() !== "rust") return null;
+  if (!(await isNativeMtprotoAvailable())) return null;
+  const creds = getActiveNativeCredentials();
+  if (!creds) return null;
+  try {
+    const client = getClient();
+    const peer: any = await client.getInputEntity(canonicalChannelId(channelId));
+    if (peer?.channelId == null || peer?.accessHash == null) return null;
+    return {
+      creds,
+      channel: {
+        channelId: peer.channelId.toString(),
+        accessHash: peer.accessHash.toString(),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function streamFileToLocalPath(
   channelId: string,
   messageId: number,
@@ -686,6 +717,32 @@ export async function streamFileToLocalPath(
   }
 
   onProgress?.(5);
+
+  // Zero-JS native Rust download path when the experimental Rust engine is active.
+  if (!options?.enc && !targetPath.startsWith("content://") && expectedSize > 0) {
+    const nativeCtx = await tryResolveNativeChannel(channelId);
+    if (nativeCtx) {
+      const msgIds =
+        options?.segments && options.segments.length > 0
+          ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+          : [Number(messageId)];
+      try {
+        const bytes = await downloadFileNative(
+          nativeCtx.creds,
+          {
+            channel: nativeCtx.channel,
+            messageIds: msgIds,
+            plainSize: expectedSize,
+          },
+          targetPath
+        );
+        onProgress?.(100);
+        return bytes;
+      } catch (err) {
+        logger.warn("[downloader] native Rust download failed, falling back to GramJS:", err);
+      }
+    }
+  }
 
   let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
   if (options?.enc && options.enc.v === 1 && !decryptionKey) {
@@ -1103,6 +1160,38 @@ export async function downloadFilePrefixToBuffer(
   }
 
   onProgress?.(10);
+
+  if (!options?.enc) {
+    const nativeCtx = await tryResolveNativeChannel(channelId);
+    if (nativeCtx) {
+      const msgIds =
+        options?.segments && options.segments.length > 0
+          ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+          : [Number(messageId)];
+      const plainSize = options?.plainSize ?? maxBytes;
+      if (plainSize > 0) {
+        try {
+          const data = await downloadPrefixNative(
+            nativeCtx.creds,
+            {
+              channel: nativeCtx.channel,
+              messageIds: msgIds,
+              plainSize,
+            },
+            maxBytes
+          );
+          if (data.length > 0) {
+            onProgress?.(100);
+            const totalSize = options?.plainSize ?? 0;
+            const truncated = totalSize > 0 ? totalSize > data.length : data.length >= maxBytes;
+            return { data, truncated, totalSize };
+          }
+        } catch (err) {
+          logger.warn("[downloader] native Rust prefix read failed, falling back to GramJS:", err);
+        }
+      }
+    }
+  }
 
   let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
   if (options?.enc && options.enc.v === 1 && !decryptionKey) {
