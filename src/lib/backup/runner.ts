@@ -428,7 +428,21 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     const messages = await client.getMessages(channelId, { ids });
     const live = new Set<number>();
     for (const message of messages ?? []) {
-      const id = Number((message as { id?: unknown })?.id);
+      const m = message as {
+        id?: unknown;
+        className?: string;
+        _?: string;
+        empty?: boolean;
+      };
+      if (
+        !m ||
+        m.className === "MessageEmpty" ||
+        m._ === "messageEmpty" ||
+        m.empty === true
+      ) {
+        continue;
+      }
+      const id = Number(m.id);
       if (Number.isFinite(id) && id > 0) live.add(id);
     }
     return live;
@@ -472,9 +486,20 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
   }
   const moves: { from: string; to: string; entry: ManifestEntryV2; file: TeleFile }[] = [];
   const movedPaths = new Set<string>();
+  const isUnderDeviceRoot = (folderPath: string | undefined): boolean =>
+    Boolean(
+      folderPath &&
+        (folderPath === deviceRoot || folderPath.startsWith(`${deviceRoot}/`))
+    );
   const remoteByMessage = new Map(
     useFileStore.getState().files
-      .filter((file) => file.channelId === channelId && !file.trashed && !file.archived)
+      .filter(
+        (file) =>
+          file.channelId === channelId &&
+          !file.trashed &&
+          !file.archived &&
+          isUnderDeviceRoot(file.folderPath)
+      )
       .map((file) => [file.messageId, file]),
   );
   let filesUploaded = 0;
@@ -748,13 +773,16 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         },
         hashUpload,
         undefined,
-        { checkpointKey: buildUploadCheckpointKey({
-          channelId,
-          folderPath: target.folderPath,
-          name: target.fileName,
-          size: file.size,
-          sourceKey: `backup:${file.absPath}:${file.mtimeMs}`,
-        }) },
+        {
+          signal: opts.signal,
+          checkpointKey: buildUploadCheckpointKey({
+            channelId,
+            folderPath: target.folderPath,
+            name: target.fileName,
+            size: file.size,
+            sourceKey: `backup:${file.absPath}:${file.mtimeMs}`,
+          }),
+        },
       );
       const wrapped = isHashedUploadResult(upload) ? upload : null;
       const message = wrapped ? wrapped.message : upload;
@@ -812,7 +840,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       const existingFiles = useFileStore.getState().files;
       const kept = existingFiles.filter(
         (f) =>
-          !replacedIds.has(Number(f.messageId)) &&
+          !(replacedIds.has(Number(f.messageId)) && isUnderDeviceRoot(f.folderPath)) &&
           f.id !== newTeleFile.id &&
           !(f.messageId === messageId && f.channelId === channelId),
       );
@@ -1155,7 +1183,8 @@ export async function adoptExistingUpload(
     }
   }
 
-  // Tier 2: cross-drive / cross-device content SHA-256 deduplication.
+  // Tier 2: content SHA-256 deduplication strictly within the device's backup
+  // folder so Device Backup never adopts/moves/deletes original My Drive files.
   if (file.size <= 0 || file.size > hashSizeCap) return null;
   const crossCandidates = allChannelFiles
     .filter(
@@ -1163,7 +1192,9 @@ export async function adoptExistingUpload(
         !f.enc &&
         f.size === file.size &&
         typeof f.hash === "string" &&
-        f.hash.length > 0,
+        f.hash.length > 0 &&
+        (f.folderPath === folderPath ||
+          f.folderPath.startsWith("/TeleDrive Backups/")),
     )
     .sort((a, b) => b.uploadedAt - a.uploadedAt);
   if (crossCandidates.length === 0) return null;

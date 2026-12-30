@@ -13,6 +13,8 @@ export interface UploadCheckpoint {
   completedParts: number;
   fileSaltB64?: string;
   completedSegments: TeleFileSegment[];
+  /** Segment plaintext ceiling used when this checkpoint was created. */
+  maxPlainSegmentBytes?: number;
   encrypted: boolean;
   updatedAt: number;
 }

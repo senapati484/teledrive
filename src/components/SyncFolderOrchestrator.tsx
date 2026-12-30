@@ -102,10 +102,10 @@ export default function SyncFolderOrchestrator(): null {
     };
   }, [ready, supported]);
 
-  // Trigger remote → local downloads when remote additions or edits arrive.
+    // Trigger remote → local downloads when remote additions or edits arrive.
+    // Do not bail early if `syncing`: requestSyncFolderPass coalesces cleanly.
   useEffect(() => {
     if (!ready) return;
-    if (useSyncFolderStore.getState().syncing) return;
     const cfg = loadSyncFolderConfig();
     if (!cfg.enabled || !cfg.folderPath || cfg.direction !== "two-way") return;
     if (remoteTimerRef.current) clearTimeout(remoteTimerRef.current);

@@ -182,8 +182,20 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
     if trimmed.is_empty() {
         return Err("Relative sync path cannot be empty.".into());
     }
-    if trimmed.starts_with('/') || trimmed.contains(':') {
-        return Err("Relative sync path must not be absolute or contain a drive prefix.".into());
+    if trimmed.starts_with('/') {
+        return Err("Relative sync path must not be absolute.".into());
+    }
+    #[cfg(windows)]
+    if trimmed.contains(':') {
+        return Err("Relative sync path must not contain a drive prefix.".into());
+    }
+    #[cfg(not(windows))]
+    if trimmed.len() >= 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+        && (trimmed.len() == 2 || trimmed.as_bytes()[2] == b'/')
+    {
+        return Err("Relative sync path must not contain a drive prefix.".into());
     }
     let mut out = PathBuf::new();
     for segment in trimmed.split('/') {
@@ -203,8 +215,32 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
 
 fn resolve_inside_root(root: &str, rel: &str) -> Result<PathBuf, String> {
     let root_path = validate_sync_folder_path(root)?;
+    let canon_root = std::fs::canonicalize(&root_path)
+        .map_err(|e| format!("Sync root is inaccessible: {e}"))?;
     let rel_path = validate_relative_path(rel)?;
-    Ok(root_path.join(rel_path))
+    let candidate = canon_root.join(&rel_path);
+
+    // Reject symlinks anywhere along the resolved path inside the sync root.
+    let mut probe = canon_root.clone();
+    for component in rel_path.components() {
+        probe.push(component);
+        if let Ok(meta) = std::fs::symlink_metadata(&probe) {
+            if meta.file_type().is_symlink() {
+                return Err("Symlink paths are not allowed inside the sync folder.".into());
+            }
+            if meta.is_dir() {
+                let canon_probe = std::fs::canonicalize(&probe)
+                    .map_err(|e| format!("Could not resolve sync path: {e}"))?;
+                if !canon_probe.starts_with(&canon_root) {
+                    return Err("Sync path escapes the configured sync folder.".into());
+                }
+            }
+        }
+    }
+    if !candidate.starts_with(&canon_root) {
+        return Err("Sync path escapes the configured sync folder.".into());
+    }
+    Ok(candidate)
 }
 
 /// Ensures a subdirectory exists strictly inside the configured sync root.
@@ -237,9 +273,21 @@ pub(super) fn commit_temp_file(
             .map_err(|e| format!("Could not create target parent directory: {e}"))?;
     }
     #[cfg(windows)]
-    if target_path.exists() {
-        std::fs::remove_file(&target_path)
-            .map_err(|e| format!("Could not replace existing sync file: {e}"))?;
+    {
+        if target_path.exists() {
+            let backup_path = target_path.with_extension("teledrive-bak-tmp");
+            if backup_path.exists() {
+                let _ = std::fs::remove_file(&backup_path);
+            }
+            std::fs::rename(&target_path, &backup_path)
+                .map_err(|e| format!("Could not stage existing sync file for replacement: {e}"))?;
+            if let Err(err) = std::fs::rename(&temp_path, &target_path) {
+                let _ = std::fs::rename(&backup_path, &target_path);
+                return Err(format!("Could not finalize synced file: {err}"));
+            }
+            let _ = std::fs::remove_file(&backup_path);
+            return Ok(target_path.to_string_lossy().into_owned());
+        }
     }
     std::fs::rename(&temp_path, &target_path)
         .map_err(|e| format!("Could not finalize synced file: {e}"))?;

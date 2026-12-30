@@ -74,7 +74,11 @@ import {
   canUseLoopbackMediaStream,
   startLoopbackMediaStream,
 } from "@/lib/telegram/mediaStreamBridge";
-import { EncryptionError } from "@/lib/secure/e2ee";
+import {
+  EncryptionError,
+  requireEncryptionKey,
+  useEncryptionStore,
+} from "@/lib/secure/e2ee";
 import { getCachedThumbnailUrl } from "@/lib/files/thumbnails";
 import { getFileMessageIds } from "@/lib/files/segmentHelpers";
 import { enqueueSave } from "@/lib/storage/indexQueue";
@@ -90,7 +94,6 @@ import { marked } from "marked";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import {
   IMAGE_EXTS,
-  VIDEO_EXTS,
   AUDIO_EXTS,
   ARCHIVE_EXTS,
   UNRENDERABLE_IMAGE_EXTS,
@@ -105,6 +108,7 @@ import {
   CALENDAR_PREVIEW_EXTS,
   decodeTextBuffer,
   getMediaMimeType,
+  isVideoMimeOrExt,
 } from "@/lib/files/fileUtils";
 import {
   getFontMimeType,
@@ -195,7 +199,7 @@ function FileTypeIcon({ mime, name }: { mime: string; name: string }) {
   const isPdf = ext === "pdf" || mime === "application/pdf" || (mime && mime.toLowerCase().includes("pdf"));
   if (isPdf) return <FileText weight="duotone" className="h-4 w-4 text-red-500 shrink-0" />;
   if (mime.startsWith("image/") || ext === "svg" || IMAGE_EXTS.has(ext)) return <ImageIcon weight="duotone" className="h-4 w-4 text-purple-500 shrink-0" />;
-  if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) return <Film weight="duotone" className="h-4 w-4 text-pink-500 shrink-0" />;
+  if (isVideoMimeOrExt(ext, (mime || "").toLowerCase())) return <Film weight="duotone" className="h-4 w-4 text-pink-500 shrink-0" />;
   if (mime.startsWith("audio/") || AUDIO_EXTS.has(ext)) return <Music weight="duotone" className="h-4 w-4 text-teal-500 shrink-0" />;
   if (["csv", "tsv", "xls", "xlsx", "ods"].includes(ext)) return <FileSpreadsheet weight="duotone" className="h-4 w-4 text-emerald-500 shrink-0" />;
   if (ARCHIVE_EXTS.has(ext)) return <FolderArchive weight="duotone" className="h-4 w-4 text-amber-500 shrink-0" />;
@@ -245,6 +249,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   }, [file]);
 
   const currentFile = activeFile ?? file;
+  const currentFileIdRef = useRef<string | null>(currentFile?.id ?? null);
+  currentFileIdRef.current = currentFile?.id ?? null;
 
   // ── Download / load state ────────────────────────────────────────────────
   const [loading, setLoading]         = useState(false);
@@ -328,8 +334,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   useEffect(() => {
     const vExt = currentFile?.name.split(".").pop()?.toLowerCase() ?? "";
     const isCurrentVideo = Boolean(
-      currentFile &&
-        ((currentFile.mime || "").toLowerCase().startsWith("video/") || VIDEO_EXTS.has(vExt))
+      currentFile && isVideoMimeOrExt(vExt, (currentFile.mime || "").toLowerCase())
     );
     if (!isCurrentVideo) return;
     const handleMouseMove = () => {
@@ -856,6 +861,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
     (async () => {
       setLoading(true); setProgress(0); setError(null);
+      setIsEditMode(false); setEditContent(""); setSaveStatus("idle");
+      setZoom(1); setPan({ x: 0, y: 0 }); setRotation(0); setDimensions(null);
       setTextContent(null);
       setTextEncoding("UTF-8");
       setContentUrl((prev) => {
@@ -902,7 +909,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       const isPdfFile = ext === "pdf" || mimeLower === "application/pdf" || mimeLower.includes("pdf");
       const isHeicFile = ext === "heic" || ext === "heif" || mimeLower === "image/heic" || mimeLower === "image/heif";
       const isImageFile = (mimeLower.startsWith("image/") || IMAGE_EXTS.has(ext)) && !isSvgFile;
-      const isVideoFile = mimeLower.startsWith("video/") || VIDEO_EXTS.has(ext);
+      const isVideoFile = isVideoMimeOrExt(ext, mimeLower);
       const isAudioFile = mimeLower.startsWith("audio/") || AUDIO_EXTS.has(ext);
       const isRichDocument = RICH_DOCUMENT_EXTS.has(ext) && file.size <= 50 * 1024 * 1024;
       const isWorkbook = SPREADSHEET_WORKBOOK_EXTS.has(ext) && file.size <= 40 * 1024 * 1024;
@@ -1498,13 +1505,15 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       currentFile.size <= MAX_BLOB_FALLBACK_BYTES
     ) {
       const attempt = mediaBlobRetryRef.current;
+      const targetId = currentFile.id;
       mediaBlobRetryRef.current += 1;
       try {
         const { readFile } = await import("@tauri-apps/plugin-fs");
         const bytes = await readFile(localPath);
+        if (currentFileIdRef.current !== targetId) return;
         const ext = currentFile.name.split(".").pop()?.toLowerCase() ?? "";
         const mimeLower = (currentFile.mime || "").toLowerCase();
-        const kind = mimeLower.startsWith("video/") || VIDEO_EXTS.has(ext) ? "video" : "audio";
+        const kind = isVideoMimeOrExt(ext, mimeLower) ? "video" : "audio";
         const primaryMime = getMediaMimeType(currentFile.name, currentFile.mime, kind);
         const fallbackMime =
           attempt === 0
@@ -1556,8 +1565,17 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     try {
       const bytes = new TextEncoder().encode(editContent);
       const newFile = new File([bytes], currentFile.name, { type: currentFile.mime });
+      const wasEncrypted = currentFile.enc?.v === 1;
+      const encState = useEncryptionStore.getState();
+      const shouldEncrypt = wasEncrypted || (encState.configured && encState.encryptNewUploads);
+      let encryptionKey: CryptoKey | null = null;
+      let encryptionSaltB64: string | null = null;
+      if (shouldEncrypt) {
+        encryptionKey = await requireEncryptionKey(wasEncrypted ? currentFile.enc?.s : undefined);
+        encryptionSaltB64 = (wasEncrypted ? currentFile.enc?.s : encState.config?.saltB64) ?? null;
+      }
 
-      // 1) Upload the updated plaintext bytes cleanly to Telegram.
+      // 1) Upload the updated bytes to Telegram, preserving encryption if enabled.
       const uploadRes = await uploadFileToTelegram(
         currentFile.channelId,
         currentFile.name,
@@ -1570,6 +1588,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         null,
         {
           allowMultiSegment: true,
+          ...(encryptionKey
+            ? {
+                encryptionKey,
+                encryptionSaltB64,
+                anonymizedFileName: `${currentFile.id}.tde`,
+              }
+            : {}),
         }
       );
 
@@ -1624,7 +1649,10 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       fileBufferRef.current = bytes;
 
       setTextContent(editContent);
-      if (currentFile.name.endsWith(".md")) {
+      const isMd =
+        (currentFile.mime || "").toLowerCase() === "text/markdown" ||
+        /\.(md|markdown)$/i.test(currentFile.name);
+      if (isMd) {
         setMarkdownHtml(sanitizePreviewHtml(await marked.parse(editContent)));
       } else {
         setMarkdownHtml(null);
@@ -1686,7 +1714,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     if (!o2Lang) return;
     // Encode code as UTF-8 base64 for URL transport
     const encoded = btoa(unescape(encodeURIComponent(code)));
-    const url = `https://o2code.vercel.app/${o2Lang}?code=${encoded}&run=true`;
+    const url = `https://o2code.vercel.app/${o2Lang}?code=${encodeURIComponent(encoded)}&run=true`;
     
     try {
       await runtimeOpenUrl(url);
@@ -1740,7 +1768,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const mimeLower       = (currentFile?.mime || "").toLowerCase();
   const isSvg           = ext === "svg" || (mimeLower === "image/svg+xml");
   const isImage         = (mimeLower.startsWith("image/") || IMAGE_EXTS.has(ext)) && !isSvg;
-  const isVideo         = mimeLower.startsWith("video/") || VIDEO_EXTS.has(ext);
+  const isVideo         = isVideoMimeOrExt(ext, mimeLower);
   const isAudio         = mimeLower.startsWith("audio/") || AUDIO_EXTS.has(ext);
   const isPdf           = ext === "pdf" || mimeLower === "application/pdf" || mimeLower.includes("pdf");
   const isMarkdownFile  = ext === "md" || ext === "markdown" || (mimeLower === "text/markdown");
@@ -2559,9 +2587,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                               currentFile.size <= 80 * 1024 * 1024
                             ) {
                               imageBlobRetryRef.current = true;
+                              const targetId = currentFile.id;
                               try {
                                 const { readFile } = await import("@tauri-apps/plugin-fs");
                                 const bytes = await readFile(localPath);
+                                if (cachedMediaPathRef.current !== localPath || currentFileIdRef.current !== targetId) return;
                                 const imgExt = currentFile.name.split(".").pop()?.toLowerCase() ?? "";
                                 const fallbackMime =
                                   currentFile.mime && currentFile.mime.startsWith("image/")

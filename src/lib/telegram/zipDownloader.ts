@@ -40,7 +40,12 @@ function isTauriRuntime(): boolean {
 }
 
 function sanitizeZipSegment(segment: string): string {
-  return segment.replace(/[\0<>:"/\\|?*]/g, "_").trim() || "item";
+  const cleaned = segment
+    .replace(/[\0<>:"/\\|?*]/g, "_")
+    .replace(/[. ]+$/g, "")
+    .trim();
+  if (!cleaned || cleaned === "." || cleaned === "..") return "item";
+  return cleaned;
 }
 
 function dedupeArchivePath(rawPath: string, usedPaths: Set<string>): string {
@@ -330,6 +335,7 @@ export async function downloadSelectionAsZip(
       }
       zip.add(zipEntry);
 
+      let entryReceivedBytes = 0;
       for await (const chunk of iterateTelegramPlainChunks({
         peer,
         segments,
@@ -343,6 +349,7 @@ export async function downloadSelectionAsZip(
 
         zipEntry.push(chunk, false);
         receivedBytes += chunk.length;
+        entryReceivedBytes += chunk.length;
 
         if (zipStreamError) throw zipStreamError;
         if (streamWriteError) throw streamWriteError;
@@ -368,6 +375,15 @@ export async function downloadSelectionAsZip(
       }
 
       if ((state as string) === "cancelling") break;
+      const expectedEntrySize =
+        file.enc?.v === 1 && typeof file.enc.plainSize === "number"
+          ? file.enc.plainSize
+          : Number(file.size) || 0;
+      if (expectedEntrySize > 0 && entryReceivedBytes !== expectedEntrySize) {
+        throw new Error(
+          `Incomplete download for "${file.name}": expected ${expectedEntrySize} bytes, received ${entryReceivedBytes}.`
+        );
+      }
       zipEntry.push(new Uint8Array(0), true);
       if (zipStreamError) throw zipStreamError;
       if (streamWriteError) throw streamWriteError;
