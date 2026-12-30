@@ -84,6 +84,7 @@ import { getFileMessageIds } from "@/lib/files/segmentHelpers";
 import { enqueueSave } from "@/lib/storage/indexQueue";
 import {
   readOfflineCache,
+  readOfflineCachePrefix,
   getOfflineFilePath,
   isCachedOffline,
 } from "@/lib/storage/offlineStorage";
@@ -1162,26 +1163,43 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           buffer = textPrefix.data;
           prefixTruncated = textPrefix.truncated;
         } else if (file.offline) {
-          if (file.size > MAX_OFFLINE_RAM_READ_BYTES && (isUnknownType || isExplicitTextOrCode || isInspectableArchive || isRichDocument || isWorkbook || isPresentation)) {
+          // Fast Rust prefix read for oversized offline text/code files so giant logs
+          // open immediately in preview without loading the whole file into JS RAM.
+          if (isExplicitTextOrCode && !isSvgFile && file.size > MAX_TEXT_PREVIEW_BYTES && isTauri) {
+            setProgress(50);
+            try {
+              buffer = await readOfflineCachePrefix(file.id, MAX_TEXT_PREVIEW_BYTES);
+              prefixTruncated = file.size > buffer.length;
+              setProgress(100);
+            } catch (offlineErr) {
+              logger.warn(`[FilePreviewModal] Offline prefix read failed for "${file.name}":`, offlineErr);
+              if (current) {
+                setProgress(100);
+                setError(t("errors.fileTooLarge", "This file is too large to load in preview. Open it in your system viewer or download it."));
+              }
+              return;
+            }
+          } else if (file.size > MAX_OFFLINE_RAM_READ_BYTES && (isUnknownType || isExplicitTextOrCode || isInspectableArchive || isRichDocument || isWorkbook || isPresentation)) {
             if (current) {
               setProgress(100);
               setError(t("errors.fileTooLarge", "This file is too large to load in preview. Open it in your system viewer or download it."));
             }
             return;
-          }
-          setProgress(50);
-          try {
-            buffer = await readOfflineCache(file.id);
-            setProgress(100);
-            logger.log(`[FilePreviewModal] Loaded "${file.name}" from local offline cache.`);
-          } catch (offlineErr) {
-            logger.warn(`[FilePreviewModal] Failed to read offline cache for "${file.name}", falling back to download:`, offlineErr);
-            buffer = await downloadFileToBuffer(
-              file.channelId, file.messageId,
-              (pct) => { if (current) setProgress(pct); },
-              abortController.signal,
-              buildDownloadOpts(file)
-            );
+          } else {
+            setProgress(50);
+            try {
+              buffer = await readOfflineCache(file.id);
+              setProgress(100);
+              logger.log(`[FilePreviewModal] Loaded "${file.name}" from local offline cache.`);
+            } catch (offlineErr) {
+              logger.warn(`[FilePreviewModal] Failed to read offline cache for "${file.name}", falling back to download:`, offlineErr);
+              buffer = await downloadFileToBuffer(
+                file.channelId, file.messageId,
+                (pct) => { if (current) setProgress(pct); },
+                abortController.signal,
+                buildDownloadOpts(file)
+              );
+            }
           }
         } else {
           buffer = await downloadFileToBuffer(

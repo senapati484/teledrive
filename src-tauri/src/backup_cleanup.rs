@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -45,11 +46,22 @@ fn unix_ms(t: SystemTime) -> u64 {
 }
 
 /// Canonical path of `path` without following a link at the last component.
-fn resolve_keeping_name(path: &Path) -> Result<PathBuf, String> {
+/// Uses a per-batch parent cache to avoid repeating `realpath` syscalls in bulk cleanups.
+fn resolve_keeping_name(
+    path: &Path,
+    parent_cache: &mut HashMap<PathBuf, PathBuf>,
+) -> Result<PathBuf, String> {
     let name = path.file_name().ok_or("path has no file name")?;
     let parent = path.parent().ok_or("path has no parent")?;
-    let parent = std::fs::canonicalize(parent).map_err(|e| format!("parent not found: {e}"))?;
-    Ok(parent.join(name))
+    let canon_parent = if let Some(cached) = parent_cache.get(parent) {
+        cached.clone()
+    } else {
+        let canon = std::fs::canonicalize(parent)
+            .map_err(|e| format!("parent not found: {e}"))?;
+        parent_cache.insert(parent.to_path_buf(), canon.clone());
+        canon
+    };
+    Ok(canon_parent.join(name))
 }
 
 fn owning_root<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<&'a PathBuf> {
@@ -59,8 +71,12 @@ fn owning_root<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<&'a PathBuf> {
         .max_by_key(|root| root.components().count())
 }
 
-fn check(file: &CleanupFile, roots: &[PathBuf]) -> Result<(PathBuf, PathBuf), String> {
-    let path = resolve_keeping_name(Path::new(&file.path))?;
+fn check(
+    file: &CleanupFile,
+    roots: &[PathBuf],
+    parent_cache: &mut HashMap<PathBuf, PathBuf>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let path = resolve_keeping_name(Path::new(&file.path), parent_cache)?;
     let root = owning_root(&path, roots)
         .ok_or("outside the backup folders")?
         .clone();
@@ -98,8 +114,9 @@ pub fn delete_files(roots: Vec<String>, files: Vec<CleanupFile>) -> CleanupResul
         .filter_map(|root| std::fs::canonicalize(root).ok())
         .collect();
     let mut result = CleanupResult::default();
+    let mut parent_cache: HashMap<PathBuf, PathBuf> = HashMap::new();
     for file in files {
-        match check(&file, &roots) {
+        match check(&file, &roots, &mut parent_cache) {
             Ok((path, root)) => match std::fs::remove_file(&path) {
                 Ok(()) => {
                     remove_empty_parents(&path, &root);
