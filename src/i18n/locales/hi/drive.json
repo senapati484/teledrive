@@ -42,7 +42,11 @@
       "manageFoldersCta": "फ़ोल्डर चुनें",
       "setupCta": "फ़ोल्डर चुनें",
       "readyBody_one": "1 फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक है।",
-      "readyBody_other": "{{count}} फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक हैं।"
+      "readyBody_other": "{{count}} फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक हैं।",
+      "statusRunning": "प्रगति पर",
+      "statusAttention": "ध्यान आवश्यक",
+      "statusActive": "सक्रिय",
+      "statusOff": "सेट अप नहीं है"
     },
     "recent": {
       "title": "हाल ही में",

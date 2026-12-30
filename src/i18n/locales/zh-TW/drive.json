@@ -42,7 +42,11 @@
       "manageFoldersCta": "選擇資料夾",
       "setupCta": "選擇資料夾",
       "readyBody_one": "1 個資料夾已直接同步到您的私密頻道。",
-      "readyBody_other": "{{count}} 個資料夾已直接同步到您的私密頻道。"
+      "readyBody_other": "{{count}} 個資料夾已直接同步到您的私密頻道。",
+      "statusRunning": "進行中",
+      "statusAttention": "需要處理",
+      "statusActive": "已啟用",
+      "statusOff": "未設定"
     },
     "recent": {
       "title": "最近",

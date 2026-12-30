@@ -42,7 +42,11 @@
       "manageFoldersCta": "选择文件夹",
       "setupCta": "选择文件夹",
       "readyBody_one": "1 个文件夹已直接同步到您的私密频道。",
-      "readyBody_other": "{{count}} 个文件夹已直接同步到您的私密频道。"
+      "readyBody_other": "{{count}} 个文件夹已直接同步到您的私密频道。",
+      "statusRunning": "进行中",
+      "statusAttention": "需要处理",
+      "statusActive": "已启用",
+      "statusOff": "未设置"
     },
     "recent": {
       "title": "最近",

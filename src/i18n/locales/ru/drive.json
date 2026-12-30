@@ -42,7 +42,11 @@
       "manageFoldersCta": "Выбрать папки",
       "setupCta": "Выбрать папки",
       "readyBody_one": "1 папка синхронизирована с вашим приватным каналом.",
-      "readyBody_other": "{{count}} папок синхронизировано с вашим приватным каналом."
+      "readyBody_other": "{{count}} папок синхронизировано с вашим приватным каналом.",
+      "statusRunning": "Выполняется",
+      "statusAttention": "Требует внимания",
+      "statusActive": "Активно",
+      "statusOff": "Не настроено"
     },
     "recent": {
       "title": "Недавние",

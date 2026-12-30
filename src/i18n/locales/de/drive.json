@@ -42,7 +42,11 @@
       "manageFoldersCta": "Ordner wählen",
       "setupCta": "Ordner wählen",
       "readyBody_one": "1 Ordner direkt mit deinem privaten Kanal synchronisiert.",
-      "readyBody_other": "{{count}} Ordner direkt mit deinem privaten Kanal synchronisiert."
+      "readyBody_other": "{{count}} Ordner direkt mit deinem privaten Kanal synchronisiert.",
+      "statusRunning": "Läuft",
+      "statusAttention": "Prüfung nötig",
+      "statusActive": "Aktiv",
+      "statusOff": "Nicht eingerichtet"
     },
     "recent": {
       "title": "Zuletzt verwendet",

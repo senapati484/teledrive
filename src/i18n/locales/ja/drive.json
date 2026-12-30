@@ -42,7 +42,11 @@
       "manageFoldersCta": "フォルダを選択",
       "setupCta": "フォルダを選択",
       "readyBody_one": "1 個のフォルダがプライベートチャンネルに同期されています。",
-      "readyBody_other": "{{count}} 個のフォルダがプライベートチャンネルに同期されています。"
+      "readyBody_other": "{{count}} 個のフォルダがプライベートチャンネルに同期されています。",
+      "statusRunning": "実行中",
+      "statusAttention": "確認が必要",
+      "statusActive": "有効",
+      "statusOff": "未設定"
     },
     "recent": {
       "title": "最近",

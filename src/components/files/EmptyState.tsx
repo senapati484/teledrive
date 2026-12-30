@@ -68,30 +68,27 @@ export const EmptyState = React.memo(function EmptyState({
   }
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center p-6 md:p-8 text-center max-w-md mx-auto select-none animate-slide-up-fade">
-      <div className="relative mb-5 sm:mb-6">
-        <div className="absolute inset-0 bg-[#c2e7ff]/40 dark:bg-[#004a77]/30 blur-2xl rounded-full scale-150 animate-pulse pointer-events-none" />
-        <div className="relative p-5 sm:p-6 rounded-3xl bg-[#f0f4f9] dark:bg-[#1a1a1a] border border-slate-200/80 dark:border-white/[0.04] shadow-xs">
-          <Icon className="h-10 w-10 sm:h-12 sm:w-12 text-[#0b57d0] dark:text-[#a8c7fa] stroke-[1.5]" />
-        </div>
+    <div className="flex-1 flex flex-col items-center justify-center py-16 px-4 text-center max-w-md mx-auto select-none animate-slide-up-fade">
+      <div className="mb-4 h-14 w-14 rounded-2xl bg-secondary border border-border/80 flex items-center justify-center text-primary">
+        <Icon className="h-7 w-7 stroke-[1.5]" />
       </div>
 
-      <h3 className="text-base sm:text-lg font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] mb-1.5 tracking-tight">
+      <h2 className="text-base font-semibold text-foreground mb-1 tracking-tight">
         {title}
-      </h3>
+      </h2>
 
-      <p className="text-xs sm:text-sm text-[#444746] dark:text-[#8e918f] mb-6 leading-relaxed max-w-xs">
+      <p className="text-xs text-muted-foreground mb-5 leading-relaxed max-w-sm">
         {subtitle}
       </p>
 
       {mode === "drive" && (onUploadFiles || onUploadFolder || onCreateFolder) && (
-        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:gap-3 justify-center w-full max-w-xs sm:max-w-none">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 justify-center w-full max-w-xs sm:max-w-none">
           {onUploadFiles && (
             <Button
               onClick={onUploadFiles}
-              className="w-full sm:w-auto rounded-full bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#d2e3fc] text-white dark:text-[#003258] font-semibold px-5 h-11 sm:h-10 text-sm shadow-xs cursor-pointer active:scale-95 transition-all"
+              className="w-full sm:w-auto rounded-full font-semibold px-5 h-10 text-xs shadow-xs cursor-pointer transition-all"
             >
-              <Upload className="mr-2 h-4 w-4" />
+              <Upload className="mr-1.5 h-3.5 w-3.5" />
               {t("browser.emptyState.uploadFiles")}
             </Button>
           )}
@@ -101,9 +98,9 @@ export const EmptyState = React.memo(function EmptyState({
                 <Button
                   variant="outline"
                   onClick={onUploadFolder}
-                  className="flex-1 sm:flex-initial rounded-full font-semibold px-4 sm:px-4.5 h-11 sm:h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-all whitespace-nowrap"
                 >
-                  <FolderUp className="mr-1.5 sm:mr-2 h-4 w-4 shrink-0" />
+                  <FolderUp className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                   {t("browser.emptyState.uploadFolder", "Upload Folder")}
                 </Button>
               )}
@@ -111,9 +108,9 @@ export const EmptyState = React.memo(function EmptyState({
                 <Button
                   variant="outline"
                   onClick={onCreateFolder}
-                  className="flex-1 sm:flex-initial rounded-full font-semibold px-4 sm:px-4.5 h-11 sm:h-10 text-xs sm:text-sm border-slate-300 dark:border-white/[0.06] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-all whitespace-nowrap"
                 >
-                  <FolderPlus className="mr-1.5 sm:mr-2 h-4 w-4 shrink-0" />
+                  <FolderPlus className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                   {t("browser.emptyState.newFolder")}
                 </Button>
               )}

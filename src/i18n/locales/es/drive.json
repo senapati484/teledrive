@@ -42,7 +42,11 @@
       "manageFoldersCta": "Elegir carpetas",
       "setupCta": "Elegir carpetas",
       "readyBody_one": "1 carpeta sincronizada con tu canal privado.",
-      "readyBody_other": "{{count}} carpetas sincronizadas con tu canal privado."
+      "readyBody_other": "{{count}} carpetas sincronizadas con tu canal privado.",
+      "statusRunning": "En curso",
+      "statusAttention": "Requiere atención",
+      "statusActive": "Activo",
+      "statusOff": "Sin configurar"
     },
     "recent": {
       "title": "Recientes",
