@@ -753,16 +753,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   const setSelectedIds = useFileStore((state) => state.setSelectedIds);
   const clearSelection = useFileStore((state) => state.clearSelection);
 
-  const {
-    viewMode,
-    setViewMode,
-    trashViewMode,
-    setTrashViewMode,
-    sortBy,
-    setSortBy,
-    filterType,
-    setFilterType,
-  } = useUIStore();
+  const viewMode = useUIStore((s) => s.viewMode);
+  const setViewMode = useUIStore((s) => s.setViewMode);
+  const trashViewMode = useUIStore((s) => s.trashViewMode);
+  const setTrashViewMode = useUIStore((s) => s.setTrashViewMode);
+  const sortBy = useUIStore((s) => s.sortBy);
+  const setSortBy = useUIStore((s) => s.setSortBy);
+  const filterType = useUIStore((s) => s.filterType);
+  const setFilterType = useUIStore((s) => s.setFilterType);
   const {
     createFolder,
     renameFile,

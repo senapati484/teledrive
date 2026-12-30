@@ -112,12 +112,12 @@ function readLegacyLocalStorage(legacyKey: string): TeleFile[] | null {
   }
 }
 
-async function withIdbStore<T>(
-  mode: IDBTransactionMode,
-  op: (store: IDBObjectStore) => IDBRequest<T>
-): Promise<T> {
+let cachedIndexDbPromise: Promise<IDBDatabase> | null = null;
+
+function openIndexDb(): Promise<IDBDatabase> {
+  if (cachedIndexDbPromise) return cachedIndexDbPromise;
   const factory = (globalThis as { indexedDB: IDBFactory }).indexedDB;
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+  cachedIndexDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(IDB_NAME, 1);
     req.onupgradeneeded = () => {
       const database = req.result;
@@ -125,39 +125,56 @@ async function withIdbStore<T>(
         database.createObjectStore(IDB_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB open failed"));
-  });
-
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE, mode);
-      const store = tx.objectStore(IDB_STORE);
-      const req = op(store);
-      let settledValue: T;
-      let hasResult = false;
-      req.onsuccess = () => {
-        settledValue = req.result;
-        hasResult = true;
-        if (mode === "readonly") resolve(settledValue);
+    req.onsuccess = () => {
+      const db = req.result;
+      const reset = () => {
+        cachedIndexDbPromise = null;
       };
-      req.onerror = () =>
-        reject(req.error ?? new Error("IndexedDB request failed"));
-      tx.oncomplete = () => {
-        if (mode !== "readonly") {
-          resolve(hasResult ? settledValue : (undefined as T));
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // ignore
         }
+        reset();
       };
-      tx.onerror = () =>
-        reject(tx.error ?? new Error("IndexedDB transaction failed"));
-    });
-  } finally {
-    try {
-      db.close();
-    } catch {
-      // Ignore double-close errors in environments with partial IDB mocks.
-    }
-  }
+      db.onclose = reset;
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedIndexDbPromise = null;
+      reject(req.error ?? new Error("IndexedDB open failed"));
+    };
+  });
+  return cachedIndexDbPromise;
+}
+
+async function withIdbStore<T>(
+  mode: IDBTransactionMode,
+  op: (store: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
+  const db = await openIndexDb();
+  return await new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, mode);
+    const store = tx.objectStore(IDB_STORE);
+    const req = op(store);
+    let settledValue: T;
+    let hasResult = false;
+    req.onsuccess = () => {
+      settledValue = req.result;
+      hasResult = true;
+      if (mode === "readonly") resolve(settledValue);
+    };
+    req.onerror = () =>
+      reject(req.error ?? new Error("IndexedDB request failed"));
+    tx.oncomplete = () => {
+      if (mode !== "readonly") {
+        resolve(hasResult ? settledValue : (undefined as T));
+      }
+    };
+    tx.onerror = () =>
+      reject(tx.error ?? new Error("IndexedDB transaction failed"));
+  });
 }
 
 /**

@@ -33,9 +33,12 @@ function mediaStatusKey(channelId: string, fileId: string): string {
   return `${canonicalChannelId(channelId)}:${fileId}`;
 }
 
-async function openFaceDb(): Promise<IDBDatabase> {
+let cachedFaceDbPromise: Promise<IDBDatabase> | null = null;
+
+function openFaceDb(): Promise<IDBDatabase> {
+  if (cachedFaceDbPromise) return cachedFaceDbPromise;
   const factory = (globalThis as { indexedDB: IDBFactory }).indexedDB;
-  return new Promise<IDBDatabase>((resolve, reject) => {
+  cachedFaceDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     const req = factory.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -71,9 +74,24 @@ async function openFaceDb(): Promise<IDBDatabase> {
         tombstones.createIndex("by_channel", "channelId", { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("Failed to open local face database"));
+    req.onsuccess = () => {
+      const db = req.result;
+      const reset = () => {
+        cachedFaceDbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        reset();
+      };
+      db.onclose = reset;
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedFaceDbPromise = null;
+      reject(req.error ?? new Error("Failed to open local face database"));
+    };
   });
+  return cachedFaceDbPromise;
 }
 
 function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
@@ -106,7 +124,7 @@ export async function saveFacesForFile(
   const scope = canonicalChannelId(channelId);
   const now = Date.now();
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction([STORE_FACES, STORE_MEDIA_STATUS], "readwrite");
     const store = tx.objectStore(STORE_FACES);
     const statusStore = tx.objectStore(STORE_MEDIA_STATUS);
@@ -152,8 +170,6 @@ export async function saveFacesForFile(
     };
     statusStore.put(statusRecord);
     await waitTx(tx);
-  } finally {
-    db.close();
   }
 }
 
@@ -161,7 +177,7 @@ export async function upsertMediaStatus(record: FaceMediaStatusRecord): Promise<
   if (!hasIndexedDb()) return;
   const scope = canonicalChannelId(record.channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_MEDIA_STATUS, "readwrite");
     tx.objectStore(STORE_MEDIA_STATUS).put({
       ...record,
@@ -169,8 +185,6 @@ export async function upsertMediaStatus(record: FaceMediaStatusRecord): Promise<
       channelId: scope,
     });
     await waitTx(tx);
-  } finally {
-    db.close();
   }
 }
 
@@ -181,14 +195,12 @@ export async function getMediaStatusesForChannel(
   if (!hasIndexedDb()) return [];
   const scope = canonicalChannelId(channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_MEDIA_STATUS, "readonly");
     const all = await reqToPromise<FaceMediaStatusRecord[]>(
       tx.objectStore(STORE_MEDIA_STATUS).index("by_channel").getAll(scope),
     );
     return state ? all.filter((r) => r.state === state) : all;
-  } finally {
-    db.close();
   }
 }
 
@@ -196,13 +208,11 @@ export async function getFacesForChannel(channelId: string): Promise<StoredFaceR
   if (!hasIndexedDb()) return [];
   const scope = canonicalChannelId(channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_FACES, "readonly");
     return await reqToPromise<StoredFaceRecord[]>(
       tx.objectStore(STORE_FACES).index("by_channel").getAll(scope),
     );
-  } finally {
-    db.close();
   }
 }
 
@@ -210,13 +220,11 @@ export async function getKernelsForChannel(channelId: string): Promise<FaceKerne
   if (!hasIndexedDb()) return [];
   const scope = canonicalChannelId(channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_KERNELS, "readonly");
     return await reqToPromise<FaceKernel[]>(
       tx.objectStore(STORE_KERNELS).index("by_channel").getAll(scope),
     );
-  } finally {
-    db.close();
   }
 }
 
@@ -224,13 +232,11 @@ export async function getClustersForChannel(channelId: string): Promise<FaceClus
   if (!hasIndexedDb()) return [];
   const scope = canonicalChannelId(channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_CLUSTERS, "readonly");
     return await reqToPromise<FaceCluster[]>(
       tx.objectStore(STORE_CLUSTERS).index("by_channel").getAll(scope),
     );
-  } finally {
-    db.close();
   }
 }
 
@@ -246,7 +252,7 @@ export async function clusterExtractedFacesForChannel(
   const scope = canonicalChannelId(channelId);
   const now = Date.now();
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(
       [STORE_FACES, STORE_KERNELS, STORE_CLUSTERS, STORE_MEDIA_STATUS],
       "readwrite",
@@ -292,15 +298,13 @@ export async function clusterExtractedFacesForChannel(
       assignedCount: result.assignedCount,
       clusterCount: result.clusters.length,
     };
-  } finally {
-    db.close();
   }
 }
 
 export async function renameLocalCluster(clusterId: string, name: string): Promise<void> {
   if (!hasIndexedDb()) return;
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(STORE_CLUSTERS, "readwrite");
     const store = tx.objectStore(STORE_CLUSTERS);
     const cluster = await reqToPromise<FaceCluster | undefined>(store.get(clusterId));
@@ -308,8 +312,6 @@ export async function renameLocalCluster(clusterId: string, name: string): Promi
       store.put({ ...cluster, name: name.trim(), updatedAt: Date.now() });
     }
     await waitTx(tx);
-  } finally {
-    db.close();
   }
 }
 
@@ -327,7 +329,7 @@ export async function mergeLocalClusters(
   }
   const now = Date.now();
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(
       [STORE_CLUSTERS, STORE_KERNELS, STORE_FACES, STORE_TOMBSTONES],
       "readwrite",
@@ -393,8 +395,6 @@ export async function mergeLocalClusters(
 
     await waitTx(tx);
     return { merged: true };
-  } finally {
-    db.close();
   }
 }
 
@@ -410,7 +410,7 @@ export async function deleteFileFromLocalFaceIndex(
   const scope = canonicalChannelId(channelId);
   const now = Date.now();
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(
       [STORE_FACES, STORE_KERNELS, STORE_CLUSTERS, STORE_MEDIA_STATUS, STORE_TOMBSTONES],
       "readwrite",
@@ -491,8 +491,6 @@ export async function deleteFileFromLocalFaceIndex(
     }
 
     await waitTx(tx);
-  } finally {
-    db.close();
   }
 }
 
@@ -500,7 +498,7 @@ export async function clearLocalFaceIndex(channelId: string): Promise<void> {
   if (!hasIndexedDb()) return;
   const scope = canonicalChannelId(channelId);
   const db = await openFaceDb();
-  try {
+  {
     const tx = db.transaction(
       [STORE_FACES, STORE_KERNELS, STORE_CLUSTERS, STORE_MEDIA_STATUS, STORE_TOMBSTONES],
       "readwrite",
@@ -519,7 +517,5 @@ export async function clearLocalFaceIndex(channelId: string): Promise<void> {
       for (const key of keys) store.delete(key);
     }
     await waitTx(tx);
-  } finally {
-    db.close();
   }
 }

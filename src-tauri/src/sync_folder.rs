@@ -48,7 +48,7 @@ fn is_ignored_os_entry(path: &Path) -> bool {
     if name.starts_with("._") {
         return true;
     }
-    for suffix in [".tmp", ".part", ".crdownload", ".teledrive-tmp"] {
+    for suffix in [".tmp", ".part", ".crdownload", ".teledrive-tmp", ".teledrive-bak-tmp"] {
         if lower.ends_with(suffix) {
             return true;
         }

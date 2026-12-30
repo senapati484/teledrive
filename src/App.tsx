@@ -10,18 +10,17 @@ import { bootstrapTeleDrive } from "./lib/telegram/bootstrap";
 import { Toaster } from "@/components/ui/sonner";
 import { invoke } from "@tauri-apps/api/core";
 import { logVaultState } from "./lib/runtime/bridge";
-import DriveBrowserPage from "./pages/DriveBrowserPage";
-import RecentPage from "./pages/RecentPage";
-import StarredPage from "./pages/StarredPage";
-import TrashPage from "./pages/TrashPage";
-import ArchivedPage from "./pages/ArchivedPage";
-import SearchPage from "./pages/SearchPage";
-import BackupsPage from "./pages/BackupsPage";
-import BackupsFolderPage from "./pages/BackupsFolderPage";
-
 // Lazy pages
 const HomePage = lazy(() => import("./pages/HomePage"));
+const DriveBrowserPage = lazy(() => import("./pages/DriveBrowserPage"));
 const GalleryPage = lazy(() => import("./pages/GalleryPage"));
+const RecentPage = lazy(() => import("./pages/RecentPage"));
+const StarredPage = lazy(() => import("./pages/StarredPage"));
+const TrashPage = lazy(() => import("./pages/TrashPage"));
+const ArchivedPage = lazy(() => import("./pages/ArchivedPage"));
+const SearchPage = lazy(() => import("./pages/SearchPage"));
+const BackupsPage = lazy(() => import("./pages/BackupsPage"));
+const BackupsFolderPage = lazy(() => import("./pages/BackupsFolderPage"));
 const DriveLayout = lazy(() => import("./components/layout/DriveLayout"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const AuthPage = lazy(() => import("./pages/AuthPage"));

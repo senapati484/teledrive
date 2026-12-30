@@ -135,6 +135,9 @@ export async function runLightweightLocalFaceScan(params: {
         }));
         await saveFacesForFile(channelId, item.fileId, records, item.messageId);
         facesFound += records.length;
+      } else if (detection.error) {
+        // Record terminal failure as skipped so subsequent batches do not re-decode forever.
+        await saveFacesForFile(channelId, item.fileId, [], item.messageId);
       }
 
       scanned++;
@@ -158,16 +161,31 @@ export async function runLightweightLocalFaceScan(params: {
   }
 }
 
-async function fetchUrlAsDataUrl(url: string): Promise<string | null> {
+async function fetchUrlAsDataUrl(url: string, signal?: AbortSignal): Promise<string | null> {
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, signal ? { signal } : undefined);
     if (!res.ok) return null;
     const blob = await res.blob();
+    if (signal?.aborted) return null;
     return await new Promise<string | null>((resolve) => {
       const reader = new FileReader();
-      reader.onloadend = () =>
+      const onAbort = () => {
+        try {
+          reader.abort();
+        } catch {
+          // ignore
+        }
+        resolve(null);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      reader.onloadend = () => {
+        signal?.removeEventListener("abort", onAbort);
         resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
+      };
+      reader.onerror = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(null);
+      };
       reader.readAsDataURL(blob);
     });
   } catch {
@@ -175,13 +193,25 @@ async function fetchUrlAsDataUrl(url: string): Promise<string | null> {
   }
 }
 
-async function detectFromThumbUrl(url: string): Promise<FaceDetectionResult> {
-  const dataUrl = await fetchUrlAsDataUrl(url);
-  if (dataUrl) {
-    const androidRes = detectFacesInBase64(dataUrl);
-    if (androidRes.supported && androidRes.engine !== "none") {
-      return androidRes;
+async function detectFromThumbUrl(
+  url: string,
+  signal?: AbortSignal
+): Promise<FaceDetectionResult> {
+  const hasAndroidBridge =
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { AndroidFaces?: { detectFacesFromBase64?: unknown } }).AndroidFaces?.detectFacesFromBase64);
+  let dataUrl: string | null = null;
+  if (hasAndroidBridge) {
+    dataUrl = await fetchUrlAsDataUrl(url, signal);
+    if (dataUrl) {
+      const androidRes = detectFacesInBase64(dataUrl);
+      if (androidRes.supported && androidRes.engine !== "none") {
+        return androidRes;
+      }
     }
+  }
+  if (signal?.aborted) {
+    return { supported: true, engine: "none", faces: [], error: "aborted" };
   }
   if (typeof Image === "undefined") {
     return { supported: false, engine: "none", faces: [] };
@@ -189,14 +219,38 @@ async function detectFromThumbUrl(url: string): Promise<FaceDetectionResult> {
   const img = new Image();
   img.crossOrigin = "anonymous";
   const loaded = await new Promise<boolean>((resolve) => {
-    img.onload = () => resolve(true);
-    img.onerror = () => resolve(false);
+    const onAbort = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = "";
+      resolve(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    img.onload = () => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    };
+    img.onerror = () => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(false);
+    };
     img.src = dataUrl ?? url;
   });
-  if (!loaded) {
-    return { supported: true, engine: "none", faces: [], error: "decode_failed" };
+  try {
+    if (!loaded) {
+      return {
+        supported: true,
+        engine: "none",
+        faces: [],
+        error: signal?.aborted ? "aborted" : "decode_failed",
+      };
+    }
+    return detectFacesInImageElement(img, { includeCrops: true });
+  } finally {
+    img.onload = null;
+    img.onerror = null;
+    img.src = "";
   }
-  return detectFacesInImageElement(img, { includeCrops: true });
 }
 
 /**
@@ -255,17 +309,23 @@ export async function runRemoteThumbnailFaceScan(params: {
     await new Promise<void>((resolve) => {
       let settled = false;
       let cancel: (() => void) | null = null;
+      let unsubMemInner: (() => void) | null = null;
       const finish = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
+        unsubMemInner?.();
         cancel?.();
         resolve();
       };
       const onAbort = () => finish();
       const timer = setTimeout(finish, 18_000);
       signal?.addEventListener("abort", onAbort, { once: true });
+      unsubMemInner = subscribeLowMemory(() => {
+        abortedForMemory = true;
+        finish();
+      });
       cancel = requestFileThumbnails(pending, (fileId, url) => {
         thumbUrls.set(fileId, url);
         if (thumbUrls.size >= pending.length || signal?.aborted || abortedForMemory) {
@@ -292,7 +352,10 @@ export async function runRemoteThumbnailFaceScan(params: {
 
       const thumbUrl = thumbUrls.get(file.id);
       if (thumbUrl) {
-        const detection = await detectFromThumbUrl(thumbUrl);
+        const detection = await detectFromThumbUrl(thumbUrl, signal);
+        if (detection.error === "aborted") {
+          return { scanned, total: pending.length, facesFound, stoppedReason: "cancelled" };
+        }
         if (detection.supported && !detection.error) {
           const records: StoredFaceRecord[] = detection.faces.map((face, idx) => ({
             id: `${file.id}_f${idx}`,
@@ -315,7 +378,12 @@ export async function runRemoteThumbnailFaceScan(params: {
           }));
           await saveFacesForFile(channelId, file.id, records, file.messageId);
           facesFound += records.length;
+        } else if (detection.error === "decode_failed") {
+          await saveFacesForFile(channelId, file.id, [], file.messageId);
         }
+      } else {
+        // Confirmed missing thumbnail: mark skipped so scan makes forward progress
+        await saveFacesForFile(channelId, file.id, [], file.messageId);
       }
 
       scanned++;

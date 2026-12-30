@@ -244,6 +244,7 @@ async function executeSyncPass(): Promise<void> {
       const shouldEncrypt =
         encState.configured && encState.encryptNewUploads && Boolean(encState.masterKey);
       let dirtyIndex = false;
+      let manifestDirty = false;
 
       for (const upload of plan.uploads) {
         if (!loadSyncFolderConfig().enabled || !isReadyToSync()) break;
@@ -313,7 +314,7 @@ async function executeSyncPass(): Promise<void> {
             remoteMessageId: newEntry.messageId,
             syncedAt: now,
           };
-          saveSyncManifest(channelId, canonicalRoot, manifest);
+          manifestDirty = true;
           dirtyIndex = true;
           uploaded += 1;
         } catch (err) {
@@ -321,6 +322,10 @@ async function executeSyncPass(): Promise<void> {
           logger.warn(`[sync-folder] Upload failed for ${upload.relPath}: ${msg}`);
           firstError ??= `Upload failed (${upload.fileName}): ${msg}`;
         }
+      }
+      if (manifestDirty) {
+        saveSyncManifest(channelId, canonicalRoot, manifest);
+        manifestDirty = false;
       }
 
       if (dirtyIndex && isReadyToSync() && (await resolveChannelId()) === channelId) {
@@ -331,6 +336,7 @@ async function executeSyncPass(): Promise<void> {
     // 3. Download new/modified remote files (and conflict copies) atomically via *.teledrive-tmp.
     if (plan.downloads.length > 0) {
       const encState = useEncryptionStore.getState();
+      let manifestDirty = false;
       for (const download of plan.downloads) {
         if (!loadSyncFolderConfig().enabled || !isReadyToSync()) break;
         const { folderPath, fileName } = splitRelativePath(download.targetRelPath);
@@ -369,7 +375,7 @@ async function executeSyncPass(): Promise<void> {
                 ...prior,
                 conflictDownloadedMsgId: download.remoteFile.messageId,
               };
-              saveSyncManifest(channelId, canonicalRoot, manifest);
+              manifestDirty = true;
             }
           } else {
             const now = Date.now();
@@ -382,7 +388,7 @@ async function executeSyncPass(): Promise<void> {
               remoteMessageId: download.remoteFile.messageId,
               syncedAt: now,
             };
-            saveSyncManifest(channelId, canonicalRoot, manifest);
+            manifestDirty = true;
           }
           downloaded += 1;
         } catch (err) {
@@ -391,6 +397,10 @@ async function executeSyncPass(): Promise<void> {
           logger.warn(`[sync-folder] Download failed for ${download.targetRelPath}: ${msg}`);
           firstError ??= `Download failed (${fileName}): ${msg}`;
         }
+      }
+      if (manifestDirty) {
+        saveSyncManifest(channelId, canonicalRoot, manifest);
+        manifestDirty = false;
       }
     }
 

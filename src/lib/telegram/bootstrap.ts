@@ -107,19 +107,25 @@ async function flushDeletionTombstones(channelId: string): Promise<void> {
  * causing data loss on the next cold start. The scan is awaited here
  * (with a 12s cap so the splash doesn't linger forever on flaky networks).
  */
+let inFlightBootstrap: { phone: string; promise: Promise<string> } | null = null;
+
 export async function bootstrapTeleDrive(
   onStatusChange?: (status: string) => void,
   phone: string = ""
 ): Promise<string> {
-  // Note on gate release: `bootstrapTeleDriveInner` calls
-  // `setBootstrapComplete(true)` immediately after `setFiles(files)` —
-  // BEFORE the manifest-merge, orphan-scan, or any await that could
-  // wedge. This is intentional: drag/drop must work the moment the
-  // cached index is on screen, regardless of how slow Telegram recovery
-  // is. The orphan-scan runs in the background via Promise.race and any
-  // recovered files are merged into state.files via setFiles — they get
-  // persisted on the next user action's saveIndex.
-  return bootstrapTeleDriveInner(onStatusChange, phone);
+  // Single-flight guard: prevents concurrent bootstrapTeleDrive() calls (e.g.
+  // App.tsx launch + RemoteSyncOrchestrator focus/online retry) from running
+  // duplicate orphan scans and competing setFiles/saveIndex writes.
+  if (inFlightBootstrap && inFlightBootstrap.phone === phone) {
+    return inFlightBootstrap.promise;
+  }
+  const promise = bootstrapTeleDriveInner(onStatusChange, phone).finally(() => {
+    if (inFlightBootstrap?.promise === promise) {
+      inFlightBootstrap = null;
+    }
+  });
+  inFlightBootstrap = { phone, promise };
+  return promise;
 }
 
 /**
@@ -586,10 +592,23 @@ async function bootstrapTeleDriveInner(
   // GramJS request doesn't leak forever; any recovered files are merged
   // into state.files via setFiles() inside the IIFE and will be picked
   // up by the next user action's saveIndex.
+  let orphanScanSettled = false;
+  let orphanScanTimer: ReturnType<typeof setTimeout> | null = null;
   void Promise.race([
-    orphanScanBlock,
+    orphanScanBlock.finally(() => {
+      orphanScanSettled = true;
+      if (orphanScanTimer !== null) {
+        clearTimeout(orphanScanTimer);
+        orphanScanTimer = null;
+      }
+    }),
     new Promise<void>((resolve) => {
-      setTimeout(() => {
+      orphanScanTimer = setTimeout(() => {
+        orphanScanTimer = null;
+        if (orphanScanSettled) {
+          resolve();
+          return;
+        }
         void invoke("log_vault_state", {
           state: "BOOTSTRAP_ORPHAN_SCAN_HARD_TIMEOUT: 14s safety net triggered",
         }).catch(() => {});

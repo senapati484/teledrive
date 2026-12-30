@@ -714,7 +714,8 @@ export async function processQueue(): Promise<void> {
               if (iosLazyId) {
                 releaseIosLazyPhoto(iosLazyId);
               }
-              updateQueueItem(item.id, { status: "done", progress: 100 });
+              // Drop strong File / Uint8Array ref once upload succeeds to free RAM immediately.
+          updateQueueItem(item.id, { status: "done", progress: 100, file: undefined });
               toast.info(
                 i18n.t("messages:upload.duplicateSkipped", {
                   name: resolvedName,
@@ -928,7 +929,8 @@ export async function processQueue(): Promise<void> {
           if (iosLazyId) {
             releaseIosLazyPhoto(iosLazyId);
           }
-          updateQueueItem(item.id, { status: "done", progress: 100 });
+          // Drop strong File / Uint8Array ref once upload succeeds to free RAM immediately.
+          updateQueueItem(item.id, { status: "done", progress: 100, file: undefined });
           useSupportStore.getState().incrementUploadCount();
           const currentQueueAfterDone = useFileStore.getState().uploadQueue;
           if (currentQueueAfterDone.length <= BATCH_TOAST_THRESHOLD) {

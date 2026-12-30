@@ -1,4 +1,4 @@
-import { Gunzip, strFromU8, unzipSync } from "fflate";
+import { Gunzip, Unzip, UnzipInflate, strFromU8 } from "fflate";
 import { getFileExtension } from "./fileUtils";
 
 export interface ExtractedDocumentPreview {
@@ -174,13 +174,66 @@ function getAttr(node: XmlNode, localKey: string): string | undefined {
 }
 
 function safeUnzip(bytes: Uint8Array): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {};
   let accBytes = 0;
-  return unzipSync(bytes, {
-    filter: (file) => {
-      accBytes += file.originalSize || 0;
-      return accBytes <= MAX_EXTRACTED_TOTAL_BYTES;
-    },
-  });
+  let overflow = false;
+  let streamError: unknown = null;
+
+  const unzip = new Unzip();
+  unzip.register(UnzipInflate);
+  unzip.onfile = (entry) => {
+    if (overflow || streamError) {
+      entry.terminate();
+      return;
+    }
+    const chunks: Uint8Array[] = [];
+    let entryBytes = 0;
+    entry.ondata = (err, chunk, final) => {
+      if (overflow || streamError) {
+        entry.terminate();
+        return;
+      }
+      if (err) {
+        streamError = err;
+        entry.terminate();
+        return;
+      }
+      if (chunk && chunk.length > 0) {
+        accBytes += chunk.length;
+        entryBytes += chunk.length;
+        if (accBytes > MAX_EXTRACTED_TOTAL_BYTES) {
+          overflow = true;
+          chunks.length = 0;
+          entry.terminate();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      if (final) {
+        if (chunks.length === 1) {
+          out[entry.name] = chunks[0];
+        } else {
+          const merged = new Uint8Array(entryBytes);
+          let offset = 0;
+          for (const c of chunks) {
+            merged.set(c, offset);
+            offset += c.length;
+          }
+          out[entry.name] = merged;
+        }
+      }
+    };
+    entry.start();
+  };
+
+  unzip.push(bytes, true);
+  if (overflow) {
+    throw new Error(`Archive exceeds safe extraction limit (${MAX_EXTRACTED_TOTAL_BYTES} bytes)`);
+  }
+  if (streamError) {
+    throw streamError;
+  }
+  return out;
 }
 
 function renderDocxRun(run: XmlNode): string {

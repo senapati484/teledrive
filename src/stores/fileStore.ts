@@ -8,7 +8,6 @@ import {
   getActiveCacheChannelId,
   saveCachedFilesSnapshot,
   setActiveCacheChannelId,
-  syncSmallCacheFallback,
 } from "../lib/storage/localIndexCache";
 
 export type IndexQueueState =
@@ -84,6 +83,7 @@ interface FileState {
   updateQueueItem: (id: string, patch: Partial<UploadItem>) => void;
   removeFromQueue: (id: string) => void;
   clearQueue: () => void;
+  clearFinishedUploads: () => void;
   setLoading: (loading: boolean) => void;
   setIsOperating: (isOperating: boolean) => void;
   /** Push a snapshot of the current files array onto the rollback ring. */
@@ -289,6 +289,15 @@ export const useFileStore = create<FileState>((set, get) => ({
       uploadQueue: state.uploadQueue.filter((item) => item.id !== id),
     })),
   clearQueue: () => set({ uploadQueue: [] }),
+  clearFinishedUploads: () =>
+    set((state) => ({
+      uploadQueue: state.uploadQueue.filter(
+        (item) =>
+          item.status === "pending" ||
+          item.status === "uploading" ||
+          item.status === "paused"
+      ),
+    })),
   setLoading: (isLoading) => set({ isLoading }),
   setIsOperating: (isOperating) => set({ isOperating }),
   pushSnapshot: () =>
@@ -322,7 +331,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     clearScheduledCacheWrite();
     const current = get().files;
     const targetChannelId = getActiveCacheChannelId();
-    syncSmallCacheFallback(current, targetChannelId);
+    // saveCachedFilesSnapshot() already runs syncSmallCacheFallback() synchronously.
     void saveCachedFilesSnapshot(current, targetChannelId);
   },
   resetForAccountSwitch: () => {

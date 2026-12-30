@@ -929,6 +929,8 @@ class ChannelQueue {
       // No live chunk 0 (or discovery unavailable): send a complete new set
       // and move the pin. Skip a second discovery attempt.
       await this.commitAttempt(state, false);
+    } finally {
+      this.recoveryOld = null;
     }
   }
 

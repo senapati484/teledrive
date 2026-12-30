@@ -1,6 +1,6 @@
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { logger } from "@/lib/logger";
-import { readFile, remove, mkdir, exists } from "@tauri-apps/plugin-fs";
+import { readDir, readFile, remove, mkdir, exists } from "@tauri-apps/plugin-fs";
 import { isWebRuntime } from "../runtime/bridge";
 import {
   streamFileToLocalPath,
@@ -90,39 +90,75 @@ export async function isCachedOffline(fileId: string): Promise<boolean> {
  */
 export async function syncOfflineStatusWithDisk(files: TeleFile[]): Promise<TeleFile[]> {
   if (isWebRuntime()) return files;
-  return await Promise.all(
-    files.map(async (file) => {
-      // Folders/directories cannot be cached offline
-      if (file.mime === "inode/directory" || file.mime === "application/x-directory") {
-        return file;
-      }
-      
-      const cached = await isCachedOffline(file.id);
-      const localWanted =
-        Boolean(file.offline) ||
-        Boolean(file.channelId && getLocalOfflineIds(file.channelId).has(file.id));
-      if (cached) {
-        if (file.channelId) {
-          setFileOfflineLocal(file.channelId, file.id, true);
-        }
-        if (!file.offline) {
-          return { ...file, offline: true };
-        }
-      } else {
-        if (localWanted) {
-          // It's marked offline locally but missing from disk. If online, trigger background caching.
-          if (typeof navigator !== "undefined" && navigator.onLine && file.channelId && file.messageId && file.messageId !== 0) {
-            logger.log(`[offlineStorage] Background syncing missing offline file: ${file.name}`);
-            cacheFileOffline(file.channelId, file.messageId, file.id).catch((err) => {
-              logger.warn(`[offlineStorage] Background sync failed for ${file.name}:`, err);
-            });
-          }
-          if (!file.offline) {
-            return { ...file, offline: true };
-          }
+  // Resolve offline directory and list existing files in a single IPC pass
+  // instead of firing 3-4 parallel FS IPC calls + JSON.parse per file.
+  let cachedIdsOnDisk = new Set<string>();
+  try {
+    const dataDir = await appLocalDataDir();
+    const offlineDir = await join(dataDir, "offline_files");
+    const dirExists = await exists(offlineDir).catch(() => false);
+    if (dirExists) {
+      const entries = await readDir(offlineDir);
+      for (const entry of entries) {
+        if (entry.name && entry.name.startsWith("offline_")) {
+          cachedIdsOnDisk.add(entry.name.slice("offline_".length));
         }
       }
+    }
+  } catch {
+    cachedIdsOnDisk = new Set<string>();
+  }
+
+  const wantedByChannel = new Map<string, Set<string>>();
+  const getWantedSet = (channelId: string): Set<string> => {
+    let set = wantedByChannel.get(channelId);
+    if (!set) {
+      set = getLocalOfflineIds(channelId);
+      wantedByChannel.set(channelId, set);
+    }
+    return set;
+  };
+
+  let anyChanged = false;
+  const result = files.map((file) => {
+    if (file.mime === "inode/directory" || file.mime === "application/x-directory") {
       return file;
-    })
-  );
+    }
+
+    const cached = cachedIdsOnDisk.has(file.id);
+    const localWanted =
+      Boolean(file.offline) ||
+      Boolean(file.channelId && getWantedSet(file.channelId).has(file.id));
+    if (cached) {
+      if (file.channelId && !getWantedSet(file.channelId).has(file.id)) {
+        setFileOfflineLocal(file.channelId, file.id, true);
+        getWantedSet(file.channelId).add(file.id);
+      }
+      if (!file.offline) {
+        anyChanged = true;
+        return { ...file, offline: true };
+      }
+    } else if (localWanted) {
+      // It's marked offline locally but missing from disk. If online, trigger background caching.
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.onLine &&
+        file.channelId &&
+        file.messageId &&
+        file.messageId !== 0
+      ) {
+        logger.log(`[offlineStorage] Background syncing missing offline file: ${file.name}`);
+        cacheFileOffline(file.channelId, file.messageId, file.id).catch((err) => {
+          logger.warn(`[offlineStorage] Background sync failed for ${file.name}:`, err);
+        });
+      }
+      if (!file.offline) {
+        anyChanged = true;
+        return { ...file, offline: true };
+      }
+    }
+    return file;
+  });
+
+  return anyChanged ? result : files;
 }

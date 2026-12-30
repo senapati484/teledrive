@@ -72,6 +72,7 @@ export function FilePreviewWell({
           src={thumbSrc}
           alt={file.name}
           loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover pointer-events-none"
           onError={() => onThumbError(file, thumbSrc)}
         />

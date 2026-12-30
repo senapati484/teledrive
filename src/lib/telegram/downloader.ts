@@ -583,6 +583,7 @@ export async function downloadFileFromTelegram(
         }
         if (ac.signal.aborted) return;
         const blob = new Blob(chunks as BlobPart[]);
+        chunks.length = 0;
         triggerBrowserBlobDownload(blob, safeFileName);
         onProgress?.(100);
         useTransferStore.getState().updateDownload(id, {
@@ -1191,19 +1192,26 @@ export async function downloadFileToBuffer(
 
   onProgress?.(5);
 
-  // Fast path: when multi-segment or E2EE is involved, stream sequentially and decrypt.
-  if (options?.enc?.v === 1 || (options?.segments && options.segments.length > 1)) {
-    let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
-    if (options?.enc && options.enc.v === 1 && !decryptionKey) {
-      decryptionKey = await requireEncryptionKey(options.enc.s);
+  // Always stream via iterateTelegramPlainChunks so AbortSignal stops active
+  // RPCs immediately and avoids GramJS BinaryWriter + Buffer.concat 2x peak RAM.
+  let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
+  if (options?.enc && options.enc.v === 1 && !decryptionKey) {
+    decryptionKey = await requireEncryptionKey(options.enc.s);
+  }
+  const chunks: Uint8Array[] = [];
+  try {
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
     }
     const { peer, segments, totalSize } = await resolveDownloadSegments(
       channelId,
       messageId,
       options
     );
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
+    }
     onProgress?.(15);
-    const chunks: Uint8Array[] = [];
     let received = 0;
     for await (const chunk of iterateTelegramPlainChunks({
       peer,
@@ -1220,6 +1228,9 @@ export async function downloadFileToBuffer(
         onProgress?.(streamPct);
       }
     }
+    if (signal?.aborted) {
+      throw new DOMException("Download aborted", "AbortError");
+    }
     if (received <= 0) {
       throw new Error(i18n.t("messages:download.errors.mediaFailed"));
     }
@@ -1229,62 +1240,21 @@ export async function downloadFileToBuffer(
       );
     }
     onProgress?.(100);
-    return concatChunks(chunks, received);
-  }
-
-  const client = getClient();
-  try {
-    if (!client.connected) {
-      await client.connect();
+    // Avoid 2x copy for single-chunk downloads
+    if (chunks.length === 1) {
+      const only = chunks[0];
+      chunks.length = 0;
+      return only;
     }
-    if (signal?.aborted) {
-      throw new DOMException("Download aborted", "AbortError");
-    }
-
-    onProgress?.(15);
-    const peer = await resolvePeer(channelId);
-    const messages = await client.getMessages(peer, {
-      ids: [messageId],
-    });
-
-    const message = messages[0];
-    if (!message || !message.media) {
-      throw new Error(i18n.t("messages:download.errors.mediaNotFound"));
-    }
-
-    onProgress?.(25);
-    const buffer = (await client.downloadMedia(message.media, {
-      progressCallback: (downloadedBytes: any, totalBytes: any) => {
-        if (signal?.aborted) return;
-        const downloaded = toNumber(downloadedBytes);
-        const total = toNumber(totalBytes);
-        if (total > 0) {
-          const scaledPct = Math.min(99, 25 + Math.round((downloaded / total) * 74));
-          onProgress?.(scaledPct);
-        }
-      },
-    })) as any;
-
-    if (signal?.aborted) {
-      throw new DOMException("Download aborted", "AbortError");
-    }
-
-    if (!buffer) {
-      throw new Error(i18n.t("messages:download.errors.mediaFailed"));
-    }
-
-    if (typeof Buffer !== "undefined" && Buffer.isBuffer(buffer)) {
-      return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-    } else if (buffer instanceof Uint8Array) {
-      return buffer;
-    } else if (buffer instanceof ArrayBuffer) {
-      return new Uint8Array(buffer);
-    }
-    return new Uint8Array(buffer);
+    const merged = concatChunks(chunks, received);
+    chunks.length = 0;
+    return merged;
   } catch (error: any) {
     if (error?.name !== "AbortError") {
       logger.error("Failed to download file to buffer:", error);
     }
     throw error;
+  } finally {
+    chunks.length = 0;
   }
 }

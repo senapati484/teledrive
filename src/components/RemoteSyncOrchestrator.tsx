@@ -192,6 +192,7 @@ export default function RemoteSyncOrchestrator(): null {
 
     const retryOfflineBootstrap = () => {
       if (cancelled || inFlight) return;
+      if (useFileStore.getState().isSyncing) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       const now = Date.now();

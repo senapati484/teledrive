@@ -162,15 +162,46 @@ async function connectWithRoute(
   try {
     await client.connect();
   } catch (err) {
-    try {
-      await client.disconnect();
-    } catch {
-      /* ignore */
-    }
+    await destroyGramJsClient(client);
     throw err;
   }
 
   return client;
+}
+
+async function destroyGramJsClient(client: TelegramClient): Promise<void> {
+  const anyClient = client as any;
+  // GramJS stores exported senders & release timers in Maps, yet its built-in
+  // `disconnect()` iterates them with `Object.values()`, which returns `[]`.
+  const releaseTimeouts = anyClient._exportedSenderReleaseTimeouts;
+  if (releaseTimeouts && typeof releaseTimeouts.values === "function") {
+    for (const timer of releaseTimeouts.values()) {
+      clearTimeout(timer);
+    }
+    releaseTimeouts.clear?.();
+  }
+  const exportedSenders = anyClient._exportedSenderPromises;
+  if (exportedSenders && typeof exportedSenders.values === "function") {
+    const pending = Array.from(exportedSenders.values());
+    exportedSenders.clear?.();
+    for (const p of pending) {
+      try {
+        const sender = (await p) as { disconnect?: () => Promise<void> } | null;
+        await sender?.disconnect?.();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  try {
+    if (typeof anyClient.destroy === "function") {
+      await anyClient.destroy();
+    } else {
+      await client.disconnect();
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 export async function initClient(
@@ -206,12 +237,8 @@ export async function initClient(
 
   // Tear down any existing client
   if (clientInstance) {
+    const oldClient = clientInstance;
     notifyClientTeardown();
-    try {
-      await clientInstance.disconnect();
-    } catch {
-      /* ignore */
-    }
     clientInstance = null;
     isConnectedStatus = false;
     activeApiId = null;
@@ -219,6 +246,7 @@ export async function initClient(
     activeSessionString = null;
     activeRoute = null;
     activeRouteSignature = null;
+    await destroyGramJsClient(oldClient);
   }
 
   const nativeFallbackAvailable = isProxySupported();
@@ -452,17 +480,14 @@ export async function disconnectClient(): Promise<void> {
   activeRoute = null;
   activeRouteSignature = null;
   if (client) {
-    try {
-      await client.disconnect();
-    } catch (err) {
-      logger.warn("Error during TelegramClient disconnect:", err);
-    }
+    await destroyGramJsClient(client);
   }
 }
 
 /** Alias used during logout to ensure the next initClient creates a fresh client */
 export function resetClient(): void {
   notifyClientTeardown();
+  const client = clientInstance;
   clientInstance = null;
   isConnectedStatus = false;
   activeApiId = null;
@@ -471,6 +496,9 @@ export function resetClient(): void {
   activeRoute = null;
   activeRouteSignature = null;
   sessionPreferredRoute = undefined;
+  if (client) {
+    void destroyGramJsClient(client);
+  }
 }
 
 export function isClientConnected(): boolean {

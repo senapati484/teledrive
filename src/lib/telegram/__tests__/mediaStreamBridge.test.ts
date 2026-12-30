@@ -38,6 +38,7 @@ vi.mock("../client", () => ({
       return [{ id: 77, media: { document: { size: 1000 } } }];
     },
   }),
+  registerClientTeardownListener: () => () => {},
 }));
 
 vi.mock("../../storage/metadataStore", () => ({

@@ -109,9 +109,6 @@ export default function GalleryPage() {
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressTriggeredRef = useRef(false);
   const gridRegionRef = useRef<HTMLDivElement | null>(null);
-  const { columns, setColumns, previewScale, indicatorVisible, isSettling } =
-    usePinchGridZoom(gridRegionRef);
-  const ActiveDensityIcon = COLUMN_ICON[columns];
 
   const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
@@ -188,6 +185,12 @@ export default function GalleryPage() {
     if (activeTab === "videos") return allMedia.filter(isGalleryVideo);
     return allMedia;
   }, [allMedia, activeTab, selectedAlbum]);
+
+  const { columns, setColumns, indicatorVisible, isSettling } = usePinchGridZoom(
+    gridRegionRef,
+    activeTab !== "albums" && filteredMedia.length > 0
+  );
+  const ActiveDensityIcon = COLUMN_ICON[columns];
 
   const visibleSlice = useMemo(
     () => filteredMedia.slice(0, renderLimit),
@@ -562,6 +565,7 @@ export default function GalleryPage() {
                               src={cover}
                               alt={album.title}
                               loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                               onError={() => handleThumbError(album.coverFile, cover)}
                             />
@@ -612,6 +616,7 @@ export default function GalleryPage() {
                               src={cover}
                               alt={album.title}
                               loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                               onError={() => handleThumbError(album.coverFile, cover)}
                             />
@@ -663,11 +668,6 @@ export default function GalleryPage() {
           <div
             ref={gridRegionRef}
             className="relative space-y-6 origin-center"
-            style={
-              previewScale !== 1
-                ? { transform: `scale(${previewScale})`, willChange: "transform" }
-                : undefined
-            }
           >
 
           {dateGroups.map((group) => (
@@ -710,7 +710,7 @@ export default function GalleryPage() {
                       onTouchCancel={cancelLongPress}
                       aria-label={item.name}
                       className={cn(
-                        "group relative aspect-square overflow-hidden bg-muted transition-[transform,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto]",
+                        "group relative aspect-square overflow-hidden bg-muted transition-[transform,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto] [contain-intrinsic-size:auto_180px]",
                         isSelected
                           ? "ring-2 ring-primary ring-inset scale-[0.94]"
                           : "border border-transparent hover:border-primary/50",
@@ -722,6 +722,7 @@ export default function GalleryPage() {
                           src={thumb}
                           alt={item.name}
                           loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                           onError={() => handleThumbError(item, thumb)}
                         />

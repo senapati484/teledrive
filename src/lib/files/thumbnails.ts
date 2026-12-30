@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { loadPdfJs } from "./pdfjsLoader";
 import { getClient } from "../telegram/client";
 import { canonicalChannelId } from "../telegram/peerId";
 import { finalizeDownloadFile, writeDownloadChunk } from "../storage/downloadStreamWriter";
@@ -130,11 +130,6 @@ export function thumbnailCacheFilename(channelId: string, messageId: number): st
   return `thumb_${safeChannel}_${messageId}.jpg`;
 }
 
-function legacyPreviewCacheFilename(fileName: string, messageId: number): string {
-  const ext = getFileExtension(fileName) || "bin";
-  return `preview_${messageId}.${ext}`;
-}
-
 function getThumbByteSize(t: any): number | null {
   if (typeof t?.size === "number" && Number.isFinite(t.size)) {
     return t.size;
@@ -230,9 +225,9 @@ async function renderImageBlobToThumbBytes(blob: Blob): Promise<Uint8Array | nul
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(blob);
+      const canvas = document.createElement("canvas");
       try {
         const { width, height } = scaleDimensions(bitmap.width, bitmap.height);
-        const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext("2d");
@@ -240,6 +235,8 @@ async function renderImageBlobToThumbBytes(blob: Blob): Promise<Uint8Array | nul
         ctx.drawImage(bitmap, 0, 0, width, height);
         return await canvasToJpegBytes(canvas);
       } finally {
+        canvas.width = 0;
+        canvas.height = 0;
         bitmap.close();
       }
     } catch {
@@ -248,18 +245,27 @@ async function renderImageBlobToThumbBytes(blob: Blob): Promise<Uint8Array | nul
   }
 
   const url = URL.createObjectURL(blob);
+  const canvas = document.createElement("canvas");
+  let imgEl: HTMLImageElement | null = null;
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("image thumb load failed"));
+      imgEl = el;
+      const timer = window.setTimeout(() => reject(new Error("image thumb timeout")), 5000);
+      el.onload = () => {
+        window.clearTimeout(timer);
+        resolve(el);
+      };
+      el.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error("image thumb load failed"));
+      };
       el.src = url;
     });
     const { width, height } = scaleDimensions(
       img.naturalWidth || img.width,
       img.naturalHeight || img.height
     );
-    const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
@@ -269,6 +275,14 @@ async function renderImageBlobToThumbBytes(blob: Blob): Promise<Uint8Array | nul
   } catch {
     return null;
   } finally {
+    const cleanupImg = imgEl as HTMLImageElement | null;
+    if (cleanupImg) {
+      cleanupImg.onload = null;
+      cleanupImg.onerror = null;
+      cleanupImg.src = "";
+    }
+    canvas.width = 0;
+    canvas.height = 0;
     URL.revokeObjectURL(url);
   }
 }
@@ -325,15 +339,24 @@ async function renderVideoFileToThumbBytes(file: Blob): Promise<Uint8Array | nul
     }
     const { width, height } = scaleDimensions(video.videoWidth, video.videoHeight);
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    ctx.drawImage(video, 0, 0, width, height);
-    return await canvasToJpegBytes(canvas);
+    try {
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(video, 0, 0, width, height);
+      return await canvasToJpegBytes(canvas);
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   } catch {
     return null;
   } finally {
+    video.onloadedmetadata = null;
+    video.onseeked = null;
+    video.onloadeddata = null;
+    video.onerror = null;
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(url);
@@ -377,10 +400,48 @@ export async function generateUploadThumbnail(
   return null;
 }
 
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 // Runtime session cache (`channelId:messageId` -> asset:// or blob: URL, or `null` if confirmed missing).
+const MAX_THUMB_CACHE_ENTRIES =
+  typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    ? 600
+    : 1500;
+const MAX_LEGACY_QUEUE_LEN = 48;
 const thumbMemoryCache = new Map<string, string | null>();
 const inflightThumbKeys = new Set<string>();
 const createdBlobUrls = new Set<string>();
+const cacheClearListeners = new Set<() => void>();
+
+export function subscribeThumbnailCacheClear(listener: () => void): () => void {
+  cacheClearListeners.add(listener);
+  return () => {
+    cacheClearListeners.delete(listener);
+  };
+}
+
+function revokeIfOwnedBlobUrl(url: string | null | undefined): void {
+  if (!url || !createdBlobUrls.has(url)) return;
+  createdBlobUrls.delete(url);
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function setThumbCacheEntry(key: string, value: string | null): void {
+  if (thumbMemoryCache.has(key)) {
+    const prev = thumbMemoryCache.get(key);
+    if (prev !== value) revokeIfOwnedBlobUrl(prev);
+    thumbMemoryCache.delete(key);
+  }
+  thumbMemoryCache.set(key, value);
+  while (thumbMemoryCache.size > MAX_THUMB_CACHE_ENTRIES) {
+    const oldestKey = thumbMemoryCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = thumbMemoryCache.get(oldestKey);
+    thumbMemoryCache.delete(oldestKey);
+    revokeIfOwnedBlobUrl(oldestVal);
+  }
+}
 
 function thumbCacheKey(channelId: string, messageId: number): string {
   return `${channelId}:${messageId}`;
@@ -391,7 +452,12 @@ export function getCachedThumbnailUrl(
 ): string | undefined {
   if (file.thumbnailUrl) return file.thumbnailUrl;
   if (!file.messageId) return undefined;
-  const cached = thumbMemoryCache.get(thumbCacheKey(file.channelId, file.messageId));
+  const key = thumbCacheKey(file.channelId, file.messageId);
+  if (!thumbMemoryCache.has(key)) return undefined;
+  const cached = thumbMemoryCache.get(key) ?? null;
+  // Touch entry for LRU ordering
+  thumbMemoryCache.delete(key);
+  thumbMemoryCache.set(key, cached);
   return cached ?? undefined;
 }
 
@@ -404,25 +470,30 @@ export function clearThumbnailMemoryCache(): void {
   createdBlobUrls.clear();
   thumbMemoryCache.clear();
   inflightThumbKeys.clear();
+  for (const listener of cacheClearListeners) {
+    try {
+      listener();
+    } catch {
+      // ignore listener errors
+    }
+  }
 }
 
 export function invalidateThumbnailCache(
   file: Pick<TeleFile, "channelId" | "messageId">
 ): void {
   if (!file.messageId) return;
-  thumbMemoryCache.set(thumbCacheKey(file.channelId, file.messageId), null);
+  setThumbCacheEntry(thumbCacheKey(file.channelId, file.messageId), null);
 }
 
 async function renderPdfBytesToThumbBytes(bytes: Uint8Array): Promise<Uint8Array | null> {
   if (typeof window === "undefined" || typeof document === "undefined") return null;
-  const pdfjs = (window as any).pdfjsLib;
+  const pdfjs = await loadPdfJs().catch(() => null);
   if (!pdfjs) return null;
   let doc: any = null;
   let page: any = null;
+  const canvas = document.createElement("canvas");
   try {
-    if (!pdfjs.GlobalWorkerOptions?.workerSrc) {
-      pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.js";
-    }
     const copy = new Uint8Array(bytes.length);
     copy.set(bytes);
     const loadTask = pdfjs.getDocument({
@@ -438,7 +509,6 @@ async function renderPdfBytesToThumbBytes(bytes: Uint8Array): Promise<Uint8Array
     const scale = Math.min(1.5, THUMB_MAX_DIMENSION / Math.max(baseVp.width || 1, baseVp.height || 1));
     const vp = page.getViewport({ scale: Math.max(0.2, scale) });
 
-    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(vp.width));
     canvas.height = Math.max(1, Math.round(vp.height));
     const ctx = canvas.getContext("2d");
@@ -452,6 +522,8 @@ async function renderPdfBytesToThumbBytes(bytes: Uint8Array): Promise<Uint8Array
   } catch {
     return null;
   } finally {
+    canvas.width = 0;
+    canvas.height = 0;
     try {
       page?.cleanup?.();
     } catch {
@@ -485,7 +557,7 @@ export async function seedThumbnailCache(
       await writeDownloadChunk(targetPath, bytes, false);
       await finalizeDownloadFile(targetPath);
       const url = convertFileSrc(targetPath);
-      thumbMemoryCache.set(key, url);
+      setThumbCacheEntry(key, url);
       return url;
     } catch {
       // Fallback to in-memory Blob URL below if cache write fails
@@ -493,11 +565,9 @@ export async function seedThumbnailCache(
   }
 
   if (typeof URL !== "undefined" && typeof Blob !== "undefined") {
-    const copy = new Uint8Array(bytes.length);
-    copy.set(bytes);
-    const url = URL.createObjectURL(new Blob([copy.buffer], { type: "image/jpeg" }));
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
     createdBlobUrls.add(url);
-    thumbMemoryCache.set(key, url);
+    setThumbCacheEntry(key, url);
     return url;
   }
 
@@ -506,18 +576,37 @@ export async function seedThumbnailCache(
 
 // Shared bounded concurrency runner for legacy image downscaling fallbacks.
 let activeLegacyWorkers = 0;
-const legacyQueue: Array<() => Promise<void>> = [];
+const legacyQueue: Array<{ key: string; isCancelled: () => boolean; run: () => Promise<void> }> = [];
 
-function enqueueLegacyThumbWork(task: () => Promise<void>): void {
-  legacyQueue.push(task);
+function enqueueLegacyThumbWork(
+  key: string,
+  isCancelled: () => boolean,
+  run: () => Promise<void>
+): void {
+  // Drop stale cancelled entries so fast scrolling never accumulates closures/messages.
+  for (let i = legacyQueue.length - 1; i >= 0; i--) {
+    if (legacyQueue[i].isCancelled()) {
+      const removed = legacyQueue.splice(i, 1)[0];
+      inflightThumbKeys.delete(removed.key);
+    }
+  }
+  if (legacyQueue.length >= MAX_LEGACY_QUEUE_LEN) {
+    inflightThumbKeys.delete(key);
+    return;
+  }
+  legacyQueue.push({ key, isCancelled, run });
   drainLegacyQueue();
 }
 
 function drainLegacyQueue(): void {
   while (activeLegacyWorkers < LEGACY_THUMB_CONCURRENCY && legacyQueue.length > 0) {
     const next = legacyQueue.shift()!;
+    if (next.isCancelled()) {
+      inflightThumbKeys.delete(next.key);
+      continue;
+    }
     activeLegacyWorkers++;
-    void next().finally(() => {
+    void next.run().finally(() => {
       activeLegacyWorkers--;
       drainLegacyQueue();
     });
@@ -534,17 +623,9 @@ async function resolveFromLocalDiskCache(file: TeleFile): Promise<string | null>
       return convertFileSrc(thumbPath);
     }
 
-    // Reuse full cached raster image if user previously previewed it cleanly.
-    const ext = getFileExtension(file.name);
-    if (BROWSER_THUMB_IMAGE_EXTS.has(ext) && file.size > 0 && file.size <= 15 * 1024 * 1024) {
-      const previewPath = await invoke<string | null>("check_preview_cache", {
-        fileName: legacyPreviewCacheFilename(file.name, file.messageId),
-        expectedSize: file.size,
-      });
-      if (previewPath) {
-        return convertFileSrc(previewPath);
-      }
-    }
+    // Do NOT return full-resolution preview files (up to 15 MB / ~96 MB RGBA)
+    // directly into tiny grid tiles. If a full preview is cached locally, leave
+    // it for the thumbnail pipeline to generate/store a compact 320px thumb_*.jpg.
   } catch {
     // Ignore local cache lookup errors cleanly
   }
@@ -573,16 +654,20 @@ export function requestFileThumbnails(
   onResolved: (fileId: string, url: string) => void
 ): () => void {
   let cancelled = false;
+  const seenKeys = new Set<string>();
 
   const candidates = files.filter((file) => {
     if (!isThumbnailEligible(file)) return false;
     const key = thumbCacheKey(file.channelId, file.messageId);
+    if (seenKeys.has(key)) return false;
     if (thumbMemoryCache.has(key)) {
       const existing = thumbMemoryCache.get(key);
       if (existing) onResolved(file.id, existing);
       return false;
     }
-    return !inflightThumbKeys.has(key);
+    if (inflightThumbKeys.has(key)) return false;
+    seenKeys.add(key);
+    return true;
   });
 
   if (candidates.length === 0) {
@@ -599,22 +684,26 @@ export function requestFileThumbnails(
     try {
       const uncachedByChannel = new Map<string, TeleFile[]>();
 
-      await Promise.all(
-        candidates.map(async (file) => {
-          const key = thumbCacheKey(file.channelId, file.messageId);
-          const localUrl = await resolveFromLocalDiskCache(file);
-          if (cancelled) return;
-          if (localUrl) {
-            thumbMemoryCache.set(key, localUrl);
-            inflightThumbKeys.delete(key);
-            onResolved(file.id, localUrl);
-            return;
-          }
-          const list = uncachedByChannel.get(file.channelId) ?? [];
-          list.push(file);
-          uncachedByChannel.set(file.channelId, list);
-        })
-      );
+      const DISK_CHECK_CONCURRENCY = 16;
+      for (let i = 0; i < candidates.length && !cancelled; i += DISK_CHECK_CONCURRENCY) {
+        const batch = candidates.slice(i, i + DISK_CHECK_CONCURRENCY);
+        await Promise.all(
+          batch.map(async (file) => {
+            const key = thumbCacheKey(file.channelId, file.messageId);
+            const localUrl = await resolveFromLocalDiskCache(file);
+            if (cancelled) return;
+            if (localUrl) {
+              setThumbCacheEntry(key, localUrl);
+              inflightThumbKeys.delete(key);
+              onResolved(file.id, localUrl);
+              return;
+            }
+            const list = uncachedByChannel.get(file.channelId) ?? [];
+            list.push(file);
+            uncachedByChannel.set(file.channelId, list);
+          })
+        );
+      }
 
       if (cancelled || uncachedByChannel.size === 0) return;
 
@@ -656,7 +745,7 @@ export function requestFileThumbnails(
             const key = thumbCacheKey(file.channelId, file.messageId);
             const msg = byMsgId.get(Number(file.messageId));
             if (!msg?.media) {
-              thumbMemoryCache.set(key, null);
+              setThumbCacheEntry(key, null);
               inflightThumbKeys.delete(key);
               continue;
             }
@@ -700,59 +789,59 @@ export function requestFileThumbnails(
             }
 
             if (hasLegacyGenerator) {
-              enqueueLegacyThumbWork(async () => {
-                try {
-                  if (cancelled) return;
-                  const raw = await client.downloadMedia(msg, {});
-                  const bytes = toUint8Array(raw);
-                  if (!bytes || bytes.length === 0) {
-                    thumbMemoryCache.set(key, null);
-                    return;
-                  }
-                  let thumbBytes: Uint8Array | null = null;
-                  if (canLegacyRaster) {
-                    const copy = new Uint8Array(bytes.length);
-                    copy.set(bytes);
-                    const blob = new Blob([copy.buffer], { type: file.mime || "image/jpeg" });
-                    thumbBytes = await renderImageBlobToThumbBytes(blob);
-                    if (!thumbBytes && bytes.length <= 150 * 1024 && isValidRasterImageBytes(bytes)) {
-                      thumbBytes = bytes;
-                    }
-                  } else if (canLegacyVideo) {
-                    const ext = getFileExtension(file.name);
-                    const inferredVideoMime =
-                      file.mime && file.mime.startsWith("video/")
-                        ? file.mime
-                        : ext === "mov"
-                          ? "video/quicktime"
-                          : ext === "webm"
-                            ? "video/webm"
-                            : "video/mp4";
-                    const copy = new Uint8Array(bytes.length);
-                    copy.set(bytes);
-                    thumbBytes = await renderVideoFileToThumbBytes(
-                      new Blob([copy.buffer], { type: inferredVideoMime })
-                    );
-                  } else if (canPdf) {
-                    thumbBytes = await renderPdfBytesToThumbBytes(bytes);
-                  }
-
-                  if (thumbBytes && !cancelled) {
-                    const url = await seedThumbnailCache(file.channelId, file.messageId, thumbBytes);
-                    if (!cancelled && url) {
-                      onResolved(file.id, url);
+              enqueueLegacyThumbWork(
+                key,
+                () => cancelled,
+                async () => {
+                  try {
+                    if (cancelled) return;
+                    const raw = await client.downloadMedia(msg, {});
+                    const bytes = toUint8Array(raw);
+                    if (!bytes || bytes.length === 0) {
+                      setThumbCacheEntry(key, null);
                       return;
                     }
+                    let thumbBytes: Uint8Array | null = null;
+                    if (canLegacyRaster) {
+                      const blob = new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" });
+                      thumbBytes = await renderImageBlobToThumbBytes(blob);
+                      if (!thumbBytes && bytes.length <= 150 * 1024 && isValidRasterImageBytes(bytes)) {
+                        thumbBytes = bytes;
+                      }
+                    } else if (canLegacyVideo) {
+                      const ext = getFileExtension(file.name);
+                      const inferredVideoMime =
+                        file.mime && file.mime.startsWith("video/")
+                          ? file.mime
+                          : ext === "mov"
+                            ? "video/quicktime"
+                            : ext === "webm"
+                              ? "video/webm"
+                              : "video/mp4";
+                      thumbBytes = await renderVideoFileToThumbBytes(
+                        new Blob([bytes as BlobPart], { type: inferredVideoMime })
+                      );
+                    } else if (canPdf) {
+                      thumbBytes = await renderPdfBytesToThumbBytes(bytes);
+                    }
+
+                    if (thumbBytes && !cancelled) {
+                      const url = await seedThumbnailCache(file.channelId, file.messageId, thumbBytes);
+                      if (!cancelled && url) {
+                        onResolved(file.id, url);
+                        return;
+                      }
+                    }
+                    setThumbCacheEntry(key, null);
+                  } catch {
+                    setThumbCacheEntry(key, null);
+                  } finally {
+                    inflightThumbKeys.delete(key);
                   }
-                  thumbMemoryCache.set(key, null);
-                } catch {
-                  thumbMemoryCache.set(key, null);
-                } finally {
-                  inflightThumbKeys.delete(key);
                 }
-              });
+              );
             } else {
-              thumbMemoryCache.set(key, null);
+              setThumbCacheEntry(key, null);
               inflightThumbKeys.delete(key);
             }
           }

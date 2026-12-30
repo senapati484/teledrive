@@ -1,4 +1,4 @@
-import { loadUploadCheckpoint } from "./uploadCheckpoints";
+import { getLiveCheckpointKeys } from "./uploadCheckpoints";
 import type { UploadItem } from "@/lib/types";
 import type { BackupProgressState } from "@/stores/backupProgressStore";
 
@@ -72,29 +72,20 @@ function writeRaw(map: Record<string, TransferJournalEntry>): void {
   }
 }
 
-function hasLiveCheckpoint(checkpointKey?: string): boolean {
-  if (!checkpointKey) return false;
-  try {
-    return loadUploadCheckpoint(checkpointKey) !== null;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Returns persisted transfer journal entries sorted newest-first, annotating
  * each entry with whether a partial part-level checkpoint is still valid.
  */
 export function getTransferJournal(): TransferJournalEntry[] {
   const all = readRaw();
+  const liveCheckpoints = getLiveCheckpointKeys();
   return Object.values(all)
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
     .map((entry) => ({
       ...entry,
       hasCheckpoint:
-        entry.status === "interrupted" || entry.status === "paused" || entry.status === "error"
-          ? hasLiveCheckpoint(entry.checkpointKey)
-          : false,
+        (entry.status === "interrupted" || entry.status === "paused" || entry.status === "error") &&
+        Boolean(entry.checkpointKey && liveCheckpoints.has(entry.checkpointKey)),
     }));
 }
 

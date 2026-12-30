@@ -1702,6 +1702,16 @@ pub async fn proxy_socket_connect(
     on_status: Channel<SocketStatusEvent>,
 ) -> Result<u64, String> {
     let cleaned = sanitize_settings(&settings);
+    {
+        let map = state
+            .sockets
+            .lock()
+            .map_err(|_| "Proxy socket state lock poisoned.".to_string())?;
+        if map.len() >= 64 {
+            return Err("Too many open proxy sockets (limit 64).".to_string());
+        }
+    }
+
     let (mut reader, writer, _) =
         connect_through_proxy(&cleaned, target_host.trim(), target_port).await?;
 
@@ -1709,6 +1719,10 @@ pub async fn proxy_socket_connect(
     let writer_arc = Arc::new(AsyncMutex::new(Some(writer)));
     let reader_writer = Arc::clone(&writer_arc);
     let reader_sockets = Arc::clone(&state.sockets);
+    // Gate reader teardown behind map insertion so an immediate EOF cannot
+    // race map.remove() before map.insert() and permanently leak SocketEntry.
+    let inserted_notify = Arc::new(tokio::sync::Notify::new());
+    let reader_inserted = Arc::clone(&inserted_notify);
 
     let reader_handle = tauri::async_runtime::spawn(async move {
         let mut buf = vec![0u8; READ_BUFFER_BYTES];
@@ -1729,7 +1743,8 @@ pub async fn proxy_socket_connect(
                 }
             }
         }
-        // Always reclaim the map entry and close the write half when reading stops.
+        // Ensure map.insert() completed before removing to avoid TOCTOU leak.
+        reader_inserted.notified().await;
         if let Ok(mut map) = reader_sockets.lock() {
             map.remove(&socket_id);
         }
@@ -1752,6 +1767,7 @@ pub async fn proxy_socket_connect(
     match state.sockets.lock() {
         Ok(mut map) => {
             map.insert(socket_id, entry);
+            inserted_notify.notify_one();
         }
         Err(_) => {
             entry.reader_handle.abort();
@@ -1793,11 +1809,15 @@ pub async fn proxy_socket_write(
     }
     .ok_or_else(|| format!("Proxy socket {socket_id} is closed."))?;
 
-    let mut guard = entry.writer.lock().await;
+    let mut guard = tokio::time::timeout(Duration::from_secs(30), entry.writer.lock())
+        .await
+        .map_err(|_| format!("Proxy socket {socket_id} write lock timeout."))?;
     let Some(writer) = guard.as_mut() else {
         return Err(format!("Proxy socket {socket_id} has been closed."));
     };
-    writer.write_all_and_flush(&bytes).await
+    tokio::time::timeout(Duration::from_secs(30), writer.write_all_and_flush(&bytes))
+        .await
+        .map_err(|_| format!("Proxy socket {socket_id} write timeout."))?
 }
 
 /// Closes and cleans up a managed proxy socket.

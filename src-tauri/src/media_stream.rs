@@ -4,10 +4,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch, Semaphore};
+use std::time::Duration;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
-const STREAM_CHANNEL_CAPACITY: usize = 8;
+const STREAM_CHANNEL_CAPACITY: usize = 4;
+const MAX_MEDIA_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CONCURRENT_STREAMS: usize = 16;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+const CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +53,7 @@ enum StreamChunk {
 struct PendingRequest {
     stream_id: String,
     tx: mpsc::Sender<StreamChunk>,
+    cancel_tx: watch::Sender<bool>,
 }
 
 struct MediaStreamRegistry {
@@ -202,13 +209,19 @@ async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, Stri
     });
 
     let accept_registry = registry.clone();
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS));
     tauri::async_runtime::spawn(async move {
         loop {
             let Ok((socket, _)) = listener.accept().await else {
                 break;
             };
+            let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
+                drop(socket);
+                continue;
+            };
             let conn_registry = accept_registry.clone();
             tauri::async_runtime::spawn(async move {
+                let _permit = permit;
                 let _ = handle_connection(socket, conn_registry).await;
             });
         }
@@ -221,16 +234,19 @@ async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, Stri
 async fn read_http_headers(socket: &mut TcpStream) -> Result<Vec<u8>, String> {
     let mut buf = Vec::with_capacity(1024);
     let mut temp = [0u8; 1024];
+    let deadline = tokio::time::Instant::now() + HEADER_READ_TIMEOUT;
     loop {
-        let n = socket
-            .read(&mut temp)
+        let prev_len = buf.len();
+        let n = tokio::time::timeout_at(deadline, socket.read(&mut temp))
             .await
+            .map_err(|_| "header read timeout".to_string())?
             .map_err(|e| format!("read error: {e}"))?;
         if n == 0 {
             return Err("unexpected EOF".to_string());
         }
         buf.extend_from_slice(&temp[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        let scan_start = prev_len.saturating_sub(3);
+        if buf[scan_start..].windows(4).any(|w| w == b"\r\n\r\n") {
             return Ok(buf);
         }
         if buf.len() > MAX_HEADER_BYTES {
@@ -355,9 +371,9 @@ async fn handle_connection(
     }
     headers.push_str("\r\n");
 
-    socket
-        .write_all(headers.as_bytes())
+    tokio::time::timeout(SOCKET_WRITE_TIMEOUT, socket.write_all(headers.as_bytes()))
         .await
+        .map_err(|_| "write headers timeout".to_string())?
         .map_err(|e| format!("write headers failed: {e}"))?;
     let _ = socket.flush().await;
 
@@ -367,6 +383,7 @@ async fn handle_connection(
 
     let request_id = random_hex(12)?;
     let (tx, mut rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (cancel_tx, cancel_rx) = watch::channel(false);
     {
         let mut pending = registry.pending.lock().map_err(|_| "lock poisoned")?;
         pending.insert(
@@ -374,6 +391,7 @@ async fn handle_connection(
             PendingRequest {
                 stream_id: stream_id.clone(),
                 tx,
+                cancel_tx,
             },
         );
     }
@@ -389,12 +407,50 @@ async fn handle_connection(
     );
 
     let mut aborted = false;
-    while let Some(chunk) = rx.recv().await {
-        match chunk {
-            StreamChunk::Data(bytes) => {
-                if !bytes.is_empty() && socket.write_all(&bytes).await.is_err() {
+    let mut peek_buf = [0u8; 1];
+    let mut last_activity = tokio::time::Instant::now();
+    loop {
+        let next_chunk = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                if *cancel_rx.borrow() {
                     aborted = true;
                     break;
+                }
+                if last_activity.elapsed() >= CHUNK_IDLE_TIMEOUT {
+                    aborted = true;
+                    break;
+                }
+                // Non-blocking EOF check: 1ms peek times out on a healthy open socket;
+                // Ok(0) or Err(_) means the player disconnected (seek/close).
+                if let Ok(peek_res) =
+                    tokio::time::timeout(Duration::from_millis(1), socket.peek(&mut peek_buf)).await
+                {
+                    if !matches!(peek_res, Ok(n) if n > 0) {
+                        aborted = true;
+                        break;
+                    }
+                }
+                continue;
+            }
+        };
+
+        last_activity = tokio::time::Instant::now();
+        let Some(chunk) = next_chunk else {
+            break;
+        };
+        match chunk {
+            StreamChunk::Data(bytes) => {
+                if !bytes.is_empty() {
+                    let write_res = tokio::time::timeout(
+                        SOCKET_WRITE_TIMEOUT,
+                        socket.write_all(&bytes),
+                    )
+                    .await;
+                    if !matches!(write_res, Ok(Ok(()))) {
+                        aborted = true;
+                        break;
+                    }
                 }
             }
             StreamChunk::Done => break,
@@ -404,7 +460,7 @@ async fn handle_connection(
             }
         }
     }
-    let _ = socket.flush().await;
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.flush()).await;
 
     if let Ok(mut pending) = registry.pending.lock() {
         pending.remove(&request_id);
@@ -462,7 +518,7 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
         streams.remove(&stream_id);
     }
 
-    let cancelled_ids: Vec<(String, mpsc::Sender<StreamChunk>)> = registry
+    let cancelled_ids: Vec<(String, mpsc::Sender<StreamChunk>, watch::Sender<bool>)> = registry
         .pending
         .lock()
         .map(|mut map| {
@@ -472,12 +528,13 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
                 .map(|(k, _)| k.clone())
                 .collect();
             ids.into_iter()
-                .filter_map(|id| map.remove(&id).map(|p| (id, p.tx)))
+                .filter_map(|id| map.remove(&id).map(|p| (id, p.tx, p.cancel_tx)))
                 .collect()
         })
         .unwrap_or_default();
 
-    for (request_id, tx) in cancelled_ids {
+    for (request_id, tx, cancel_tx) in cancelled_ids {
+        let _ = cancel_tx.send(true);
         let _ = tx.try_send(StreamChunk::Error);
         let _ = registry.app.emit(
             "teledrive-media-range-cancel",
@@ -503,7 +560,12 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
     let bytes: Vec<u8> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            if raw.len() > MAX_MEDIA_CHUNK_BYTES {
+                return Err(format!("Media stream chunk too large ({} bytes)", raw.len()));
+            }
+            raw.clone()
+        }
         tauri::ipc::InvokeBody::Json(_) => Vec::new(),
     };
 
@@ -521,16 +583,38 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
         .pending
         .lock()
         .ok()
-        .and_then(|m| m.get(&request_id).map(|p| p.tx.clone()));
-    let Some(tx) = sender else {
+        .and_then(|m| m.get(&request_id).map(|p| (p.tx.clone(), p.cancel_tx.subscribe())));
+    let Some((tx, cancel_rx)) = sender else {
         return Ok(());
     };
 
-    if !bytes.is_empty() && tx.send(StreamChunk::Data(bytes)).await.is_err() {
-        return Err("client disconnected".to_string());
+    if !bytes.is_empty() {
+        let mut pending = Some(StreamChunk::Data(bytes));
+        while let Some(chunk) = pending.take() {
+            if *cancel_rx.borrow() {
+                return Err("client disconnected".to_string());
+            }
+            match tokio::time::timeout(Duration::from_millis(200), tx.reserve()).await {
+                Ok(Ok(permit)) => permit.send(chunk),
+                Ok(Err(_)) => return Err("client disconnected".to_string()),
+                Err(_) => pending = Some(chunk),
+            }
+        }
     }
     if done {
-        let _ = tx.send(StreamChunk::Done).await;
+        loop {
+            if *cancel_rx.borrow() {
+                return Ok(());
+            }
+            match tokio::time::timeout(Duration::from_millis(200), tx.reserve()).await {
+                Ok(Ok(permit)) => {
+                    permit.send(StreamChunk::Done);
+                    break;
+                }
+                Ok(Err(_)) => break,
+                Err(_) => continue,
+            }
+        }
     }
     Ok(())
 }
@@ -551,6 +635,7 @@ pub async fn push_media_stream_error(request_id: String, message: String) -> Res
         .ok()
         .and_then(|mut map| map.remove(&request_id));
     if let Some(pending) = removed {
+        let _ = pending.cancel_tx.send(true);
         let _ = pending.tx.try_send(StreamChunk::Error);
     }
     Ok(())

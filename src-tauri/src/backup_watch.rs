@@ -13,6 +13,27 @@ use tauri::{AppHandle, Emitter, Manager};
 const BATCH_WINDOW: Duration = Duration::from_millis(500);
 /// A continuous stream of events (a long copy) still flushes this often.
 const MAX_BATCH_AGE: Duration = Duration::from_secs(5);
+const MAX_BATCH_PATHS: usize = 4096;
+
+fn is_ignored_watch_path(path: &Path) -> bool {
+    for comp in path.components() {
+        if let Some(name) = comp.as_os_str().to_str() {
+            if matches!(name, ".git" | "node_modules") {
+                return true;
+            }
+        }
+    }
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        let lower = name.to_ascii_lowercase();
+        if lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini" || name.starts_with("._") {
+            return true;
+        }
+        if lower.ends_with(".tmp") || lower.ends_with(".part") || lower.ends_with(".crdownload") || lower.ends_with(".teledrive-tmp") {
+            return true;
+        }
+    }
+    false
+}
 
 enum Signal {
     Paths(Vec<String>),
@@ -41,7 +62,10 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
         let paths: Vec<_> = event
             .paths
             .into_iter()
-            .filter(|path| !app_data.as_ref().is_some_and(|dir| path.starts_with(dir)))
+            .filter(|path| {
+                !app_data.as_ref().is_some_and(|dir| path.starts_with(dir))
+                    && !is_ignored_watch_path(path)
+            })
             .map(|path| path.to_string_lossy().into_owned())
             .collect();
         if !paths.is_empty() {
@@ -73,8 +97,20 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
             let mut batch = BTreeSet::new();
             let mut rescan = false;
             let mut push = |signal: Signal| match signal {
-                Signal::Paths(paths) => batch.extend(paths),
-                Signal::Rescan => rescan = true,
+                Signal::Paths(paths) => {
+                    if !rescan {
+                        if batch.len() + paths.len() > MAX_BATCH_PATHS {
+                            batch.clear();
+                            rescan = true;
+                        } else {
+                            batch.extend(paths);
+                        }
+                    }
+                }
+                Signal::Rescan => {
+                    batch.clear();
+                    rescan = true;
+                }
             };
             push(first);
             let opened = Instant::now();
@@ -105,5 +141,11 @@ pub(super) fn stop(id: &str) {
         {
             active.take();
         }
+    }
+}
+
+pub(super) fn stop_all() {
+    if let Ok(mut active) = WATCH.lock() {
+        active.take();
     }
 }

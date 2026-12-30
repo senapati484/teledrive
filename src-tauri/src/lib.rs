@@ -15,6 +15,9 @@ mod media_stream;
 mod proxy;
 pub mod webdav;
 
+const MAX_VAULT_LOG_BYTES: u64 = 1024 * 1024;
+const VAULT_LOG_TAIL_BYTES: u64 = 64 * 1024;
+
 #[tauri::command]
 async fn log_vault_state(app: tauri::AppHandle, state: String) {
     let log_path = if let Ok(data_dir) = app.path().app_data_dir() {
@@ -28,6 +31,13 @@ async fn log_vault_state(app: tauri::AppHandle, state: String) {
         if let Some(parent) = log_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        // Rotate at 1 MiB (keeping one .1 backup) so diagnostic logs never grow unboundedly.
+        if let Ok(meta) = std::fs::metadata(&log_path) {
+            if meta.len() >= MAX_VAULT_LOG_BYTES {
+                let backup = log_path.with_extension("log.1");
+                let _ = std::fs::rename(&log_path, &backup);
+            }
+        }
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
             writeln!(file, "{state}").ok();
         }
@@ -36,9 +46,7 @@ async fn log_vault_state(app: tauri::AppHandle, state: String) {
 }
 
 /// Returns the last N lines of vault_state.log for the diagnostics page.
-/// Reads the same file the frontend writes to via log_vault_state, so the
-/// output mirrors the live state of the index pipeline without requiring
-/// any extra instrumentation on the JS side.
+/// Tails at most `VAULT_LOG_TAIL_BYTES` from EOF so large logs never load fully into RAM.
 #[tauri::command]
 async fn get_vault_state(app: tauri::AppHandle, lines: Option<usize>) -> Result<String, String> {
     let limit = lines.unwrap_or(200);
@@ -48,14 +56,25 @@ async fn get_vault_state(app: tauri::AppHandle, lines: Option<usize>) -> Result<
         std::path::PathBuf::from("vault_state.log")
     };
     tauri::async_runtime::spawn_blocking(move || {
-        if !log_path.exists() {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut file) = std::fs::File::open(&log_path) else {
             return Ok(String::new());
+        };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let start = len.saturating_sub(VAULT_LOG_TAIL_BYTES);
+        if start > 0 {
+            let _ = file.seek(SeekFrom::Start(start));
         }
-        let contents = std::fs::read_to_string(&log_path)
+        let mut buf = Vec::with_capacity((len - start) as usize);
+        file.read_to_end(&mut buf)
             .map_err(|e| format!("Failed to read vault_state.log: {e}"))?;
-
-        // Take the last `limit` lines without loading more than needed.
-        let mut out: Vec<&str> = contents.lines().rev().take(limit).collect();
+        let text = String::from_utf8_lossy(&buf);
+        let sliced = if start > 0 {
+            text.split_once('\n').map(|(_, rest)| rest).unwrap_or(&text)
+        } else {
+            &text
+        };
+        let mut out: Vec<&str> = sliced.lines().rev().take(limit).collect();
         out.reverse();
         Ok(out.join("\n"))
     })
@@ -486,7 +505,9 @@ pub(crate) fn atomic_write_with_perms(path: &Path, bytes: &[u8], private: bool) 
         .ok_or_else(|| format!("no parent directory for {}", path.display()))?;
     std::fs::create_dir_all(parent)
         .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
-    let tmp = temp_sibling(path, &format!("tmp-{}", std::process::id()))?;
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = temp_sibling(path, &format!("tmp-{}-{seq}", std::process::id()))?;
     let write_result = (|| -> Result<(), String> {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -1156,6 +1177,19 @@ struct WalkOutput {
 
 static WALK_CANCELS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 const WALK_ENTRY_CAP: usize = 250_000;
+const MAX_WALK_DEPTH: usize = 128;
+
+struct WalkCancelGuard {
+    run_id: String,
+}
+
+impl Drop for WalkCancelGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = walk_cancels().lock() {
+            set.remove(&self.run_id);
+        }
+    }
+}
 
 fn walk_cancels() -> &'static Mutex<HashSet<String>> {
     WALK_CANCELS.get_or_init(|| Mutex::new(HashSet::new()))
@@ -1184,17 +1218,26 @@ fn unix_ms(t: SystemTime) -> u64 {
 struct WalkState {
     entries: Vec<DirEntry>,
     errors: Vec<WalkError>,
+    visited_dirs: HashSet<PathBuf>,
     cancelled: bool,
     truncated: bool,
 }
 
-fn walk_recursive(root: &Path, current: &Path, run_id: &str, state: &mut WalkState) {
-    if state.cancelled || state.truncated {
+fn walk_recursive(root: &Path, current: &Path, run_id: &str, depth: usize, state: &mut WalkState) {
+    if state.cancelled || state.truncated || depth > MAX_WALK_DEPTH {
+        if depth > MAX_WALK_DEPTH {
+            state.truncated = true;
+        }
         return;
     }
     if walk_cancelled(run_id) {
         state.cancelled = true;
         return;
+    }
+    if let Ok(canon) = std::fs::canonicalize(current) {
+        if !state.visited_dirs.insert(canon) {
+            return;
+        }
     }
     let entries = match std::fs::read_dir(current) {
         Ok(it) => it,
@@ -1237,6 +1280,9 @@ fn walk_recursive(root: &Path, current: &Path, run_id: &str, state: &mut WalkSta
             Ok(file_type) => file_type,
             Err(_) => continue,
         };
+        if entry_type.is_symlink() {
+            continue;
+        }
         if entry_type.is_dir() && matches!(file_name.as_str(), ".git" | "node_modules") {
             continue;
         }
@@ -1266,7 +1312,7 @@ fn walk_recursive(root: &Path, current: &Path, run_id: &str, state: &mut WalkSta
             mtime_ms,
         });
         if is_dir {
-            walk_recursive(root, &path, run_id, state);
+            walk_recursive(root, &path, run_id, depth + 1, state);
         }
     }
 }
@@ -1400,10 +1446,14 @@ async fn read_dir_recursive(
 
     let path_owned = path.clone();
     let run_id_owned = run_id.clone();
+    let _cancel_guard = WalkCancelGuard {
+        run_id: run_id.clone(),
+    };
     let output = tauri::async_runtime::spawn_blocking(move || {
         let mut state = WalkState {
             entries: Vec::new(),
             errors: Vec::new(),
+            visited_dirs: HashSet::new(),
             cancelled: false,
             truncated: false,
         };
@@ -1411,6 +1461,7 @@ async fn read_dir_recursive(
             Path::new(&path_owned),
             Path::new(&path_owned),
             &run_id_owned,
+            0,
             &mut state,
         );
         let has_files = state.entries.iter().any(|e| !e.is_dir);
@@ -1439,9 +1490,6 @@ async fn read_dir_recursive(
     .await
     .map_err(|e| format!("walker join failed: {e}"))?;
 
-    if let Ok(mut set) = walk_cancels().lock() {
-        set.remove(&run_id);
-    }
     Ok(output)
 }
 
@@ -1517,13 +1565,22 @@ fn push_walk_error(out: &mut CollectedUploadResult, path: &Path, err: &std::io::
 fn walk_upload_dir(
     fs_current: &Path,
     rel_dir: &str,
+    depth: usize,
     visited_dirs: &mut HashSet<PathBuf>,
     total_seen: &mut usize,
     out: &mut CollectedUploadResult,
 ) {
-    if out.truncated {
+    if out.truncated || depth > MAX_WALK_DEPTH {
+        if depth > MAX_WALK_DEPTH {
+            out.truncated = true;
+        }
         return;
     }
+    if *total_seen >= WALK_ENTRY_CAP {
+        out.truncated = true;
+        return;
+    }
+    *total_seen += 1;
     let long_current = to_long_fs_path(fs_current);
     if let Ok(canon) = std::fs::canonicalize(&long_current) {
         if !visited_dirs.insert(canon) {
@@ -1575,7 +1632,7 @@ fn walk_upload_dir(
         let rel = format!("{rel_dir}/{name}");
         if file_type.is_dir() {
             has_valid_child = true;
-            walk_upload_dir(&child_path, &rel, visited_dirs, total_seen, out);
+            walk_upload_dir(&child_path, &rel, depth + 1, visited_dirs, total_seen, out);
         } else if file_type.is_file() {
             let meta = match std::fs::metadata(to_long_fs_path(&child_path)) {
                 Ok(m) => m,
@@ -1670,7 +1727,7 @@ fn collect_upload_paths_sync(raw_paths: &[String]) -> CollectedUploadResult {
                 .map(|s| s.to_string_lossy().into_owned())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Folder".to_string());
-            walk_upload_dir(&parsed, &root_name, &mut visited_dirs, &mut total_seen, &mut out);
+            walk_upload_dir(&parsed, &root_name, 0, &mut visited_dirs, &mut total_seen, &mut out);
         }
     }
 
@@ -1799,17 +1856,24 @@ fn hash_file_sync(path: &Path) -> Result<String, String> {
     if !meta.is_file() {
         return Err(format!("hash_file({}) refused non-regular file", path.display()));
     }
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 512 * 1024];
-    loop {
-        let read = file
-            .read(&mut buf)
-            .map_err(|e| format!("read({}) failed: {e}", path.display()))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
+    // Reuse a 64 KiB thread-local heap buffer instead of allocating & zeroing 512 KiB per file.
+    thread_local! {
+        static HASH_BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0u8; 64 * 1024]);
     }
+    let mut hasher = Sha256::new();
+    HASH_BUF.with(|cell| -> Result<(), String> {
+        let mut buf = cell.borrow_mut();
+        loop {
+            let read = file
+                .read(&mut buf)
+                .map_err(|e| format!("read({}) failed: {e}", path.display()))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buf[..read]);
+        }
+        Ok(())
+    })?;
     Ok(format!("{:x}", hasher.finalize()))
 }
 
@@ -1894,9 +1958,13 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+const MAX_OPEN_STREAM_HANDLES: usize = 32;
+const STREAM_HANDLE_IDLE_TTL: Duration = Duration::from_secs(300);
+const MAX_WRITE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+
 #[cfg(target_os = "android")]
-fn content_uri_handles() -> &'static Mutex<std::collections::HashMap<String, std::fs::File>> {
-    static HANDLES: OnceLock<Mutex<std::collections::HashMap<String, std::fs::File>>> =
+fn content_uri_handles() -> &'static Mutex<std::collections::HashMap<String, (std::fs::File, std::time::Instant)>> {
+    static HANDLES: OnceLock<Mutex<std::collections::HashMap<String, (std::fs::File, std::time::Instant)>>> =
         OnceLock::new();
     HANDLES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
@@ -1944,7 +2012,11 @@ fn write_content_uri_chunk_sync(
     let handles = content_uri_handles();
 
     if discard {
-        let existing = handles.lock().map(|mut m| m.remove(uri_str)).ok().flatten();
+        let existing = handles
+            .lock()
+            .map(|mut m| m.remove(uri_str).map(|(f, _)| f))
+            .ok()
+            .flatten();
         if let Some(file) = existing {
             let _ = file.set_len(0);
             drop(file);
@@ -1964,7 +2036,8 @@ fn write_content_uri_chunk_sync(
         let existing = handles
             .lock()
             .map_err(|_| "Content URI lock poisoned".to_string())?
-            .remove(uri_str);
+            .remove(uri_str)
+            .map(|(f, _)| f);
         if let Some(f) = existing {
             f
         } else {
@@ -2009,10 +2082,22 @@ fn write_content_uri_chunk_sync(
         if sync {
             let _ = file.flush();
         }
-        handles
+        let mut map = handles
             .lock()
-            .map_err(|_| "Content URI lock poisoned".to_string())?
-            .insert(uri_str.to_string(), file);
+            .map_err(|_| "Content URI lock poisoned".to_string())?;
+        let now = std::time::Instant::now();
+        map.retain(|_, (_, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        while map.len() >= MAX_OPEN_STREAM_HANDLES {
+            let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest_key);
+        }
+        map.insert(uri_str.to_string(), (file, now));
     }
     Ok(())
 }
@@ -2030,9 +2115,10 @@ fn normalize_local_file_path(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Shared pool of open temporary `.part` file descriptors for fast streaming downloads.
-/// Keyed by temp `.part` path so parallel downloads of distinct files do not block each other.
-fn local_stream_writers() -> &'static Mutex<std::collections::HashMap<PathBuf, std::fs::File>> {
-    static WRITERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, std::fs::File>>> =
+/// Keyed by temp `.part` path with idle TTL eviction and max-handle cap so orphaned
+/// downloads never leak file descriptors indefinitely.
+fn local_stream_writers() -> &'static Mutex<std::collections::HashMap<PathBuf, (std::fs::File, std::time::Instant)>> {
+    static WRITERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (std::fs::File, std::time::Instant)>>> =
         OnceLock::new();
     WRITERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
@@ -2041,7 +2127,21 @@ fn take_local_stream_writer(tmp: &Path) -> Option<std::fs::File> {
     local_stream_writers()
         .lock()
         .ok()
-        .and_then(|mut map| map.remove(tmp))
+        .and_then(|mut map| {
+            let now = std::time::Instant::now();
+            map.retain(|_, (_, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+            map.remove(tmp).map(|(file, _)| file)
+        })
+}
+
+fn clear_open_file_handles() {
+    if let Ok(mut writers) = local_stream_writers().lock() {
+        writers.clear();
+    }
+    #[cfg(target_os = "android")]
+    if let Ok(mut handles) = content_uri_handles().lock() {
+        handles.clear();
+    }
 }
 
 /// Appends or writes a chunk of binary data to disk.
@@ -2123,7 +2223,19 @@ fn write_file_chunk_sync(
             let _ = std::fs::remove_file(&tmp);
         }
     } else if let Ok(mut writers) = local_stream_writers().lock() {
-        writers.insert(tmp, file);
+        let now = std::time::Instant::now();
+        writers.retain(|_, (_, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        while writers.len() >= MAX_OPEN_STREAM_HANDLES {
+            let Some(oldest_key) = writers
+                .iter()
+                .min_by_key(|(_, (_, last_used))| *last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            writers.remove(&oldest_key);
+        }
+        writers.insert(tmp, (file, now));
     }
     Ok(())
 }
@@ -2156,7 +2268,12 @@ fn parse_raw_write_chunk_headers(
 async fn write_file_chunk_raw(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let (path, append) = parse_raw_write_chunk_headers(request.headers())?;
     let bytes: Vec<u8> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            if raw.len() > MAX_WRITE_CHUNK_BYTES {
+                return Err(format!("Write chunk too large ({} bytes)", raw.len()));
+            }
+            raw.clone()
+        }
         tauri::ipc::InvokeBody::Json(_) => {
             return Err("Expected raw binary payload for write_file_chunk_raw.".to_string());
         }
@@ -2189,6 +2306,9 @@ async fn write_file_chunk(
     } else {
         data.unwrap_or_default()
     };
+    if bytes.len() > MAX_WRITE_CHUNK_BYTES {
+        return Err(format!("Write chunk too large ({} bytes)", bytes.len()));
+    }
 
     if path.starts_with("content://") {
         #[cfg(target_os = "android")]
@@ -2278,7 +2398,12 @@ async fn cleanup_preview_cache(
     max_part_age_secs: Option<u64>,
 ) -> Result<(), String> {
     let root = preview_cache_root(&app)?;
-    let max_bytes = max_bytes.unwrap_or(1_536 * 1024 * 1024);
+    let default_max_bytes: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+        512 * 1024 * 1024
+    } else {
+        1_536 * 1024 * 1024
+    };
+    let max_bytes = max_bytes.unwrap_or(default_max_bytes);
     let max_part_age = Duration::from_secs(max_part_age_secs.unwrap_or(3600));
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -2289,6 +2414,44 @@ async fn cleanup_preview_cache(
         let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
         let mut total_bytes: u64 = 0;
 
+        // Sweep drag_out/ staged hard-links/copies so they cannot bypass max_bytes.
+        let drag_out_dir = root.join("drag_out");
+        if let Ok(sub_entries) = std::fs::read_dir(&drag_out_dir) {
+            for sub in sub_entries.flatten() {
+                let sub_path = sub.path();
+                if sub_path.is_dir() {
+                    let mut remaining = 0usize;
+                    if let Ok(staged) = std::fs::read_dir(&sub_path) {
+                        for item in staged.flatten() {
+                            let item_path = item.path();
+                            let Ok(meta) = item.metadata() else {
+                                continue;
+                            };
+                            if !meta.is_file() {
+                                continue;
+                            }
+                            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                            let expired = now
+                                .duration_since(modified)
+                                .map(|age| age > max_part_age)
+                                .unwrap_or(false);
+                            if expired {
+                                let _ = std::fs::remove_file(&item_path);
+                            } else {
+                                remaining += 1;
+                                let len = meta.len();
+                                total_bytes = total_bytes.saturating_add(len);
+                                files.push((item_path, len, modified));
+                            }
+                        }
+                    }
+                    if remaining == 0 {
+                        let _ = std::fs::remove_dir(&sub_path);
+                    }
+                }
+            }
+        }
+
         for entry in entries.flatten() {
             let path = entry.path();
             let Ok(meta) = entry.metadata() else {
@@ -2298,12 +2461,12 @@ async fn cleanup_preview_cache(
                 continue;
             }
             let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            let is_part = path
+            let is_temp = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.ends_with(".part"))
+                .map(|n| n.ends_with(".part") || n.contains(".tmp-"))
                 .unwrap_or(false);
-            if is_part {
+            if is_temp {
                 if let Ok(age) = now.duration_since(modified) {
                     if age > max_part_age {
                         let _ = std::fs::remove_file(&path);
@@ -2633,7 +2796,12 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|_app_handle, _event| {
             match &_event {
-                tauri::RunEvent::Exit => webdav::shutdown(_app_handle),
+                tauri::RunEvent::Exit => {
+                    webdav::shutdown(_app_handle);
+                    backup_watch::stop_all();
+                    sync_folder::stop_watch();
+                    clear_open_file_handles();
+                }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main_window(_app_handle),
                 _ => {}

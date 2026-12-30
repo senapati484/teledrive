@@ -4,7 +4,7 @@ import { logger } from "@/lib/logger";
 import { isTauriRuntime } from "../runtime/bridge";
 import { resolveChannelInputPeer } from "../storage/metadataStore";
 import type { TeleFile } from "../types";
-import { getClient } from "./client";
+import { getClient, registerClientTeardownListener } from "./client";
 import { iteratePipelinedDownloadParts } from "./pipelinedDownload";
 
 export interface RegisteredMediaStream {
@@ -35,11 +35,30 @@ interface ActiveStreamMeta {
   cachedPeer?: any;
 }
 
+const MAX_CONCURRENT_REQUESTS_PER_STREAM = 2;
 const activeStreams = new Map<string, ActiveStreamMeta>();
-const activeRequests = new Map<string, AbortController>();
+const activeRequests = new Map<string, { streamId: string; controller: AbortController }>();
 let listenersPromise: Promise<void> | null = null;
 let unlistenRequest: UnlistenFn | null = null;
 let unlistenCancel: UnlistenFn | null = null;
+let teardownRegistered = false;
+
+function abortStreamRequests(streamId: string): void {
+  for (const [reqId, entry] of activeRequests.entries()) {
+    if (entry.streamId === streamId) {
+      entry.controller.abort();
+      activeRequests.delete(reqId);
+    }
+  }
+}
+
+function abortAllMediaStreamRequests(): void {
+  activeStreams.clear();
+  for (const entry of activeRequests.values()) {
+    entry.controller.abort();
+  }
+  activeRequests.clear();
+}
 
 /**
  * Returns true when a file can be streamed directly over the local loopback
@@ -76,10 +95,32 @@ async function sendChunk(
 async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
   const { requestId, streamId, start, end } = payload;
   const meta = activeStreams.get(streamId);
-  if (!meta) return;
+  if (!meta) {
+    try {
+      await invoke("push_media_stream_error", { requestId, message: "Stream closed." });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
+  // Cap overlapping range requests per stream so scrubbing cancels superseded fetches.
+  let sameStreamCount = 0;
+  let oldestReqId: string | null = null;
+  for (const [reqId, entry] of activeRequests.entries()) {
+    if (entry.streamId === streamId) {
+      if (oldestReqId === null) oldestReqId = reqId;
+      sameStreamCount++;
+    }
+  }
+  if (sameStreamCount >= MAX_CONCURRENT_REQUESTS_PER_STREAM && oldestReqId) {
+    const oldest = activeRequests.get(oldestReqId);
+    oldest?.controller.abort();
+    activeRequests.delete(oldestReqId);
+  }
 
   const controller = new AbortController();
-  activeRequests.set(requestId, controller);
+  activeRequests.set(requestId, { streamId, controller });
 
   try {
     const client = getClient();
@@ -130,13 +171,19 @@ async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
       // Stream already closed on Rust side.
     }
   } finally {
-    if (activeRequests.get(requestId) === controller) {
+    if (activeRequests.get(requestId)?.controller === controller) {
       activeRequests.delete(requestId);
     }
   }
 }
 
 async function ensureListeners(): Promise<void> {
+  if (!teardownRegistered) {
+    teardownRegistered = true;
+    registerClientTeardownListener(() => {
+      abortAllMediaStreamRequests();
+    });
+  }
   if (listenersPromise) return listenersPromise;
   listenersPromise = (async () => {
     unlistenRequest = await listen<RangeRequestEvent>(
@@ -148,9 +195,9 @@ async function ensureListeners(): Promise<void> {
     unlistenCancel = await listen<RangeCancelEvent>(
       "teledrive-media-range-cancel",
       (event) => {
-        const controller = activeRequests.get(event.payload.requestId);
-        if (controller) {
-          controller.abort();
+        const entry = activeRequests.get(event.payload.requestId);
+        if (entry) {
+          entry.controller.abort();
           activeRequests.delete(event.payload.requestId);
         }
       }
@@ -182,6 +229,7 @@ export async function startLoopbackMediaStream(
     if (disposed) return;
     disposed = true;
     activeStreams.delete(reg.streamId);
+    abortStreamRequests(reg.streamId);
     try {
       await invoke("unregister_media_stream", { streamId: reg.streamId });
     } catch {
@@ -193,9 +241,7 @@ export async function startLoopbackMediaStream(
 }
 
 export function resetMediaStreamListenersForTests(): void {
-  activeStreams.clear();
-  for (const ac of activeRequests.values()) ac.abort();
-  activeRequests.clear();
+  abortAllMediaStreamRequests();
   unlistenRequest?.();
   unlistenCancel?.();
   unlistenRequest = null;
