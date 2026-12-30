@@ -19,7 +19,16 @@ import {
   reconstructMissingFolders,
 } from "../storage/metadataStore";
 import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
-import { getClient } from "../telegram/client";
+import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import { canonicalChannelId } from "../telegram/peerId";
+import {
+  cancelNativeUpload,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  listenNativeUploadProgress,
+  uploadFileNative,
+} from "../telegram/nativeBackend";
+import { buildUploadCaption } from "../storage/channelFileParser";
 import { shouldThrottleOnRetry } from "../telegram/rateLimit";
 import {
   isHashedUploadResult,
@@ -34,6 +43,7 @@ import {
 } from "./droppedFiles";
 import {
   generateUploadThumbnail,
+  generateUploadThumbnailFromPath,
   seedThumbnailCache,
 } from "../files/thumbnails";
 import { isLowMemoryPressure } from "../runtime/memoryGuard";
@@ -157,7 +167,7 @@ function scheduleQueueKick(): void {
 }
 
 function runBoundedUploadThumbnail(
-  file: File,
+  fileOrPath: File | string,
   fileName: string,
   mimeType: string
 ): Promise<Uint8Array | null> {
@@ -170,7 +180,7 @@ function runBoundedUploadThumbnail(
       resolve(bytes);
     };
 
-    const timer = setTimeout(() => finish(null), 3000);
+    const timer = setTimeout(() => finish(null), 5000);
 
     const run = () => {
       if (settled) {
@@ -180,7 +190,11 @@ function runBoundedUploadThumbnail(
       }
       started = true;
       activeUploadThumbWorkers++;
-      void generateUploadThumbnail(file, fileName, mimeType)
+      const task =
+        typeof fileOrPath === "string"
+          ? generateUploadThumbnailFromPath(fileOrPath, fileName, mimeType)
+          : generateUploadThumbnail(fileOrPath, fileName, mimeType);
+      void task
         .then((bytes) => finish(bytes))
         .catch(() => finish(null))
         .finally(() => {
@@ -750,10 +764,13 @@ export async function processQueue(): Promise<void> {
           }
 
           // Kick off thumbnail generation in parallel with chunk uploads (bounded to 2
-          // concurrent canvas decodes) and only await it right before client.sendFile().
+          // concurrent workers) for both File objects and local file paths (including
+          // native macOS HEIC/HEIF/DNG/RAW conversion via sips/qlmanage).
           const thumbPromise: Promise<Uint8Array | null> | undefined =
-            !shouldEncrypt && !clonedZeroByte && fileSource instanceof File
-              ? runBoundedUploadThumbnail(fileSource, item.name, mimeType)
+            !shouldEncrypt &&
+            !clonedZeroByte &&
+            (fileSource instanceof File || typeof fileSource === "string")
+              ? runBoundedUploadThumbnail(fileSource, resolvedName, mimeType)
               : undefined;
 
           const sourceKey =
@@ -779,6 +796,98 @@ export async function processQueue(): Promise<void> {
             const wantHashInUpload =
               !preHash && resolvedSize <= MANUAL_UPLOAD_HASH_CAP_BYTES;
 
+            let usedNativeRust = false;
+            if (
+              getMtprotoBackendMode() === "rust" &&
+              typeof fileSource === "string" &&
+              !shouldEncrypt &&
+              (await isNativeMtprotoAvailable())
+            ) {
+              const creds = getActiveNativeCredentials();
+              const inputPeer: any = creds
+                ? await client.getInputEntity(canonicalChannelId(activeChannelId)).catch(() => null)
+                : null;
+              if (creds && inputPeer?.channelId != null && inputPeer?.accessHash != null) {
+                const unlisten = await listenNativeUploadProgress((p) => {
+                  if (p.transferId !== item.id || control.reason !== null) return;
+                  const now = Date.now();
+                  speedSamples.push([now, p.bytesSent]);
+                  const cutoff = now - SPEED_WINDOW_MS;
+                  while (speedSamples.length > 1 && speedSamples[0][0] < cutoff) {
+                    speedSamples.shift();
+                  }
+                  let speed: number | undefined;
+                  let eta: number | undefined;
+                  if (speedSamples.length >= 2) {
+                    const oldest = speedSamples[0];
+                    const dt = (now - oldest[0]) / 1000;
+                    if (dt > 0) {
+                      speed = (p.bytesSent - oldest[1]) / dt;
+                      const remaining = p.totalBytes - p.bytesSent;
+                      eta = speed > 0 ? Math.round(remaining / speed) : undefined;
+                    }
+                  }
+                  if (now - lastDispatchAt >= PROGRESS_THROTTLE_MS || p.bytesSent >= p.totalBytes) {
+                    lastDispatchAt = now;
+                    const pct = p.totalBytes > 0 ? Math.round((p.bytesSent / p.totalBytes) * 100) : 0;
+                    updateQueueItem(item.id, {
+                      progress: Math.min(pct, 95),
+                      uploadedBytes: p.bytesSent,
+                      speed,
+                      eta,
+                      ...(pct < 95 ? { error: undefined } : {}),
+                    });
+                  }
+                });
+                const onNativeAbort = () => {
+                  void cancelNativeUpload(item.id).catch(() => {});
+                };
+                if (control.controller.signal.aborted) {
+                  throwIfControlAborted();
+                }
+                control.controller.signal.addEventListener("abort", onNativeAbort, {
+                  once: true,
+                });
+                try {
+                  const nativeRes = await uploadFileNative(creds, {
+                    transferId: item.id,
+                    channel: {
+                      channelId: inputPeer.channelId.toString(),
+                      accessHash: inputPeer.accessHash.toString(),
+                    },
+                    folderPath: destinationFolder,
+                    filePath: fileSource,
+                    fileName: resolvedName,
+                    mimeType,
+                    caption: buildUploadCaption({
+                      folderPath: destinationFolder,
+                      fileName: resolvedName,
+                      seg: 0,
+                      totalSegs: 1,
+                    }),
+                    isPremium: false,
+                    sourceKey: String(sourceKey ?? ""),
+                    concurrency: Math.min(preset.partConcurrency, 4),
+                  });
+                  const firstSeg = nativeRes.segments[0];
+                  message = { id: firstSeg?.messageId ?? 0 };
+                  resolvedHash = resolvedHash || nativeRes.plainSha256Hex;
+                  uploadedSegments =
+                    nativeRes.segments.length > 1
+                      ? nativeRes.segments.map((s) => ({
+                          messageId: s.messageId,
+                          size: s.size,
+                        }))
+                      : undefined;
+                  usedNativeRust = true;
+                } finally {
+                  control.controller.signal.removeEventListener("abort", onNativeAbort);
+                  unlisten();
+                }
+              }
+            }
+
+            if (!usedNativeRust) {
             const uploadResult = await uploadFileToTelegram(
               activeChannelId,
               resolvedName,
@@ -862,6 +971,7 @@ export async function processQueue(): Promise<void> {
               uploadedEnc = uploadResult.enc;
             } else {
               message = uploadResult;
+            }
             }
           }
 

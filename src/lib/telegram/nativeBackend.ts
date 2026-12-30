@@ -32,8 +32,10 @@ export function setMtprotoBackendMode(mode: MtprotoBackendMode): void {
 }
 
 export interface NativeChannelRef {
-  channelId: number;
-  accessHash: number;
+  /** Decimal string recommended to avoid JS float53 precision loss on 64-bit IDs. */
+  channelId: string | number;
+  /** Decimal string recommended to avoid JS float53 precision loss on Telegram `access_hash`. */
+  accessHash: string | number;
 }
 
 export interface NativeFileSpec {
