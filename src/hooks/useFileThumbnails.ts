@@ -5,6 +5,7 @@ import {
   invalidateThumbnailCache,
   requestFileThumbnails,
   subscribeThumbnailCacheClear,
+  subscribeThumbnailResolved,
 } from "@/lib/files/thumbnails";
 
 /**
@@ -17,9 +18,37 @@ export function useFileThumbnails(files: TeleFile[]) {
   const [failedThumbSrcs, setFailedThumbSrcs] = useState<Record<string, string>>({});
   const pendingRef = useRef<Record<string, string>>({});
   const flushTimerRef = useRef<number | null>(null);
+  const filesByKeyRef = useRef<Map<string, string>>(new Map());
+
+  const scheduleFlush = useCallback((fileId: string, url: string) => {
+    pendingRef.current[fileId] = url;
+    if (flushTimerRef.current === null) {
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        const batch = pendingRef.current;
+        pendingRef.current = {};
+        const keys = Object.keys(batch);
+        if (keys.length === 0) return;
+        setThumbUrls((prev) => {
+          let changed = false;
+          let next = prev;
+          for (const k of keys) {
+            if (prev[k] !== batch[k]) {
+              if (!changed) {
+                next = { ...prev };
+                changed = true;
+              }
+              next[k] = batch[k];
+            }
+          }
+          return next;
+        });
+      }, 50);
+    }
+  }, []);
 
   useEffect(() => {
-    return subscribeThumbnailCacheClear(() => {
+    const unsubClear = subscribeThumbnailCacheClear(() => {
       pendingRef.current = {};
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
@@ -28,48 +57,34 @@ export function useFileThumbnails(files: TeleFile[]) {
       setThumbUrls({});
       setFailedThumbSrcs({});
     });
-  }, []);
-
-  useEffect(() => {
-    if (files.length === 0) return;
-    const flush = () => {
-      flushTimerRef.current = null;
-      const batch = pendingRef.current;
-      pendingRef.current = {};
-      const keys = Object.keys(batch);
-      if (keys.length === 0) return;
-      setThumbUrls((prev) => {
-        let changed = false;
-        let next = prev;
-        for (const k of keys) {
-          if (prev[k] !== batch[k]) {
-            if (!changed) {
-              next = { ...prev };
-              changed = true;
-            }
-            next[k] = batch[k];
-          }
-        }
-        return next;
-      });
-    };
-
-    const cancel = requestFileThumbnails(files, (fileId, url) => {
-      pendingRef.current[fileId] = url;
-      if (flushTimerRef.current === null) {
-        flushTimerRef.current = window.setTimeout(flush, 50);
-      }
+    const unsubResolved = subscribeThumbnailResolved((channelId, messageId, url) => {
+      const fileId = filesByKeyRef.current.get(`${channelId}:${messageId}`);
+      if (fileId) scheduleFlush(fileId, url);
     });
-
     return () => {
-      cancel();
+      unsubClear();
+      unsubResolved();
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
       }
       pendingRef.current = {};
     };
-  }, [files]);
+  }, [scheduleFlush]);
+
+  useEffect(() => {
+    const map = new Map<string, string>();
+    for (const f of files) {
+      if (f.messageId) map.set(`${f.channelId}:${f.messageId}`, f.id);
+    }
+    filesByKeyRef.current = map;
+    if (files.length === 0) return;
+
+    const cancel = requestFileThumbnails(files, scheduleFlush);
+    return () => {
+      cancel();
+    };
+  }, [files, scheduleFlush]);
 
   const getThumbSrc = useCallback(
     (file: TeleFile): string | undefined => {

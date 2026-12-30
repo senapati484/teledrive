@@ -10,6 +10,7 @@ import { finalizeDownloadFile, writeDownloadChunk } from "../storage/downloadStr
 import {
   getFileExtension,
   IMAGE_EXTS,
+  QUICKLOOK_PREVIEW_EXTS,
   UNRENDERABLE_IMAGE_EXTS,
   VIDEO_EXTS,
 } from "./fileUtils";
@@ -19,11 +20,28 @@ export const THUMB_MAX_DIMENSION = 320;
 export const LEGACY_IMAGE_THUMB_MAX_BYTES = 5 * 1024 * 1024;
 export const LEGACY_VIDEO_THUMB_MAX_BYTES = 12 * 1024 * 1024;
 export const PDF_THUMB_MAX_BYTES = 8 * 1024 * 1024;
-export const LEGACY_HEIC_THUMB_MAX_BYTES = 12 * 1024 * 1024;
+export const LEGACY_HEIC_THUMB_MAX_BYTES = 25 * 1024 * 1024;
+export const NATIVE_RAW_THUMB_MAX_BYTES = 45 * 1024 * 1024;
+export const NATIVE_QUICKLOOK_THUMB_MAX_BYTES = 25 * 1024 * 1024;
 export const UPLOAD_THUMB_MAX_BYTES = 40 * 1024 * 1024;
 
 const THUMB_BATCH_SIZE = 20;
-const LEGACY_THUMB_CONCURRENCY = 2;
+const LEGACY_THUMB_CONCURRENCY =
+  typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    ? 2
+    : 3;
+const TRANSIENT_RETRY_BACKOFF_MS = 15_000;
+const UNSUPPORTED_RETRY_BACKOFF_MS = 5 * 60_000;
+
+const NATIVE_QUICKLOOK_THUMB_EXTS = new Set([
+  "docx",
+  "xlsx",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
+  "rtf",
+]);
 
 const BROWSER_THUMB_IMAGE_EXTS = new Set([
   "jpg",
@@ -42,6 +60,12 @@ function isTauriRuntime(): boolean {
     typeof window !== "undefined" &&
     Boolean((window as any).__TAURI_INTERNALS__)
   );
+}
+
+function isMacTauriRuntime(): boolean {
+  if (!isTauriRuntime() || typeof navigator === "undefined") return false;
+  const ua = `${navigator.platform || ""} ${navigator.userAgent || ""}`;
+  return /mac/i.test(ua);
 }
 
 export function isValidRasterImageBytes(bytes: Uint8Array | null | undefined): boolean {
@@ -72,16 +96,26 @@ export function isValidRasterImageBytes(bytes: Uint8Array | null | undefined): b
 }
 
 export function isThumbnailEligible(
-  file: Pick<TeleFile, "name" | "mime" | "messageId" | "trashed" | "enc">
+  file: Pick<TeleFile, "name" | "mime" | "messageId" | "trashed" | "enc">,
+  options?: { nativePreview?: boolean }
 ): boolean {
   if (!file.messageId || file.messageId <= 0 || file.trashed) return false;
   if (file.enc && file.enc.v === 1) return false;
   const ext = getFileExtension(file.name);
-  if (UNRENDERABLE_IMAGE_EXTS.has(ext) || ext === "svg") return false;
+  if (ext === "svg") return false;
   const mime = (file.mime || "").toLowerCase();
+  if (mime === "image/svg+xml") return false;
+  const nativePreview = options?.nativePreview ?? isMacTauriRuntime();
+  if (UNRENDERABLE_IMAGE_EXTS.has(ext)) return nativePreview;
   if (ext === "pdf" || mime === "application/pdf") return true;
+  if (
+    nativePreview &&
+    (QUICKLOOK_PREVIEW_EXTS.has(ext) || NATIVE_QUICKLOOK_THUMB_EXTS.has(ext))
+  ) {
+    return true;
+  }
   if (mime.startsWith("image/") || mime.startsWith("video/")) {
-    return mime !== "image/svg+xml";
+    return true;
   }
   return IMAGE_EXTS.has(ext) || VIDEO_EXTS.has(ext);
 }
@@ -369,27 +403,36 @@ async function renderVideoFileToThumbBytes(file: Blob): Promise<Uint8Array | nul
   }
 }
 
-function isHeicLegacyThumbCandidate(
+export function isNativeMacThumbCandidate(
   file: Pick<TeleFile, "name" | "mime" | "size" | "messageId" | "trashed" | "enc">
 ): boolean {
-  if (!isTauriRuntime() || !isThumbnailEligible(file)) return false;
-  if (file.size <= 0 || file.size > LEGACY_HEIC_THUMB_MAX_BYTES) return false;
+  if (!isMacTauriRuntime() || !isThumbnailEligible(file, { nativePreview: true })) return false;
+  if (file.size <= 0) return false;
   const ext = getFileExtension(file.name);
   const mime = (file.mime || "").toLowerCase();
-  return ext === "heic" || ext === "heif" || mime === "image/heic" || mime === "image/heif";
+  if (ext === "heic" || ext === "heif" || mime === "image/heic" || mime === "image/heif") {
+    return file.size <= LEGACY_HEIC_THUMB_MAX_BYTES;
+  }
+  if (ext === "tiff" || ext === "tif" || UNRENDERABLE_IMAGE_EXTS.has(ext)) {
+    return file.size <= NATIVE_RAW_THUMB_MAX_BYTES;
+  }
+  if (QUICKLOOK_PREVIEW_EXTS.has(ext) || NATIVE_QUICKLOOK_THUMB_EXTS.has(ext)) {
+    return file.size <= NATIVE_QUICKLOOK_THUMB_MAX_BYTES;
+  }
+  return false;
 }
 
 /**
  * Generates a compact JPEG preview thumbnail (`<= 320px`) natively from a local
- * file path on macOS (supports HEIC/HEIF, DNG/RAW, PSD, TIFF, and standard rasters).
- * Returns `null` cleanly on other platforms or unsupported formats.
+ * file path on macOS (supports HEIC/HEIF, DNG/RAW, PSD, TIFF, Office/iWork/3D,
+ * and standard rasters). Returns `null` cleanly on other platforms or unsupported formats.
  */
 export async function generateUploadThumbnailFromPath(
   sourcePath: string,
   fileName: string,
   mime: string
 ): Promise<Uint8Array | null> {
-  if (!isTauriRuntime() || !sourcePath) return null;
+  if (!isMacTauriRuntime() || !sourcePath) return null;
   const ext = getFileExtension(fileName);
   const mimeLower = (mime || "").toLowerCase();
   const isImageLike =
@@ -397,7 +440,9 @@ export async function generateUploadThumbnailFromPath(
     IMAGE_EXTS.has(ext) ||
     ext === "heic" ||
     ext === "heif" ||
-    UNRENDERABLE_IMAGE_EXTS.has(ext);
+    UNRENDERABLE_IMAGE_EXTS.has(ext) ||
+    QUICKLOOK_PREVIEW_EXTS.has(ext) ||
+    NATIVE_QUICKLOOK_THUMB_EXTS.has(ext);
   if (!isImageLike || ext === "svg" || mimeLower === "image/svg+xml") {
     return null;
   }
@@ -461,11 +506,46 @@ const MAX_THUMB_CACHE_ENTRIES =
   typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
     ? 600
     : 1500;
-const MAX_LEGACY_QUEUE_LEN = 48;
+const MAX_LEGACY_QUEUE_LEN = 64;
 const thumbMemoryCache = new Map<string, string | null>();
 const inflightThumbKeys = new Set<string>();
+const activeThumbKeys = new Set<string>();
+const failedThumbRetryAt = new Map<string, number>();
 const createdBlobUrls = new Set<string>();
 const cacheClearListeners = new Set<() => void>();
+const thumbResolvedListeners = new Set<
+  (channelId: string, messageId: number, url: string) => void
+>();
+let previewCleanupScheduled = false;
+
+function schedulePreviewCacheCleanup(): void {
+  if (previewCleanupScheduled || !isTauriRuntime()) return;
+  previewCleanupScheduled = true;
+  void invoke("cleanup_preview_cache", {}).catch(() => {});
+}
+
+export function subscribeThumbnailResolved(
+  listener: (channelId: string, messageId: number, url: string) => void
+): () => void {
+  thumbResolvedListeners.add(listener);
+  return () => {
+    thumbResolvedListeners.delete(listener);
+  };
+}
+
+function notifyThumbnailResolved(channelId: string, messageId: number, url: string): void {
+  for (const listener of thumbResolvedListeners) {
+    try {
+      listener(channelId, messageId, url);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+function markThumbRetryBackoff(key: string, delayMs: number): void {
+  failedThumbRetryAt.set(key, Date.now() + delayMs);
+}
 
 export function subscribeThumbnailCacheClear(listener: () => void): () => void {
   cacheClearListeners.add(listener);
@@ -525,6 +605,8 @@ export function clearThumbnailMemoryCache(): void {
   createdBlobUrls.clear();
   thumbMemoryCache.clear();
   inflightThumbKeys.clear();
+  activeThumbKeys.clear();
+  failedThumbRetryAt.clear();
   for (const listener of cacheClearListeners) {
     try {
       listener();
@@ -613,6 +695,8 @@ export async function seedThumbnailCache(
       await finalizeDownloadFile(targetPath);
       const url = convertFileSrc(targetPath);
       setThumbCacheEntry(key, url);
+      failedThumbRetryAt.delete(key);
+      notifyThumbnailResolved(channelId, messageId, url);
       return url;
     } catch {
       // Fallback to in-memory Blob URL below if cache write fails
@@ -623,6 +707,8 @@ export async function seedThumbnailCache(
     const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
     createdBlobUrls.add(url);
     setThumbCacheEntry(key, url);
+    failedThumbRetryAt.delete(key);
+    notifyThumbnailResolved(channelId, messageId, url);
     return url;
   }
 
@@ -708,8 +794,10 @@ export function requestFileThumbnails(
   files: TeleFile[],
   onResolved: (fileId: string, url: string) => void
 ): () => void {
+  schedulePreviewCacheCleanup();
   let cancelled = false;
   const seenKeys = new Set<string>();
+  const now = Date.now();
 
   const candidates = files.filter((file) => {
     if (!isThumbnailEligible(file)) return false;
@@ -720,6 +808,8 @@ export function requestFileThumbnails(
       if (existing) onResolved(file.id, existing);
       return false;
     }
+    const retryAt = failedThumbRetryAt.get(key);
+    if (retryAt !== undefined && now < retryAt) return false;
     if (inflightThumbKeys.has(key)) return false;
     seenKeys.add(key);
     return true;
@@ -746,11 +836,16 @@ export function requestFileThumbnails(
           batch.map(async (file) => {
             const key = thumbCacheKey(file.channelId, file.messageId);
             const localUrl = await resolveFromLocalDiskCache(file);
-            if (cancelled) return;
             if (localUrl) {
               setThumbCacheEntry(key, localUrl);
+              failedThumbRetryAt.delete(key);
               inflightThumbKeys.delete(key);
-              onResolved(file.id, localUrl);
+              notifyThumbnailResolved(file.channelId, file.messageId, localUrl);
+              if (!cancelled) onResolved(file.id, localUrl);
+              return;
+            }
+            if (cancelled) {
+              inflightThumbKeys.delete(key);
               return;
             }
             const list = uncachedByChannel.get(file.channelId) ?? [];
@@ -805,8 +900,8 @@ export function requestFileThumbnails(
                   const rawBytes = new Uint8Array(item.bytes);
                   if (!isValidRasterImageBytes(rawBytes)) continue;
                   const url = await seedThumbnailCache(f.channelId, f.messageId, rawBytes);
-                  if (!cancelled && url) {
-                    onResolved(f.id, url);
+                  if (url) {
+                    if (!cancelled) onResolved(f.id, url);
                     inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
                     resolvedIds.add(Number(f.messageId));
                   }
@@ -838,6 +933,10 @@ export function requestFileThumbnails(
 
           for (const file of slice) {
             const key = thumbCacheKey(file.channelId, file.messageId);
+            if (cancelled) {
+              if (!activeThumbKeys.has(key)) inflightThumbKeys.delete(key);
+              continue;
+            }
             const msg = byMsgId.get(Number(file.messageId));
             if (!msg?.media) {
               setThumbCacheEntry(key, null);
@@ -857,37 +956,47 @@ export function requestFileThumbnails(
               !canLegacyVideo &&
               (!file.segments || file.segments.length <= 1) &&
               isPdfThumbCandidate(file);
-            const canLegacyHeic =
+            const canNativeMac =
               !canLegacyRaster &&
               !canLegacyVideo &&
               !canPdf &&
               (!file.segments || file.segments.length <= 1) &&
-              isHeicLegacyThumbCandidate(file);
+              isNativeMacThumbCandidate(file);
             const hasLegacyGenerator =
-              canLegacyRaster || canLegacyVideo || canPdf || canLegacyHeic;
+              canLegacyRaster || canLegacyVideo || canPdf || canNativeMac;
 
             // Skip low-res stripped preview when full raster downscale is cheap & crisp.
             const preferLegacyOverStripped =
               bestThumb && getThumbClassName(bestThumb) === "PhotoStrippedSize" && canLegacyRaster;
 
             if (bestThumb && !preferLegacyOverStripped) {
+              activeThumbKeys.add(key);
               try {
                 // Pass `.type` string so GramJS matches `PhotoSizeProgressive` too.
                 const thumbParam =
                   typeof bestThumb.type === "string" && bestThumb.type ? bestThumb.type : bestThumb;
                 const raw = await client.downloadMedia(msg, { thumb: thumbParam } as any);
                 const bytes = toUint8Array(raw);
-                if (!cancelled && bytes && isValidRasterImageBytes(bytes)) {
+                if (bytes && isValidRasterImageBytes(bytes)) {
                   const url = await seedThumbnailCache(file.channelId, file.messageId, bytes);
-                  if (!cancelled && url) {
-                    onResolved(file.id, url);
-                    inflightThumbKeys.delete(key);
+                  if (url) {
+                    if (!cancelled) onResolved(file.id, url);
                     continue;
                   }
                 }
               } catch {
                 // Fall through to legacy generation when applicable
+              } finally {
+                activeThumbKeys.delete(key);
+                if (!hasLegacyGenerator || cancelled) {
+                  inflightThumbKeys.delete(key);
+                }
               }
+            }
+
+            if (cancelled) {
+              inflightThumbKeys.delete(key);
+              continue;
             }
 
             if (hasLegacyGenerator) {
@@ -895,14 +1004,54 @@ export function requestFileThumbnails(
                 key,
                 () => cancelled,
                 async () => {
+                  if (cancelled) {
+                    inflightThumbKeys.delete(key);
+                    return;
+                  }
+                  activeThumbKeys.add(key);
                   try {
-                    if (cancelled) return;
                     const raw = await client.downloadMedia(msg, {});
                     const bytes = toUint8Array(raw);
                     if (!bytes || bytes.length === 0) {
-                      setThumbCacheEntry(key, null);
+                      markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
                       return;
                     }
+                    // Once bytes have been downloaded, ALWAYS convert & persist to disk
+                    // even if the initiating scroll batch was cancelled, so work is never wasted
+                    // and thumbMemoryCache is never poisoned with null.
+                    if (canNativeMac && isTauriRuntime()) {
+                      const safeChannel = String(file.channelId || "default").replace(
+                        /[^a-zA-Z0-9_-]/g,
+                        "_"
+                      );
+                      const safeExt =
+                        getFileExtension(file.name).replace(/[^a-z0-9]/g, "") || "bin";
+                      const rawCachePath = await invoke<string>("get_preview_cache_path", {
+                        fileName: `thumb_src_${safeChannel}_${file.messageId}.${safeExt}`,
+                      });
+                      await writeDownloadChunk(rawCachePath, bytes, false);
+                      await finalizeDownloadFile(rawCachePath);
+                      const convertedPath = await invoke<string | null>(
+                        "convert_image_for_preview",
+                        {
+                          sourcePath: rawCachePath,
+                          maxDimension: THUMB_MAX_DIMENSION,
+                          destFileName: thumbnailCacheFilename(file.channelId, file.messageId),
+                          deleteSource: true,
+                        }
+                      );
+                      if (convertedPath) {
+                        const url = convertFileSrc(convertedPath);
+                        setThumbCacheEntry(key, url);
+                        failedThumbRetryAt.delete(key);
+                        notifyThumbnailResolved(file.channelId, file.messageId, url);
+                        if (!cancelled) onResolved(file.id, url);
+                        return;
+                      }
+                      markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
+                      return;
+                    }
+
                     let thumbBytes: Uint8Array | null = null;
                     if (canLegacyRaster) {
                       const blob = new Blob([bytes as BlobPart], { type: file.mime || "image/jpeg" });
@@ -925,37 +1074,26 @@ export function requestFileThumbnails(
                       );
                     } else if (canPdf) {
                       thumbBytes = await renderPdfBytesToThumbBytes(bytes);
-                    } else if (canLegacyHeic && isTauriRuntime()) {
-                      const safeName = file.name.replace(/[/\\?%*:|"<>]/g, "_").trim() || "image.heic";
-                      const rawCachePath = await invoke<string>("get_preview_cache_path", {
-                        fileName: `heic_src_${file.id}_${safeName}`,
-                      });
-                      await writeDownloadChunk(rawCachePath, bytes, false);
-                      await finalizeDownloadFile(rawCachePath);
-                      thumbBytes = await generateUploadThumbnailFromPath(
-                        rawCachePath,
-                        file.name,
-                        file.mime || "image/heic"
-                      );
                     }
 
-                    if (thumbBytes && !cancelled) {
+                    if (thumbBytes) {
                       const url = await seedThumbnailCache(file.channelId, file.messageId, thumbBytes);
-                      if (!cancelled && url) {
-                        onResolved(file.id, url);
+                      if (url) {
+                        if (!cancelled) onResolved(file.id, url);
                         return;
                       }
                     }
-                    setThumbCacheEntry(key, null);
+                    markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
                   } catch {
-                    setThumbCacheEntry(key, null);
+                    markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
                   } finally {
+                    activeThumbKeys.delete(key);
                     inflightThumbKeys.delete(key);
                   }
                 }
               );
             } else {
-              setThumbCacheEntry(key, null);
+              markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
               inflightThumbKeys.delete(key);
             }
           }
@@ -963,7 +1101,8 @@ export function requestFileThumbnails(
       }
     } catch {
       for (const file of candidates) {
-        inflightThumbKeys.delete(thumbCacheKey(file.channelId, file.messageId));
+        const key = thumbCacheKey(file.channelId, file.messageId);
+        if (!activeThumbKeys.has(key)) inflightThumbKeys.delete(key);
       }
     }
   })();
@@ -972,7 +1111,7 @@ export function requestFileThumbnails(
     cancelled = true;
     for (const file of candidates) {
       const key = thumbCacheKey(file.channelId, file.messageId);
-      if (!thumbMemoryCache.has(key)) {
+      if (!thumbMemoryCache.has(key) && !activeThumbKeys.has(key)) {
         inflightThumbKeys.delete(key);
       }
     }

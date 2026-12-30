@@ -56,9 +56,9 @@ const GLYPH_THEMES: Record<Exclude<FileIconType, "folder">, GlyphTheme> = {
     badge: "ZIP",
   },
   image: {
-    accent: "#e11d48",
-    accentSoft: "#fecdd3",
-    bgClass: "bg-rose-50 dark:bg-rose-950/30",
+    accent: "#0d9488",
+    accentSoft: "#99f6e4",
+    bgClass: "bg-teal-50 dark:bg-teal-950/30",
     badge: null,
   },
   video: {
