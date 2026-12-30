@@ -240,7 +240,7 @@
         "description": "Coincide automáticamente con la apariencia del tema de tu sistema operativo"
       }
     },
-    "callout": "<strong>Sincronización del tema:</strong> TeleDrive utiliza tokens de color HSL de Google Drive en superficies claras (`#F8FAFD`) y oscuras (`#131314`), lo que garantiza un contraste superior y una fatiga visual reducida."
+    "callout": "<strong>Sincronización del tema:</strong> TeleDrive utiliza tokens de color HSL de Google Drive en superficies claras (`#F8FAFD`) y oscuras (`#000000`), lo que garantiza un contraste superior y una fatiga visual reducida."
   },
   "storage": {
     "title": "Almacenamiento",

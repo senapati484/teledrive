@@ -508,10 +508,10 @@ export default function BackupSection() {
   return (
     <div className="space-y-6 select-none">
       <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h3 className="text-base font-semibold text-foreground">
           {t("backup.title")}
         </h3>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5] mt-1">
+        <p className="text-sm text-muted-foreground mt-1">
           {isMobile ? t("backup.descriptionMobile") : t("backup.description")}
         </p>
       </div>
@@ -617,10 +617,10 @@ export default function BackupSection() {
       )}
 
       {/* Backup vs Sync explainer */}
-      <div className="flex items-start gap-3 p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5]">
-        <Info className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+      <div className="flex items-start gap-3 p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground">
+        <Info className="h-4 w-4 text-primary shrink-0 mt-0.5" />
         <div className="space-y-0.5 leading-relaxed">
-          <p className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <p className="font-semibold text-foreground">
             {t("backup.explainer.title")}
           </p>
           <p>
@@ -628,9 +628,9 @@ export default function BackupSection() {
               t={t}
               i18nKey="backup.explainer.body"
               components={{
-                strong: <strong className="text-[#1F1F1F] dark:text-[#E3E3E3]" />,
+                strong: <strong className="text-foreground" />,
                 code: (
-                  <code className="text-[11px] bg-white/70 dark:bg-white/[0.06] px-1.5 py-0.5 rounded border border-slate-200/60 dark:border-white/[0.06]" />
+                  <code className="text-[11px] bg-white/70 dark:bg-white/[0.06] px-1.5 py-0.5 rounded border border-border/70" />
                 ),
               }}
             />
@@ -641,31 +641,31 @@ export default function BackupSection() {
       {/* Source folders Card */}
       <div
         id="backup-folders"
-        className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs"
+        className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs"
       >
         <div className="flex items-start gap-3.5">
-          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
+          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
             <Folder className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <h4 className="text-sm font-semibold text-foreground">
                 {t("backup.folders.title")}
               </h4>
-              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#060709] border border-transparent dark:border-white/[0.06] text-[#444746] dark:text-[#C4C7C5]">
+              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-muted/50 border border-transparent dark:border-white/[0.06] text-muted-foreground">
                 {paths.length}/{MAX_BACKUP_FOLDERS}
               </span>
               {isSaving && (
-                <span className="text-[11px] text-[#747775] dark:text-[#8E918F] italic">
+                <span className="text-[11px] text-muted-foreground italic">
                   {t("backup.folders.saving")}
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               {t("backup.folders.description")}
             </p>
             {paths.length === 0 ? (
-              <p className="text-xs text-[#747775] dark:text-[#8E918F] italic py-1">
+              <p className="text-xs text-muted-foreground italic py-1">
                 {t("backup.folders.empty")}
               </p>
             ) : (
@@ -676,19 +676,19 @@ export default function BackupSection() {
                   return (
                     <li
                       key={p}
-                      className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06] text-xs"
+                      className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-muted/60 border border-border/70 text-xs"
                     >
                       <Folder
                         className={cn(
                           "h-4 w-4 shrink-0",
                           isMissing
                             ? "text-amber-600 dark:text-amber-400"
-                            : "text-[#0B57D0] dark:text-[#8ab4f8]",
+                            : "text-primary",
                         )}
                       />
                       <div className="flex-1 min-w-0">
                         <div
-                          className="truncate font-mono text-[11px] text-[#1F1F1F] dark:text-[#E3E3E3]"
+                          className="truncate font-mono text-[11px] text-foreground"
                           title={p}
                         >
                           {p}
@@ -742,7 +742,7 @@ export default function BackupSection() {
                 disabled={paths.length >= MAX_BACKUP_FOLDERS}
                 className="rounded-full text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-4"
               >
-                <FolderPlus className="h-3.5 w-3.5 mr-1.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+                <FolderPlus className="h-3.5 w-3.5 mr-1.5 text-primary" />
                 {t("backup.folders.add")}
               </Button>
               {paths.length > 0 && !isWebRuntime() && (
@@ -751,7 +751,7 @@ export default function BackupSection() {
                   variant="ghost"
                   onClick={() => void handlePreviewFolders()}
                   disabled={previewing || isRunning}
-                  className="rounded-full text-xs font-medium text-[#0B57D0] dark:text-[#8ab4f8] hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer h-9 px-3.5"
+                  className="rounded-full text-xs font-medium text-primary hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer h-9 px-3.5"
                 >
                   <Search className={cn("h-3.5 w-3.5 mr-1.5", previewing && "animate-pulse")} />
                   {previewing ? t("backup.preview.scanning") : t("backup.preview.button")}
@@ -762,7 +762,7 @@ export default function BackupSection() {
                   type="button"
                   onClick={() => setFolderDialogOpen(true)}
                   disabled={paths.length >= MAX_BACKUP_FOLDERS}
-                  className="text-xs text-[#0B57D0] dark:text-[#8ab4f8] hover:underline px-2 py-1"
+                  className="text-xs text-primary hover:underline px-2 py-1"
                 >
                   {t("backup.folders.enterManually")}
                 </button>
@@ -771,7 +771,7 @@ export default function BackupSection() {
             {preview && (
               <div className="space-y-2.5 pt-1">
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  <span className="font-medium text-[#444746] dark:text-[#C4C7C5]">
+                  <span className="font-medium text-muted-foreground">
                     {t("backup.preview.summary", {
                       count: preview.totalCount,
                       size: formatBytes(preview.totalBytes),
@@ -781,7 +781,7 @@ export default function BackupSection() {
                     {t("backup.preview.backedUpPill", { count: preview.backedUpCount })}
                   </span>
                   {preview.duplicateCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-[#004A77]/30 text-[#0B57D0] dark:text-[#8ab4f8] border border-blue-200/60 dark:border-[#1a73e8]/30 font-medium">
+                    <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-[#004A77]/30 text-primary border border-blue-200/60 dark:border-[#1a73e8]/30 font-medium">
                       {t("backup.preview.duplicatesPill", { count: preview.duplicateCount })}
                     </span>
                   )}
@@ -823,7 +823,7 @@ export default function BackupSection() {
                             <span className="truncate" title={item.absPath}>
                               {item.relPath || item.fileName}
                             </span>
-                            <span className="text-[10px] opacity-75 shrink-0">
+                            <span className="text-[11px] opacity-75 shrink-0 tabular-nums">
                               {formatBytes(item.size)}
                             </span>
                           </li>
@@ -845,7 +845,7 @@ export default function BackupSection() {
                     <button
                       type="button"
                       onClick={() => setShowDuplicateList((v) => !v)}
-                      className="flex items-center gap-1.5 font-semibold text-[#0B57D0] dark:text-[#8ab4f8] cursor-pointer"
+                      className="flex items-center gap-1.5 font-semibold text-primary cursor-pointer"
                     >
                       {showDuplicateList ? (
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -874,11 +874,11 @@ export default function BackupSection() {
                 )}
 
                 {preview.removedFromDisk.length > 0 && (
-                  <div className="rounded-xl border border-slate-200/80 bg-slate-50 dark:border-white/[0.06] dark:bg-[#060709] p-3 space-y-2 text-xs">
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50 dark:border-white/[0.06] dark:bg-muted/50 p-3 space-y-2 text-xs">
                     <button
                       type="button"
                       onClick={() => setShowRemovedList((v) => !v)}
-                      className="flex items-center gap-1.5 font-medium text-[#444746] dark:text-[#C4C7C5] cursor-pointer"
+                      className="flex items-center gap-1.5 font-medium text-muted-foreground cursor-pointer"
                     >
                       {showRemovedList ? (
                         <ChevronDown className="h-3.5 w-3.5" />
@@ -917,7 +917,7 @@ export default function BackupSection() {
 
                 {isMobile && (
                   <div className="space-y-2 mt-2">
-                    <span className="text-xs font-medium text-[#444746] dark:text-[#C4C7C5]">
+                    <span className="text-xs font-medium text-muted-foreground">
                       {t("backup.folders.dialog.presets")}
                     </span>
                     <div className="grid grid-cols-2 gap-2">
@@ -938,12 +938,12 @@ export default function BackupSection() {
                                 : "hover:bg-slate-50 dark:hover:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] active:scale-[0.98]",
                             )}
                           >
-                            <Icon className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0" />
+                            <Icon className="h-4 w-4 text-primary shrink-0" />
                             <div className="min-w-0 flex-1 truncate">
-                              <div className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+                              <div className="font-medium text-foreground truncate">
                                 {preset.label}
                               </div>
-                              <div className="text-[11px] text-[#747775] dark:text-[#8E918F] truncate font-mono">
+                              <div className="text-[11px] text-muted-foreground truncate font-mono">
                                 {preset.path.split("/").slice(-2).join("/")}
                               </div>
                             </div>
@@ -955,14 +955,14 @@ export default function BackupSection() {
                 )}
 
                 <div className="space-y-2">
-                  <label className="text-xs font-medium text-[#444746] dark:text-[#C4C7C5]">
+                  <label className="text-xs font-medium text-muted-foreground">
                     {t("backup.folders.dialog.customPath")}
                   </label>
                   <Input
                     value={manualFolderInput}
                     onChange={(e) => setManualFolderInput(e.target.value)}
                     placeholder={t("backup.folders.dialog.pathPlaceholder")}
-                    className="text-xs font-mono h-10 rounded-xl bg-slate-50/70 dark:bg-[#060709] border-slate-200/90 dark:border-white/[0.09] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+                    className="text-xs font-mono h-10 rounded-xl bg-muted/40 border-slate-200/90 dark:border-white/[0.09] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -1000,23 +1000,23 @@ export default function BackupSection() {
       </div>
 
       {/* Backup rules Card (Content filter + Wi-Fi + Charging) */}
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-start gap-3.5">
-          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
+          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
             <SlidersHorizontal className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-4">
             <div className="space-y-1">
-              <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <h4 className="text-sm font-semibold text-foreground">
                 {t("backup.rules.title")}
               </h4>
-              <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {t("backup.rules.description")}
               </p>
             </div>
 
             <div className="space-y-2">
-              <p className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <p className="text-xs font-medium text-foreground">
                 {t("backup.rules.filterLabel")}
               </p>
               <div className="flex flex-wrap gap-2">
@@ -1045,9 +1045,9 @@ export default function BackupSection() {
               {isMobile && (
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <Wifi className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+                    <Wifi className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                     <div>
-                      <p id="backup-wifi-label" className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                      <p id="backup-wifi-label" className="text-xs font-medium text-foreground">
                         {t("backup.rules.wifiOnly")}
                       </p>
                       <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
@@ -1078,9 +1078,9 @@ export default function BackupSection() {
 
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <BatteryCharging className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+                  <BatteryCharging className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                   <div>
-                    <p id="backup-charging-label" className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                    <p id="backup-charging-label" className="text-xs font-medium text-foreground">
                       {t("backup.rules.chargingOnly")}
                     </p>
                     <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
@@ -1113,21 +1113,21 @@ export default function BackupSection() {
       </div>
 
       {/* Collapsible Exclude patterns Card */}
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
         <button
           type="button"
           onClick={() => setExcludesOpen((open) => !open)}
           className="w-full flex items-center gap-3.5 text-left cursor-pointer"
           aria-expanded={excludesOpen}
         >
-          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
+          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0">
             <FileX2 className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
-            <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <h4 className="text-sm font-semibold text-foreground">
               {t("backup.excludes.advanced")}
             </h4>
-            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#060709] border border-transparent dark:border-white/[0.06] text-[#444746] dark:text-[#C4C7C5]">
+            <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-muted/50 border border-transparent dark:border-white/[0.06] text-muted-foreground">
               {excludes.length}/{MAX_BACKUP_EXCLUDES}
             </span>
           </div>
@@ -1140,19 +1140,19 @@ export default function BackupSection() {
 
         {excludesOpen && (
           <div className="space-y-3 pl-[54px]">
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               <Trans
                 t={t}
                 i18nKey="backup.excludes.description"
                 components={{
                   code: (
-                    <code className="text-[11px] bg-slate-100 dark:bg-[#060709] px-1.5 py-0.5 rounded border border-slate-200/60 dark:border-white/[0.06]" />
+                    <code className="text-[11px] bg-slate-100 dark:bg-muted/50 px-1.5 py-0.5 rounded border border-border/70" />
                   ),
                 }}
               />
             </p>
             {excludes.length === 0 ? (
-              <p className="text-xs text-[#747775] dark:text-[#8E918F] italic py-1">
+              <p className="text-xs text-muted-foreground italic py-1">
                 {t("backup.excludes.empty")}
               </p>
             ) : (
@@ -1160,10 +1160,10 @@ export default function BackupSection() {
                 {excludes.map((p) => (
                   <li
                     key={p}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06] text-xs"
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-muted/60 border border-border/70 text-xs"
                   >
                     <span
-                      className="flex-1 truncate font-mono text-[11px] text-[#1F1F1F] dark:text-[#E3E3E3]"
+                      className="flex-1 truncate font-mono text-[11px] text-foreground"
                       title={p}
                     >
                       {p}
@@ -1195,7 +1195,7 @@ export default function BackupSection() {
                 inputMode="text"
                 autoComplete="off"
                 enterKeyHint="done"
-                className="h-9 text-xs font-mono rounded-xl flex-1 bg-slate-50 dark:bg-[#060709] border-slate-300 dark:border-white/[0.08] focus:bg-white dark:focus:bg-[#0a0b0d]"
+                className="h-9 text-xs font-mono rounded-xl flex-1 bg-muted/60 border-slate-300 dark:border-white/[0.08] focus:bg-white dark:focus:bg-[#0a0b0d]"
               />
               <Button
                 size="sm"
@@ -1217,14 +1217,14 @@ export default function BackupSection() {
 
       {/* Delete-after-backup Card (desktop only) */}
       {!isWebRuntime() && !isMobile && (
-        <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+        <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
           <div className="flex items-start gap-3.5">
             <div
               className={cn(
                 "h-10 w-10 rounded-full border flex items-center justify-center shrink-0 mt-0.5",
                 autoDelete
                   ? "bg-rose-100 dark:bg-rose-950/40 border-rose-300/60 dark:border-rose-700/40 text-rose-600 dark:text-rose-400"
-                  : "bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border-[#0B57D0]/20 dark:border-[#1a73e8]/20 text-[#0B57D0] dark:text-[#8ab4f8]",
+                  : "bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border-[#0B57D0]/20 dark:border-[#1a73e8]/20 text-primary",
               )}
             >
               <AutoDeleteIcon className="h-5 w-5" />
@@ -1233,7 +1233,7 @@ export default function BackupSection() {
               <div className="flex items-center justify-between gap-3">
                 <h4
                   id="backup-auto-delete-label"
-                  className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]"
+                  className="text-sm font-semibold text-foreground"
                 >
                   {t("backup.autoDelete.title")}
                 </h4>
@@ -1256,7 +1256,7 @@ export default function BackupSection() {
                   />
                 </button>
               </div>
-              <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {t("backup.autoDelete.description")}
               </p>
               {autoDelete && (
@@ -1273,11 +1273,11 @@ export default function BackupSection() {
                 <DialogDescription>{t("backup.autoDelete.confirmBody")}</DialogDescription>
               </DialogHeader>
               {paths.length > 0 && (
-                <ul className="space-y-1 text-[11px] font-mono text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <ul className="space-y-1 text-[11px] font-mono text-foreground">
                   {paths.map((p) => (
                     <li
                       key={p}
-                      className="truncate rounded-lg bg-slate-50 dark:bg-[#060709] px-2.5 py-1.5 border border-slate-200/70 dark:border-white/[0.06]"
+                      className="truncate rounded-lg bg-muted/60 px-2.5 py-1.5 border border-border/70"
                       title={p}
                     >
                       {p}
@@ -1311,23 +1311,23 @@ export default function BackupSection() {
       )}
 
       {/* Cadence Card */}
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-5 shadow-xs">
         <div className="flex items-start gap-3.5">
-          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5">
+          <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
             <Clock className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <h4 className="text-sm font-semibold text-foreground">
                 {t("backup.cadence.title")}
               </h4>
               {intervalMinutes !== null && (
-                <span className="bg-blue-50 dark:bg-[#004A77]/30 text-[#0B57D0] dark:text-[#8ab4f8] border border-blue-200/60 dark:border-[#1a73e8]/30 font-medium text-[11px] px-2.5 py-0.5 rounded-full">
+                <span className="bg-blue-50 dark:bg-[#004A77]/30 text-primary border border-blue-200/60 dark:border-[#1a73e8]/30 font-medium text-[11px] px-2.5 py-0.5 rounded-full">
                   {t("backup.cadence.active")}
                 </span>
               )}
             </div>
-            <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+            <p className="text-xs text-muted-foreground leading-relaxed">
               {t("backup.cadence.description")}
             </p>
             {isMobile && intervalMinutes !== null && intervalMinutes > 0 && (
@@ -1366,7 +1366,7 @@ export default function BackupSection() {
                       >
                         <span className="flex-1">{t(p.labelKey)}</span>
                         {isCurrent && (
-                          <Check className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8]" />
+                          <Check className="h-4 w-4 text-primary" />
                         )}
                       </DropdownMenuItem>
                     );
@@ -1378,12 +1378,12 @@ export default function BackupSection() {
         </div>
 
         {/* Last run + Run now / Cancel */}
-        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-slate-200/80 dark:border-white/[0.06]">
+        <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-border/80">
           <div className="flex flex-col gap-0.5 text-xs text-[#747775] dark:text-[#9aa0a6] min-w-0">
             <div className="flex items-center gap-2">
               <History className="h-3.5 w-3.5 shrink-0" />
               <span>
-                <span className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <span className="font-medium text-foreground">
                   {t("backup.lastBackup")}
                 </span>{" "}
                 {lastBackupLabel}
@@ -1398,7 +1398,7 @@ export default function BackupSection() {
                       ? "text-rose-600 dark:text-rose-400"
                       : runStatus === "cancelled"
                         ? "text-slate-500"
-                        : "text-[#444746] dark:text-[#C4C7C5]"
+                        : "text-muted-foreground"
                   }
                 >
                   {t(`backup.runStatus.${runStatus}`)}
@@ -1497,7 +1497,7 @@ export default function BackupSection() {
               </div>
             )}
             {isRunning && waitingUntil === null && (
-              <div className="pl-5 text-[11px] text-[#0B57D0] dark:text-[#8ab4f8] font-medium">
+              <div className="pl-5 text-[11px] text-primary font-medium">
                 {t("backup.progressHint")}
               </div>
             )}
@@ -1522,12 +1522,12 @@ export default function BackupSection() {
             >
               {isRunning ? (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 animate-spin text-[#0B57D0] dark:text-[#8ab4f8]" />
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 animate-spin text-primary" />
                   {t("backup.running")}
                 </>
               ) : (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 text-primary" />
                   {t("backup.runNow")}
                 </>
               )}
@@ -1537,7 +1537,7 @@ export default function BackupSection() {
       </div>
 
       {/* Footer explainer callout */}
-      <div className="flex items-start sm:items-center gap-3.5 justify-between flex-wrap p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+      <div className="flex items-start sm:items-center gap-3.5 justify-between flex-wrap p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed">
         <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
           <Lightbulb className="h-4 w-4 text-amber-500 dark:text-amber-400 shrink-0 mt-0.5" />
           <span>
@@ -1550,7 +1550,7 @@ export default function BackupSection() {
           onClick={() => navigate("/drive/backups")}
           className="rounded-full text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-4 shrink-0"
         >
-          <Shield className="h-3.5 w-3.5 mr-1.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+          <Shield className="h-3.5 w-3.5 mr-1.5 text-primary" />
           {t("backup.viewBackups")}
           <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
         </Button>

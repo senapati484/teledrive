@@ -68,6 +68,7 @@ export default function TelegramAccountSection() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [eligibleChannels, setEligibleChannels] = useState<EligibleChannel[]>([]);
   const [loadingChannels, setLoadingChannels] = useState(false);
+  const [channelsError, setChannelsError] = useState<string | null>(null);
   const [customChannelInput, setCustomChannelInput] = useState("");
   const [switchingChannel, setSwitchingChannel] = useState(false);
 
@@ -99,12 +100,16 @@ export default function TelegramAccountSection() {
     refreshActiveChannel,
   ]);
 
-  const handleCopyChannelId = () => {
+  const handleCopyChannelId = async () => {
     if (!channelId) return;
-    navigator.clipboard.writeText(channelId);
-    setCopiedId(true);
-    toast.success(t("account.toasts.channelIdCopied"));
-    setTimeout(() => setCopiedId(false), 2000);
+    try {
+      await navigator.clipboard.writeText(channelId);
+      setCopiedId(true);
+      toast.success(t("account.toasts.channelIdCopied"));
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      toast.error(t("storage.toasts.refreshFailed"));
+    }
   };
 
   const handleSyncNow = async () => {
@@ -229,18 +234,29 @@ export default function TelegramAccountSection() {
     }
   };
 
-  const openChannelDialog = async () => {
-    setIsDialogOpen(true);
-    setCustomChannelInput("");
+  const loadEligibleChannels = useCallback(async () => {
     setLoadingChannels(true);
+    setChannelsError(null);
     try {
       const list = await listEligibleStorageChannels();
       setEligibleChannels(list);
     } catch (err) {
       logger.warn("[TelegramAccountSection] Failed to list eligible channels:", err);
+      setChannelsError(
+        getErrorMessage(
+          err,
+          t("storage.channel.loadFailed", "Couldn't load your Telegram channels. Paste an ID or link above.")
+        )
+      );
     } finally {
       setLoadingChannels(false);
     }
+  }, [t]);
+
+  const openChannelDialog = () => {
+    setIsDialogOpen(true);
+    setCustomChannelInput("");
+    void loadEligibleChannels();
   };
 
   const handleBindChannel = async (targetChannelInput: string) => {
@@ -291,23 +307,23 @@ export default function TelegramAccountSection() {
   return (
     <div className="space-y-6 select-none">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
           {t("account.title")}
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {t("account.description")}
         </p>
       </div>
 
       {!isAuthenticated ? (
-        <div className="p-8 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] text-center shadow-xs">
-          <div className="h-12 w-12 rounded-full bg-[#EDF2FC] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] mx-auto mb-3">
+        <div className="p-8 border border-border rounded-2xl bg-card text-center shadow-xs">
+          <div className="h-12 w-12 rounded-full bg-[#EDF2FC] dark:bg-muted/50 border border-border/70 flex items-center justify-center text-primary mx-auto mb-3">
             <Smartphone className="h-6 w-6 stroke-[1.75]" />
           </div>
-          <h4 className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] text-sm">
+          <h4 className="font-semibold text-foreground text-sm">
             {t("account.notConnected.title")}
           </h4>
-          <p className="text-xs text-[#444746] dark:text-[#C4C7C5] max-w-sm mx-auto mt-1 mb-5 leading-relaxed">
+          <p className="text-xs text-muted-foreground max-w-sm mx-auto mt-1 mb-5 leading-relaxed">
             {t("account.notConnected.description")}
           </p>
           <Button
@@ -320,17 +336,17 @@ export default function TelegramAccountSection() {
       ) : (
         <div className="space-y-4 animate-fade-in">
           {/* Card 1: Saved Telegram Accounts & 1-Click Switcher */}
-          <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
+          <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
+                <div className="h-10 w-10 rounded-xl bg-muted border border-border/70 flex items-center justify-center text-muted-foreground shrink-0">
                   <Users className="h-4.5 w-4.5" />
                 </div>
                 <div className="min-w-0">
-                  <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                  <h4 className="text-sm font-semibold text-foreground">
                     {t("account.accounts.title", "Signed-In Accounts")}
                   </h4>
-                  <p className="text-xs text-[#444746] dark:text-[#C4C7C5] mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     {t(
                       "account.accounts.description",
                       "Add multiple Telegram accounts and switch between their storage channels with one click."
@@ -343,7 +359,7 @@ export default function TelegramAccountSection() {
                 size="sm"
                 onClick={handleAddAccount}
                 disabled={switchingAccountId !== null || removingAccountId !== null}
-                className="rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white dark:bg-[#1a73e8] dark:hover:bg-[#1558b0] text-xs font-medium h-9 px-4 shrink-0 cursor-pointer border-0 gap-1.5"
+                className="rounded-full text-xs font-semibold h-9 px-4 shrink-0 cursor-pointer gap-1.5"
               >
                 <Plus className="h-3.5 w-3.5" />
                 {t("account.accounts.add", "Add Account")}
@@ -375,15 +391,15 @@ export default function TelegramAccountSection() {
                         className={cn(
                           "h-10 w-10 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 border",
                           isActive
-                            ? "bg-[#C2E7FF]/70 dark:bg-[#004A77]/50 border-[#0B57D0]/30 text-[#0B57D0] dark:text-[#8ab4f8]"
-                            : "bg-slate-100 dark:bg-white/[0.06] border-slate-200/70 dark:border-white/[0.06] text-slate-600 dark:text-slate-300"
+                            ? "bg-[#C2E7FF]/70 dark:bg-[#004A77]/50 border-[#0B57D0]/30 text-primary"
+                            : "bg-slate-100 dark:bg-white/[0.06] border-border/70 text-slate-600 dark:text-slate-300"
                         )}
                       >
                         {formatAccountInitials(acc)}
                       </div>
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3] text-sm truncate">
+                          <span className="font-semibold text-foreground text-sm truncate">
                             {primaryLabel}
                           </span>
                           {acc.isPremium && (
@@ -399,7 +415,7 @@ export default function TelegramAccountSection() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#444746] dark:text-[#C4C7C5] truncate">
+                        <p className="text-xs text-muted-foreground truncate">
                           {secondaryParts.length > 0
                             ? secondaryParts.join(" · ")
                             : t("account.connectedVia")}
@@ -415,7 +431,7 @@ export default function TelegramAccountSection() {
                           size="sm"
                           disabled={busy}
                           onClick={() => void handleSwitchAccount(acc)}
-                          className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#EDF2FC] dark:hover:bg-white/[0.06] text-[#0B57D0] dark:text-[#8ab4f8] cursor-pointer h-8.5 px-3.5 gap-1.5"
+                          className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#EDF2FC] dark:hover:bg-white/[0.06] text-primary cursor-pointer h-8.5 px-3.5 gap-1.5"
                         >
                           {isSwitchingThis ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -459,16 +475,16 @@ export default function TelegramAccountSection() {
           </div>
 
           {/* Card 2: Active Storage Channel */}
-          <div className="p-5 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
+          <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card space-y-4">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-[#0B57D0] dark:text-[#8ab4f8] shrink-0">
+              <div className="h-10 w-10 rounded-xl bg-muted border border-border/70 flex items-center justify-center text-muted-foreground shrink-0">
                 <Database className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0">
-                <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+                <h4 className="text-sm font-semibold text-foreground">
                   {t("account.channel.title")}
                 </h4>
-                <p className="text-xs text-[#444746] dark:text-[#C4C7C5] mt-0.5">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   {t("account.channel.description")}
                 </p>
               </div>
@@ -476,29 +492,29 @@ export default function TelegramAccountSection() {
 
             {/* Structured Channel Details — flush with card edges & action buttons */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
+              <div className="p-3.5 rounded-xl bg-muted/60 border border-border/70 space-y-1">
                 <span className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6] block">
                   {t("account.channel.name")}
                 </span>
-                <div className="flex items-center gap-1.5 font-medium text-xs text-[#1F1F1F] dark:text-[#E3E3E3]">
-                  <Cloud className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0" />
+                <div className="flex items-center gap-1.5 font-medium text-xs text-foreground">
+                  <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span>TeleDrive Storage</span>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] space-y-1">
+              <div className="p-3.5 rounded-xl bg-muted/60 border border-border/70 space-y-1">
                 <span className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6] block">
                   {t("account.channel.id")}
                 </span>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+                  <span className="font-mono text-xs text-foreground truncate">
                     {channelId || t("account.channel.loading")}
                   </span>
                   {channelId && (
                     <button
                       type="button"
                       onClick={handleCopyChannelId}
-                      className="h-11 w-11 sm:h-7 sm:w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
+                      className="h-11 w-11 sm:h-7 sm:w-7 rounded-md hover:bg-slate-200 dark:hover:bg-white/[0.08] flex items-center justify-center text-muted-foreground transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
                       title={t("account.channel.copyId")}
                       aria-label={t("account.channel.copyId")}
                     >
@@ -537,14 +553,14 @@ export default function TelegramAccountSection() {
           </div>
 
           {/* Architecture & Shared Channel Tip */}
-          <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] flex items-start gap-3 text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
-            <Info className="h-4.5 w-4.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+          <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 flex items-start gap-3 text-xs text-muted-foreground leading-relaxed">
+            <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
             <div className="space-y-1.5">
               <p>
                 <Trans
                   t={t}
                   i18nKey="account.architecture"
-                  components={{ strong: <strong className="text-[#1F1F1F] dark:text-[#E3E3E3]" /> }}
+                  components={{ strong: <strong className="text-foreground" /> }}
                 />
               </p>
               <p>
@@ -578,11 +594,20 @@ export default function TelegramAccountSection() {
               <Input
                 value={customChannelInput}
                 onChange={(e) => setCustomChannelInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && customChannelInput.trim() && !switchingChannel) {
+                    void handleBindChannel(customChannelInput);
+                  }
+                }}
                 placeholder={t(
-                  "storage.channel.placeholder",
-                  "-1001234567890, @username, or t.me/c/..."
+                  "storage.channel.inputPlaceholder",
+                  "Paste link, @username, or -100 ID"
                 )}
-                className="h-9 text-xs rounded-xl border-slate-200/90 dark:border-white/[0.09] bg-slate-50/70 dark:bg-[#060709] focus-visible:border-[#0b57d0] dark:focus-visible:border-[#a8c7fa] focus-visible:ring-2 focus-visible:ring-[#0b57d0]/18 dark:focus-visible:ring-[#a8c7fa]/20"
+                aria-label={t(
+                  "storage.channel.inputPlaceholder",
+                  "Paste link, @username, or -100 ID"
+                )}
+                className="h-9 text-base md:text-sm rounded-xl"
                 disabled={switchingChannel}
               />
               <Button
@@ -605,8 +630,19 @@ export default function TelegramAccountSection() {
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {t("storage.channel.loadingList", "Loading your Telegram channels…")}
               </div>
+            ) : channelsError ? (
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-50/70 dark:bg-amber-950/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                <span>{channelsError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadEligibleChannels()}
+                  className="font-semibold underline shrink-0 cursor-pointer"
+                >
+                  {t("storage.channel.retry", "Retry")}
+                </button>
+              </div>
             ) : eligibleChannels.length > 0 ? (
-              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/45 dark:bg-[#060709] p-1.5 space-y-1">
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-border bg-muted/35 p-1.5 space-y-1">
                 {eligibleChannels.map((ch) => {
                   const isCurrent = channelId === ch.id;
                   return (
@@ -618,8 +654,8 @@ export default function TelegramAccountSection() {
                       className={cn(
                         "w-full text-left text-xs px-2.5 py-2 rounded-lg transition-colors flex items-center justify-between gap-2 cursor-pointer border-0",
                         isCurrent
-                          ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
-                          : "bg-transparent hover:bg-[#edf2f8] dark:hover:bg-white/[0.06]"
+                          ? "bg-accent text-accent-foreground font-medium"
+                          : "bg-transparent hover:bg-muted"
                       )}
                     >
                       <div className="min-w-0">
@@ -639,7 +675,14 @@ export default function TelegramAccountSection() {
                   );
                 })}
               </div>
-            ) : null}
+            ) : (
+              <p className="text-xs text-muted-foreground py-1">
+                {t(
+                  "storage.channel.emptyList",
+                  "No eligible admin channels found. Paste a channel link, @username, or -100 ID above."
+                )}
+              </p>
+            )}
           </div>
 
           <DialogFooter className="gap-2 sm:gap-2">

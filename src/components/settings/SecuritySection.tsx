@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Shield,
   Fingerprint,
   KeyRound,
   ChevronDown,
@@ -83,22 +82,21 @@ export default function SecuritySection() {
     <div className="space-y-6 select-none">
       {/* Title Header */}
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <Shield className="h-5 w-5 text-[#0B57D0] dark:text-[#8ab4f8]" />
-          <span>{t("security.title", "Security & App Lock")}</span>
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
+          {t("security.title", "Security & App Lock")}
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {t("security.description", "Protect TeleDrive on this device when you step away.")}
         </p>
       </div>
 
       {/* Master Toggle Card */}
-      <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] shadow-xs flex items-center justify-between gap-4">
+      <div className="p-5 sm:p-6 rounded-2xl border border-border bg-card flex items-center justify-between gap-4">
         <div className="space-y-0.5">
-          <div className="text-sm font-semibold text-slate-900 dark:text-white">
+          <div className="text-sm font-semibold text-foreground">
             {t("security.enableLock", "Enable App Lock")}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-muted-foreground">
             {t(
               "security.enableLockDesc",
               "Require authentication whenever TeleDrive is launched or idle."
@@ -114,14 +112,14 @@ export default function SecuritySection() {
           aria-label={t("security.enableLock", "Enable App Lock")}
           onClick={handleToggleEnable}
           className={cn(
-            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
-            enabled ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
+            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+            enabled ? "bg-primary" : "bg-slate-300 dark:bg-white/20"
           )}
         >
           <span
             className={cn(
               "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out",
-              enabled ? "translate-x-5" : "translate-x-0"
+              enabled ? "translate-x-5 dark:bg-[#003258]" : "translate-x-0"
             )}
           />
         </button>
@@ -130,8 +128,8 @@ export default function SecuritySection() {
       {/* Configuration Options (Visible only when App Lock is enabled) */}
       {enabled && (
         <div className="space-y-4 animate-in fade-in duration-200">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#747775] dark:text-[#8e918f] px-1">
-            {t("security.methodHeader", "Unlock Method")}
+          <h3 className="text-xs font-semibold text-muted-foreground px-1">
+            {t("security.methodHeader", "Unlock method")}
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -148,15 +146,15 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                 mode === "device_biometric"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
-                  : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] hover:border-slate-300 dark:hover:border-white/[0.15]"
+                  : "border-slate-200/80 dark:border-white/[0.08] bg-card hover:border-slate-300 dark:hover:border-white/[0.15]"
               )}
             >
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <div className="h-8 w-8 rounded-lg bg-[#0B57D0]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center">
+                  <div className="h-8 w-8 rounded-lg bg-[#0B57D0]/10 text-primary flex items-center justify-center">
                     <Fingerprint className="h-5 w-5" />
                   </div>
                   {mode === "device_biometric" && (
@@ -167,7 +165,7 @@ export default function SecuritySection() {
                 </div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center flex-wrap gap-1.5">
                   <span>{t("security.methods.biometricTitle", "Device Password & Biometrics")}</span>
-                  <span className="text-[11px] font-semibold text-[#0B57D0] dark:text-[#8ab4f8] bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 px-1.5 py-0.5 rounded-full">
+                  <span className="text-[11px] font-semibold text-primary bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 px-1.5 py-0.5 rounded-full">
                     {t("security.methods.biometricRecommended", "Recommended")}
                   </span>
                 </div>
@@ -193,10 +191,10 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                 mode === "custom_passcode"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
-                  : "border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] hover:border-slate-300 dark:hover:border-white/[0.15]"
+                  : "border-slate-200/80 dark:border-white/[0.08] bg-card hover:border-slate-300 dark:hover:border-white/[0.15]"
               )}
             >
               <div>
@@ -222,7 +220,7 @@ export default function SecuritySection() {
               </div>
 
               {mode === "custom_passcode" && (
-                <div className="mt-3 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+                <div className="mt-3 pt-2 border-t border-border/70">
                   <Button
                     type="button"
                     variant="outline"
@@ -241,7 +239,7 @@ export default function SecuritySection() {
           </div>
 
           {/* Auto-Lock Cadence Settings */}
-          <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0c0d0f] shadow-xs space-y-4">
+          <div className="p-4 sm:p-5 rounded-2xl border border-border bg-card shadow-xs space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#747775] dark:text-[#8e918f]">
               {t("security.cadenceHeader", "Locking Cadence")}
             </h3>
@@ -306,7 +304,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.lockOnMinimize", "Lock on Minimize")}
                 onClick={() => void updateSettings({ lockOnMinimize: !lockOnMinimize })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   lockOnMinimize ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >
@@ -338,7 +336,7 @@ export default function SecuritySection() {
                 aria-label={t("security.options.privacyShield", "Window Privacy Shield")}
                 onClick={() => void updateSettings({ privacyShield: !privacyShield })}
                 className={cn(
-                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f]",
+                  "relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-3 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   privacyShield ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20"
                 )}
               >
@@ -353,8 +351,8 @@ export default function SecuritySection() {
           </div>
 
           {/* Quick Lock shortcut banner */}
-          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.06] flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
-            <Info className="h-4 w-4 shrink-0 text-[#0B57D0] dark:text-[#8ab4f8]" />
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-border/70 flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
+            <Info className="h-4 w-4 shrink-0 text-primary" />
             <span>
               {t(
                 "security.shortcutHint",

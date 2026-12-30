@@ -187,19 +187,19 @@ export default function PeopleSection() {
   return (
     <div className="space-y-6 select-none">
       <div>
-        <h3 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h3 className="text-base font-semibold text-foreground">
           {t("people.title")}
         </h3>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5] mt-1">
+        <p className="text-sm text-muted-foreground mt-1">
           {t("people.description")}
         </p>
       </div>
 
       {/* Zero-bloat privacy & footprint card */}
-      <div className="p-5 bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06] rounded-2xl flex items-start gap-3.5 text-xs text-[#444746] dark:text-[#C4C7C5]">
+      <div className="p-5 bg-muted/60 border border-border/70 rounded-2xl flex items-start gap-3.5 text-xs text-muted-foreground">
         <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <div className="space-y-1 leading-relaxed">
-          <p className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <p className="font-semibold text-foreground">
             {t("people.privacyTitle")}
           </p>
           <p>{t("people.privacyBody")}</p>
@@ -207,26 +207,26 @@ export default function PeopleSection() {
       </div>
 
       {/* Stats + Lightweight Controls */}
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-5 shadow-xs">
         <div className="grid grid-cols-3 gap-3 text-center">
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06]">
-            <p className="text-lg font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <div className="p-3 rounded-xl bg-muted/60 border border-border/70">
+            <p className="text-lg font-semibold text-foreground">
               {loading ? "—" : indexedMediaCount}
             </p>
             <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
               {t("people.stats.photos")}
             </p>
           </div>
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06]">
-            <p className="text-lg font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <div className="p-3 rounded-xl bg-muted/60 border border-border/70">
+            <p className="text-lg font-semibold text-foreground">
               {loading ? "—" : faces.length}
             </p>
             <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
               {t("people.stats.faces")}
             </p>
           </div>
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06]">
-            <p className="text-lg font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <div className="p-3 rounded-xl bg-muted/60 border border-border/70">
+            <p className="text-lg font-semibold text-foreground">
               {loading ? "—" : clusters.length}
             </p>
             <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
@@ -237,9 +237,9 @@ export default function PeopleSection() {
 
         <div className="flex items-center justify-between gap-3 pt-1">
           <div className="flex items-start gap-2.5">
-            <HardDrive className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+            <HardDrive className="h-4 w-4 text-primary shrink-0 mt-0.5" />
             <div className="text-xs">
-              <p className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <p className="font-medium text-foreground">
                 {t("people.engineLabel")}
               </p>
               <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
@@ -252,7 +252,7 @@ export default function PeopleSection() {
               "text-[11px] font-medium px-2.5 py-0.5 rounded-full border shrink-0",
               supported
                 ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-700/40"
-                : "bg-slate-100 dark:bg-white/[0.06] text-[#444746] dark:text-[#C4C7C5] border-slate-200/80 dark:border-white/[0.08]",
+                : "bg-slate-100 dark:bg-white/[0.06] text-muted-foreground border-slate-200/80 dark:border-white/[0.08]",
             )}
           >
             {supported ? "0 KB" : t("people.unavailableBadge", "Unavailable")}
@@ -261,9 +261,9 @@ export default function PeopleSection() {
 
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <BatteryCharging className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0 mt-0.5" />
+            <BatteryCharging className="h-4 w-4 text-primary shrink-0 mt-0.5" />
             <div className="text-xs">
-              <p id="people-charging-label" className="font-medium text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <p id="people-charging-label" className="font-medium text-foreground">
                 {t("people.chargingOnly")}
               </p>
               <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
@@ -291,7 +291,7 @@ export default function PeopleSection() {
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 pt-3 border-t border-slate-200/80 dark:border-white/[0.06]">
+        <div className="flex flex-col gap-3 pt-3 border-t border-border/80">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">
               {!supported
@@ -338,7 +338,7 @@ export default function PeopleSection() {
           </div>
           {(scanning || (scanProgress && scanProgress.total > 0)) && (
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[#444746] dark:text-[#C4C7C5]">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   {scanning && <Loader2 className="h-3 w-3 animate-spin" />}
                   {scanProgress
@@ -360,15 +360,15 @@ export default function PeopleSection() {
       </div>
 
       {/* People clusters */}
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-4 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8]" />
-          <h4 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <Users className="h-4 w-4 text-primary" />
+          <h4 className="text-sm font-semibold text-foreground">
             {t("people.clustersTitle")}
           </h4>
         </div>
         {clusters.length === 0 ? (
-          <p className="text-xs text-[#747775] dark:text-[#8E918F] italic">{t("people.clustersEmpty")}</p>
+          <p className="text-xs text-muted-foreground italic">{t("people.clustersEmpty")}</p>
         ) : (
           <ul className="space-y-2">
             {clusters.map((cluster) => {
@@ -378,7 +378,7 @@ export default function PeopleSection() {
               return (
                 <li
                   key={cluster.id}
-                  className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06]"
+                  className="flex items-center gap-3 p-2.5 rounded-xl bg-muted/60 border border-border/70"
                 >
                   {cover?.faceCrop ? (
                     <img
@@ -388,7 +388,7 @@ export default function PeopleSection() {
                     />
                   ) : (
                     <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 flex items-center justify-center shrink-0">
-                      <Users className="h-4 w-4 text-[#0B57D0] dark:text-[#8ab4f8]" />
+                      <Users className="h-4 w-4 text-primary" />
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
@@ -412,7 +412,7 @@ export default function PeopleSection() {
                       </div>
                     ) : (
                       <>
-                        <p className="text-xs font-medium text-[#1F1F1F] dark:text-[#E3E3E3] truncate">
+                        <p className="text-xs font-medium text-foreground truncate">
                           {cluster.name || t("people.unnamed")}
                         </p>
                         <p className="text-[11px] text-[#747775] dark:text-[#9aa0a6]">

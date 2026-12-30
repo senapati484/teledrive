@@ -65,14 +65,14 @@ function SettingsSwitch({
       disabled={disabled}
       onClick={onToggle}
       className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0c0d0f] disabled:opacity-60 disabled:cursor-not-allowed",
-        checked ? "bg-[#0B57D0]" : "bg-slate-300 dark:bg-white/20",
+        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out before:content-[''] before:absolute before:-inset-2 sm:before:hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:opacity-60 disabled:cursor-not-allowed",
+        checked ? "bg-primary" : "bg-slate-300 dark:bg-white/20",
       )}
     >
       <span
         className={cn(
           "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out",
-          checked ? "translate-x-5" : "translate-x-0",
+          checked ? "translate-x-5 dark:bg-[#003258]" : "translate-x-0",
         )}
       />
     </button>
@@ -355,23 +355,23 @@ export default function GeneralSection() {
   return (
     <div className="space-y-6 select-none">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3] flex items-center gap-2">
-          <SlidersHorizontal className="h-5 w-5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+        <h2 className="text-xl font-semibold tracking-tight text-foreground flex items-center gap-2">
+          <SlidersHorizontal className="h-5 w-5 text-primary" />
           <span>{t("general.title", "General")}</span>
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {descriptionText}
         </p>
       </div>
 
       {/* Desktop Startup & Tray Card */}
       {showDesktopStartup && (
-        <div className="p-4 sm:p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+        <div className="p-4 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">
           <div>
-            <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <h3 className="text-sm font-semibold text-foreground">
               {t("general.startup.title", "Startup & System Tray")}
             </h3>
-            <p className="text-xs text-[#747775] dark:text-[#8E918F] mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               {t(
                 "general.startup.description",
                 "Control login autostart and background tray behavior independently.",
@@ -383,7 +383,7 @@ export default function GeneralSection() {
             {/* Launch at login */}
             <div className="pb-4 flex items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">
+                <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
                   <Power className="h-4.5 w-4.5" />
                 </div>
                 <div className="space-y-0.5">
@@ -456,15 +456,15 @@ export default function GeneralSection() {
 
       {/* Android Background Execution & Battery Card */}
       {isAndroid && (
-        <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.08] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+        <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">
           <div>
-            <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+            <h3 className="text-sm font-semibold text-foreground">
               {t(
                 "general.android.cardTitle",
                 "Background Transfers & Battery",
               )}
             </h3>
-            <p className="text-xs text-[#747775] dark:text-[#8E918F] mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               {t(
                 "general.android.cardDescription",
                 "Android may pause network transfers when switching apps or locking the screen unless unrestricted battery mode is enabled.",
@@ -543,7 +543,7 @@ export default function GeneralSection() {
                   className={cn(
                     "h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5",
                     androidNotificationsAllowed
-                      ? "bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8]"
+                      ? "bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary"
                       : "bg-amber-500/15 text-amber-600 dark:text-amber-400",
                   )}
                 >
@@ -590,11 +590,11 @@ export default function GeneralSection() {
       )}
 
       {/* Cross-OS Native Notifications Card */}
-      <div className="p-5 sm:p-6 border border-slate-200/90 dark:border-white/[0.06] rounded-2xl bg-white dark:bg-[#0c0d0f] shadow-xs space-y-5">
+      <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <h3 className="text-sm font-semibold text-foreground">
                 {t("general.notifications.title", "System Notifications")}
               </h3>
               <span
@@ -622,7 +622,7 @@ export default function GeneralSection() {
                         )}
               </span>
             </div>
-            <p className="text-xs text-[#747775] dark:text-[#8E918F] mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               {t(
                 "general.notifications.description",
                 "Receive native OS notifications across Windows, macOS, Linux, Android, and iOS when transfers or backups finish.",
@@ -664,7 +664,7 @@ export default function GeneralSection() {
         <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
           <div className="pb-4 flex items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0">
-              <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0 mt-0.5">
+              <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
                 <Bell className="h-4.5 w-4.5" />
               </div>
               <div className="space-y-0.5">
@@ -739,7 +739,7 @@ export default function GeneralSection() {
 
       {/* Info Callout */}
       {isAndroid ? (
-        <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+        <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed">
           <Trans
             t={t}
             i18nKey="general.android.callout"
@@ -748,7 +748,7 @@ export default function GeneralSection() {
           />
         </div>
       ) : showDesktopStartup ? (
-        <div className="p-4 rounded-2xl bg-[#F0F4F9] dark:bg-[#060709] border border-slate-200/60 dark:border-white/[0.06] text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+        <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed">
           <Trans
             t={t}
             i18nKey="general.callout"

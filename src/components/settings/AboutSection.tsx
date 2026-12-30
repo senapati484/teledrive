@@ -114,31 +114,31 @@ export default function AboutSection() {
   return (
     <div className="space-y-6 select-none">
       <div className="space-y-1">
-        <h2 className="text-xl font-semibold tracking-tight text-[#1F1F1F] dark:text-[#E3E3E3]">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">
           {t("about.title")}
         </h2>
-        <p className="text-sm text-[#444746] dark:text-[#C4C7C5]">
+        <p className="text-sm text-muted-foreground">
           {t("about.description")}
         </p>
       </div>
 
-      <div className="p-4 sm:p-6 bg-white dark:bg-[#0c0d0f] border border-slate-200/90 dark:border-white/[0.06] rounded-2xl space-y-5 shadow-xs">
+      <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-5 shadow-xs">
         {/* App identity row */}
         <div className="flex items-center gap-3.5">
           <img
             src="/teledrive.png"
             alt={t("about.logoAlt")}
-            className="h-12 w-12 object-contain rounded-xl shrink-0 border border-slate-200/80 dark:border-white/[0.06] p-1.5 bg-white dark:bg-[#060709]"
+            className="h-12 w-12 object-contain rounded-xl shrink-0 border border-border/80 p-1.5 bg-white dark:bg-muted/50"
           />
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <h4 className="text-base font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+              <h4 className="text-base font-semibold text-foreground">
                 TeleDrive
               </h4>
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent("teledrive:show-whats-new"))}
-                className="inline-flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/40 text-[#0B57D0] dark:text-[#8ab4f8] border border-blue-200/60 dark:border-blue-800/60 font-mono text-xs px-2.5 py-0.5 rounded-full font-medium hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/40 text-primary border border-blue-200/60 dark:border-blue-800/60 font-mono text-xs px-2.5 py-0.5 rounded-full font-medium hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors cursor-pointer"
                 aria-label="View What's New"
                 title="View What's New"
               >
@@ -146,13 +146,13 @@ export default function AboutSection() {
                 <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400 shrink-0" />
               </button>
             </div>
-            <p className="text-xs text-[#747775] dark:text-[#8E918F]">
+            <p className="text-xs text-muted-foreground">
               {t("about.tagline")}
             </p>
           </div>
         </div>
 
-        <p className="text-xs text-[#444746] dark:text-[#C4C7C5] leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {t("about.summary")}
         </p>
 
@@ -176,7 +176,7 @@ export default function AboutSection() {
             onClick={() => handleOpenLink(LINKS.issues)}
             className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
-            <Bug className="h-3.5 w-3.5 text-[#444746] dark:text-[#C4C7C5] shrink-0" />
+            <Bug className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
             <span className="truncate">{t("about.reportIssue")}</span>
           </Button>
 
@@ -220,13 +220,13 @@ export default function AboutSection() {
             onClick={() => handleOpenLink(LINKS.website)}
             className="w-full rounded-lg text-xs font-medium gap-2 border border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5 justify-center"
           >
-            <Globe className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8] shrink-0" />
+            <Globe className="h-3.5 w-3.5 text-primary shrink-0" />
             <span className="truncate">{t("about.website")}</span>
           </Button>
         </div>
 
-        <div className="pt-4 border-t border-slate-200/80 dark:border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-xs text-[#747775] dark:text-[#8E918F]">
+        <div className="pt-4 border-t border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-muted-foreground">
             {t("about.architecture")}
           </div>
           <Button
@@ -241,10 +241,10 @@ export default function AboutSection() {
       </div>
 
       {/* Disclaimer */}
-      <div className="flex gap-3.5 p-4 rounded-2xl bg-slate-50 dark:bg-[#060709] border border-slate-200/70 dark:border-white/[0.06] text-[#444746] dark:text-[#C4C7C5]">
-        <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+      <div className="flex gap-3.5 p-4 rounded-2xl bg-muted/60 border border-border/70 text-muted-foreground">
+        <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 text-primary" />
         <div className="space-y-1 text-xs leading-relaxed">
-          <h5 className="font-semibold text-[#1F1F1F] dark:text-[#E3E3E3]">
+          <h5 className="font-semibold text-foreground">
             {t("about.disclaimer.title")}
           </h5>
           <p>
