@@ -3,10 +3,12 @@ import { listen } from "@tauri-apps/api/event";
 import { open as tauriOpenDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowCounterClockwise,
+  ArrowsClockwise,
   ArrowSquareOut,
   FolderOpen,
   FolderSimple,
   Info,
+  Warning as AlertTriangle,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -29,6 +31,10 @@ import {
   type SyncFolderConfig,
   type SyncFolderDirection,
 } from "@/lib/sync/syncFolder";
+import {
+  requestSyncFolderPass,
+  useSyncFolderStore,
+} from "@/lib/sync/syncFolderEngine";
 
 export default function SyncFolderCard() {
   const { t } = useTranslation("settings");
@@ -41,6 +47,14 @@ export default function SyncFolderCard() {
   const [isLoading, setIsLoading] = useState(supported);
   const [isBusy, setIsBusy] = useState(false);
   const [recentEventsCount, setRecentEventsCount] = useState(0);
+
+  const syncing = useSyncFolderStore((s) => s.syncing);
+  const currentFile = useSyncFolderStore((s) => s.currentFile);
+  const lastSyncAt = useSyncFolderStore((s) => s.lastSyncAt);
+  const lastError = useSyncFolderStore((s) => s.lastError);
+  const uploadedCount = useSyncFolderStore((s) => s.uploadedCount);
+  const downloadedCount = useSyncFolderStore((s) => s.downloadedCount);
+  const conflictCount = useSyncFolderStore((s) => s.conflictCount);
 
   const persistConfig = useCallback((next: SyncFolderConfig) => {
     setConfig(next);
@@ -124,13 +138,16 @@ export default function SyncFolderCard() {
         setWatching(status.watching);
         setRecentEventsCount(0);
         persistConfig({ ...config, enabled: true, folderPath: resolved });
+        useSyncFolderStore.getState().setState({ watching: status.watching });
         toast.success(
           t("syncFolder.toasts.started", "Watching {{path}}", { path: resolved })
         );
+        void requestSyncFolderPass();
       } else {
         const status = await stopSyncFolderWatch();
         setWatching(status.watching);
         persistConfig({ ...config, enabled: false });
+        useSyncFolderStore.getState().setState({ watching: false });
         toast.success(t("syncFolder.toasts.stopped", "Local folder watcher stopped."));
       }
     } catch (err) {
@@ -226,6 +243,15 @@ export default function SyncFolderCard() {
     persistConfig({ ...config, direction });
   };
 
+  const handleSyncNow = () => {
+    if (!supported || !config.enabled || syncing) return;
+    void requestSyncFolderPass();
+  };
+
+  const formattedLastSync = lastSyncAt
+    ? new Date(lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
+
   return (
     <div className="p-4 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">
       <div className="flex items-center justify-between gap-4">
@@ -241,25 +267,31 @@ export default function SyncFolderCard() {
               <span
                 className={cn(
                   "inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full",
-                  watching
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                    : "bg-muted text-muted-foreground"
+                  syncing
+                    ? "bg-accent text-accent-foreground"
+                    : watching
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-muted text-muted-foreground"
                 )}
               >
                 <span
                   aria-hidden="true"
                   className={cn(
                     "h-1.5 w-1.5 rounded-full",
-                    watching
-                      ? "bg-emerald-600 dark:bg-emerald-400"
-                      : "bg-slate-400 dark:bg-slate-500"
+                    syncing
+                      ? "bg-primary animate-pulse"
+                      : watching
+                        ? "bg-emerald-600 dark:bg-emerald-400"
+                        : "bg-slate-400 dark:bg-slate-500"
                   )}
                 />
-                {watching
-                  ? t("syncFolder.status.watching", "Watching")
-                  : t("syncFolder.status.stopped", "Stopped")}
+                {syncing
+                  ? t("syncFolder.status.syncing", "Syncing…")
+                  : watching
+                    ? t("syncFolder.status.active", "Sync active")
+                    : t("syncFolder.status.stopped", "Stopped")}
               </span>
-              {watching && recentEventsCount > 0 && (
+              {!syncing && recentEventsCount > 0 && watching && (
                 <span className="inline-flex items-center text-[11px] font-medium px-2 py-0.5 rounded-full bg-accent text-accent-foreground tabular-nums">
                   {t("syncFolder.status.changesDetected", "{{count}} detected", {
                     count: recentEventsCount,
@@ -270,7 +302,7 @@ export default function SyncFolderCard() {
             <p className="text-xs text-muted-foreground leading-relaxed">
               {t(
                 "syncFolder.description",
-                "Zero-driver folder integration using your OS file watcher. Works on macOS, Windows, and Linux without paid certificates or kernel drivers."
+                "Zero-driver folder sync between your OS file manager and Telegram. Works on macOS, Windows, and Linux without paid certificates or kernel drivers."
               )}
             </p>
           </div>
@@ -382,27 +414,88 @@ export default function SyncFolderCard() {
           })}
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!supported || !effectivePath || isBusy}
-          onClick={() => void handleRevealFolder()}
-          className="h-10 sm:h-9 px-4 rounded-full text-xs font-semibold gap-2 cursor-pointer"
-        >
-          <ArrowSquareOut weight="duotone" className="h-4 w-4" />
-          {t("syncFolder.actions.openInOs", "Open in {{manager}}", {
-            manager: fileManagerLabel,
-          })}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!supported || !config.enabled || syncing || isBusy}
+            onClick={handleSyncNow}
+            className="h-10 sm:h-9 px-3.5 rounded-full text-xs font-semibold gap-1.5 cursor-pointer"
+          >
+            <ArrowsClockwise
+              weight="bold"
+              className={cn("h-3.5 w-3.5", syncing && "animate-spin")}
+            />
+            {syncing
+              ? t("syncFolder.actions.syncing", "Syncing…")
+              : t("syncFolder.actions.syncNow", "Sync now")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!supported || !effectivePath || isBusy}
+            onClick={() => void handleRevealFolder()}
+            className="h-10 sm:h-9 px-4 rounded-full text-xs font-semibold gap-2 cursor-pointer"
+          >
+            <ArrowSquareOut weight="duotone" className="h-4 w-4" />
+            {t("syncFolder.actions.openInOs", "Open in {{manager}}", {
+              manager: fileManagerLabel,
+            })}
+          </Button>
+        </div>
       </div>
 
-      {/* Honest Phase Notice */}
+      {/* Live Transfer Telemetry */}
+      {(syncing || formattedLastSync || uploadedCount > 0 || downloadedCount > 0 || conflictCount > 0) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground tabular-nums pt-1">
+          {syncing && currentFile ? (
+            <span className="text-foreground font-medium truncate max-w-full">
+              {t("syncFolder.telemetry.current", "Transferring: {{name}}", { name: currentFile })}
+            </span>
+          ) : (
+            <>
+              {formattedLastSync && (
+                <span>
+                  {t("syncFolder.telemetry.lastSync", "Last synced at {{time}}", {
+                    time: formattedLastSync,
+                  })}
+                </span>
+              )}
+              <span>
+                {t("syncFolder.telemetry.counts", "{{up}} uploaded · {{down}} downloaded", {
+                  up: uploadedCount,
+                  down: downloadedCount,
+                })}
+              </span>
+              {conflictCount > 0 && (
+                <span className="text-amber-700 dark:text-amber-300 font-medium">
+                  {t("syncFolder.telemetry.conflicts", "{{count}} conflict copy kept", {
+                    count: conflictCount,
+                  })}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {lastError && (
+        <div
+          role="alert"
+          className="select-text flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300"
+        >
+          <AlertTriangle weight="duotone" className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>{lastError}</span>
+        </div>
+      )}
+
+      {/* Safety Notice */}
       <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-muted/60 px-3.5 py-2.5 text-xs text-muted-foreground leading-relaxed">
         <Info weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
         <span>
           {t(
-            "syncFolder.foundationNote",
-            "Foundation ready: folder setup, live OS change watching, and conflict-safe path helpers are active. Automatic background file upload and download between this folder and Telegram is queued for the next release."
+            "syncFolder.safetyNote",
+            "Non-destructive sync is active: new and edited files transfer automatically, and simultaneous edits keep both copies with a conflict suffix. Deletions are intentionally not auto-propagated yet for safety."
           )}
         </span>
       </div>

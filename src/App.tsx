@@ -27,6 +27,7 @@ const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const AuthPage = lazy(() => import("./pages/AuthPage"));
 const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 const RemoteSyncOrchestrator = lazy(() => import("./components/RemoteSyncOrchestrator"));
+const SyncFolderOrchestrator = lazy(() => import("./components/SyncFolderOrchestrator"));
 const TransferNotificationOrchestrator = lazy(() => import("./components/TransferNotificationOrchestrator"));
 const StarPromptDialog = lazy(() => import("./components/support/StarPromptDialog"));
 const WhatsNewDialog = lazy(() => import("./components/support/WhatsNewDialog"));
@@ -305,6 +306,7 @@ function App() {
           that runs only while authenticated + bootstrapped. */}
       <Suspense fallback={null}>
         <RemoteSyncOrchestrator />
+        <SyncFolderOrchestrator />
         <TransferNotificationOrchestrator />
       </Suspense>
       {/* Support & update dialogs */}
