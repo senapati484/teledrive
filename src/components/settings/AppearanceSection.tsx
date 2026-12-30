@@ -84,7 +84,7 @@ export default function AppearanceSection() {
                 type="button"
                 aria-pressed={isSelected}
                 className={cn(
-                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-all duration-200 cursor-pointer relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                  "p-4 rounded-xl flex flex-col items-start gap-3 border text-left transition-[background-color,border-color,box-shadow] duration-200 cursor-pointer relative group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   isSelected
                     ? "bg-accent/30 border-primary shadow-xs"
                     : "bg-muted/60 border-border/80 hover:border-slate-300 dark:hover:border-white/[0.1] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04]"
@@ -120,7 +120,7 @@ export default function AppearanceSection() {
                   </div>
 
                   <div className={cn(
-                    "h-4 w-4 rounded-full flex items-center justify-center transition-all",
+                    "h-4 w-4 rounded-full flex items-center justify-center transition-[background-color,border-color]",
                     isSelected ? "bg-primary text-primary-foreground" : "border border-slate-300 dark:border-white/[0.1]"
                   )}>
                     {isSelected && <Check weight="bold" className="h-2.5 w-2.5" />}

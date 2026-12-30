@@ -194,7 +194,7 @@ export default function WhatsNewDialog() {
             return (
               <div
                 key={i}
-                className="group relative flex items-start gap-3.5 p-2.5 sm:p-3 rounded-2xl transition-all duration-150 hover:bg-slate-50/90 dark:hover:bg-white/[0.04]"
+                className="group relative flex items-start gap-3.5 p-2.5 sm:p-3 rounded-2xl transition-colors duration-150 hover:bg-muted/70"
               >
                 <div
                   className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-105 shadow-2xs ${conf.containerClass}`}
@@ -222,7 +222,7 @@ export default function WhatsNewDialog() {
             <button
               type="button"
               onClick={handleStar}
-              className="w-full sm:flex-1 h-9.5 px-4 flex items-center justify-center gap-2 rounded-lg border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
+              className="w-full sm:flex-1 h-9.5 px-4 flex items-center justify-center gap-2 rounded-lg border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-[transform,background-color,border-color] cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
             >
               <Star weight="fill" className="h-3.5 w-3.5 text-amber-500 shrink-0" />
               <span className="truncate">{starButtonText || "Star on GitHub"}</span>
@@ -231,7 +231,7 @@ export default function WhatsNewDialog() {
 
           <Button
             onClick={dismiss}
-            className="w-full sm:flex-1 h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-all cursor-pointer border-0"
+            className="w-full sm:flex-1 h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-[transform,background-color] cursor-pointer border-0"
           >
             {t("whatsNew.close")}
           </Button>

@@ -306,14 +306,14 @@ export function UploadProgressPanel() {
       aria-label={t("transfers.panelLabel", "File transfers")}
       aria-live="polite"
       className={cn(
-        "fixed z-50 flex flex-col bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
+        "fixed z-50 flex flex-col bg-card border border-border shadow-2xl rounded-2xl overflow-hidden transition-[transform,opacity,height,box-shadow] duration-300 transform select-none",
         isMinimized
           ? "bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-12 left-3 right-3 md:left-auto md:right-6 md:w-88"
           : "bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-[min(22rem,calc(100dvh-10rem))] md:h-[min(24rem,calc(100dvh-6rem))] left-3 right-3 md:left-auto md:right-6 md:w-88"
       )}
     >
       <div
-        className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 sm:py-3 bg-[#f0f4f9] dark:bg-white/[0.04] text-[#1f1f1f] dark:text-[#e3e3e3] select-none cursor-pointer border-b border-slate-200/80 dark:border-white/[0.06]"
+        className="flex items-center justify-between px-3.5 sm:px-4 py-2.5 sm:py-3 bg-muted text-foreground select-none cursor-pointer border-b border-border/80"
         onClick={() => setIsMinimized(!isMinimized)}
       >
         <div className="flex items-center gap-2.5 min-w-0">
@@ -422,7 +422,7 @@ export function UploadProgressPanel() {
       </div>
 
       {!isMinimized && (
-        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.04] bg-white dark:bg-[#0e1015]">
+        <div className="flex flex-col flex-1 min-h-0 overflow-y-auto divide-y divide-border/50 bg-card">
           {isAndroid && !androidBatteryUnrestricted && activeCount > 0 && (
             <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-amber-50/90 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200">
               <span className="truncate">
@@ -453,7 +453,7 @@ export function UploadProgressPanel() {
             return (
               <div
                 key={item.id}
-                className="relative flex flex-col gap-1.5 p-3.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
+                className="relative flex flex-col gap-1.5 p-3.5 hover:bg-muted/60 transition-colors"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -683,7 +683,7 @@ export function UploadProgressPanel() {
                   return (
                     <div
                       key={item.id}
-                      className="relative flex flex-col gap-1.5 p-3.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
+                      className="relative flex flex-col gap-1.5 p-3.5 hover:bg-muted/60 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -880,7 +880,7 @@ export function UploadProgressPanel() {
               {(showHistory ? historyEntries : interruptedEntries).slice(0, 20).map((entry) => (
                 <div
                   key={entry.id}
-                  className="flex flex-col gap-1 px-3.5 py-2.5 hover:bg-[#f0f4f9]/50 dark:hover:bg-[#1f2124]/50 transition-colors"
+                  className="flex flex-col gap-1 px-3.5 py-2.5 hover:bg-muted/60 transition-colors"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
