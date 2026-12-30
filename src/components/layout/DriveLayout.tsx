@@ -3,6 +3,8 @@ import { logger } from "@/lib/logger";
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Home,
+  Images,
   HardDrive,
   Clock,
   Star,
@@ -22,6 +24,8 @@ import {
   FolderUp,
 } from "lucide-react";
 import { DriveSidebar } from "./DriveSidebar";
+import { MobileBottomNav } from "./MobileBottomNav";
+import { computeStorageBreakdown } from "@/lib/files/storageBreakdown";
 import { NewActionButton } from "./NewActionButton";
 import { useAuthStore } from "@/stores/authStore";
 import { formatAccountInitials, formatAccountLabel } from "@/lib/telegram/accounts";
@@ -798,6 +802,8 @@ export default function DriveLayout() {
     };
   }, [files]);
 
+  const storageBreakdown = useMemo(() => computeStorageBreakdown(files), [files]);
+
   const navItems = useMemo(() => {
     const items: Array<{
       label: string;
@@ -806,11 +812,13 @@ export default function DriveLayout() {
       badge: number | null;
       dropTarget: string | null;
     }> = [
-      { label: t("nav.myDrive"),  icon: HardDrive, path: "/drive/my-drive",  badge: totalCount, dropTarget: "nav:/drive/my-drive" },
-      { label: t("nav.recent"),   icon: Clock,      path: "/drive/recent", dropTarget: null, badge: null },
-      { label: t("nav.starred"),  icon: Star,       path: "/drive/starred",   badge: starredCount, dropTarget: "nav:/drive/starred" },
-      { label: t("nav.archived"), icon: Archive,    path: "/drive/archived",  badge: archivedCount, dropTarget: "nav:/drive/archived" },
-      { label: t("nav.trash"),    icon: Trash2,     path: "/drive/trash",     badge: trashCount, dropTarget: "nav:/drive/trash" },
+      { label: t("nav.home", "Home"),      icon: Home,      path: "/drive/home",      badge: null, dropTarget: null },
+      { label: t("nav.myDrive"),           icon: HardDrive, path: "/drive/my-drive",  badge: totalCount, dropTarget: "nav:/drive/my-drive" },
+      { label: t("nav.gallery", "Gallery"), icon: Images,   path: "/drive/gallery",   badge: null, dropTarget: null },
+      { label: t("nav.recent"),            icon: Clock,     path: "/drive/recent",    badge: null, dropTarget: null },
+      { label: t("nav.starred"),           icon: Star,      path: "/drive/starred",   badge: starredCount, dropTarget: "nav:/drive/starred" },
+      { label: t("nav.archived"),          icon: Archive,   path: "/drive/archived",  badge: archivedCount, dropTarget: "nav:/drive/archived" },
+      { label: t("nav.trash"),             icon: Trash2,    path: "/drive/trash",     badge: trashCount, dropTarget: "nav:/drive/trash" },
     ];
     // Device-backup entry is Pro-only — fully hidden for FREE users
     // (per the project decision: Pro features are not visible in the
@@ -827,21 +835,6 @@ export default function DriveLayout() {
     return items;
   }, [archivedCount, starredCount, totalCount, trashCount, backupCount, isPro, t]);
 
-  const mobileNavTabs = useMemo(() => {
-    const tabs = [
-      { label: t("nav.myDrive"), icon: HardDrive, path: "/drive/my-drive" },
-    ];
-    if (isPro) {
-      tabs.push({ label: t("nav.backups"), icon: Shield, path: "/drive/backups" });
-    }
-    tabs.push(
-      { label: t("nav.starred"), icon: Star, path: "/drive/starred" },
-      { label: t("nav.recent"), icon: Clock, path: "/drive/recent" },
-      { label: t("nav.settings"), icon: Settings, path: "/settings" },
-    );
-    return tabs;
-  }, [isPro, t]);
-
   // Derive the current page label for the mobile header title
   const currentPageTitle = useMemo(() => {
     const path = location.pathname;
@@ -849,6 +842,8 @@ export default function DriveLayout() {
       const parts = path.split("/").filter(Boolean);
       return safeDecodeURIComponent(parts[parts.length - 1] || t("nav.myDrive"));
     }
+    if (path === "/drive/home") return t("nav.home", "Home");
+    if (path === "/drive/gallery") return t("nav.gallery", "Gallery");
     if (path === "/drive/my-drive") return t("nav.myDrive");
     if (path === "/drive/starred") return t("nav.starred");
     if (path === "/drive/recent") return t("nav.recent");
@@ -985,6 +980,7 @@ export default function DriveLayout() {
                     <DriveSidebar
                       navItems={navItems}
                       formattedUsedSize={formattedUsedSize}
+                      storageBreakdown={storageBreakdown}
                       isMobile={isMobile}
                       isTouchInput={isTouchInput}
                       setSidebarOpen={setSidebarOpen}
@@ -1050,7 +1046,7 @@ export default function DriveLayout() {
         /* Desktop & Tablet Topbar */
         <header className="relative z-40 grid grid-cols-[minmax(var(--sidebar-width),1fr)_minmax(0,42rem)_minmax(var(--sidebar-width),1fr)] items-center gap-3 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] shrink-0 bg-background border-b md:border-b-0 border-slate-200/60 dark:border-white/[0.08] select-none">
           <div className="px-4 flex items-center min-w-0">
-            <Link to="/drive/my-drive" className="flex items-center gap-2.5 group shrink-0">
+            <Link to="/drive/home" className="flex items-center gap-2.5 group shrink-0">
               <img
                 src="/teledrive.png"
                 alt={t("logoAlt")}
@@ -1139,6 +1135,7 @@ export default function DriveLayout() {
             <DriveSidebar
               navItems={navItems}
               formattedUsedSize={formattedUsedSize}
+              storageBreakdown={storageBreakdown}
               isMobile={isMobile}
               isTouchInput={isTouchInput}
               setSidebarOpen={setSidebarOpen}
@@ -1185,42 +1182,8 @@ export default function DriveLayout() {
         </main>
       </div>
 
-      {/* Bottom Nav (Mobile): Material You 3 Google Drive pattern */}
-      {isMobile && (
-        <nav className="fixed bottom-0 left-0 right-0 h-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px))] border-t border-slate-200/80 dark:border-white/[0.08] bg-background flex items-center justify-around z-40 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] pb-[var(--safe-area-bottom,0px)] pt-0.5 sm:pt-1 select-none">
-          {mobileNavTabs.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              location.pathname === item.path ||
-              (item.path === "/drive/my-drive" && location.pathname.startsWith("/drive/folder/")) ||
-              (item.path === "/drive/backups" && location.pathname.startsWith("/drive/backups"));
-            return (
-              <Link
-                key={item.label}
-                to={item.path}
-                className={cn(
-                  "flex flex-col items-center justify-center flex-1 max-w-[76px] min-w-0 h-full transition-colors cursor-pointer",
-                  isActive
-                    ? "text-[#0b57d0] dark:text-[#a8c7fa] font-semibold"
-                    : "text-[#444746] dark:text-[#c4c7c5]"
-                )}
-              >
-                <div
-                  className={cn(
-                    "px-2.5 sm:px-4.5 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
-                    isActive && "bg-[#c2e7ff] dark:bg-[#004a77]"
-                  )}
-                >
-                  <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
-                </div>
-                <span className="text-[11px] font-medium tracking-tight truncate max-w-[68px] text-center">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
-        </nav>
-      )}
+      {/* Bottom Nav (Mobile): Shared 4-destination Material 3 bar */}
+      {isMobile && <MobileBottomNav />}
       <FilePreviewModal
         file={previewFile}
         initialEditMode={previewInitialEditMode}
@@ -1329,6 +1292,7 @@ export default function DriveLayout() {
             <DriveSidebar
               navItems={navItems}
               formattedUsedSize={formattedUsedSize}
+              storageBreakdown={storageBreakdown}
               isMobile={isMobile}
               isTouchInput={isTouchInput}
               setSidebarOpen={setSidebarOpen}

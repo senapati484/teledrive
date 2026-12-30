@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { logger } from "@/lib/logger";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ArrowLeft, ChevronRight, Smartphone, Eye, HardDrive, Info, Shield, Languages, Lock, SlidersHorizontal, Globe, Users, Cloud } from "lucide-react";
@@ -28,50 +28,83 @@ import PeopleSection from "@/components/settings/PeopleSection";
 import SecuritySection from "@/components/settings/SecuritySection";
 import AboutSection from "@/components/settings/AboutSection";
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
+import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
 
 type SectionType = "account" | "backup" | "people" | "security" | "general" | "network" | "webdav" | "appearance" | "language" | "storage" | "about";
 
 export default function SettingsPage() {
   const { t } = useTranslation("settings");
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { isCompact: isMobile, isTouchInput } = useViewportLayout();
-  const rowHeightClass = isMobile || isTouchInput ? "h-12 md:h-11" : "h-12 md:h-10";
+  const rowHeightClass = isMobile || isTouchInput ? "min-h-[60px] py-2.5 md:min-h-0 md:py-0 md:h-11" : "min-h-[60px] py-2.5 md:min-h-0 md:py-0 md:h-10";
 
-  // Default active section is Telegram Account
-  const [activeSection, setActiveSection] = useState<SectionType>("account");
+  const requestedSection = searchParams.get("section") as SectionType | null;
+  const validSections: SectionType[] = [
+    "account",
+    "backup",
+    "people",
+    "security",
+    "general",
+    "network",
+    "webdav",
+    "appearance",
+    "language",
+    "storage",
+    "about",
+  ];
+  const initialSection: SectionType =
+    requestedSection && validSections.includes(requestedSection)
+      ? requestedSection
+      : "account";
+
+  // Default active section respects ?section=<id> deep-links from Home
+  const [activeSection, setActiveSection] = useState<SectionType>(initialSection);
 
   // For mobile navigation flow: nav list -> tap -> shows content screen with a back button to nav list
-  const [mobileShowContent, setMobileShowContent] = useState(false);
+  const [mobileShowContent, setMobileShowContent] = useState(
+    Boolean(requestedSection && validSections.includes(requestedSection))
+  );
 
   const sections = [
     {
       id: "account" as const,
       label: t("nav.account"),
+      subtitle: t("navSub.account", "Telegram session, sync, accounts"),
       icon: Smartphone,
+      badgeClass: "bg-[#edf2fc] text-[#0b57d0] dark:bg-[#004a77]/45 dark:text-[#a8c7fa]",
       component: TelegramAccountSection,
     },
     {
       id: "backup" as const,
       label: t("nav.backup"),
+      subtitle: t("navSub.backup", "Folders, schedule, rules"),
       icon: Shield,
+      badgeClass: "bg-[#e6f4ea] text-[#137333] dark:bg-[#163a28] dark:text-[#81c995]",
       component: BackupSection,
     },
     {
       id: "people" as const,
       label: t("nav.people", "People (Local)"),
+      subtitle: t("navSub.people", "On-device face grouping"),
       icon: Users,
+      badgeClass: "bg-[#f3e8fd] text-[#7c3aed] dark:bg-[#2a1d45] dark:text-[#c4b5fd]",
       component: PeopleSection,
     },
     {
       id: "security" as const,
       label: t("nav.security", "Security & App Lock"),
+      subtitle: t("navSub.security", "App lock, biometrics, encryption"),
       icon: Lock,
+      badgeClass: "bg-[#fef7e0] text-[#b45309] dark:bg-[#3a2e12] dark:text-[#fdd663]",
       component: SecuritySection,
     },
     {
       id: "general" as const,
       label: t("nav.general", "General"),
+      subtitle: t("navSub.general", "Notifications, transfers, startup"),
       icon: SlidersHorizontal,
+      badgeClass: "bg-[#f0f4f9] text-[#444746] dark:bg-white/[0.07] dark:text-[#c4c7c5]",
       component: GeneralSection,
     },
     ...(isProxySupported()
@@ -79,7 +112,9 @@ export default function SettingsPage() {
           {
             id: "network" as const,
             label: t("nav.network", "Network & Proxy"),
+            subtitle: t("navSub.network", "MTProxy, SOCKS5, routing"),
             icon: Globe,
+            badgeClass: "bg-[#edf2fc] text-[#0b57d0] dark:bg-[#004a77]/45 dark:text-[#a8c7fa]",
             component: NetworkSection,
           },
         ]
@@ -89,7 +124,9 @@ export default function SettingsPage() {
           {
             id: "webdav" as const,
             label: t("nav.webdav", "Network Drive"),
+            subtitle: t("navSub.webdav", "Mount local WebDAV drive"),
             icon: Cloud,
+            badgeClass: "bg-[#e8f0fe] text-[#0b57d0] dark:bg-[#004a77]/45 dark:text-[#a8c7fa]",
             component: WebdavSection,
           },
         ]
@@ -97,25 +134,33 @@ export default function SettingsPage() {
     {
       id: "appearance" as const,
       label: t("nav.appearance"),
+      subtitle: t("navSub.appearance", "Theme, dark mode, layout"),
       icon: Eye,
+      badgeClass: "bg-[#f3e8fd] text-[#7c3aed] dark:bg-[#2a1d45] dark:text-[#c4b5fd]",
       component: AppearanceSection,
     },
     {
       id: "language" as const,
       label: t("nav.language"),
+      subtitle: t("navSub.language", "11 built-in app languages"),
       icon: Languages,
+      badgeClass: "bg-[#f0f4f9] text-[#444746] dark:bg-white/[0.07] dark:text-[#c4c7c5]",
       component: LanguageSection,
     },
     {
       id: "storage" as const,
       label: t("nav.storage"),
+      subtitle: t("navSub.storage", "Cache, recalculation, usage"),
       icon: HardDrive,
+      badgeClass: "bg-[#e6f4ea] text-[#137333] dark:bg-[#163a28] dark:text-[#81c995]",
       component: StorageSection,
     },
     {
       id: "about" as const,
       label: t("nav.about"),
+      subtitle: t("navSub.about", "Version, updates, license"),
       icon: Info,
+      badgeClass: "bg-[#f0f4f9] text-[#444746] dark:bg-white/[0.07] dark:text-[#c4c7c5]",
       component: AboutSection,
     },
   ];
@@ -174,7 +219,7 @@ export default function SettingsPage() {
             if (isMobile && mobileShowContent) {
               setMobileShowContent(false);
             } else {
-              navigate("/drive/my-drive");
+              navigate("/drive/home");
             }
           }}
           aria-label={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
@@ -196,8 +241,14 @@ export default function SettingsPage() {
       <div className="flex-1 flex overflow-hidden">
         {/* Desktop Split View: Nav List */}
         {(!isMobile || !mobileShowContent) && (
-          <aside className="w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between">
-            <div className="space-y-1">
+          <aside
+            className={`w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3 py-2 flex flex-col justify-between ${
+              isMobile && !mobileShowContent
+                ? "pb-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+1rem)]"
+                : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)] md:pb-[max(0.75rem,var(--safe-area-bottom,0px))]"
+            }`}
+          >
+            <div className="space-y-2 md:space-y-1">
               {sections.map((sec) => {
                 const Icon = sec.icon;
                 const isSelected = activeSection === sec.id;
@@ -205,17 +256,26 @@ export default function SettingsPage() {
                   <button
                     key={sec.id}
                     onClick={() => (isMobile ? handleMobileSelect(sec.id) : setActiveSection(sec.id))}
-                    className={`w-full flex items-center justify-between gap-3.5 px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-all active:scale-[0.99] md:active:scale-100 text-left cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-3.5 px-3.5 md:px-4 ${rowHeightClass} rounded-2xl md:rounded-full text-sm font-medium transition-all active:scale-[0.99] md:active:scale-100 text-left cursor-pointer border md:border-transparent ${
                       isSelected && !isMobile
                         ? "bg-[#C2E7FF] dark:bg-[#004A77]/60 text-[#001D35] dark:text-[#C2E7FF] font-semibold"
-                        : "text-[#444746] dark:text-[#C4C7C5] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04] active:bg-[#F0F4F9] dark:active:bg-white/[0.06] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]"
+                        : "bg-white dark:bg-[#111214] md:bg-transparent md:dark:bg-transparent border-slate-200/80 dark:border-white/[0.07] text-[#1F1F1F] dark:text-[#E3E3E3] md:text-[#444746] md:dark:text-[#C4C7C5] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.05] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3]"
                     }`}
                   >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <Icon className={`h-5 w-5 md:h-4.5 md:w-4.5 shrink-0 ${isSelected && !isMobile ? "text-[#0B57D0] dark:text-[#8ab4f8]" : "text-[#444746] dark:text-[#C4C7C5]"}`} />
-                      <span className="truncate">{sec.label}</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`h-9 w-9 md:h-auto md:w-auto rounded-full md:rounded-none flex items-center justify-center shrink-0 md:bg-transparent md:dark:bg-transparent ${sec.badgeClass}`}
+                      >
+                        <Icon className={`h-4.5 w-4.5 shrink-0 ${isSelected && !isMobile ? "text-[#0B57D0] dark:text-[#8ab4f8]" : ""}`} />
+                      </span>
+                      <div className="min-w-0">
+                        <span className="block truncate">{sec.label}</span>
+                        <span className="block md:hidden text-xs font-normal text-[#444746] dark:text-[#8e918f] truncate">
+                          {sec.subtitle}
+                        </span>
+                      </div>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-[#747775]/60 dark:text-[#9aa0a6]/60 shrink-0 md:hidden" />
+                    <ChevronRight className="h-4 w-4 text-[#747775]/70 dark:text-[#8e918f]/70 shrink-0 md:hidden" />
                   </button>
                 );
               })}
@@ -320,6 +380,7 @@ export default function SettingsPage() {
         </DialogContent>
       </Dialog>
       <RecoveryDialog />
+      {isMobile && !mobileShowContent && <MobileBottomNav />}
     </div>
   );
 }

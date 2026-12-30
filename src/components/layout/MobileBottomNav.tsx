@@ -1,0 +1,71 @@
+import { useMemo } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { HardDrive, Home, Images, Settings } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+/**
+ * Shared 4-destination mobile bottom navigation bar (Home · Files · Gallery · Settings).
+ * Follows Material 3 active pill indicator and honors device safe-area insets.
+ */
+export function MobileBottomNav() {
+  const location = useLocation();
+  const { t } = useTranslation("drive");
+
+  const tabs = useMemo(
+    () => [
+      { label: t("nav.home", "Home"), icon: Home, path: "/drive/home" },
+      { label: t("nav.filesShort", "Files"), icon: HardDrive, path: "/drive/my-drive" },
+      { label: t("nav.gallery", "Gallery"), icon: Images, path: "/drive/gallery" },
+      { label: t("nav.settings", "Settings"), icon: Settings, path: "/settings" },
+    ],
+    [t]
+  );
+
+  return (
+    <nav
+      aria-label={t("nav.mobileNavLabel", "Primary navigation")}
+      className="fixed bottom-0 left-0 right-0 h-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px))] border-t border-slate-200/80 dark:border-white/[0.08] bg-background flex items-center justify-around z-40 pl-[var(--safe-area-left,0px)] pr-[var(--safe-area-right,0px)] pb-[var(--safe-area-bottom,0px)] pt-0.5 sm:pt-1 select-none"
+    >
+      {tabs.map((item) => {
+        const Icon = item.icon;
+        const isActive =
+          location.pathname === item.path ||
+          (item.path === "/drive/my-drive" &&
+            (location.pathname.startsWith("/drive/folder/") ||
+              location.pathname === "/drive/starred" ||
+              location.pathname === "/drive/recent" ||
+              location.pathname === "/drive/archived" ||
+              location.pathname === "/drive/trash" ||
+              location.pathname.startsWith("/drive/backups"))) ||
+          (item.path === "/settings" && location.pathname.startsWith("/settings"));
+
+        return (
+          <Link
+            key={item.path}
+            to={item.path}
+            aria-current={isActive ? "page" : undefined}
+            className={cn(
+              "flex flex-col items-center justify-center flex-1 max-w-[92px] min-w-0 h-full transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] rounded-lg",
+              isActive
+                ? "text-[#0b57d0] dark:text-[#a8c7fa] font-semibold"
+                : "text-[#444746] dark:text-[#c4c7c5]"
+            )}
+          >
+            <div
+              className={cn(
+                "px-4 py-0.5 sm:py-1 rounded-full mb-0.5 transition-all duration-200 relative flex items-center justify-center",
+                isActive && "bg-[#c2e7ff] dark:bg-[#004a77]"
+              )}
+            >
+              <Icon className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
+            </div>
+            <span className="text-[11px] font-medium tracking-tight truncate max-w-[84px] text-center">
+              {item.label}
+            </span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}

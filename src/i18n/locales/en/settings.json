@@ -17,6 +17,19 @@
     "network": "Network & Proxy",
     "webdav": "Network Drive"
   },
+  "navSub": {
+    "account": "Telegram session, sync, accounts",
+    "backup": "Folders, schedule, rules",
+    "people": "On-device face grouping",
+    "security": "App lock, biometrics, encryption",
+    "general": "Notifications, transfers, startup",
+    "network": "MTProxy, SOCKS5, routing",
+    "webdav": "Mount local WebDAV drive",
+    "appearance": "Theme, dark mode, layout",
+    "language": "11 built-in app languages",
+    "storage": "Cache, recalculation, usage",
+    "about": "Version, updates, license"
+  },
   "language": {
     "title": "Language",
     "description": "Choose the language used across the TeleDrive interface, menus, and notifications.",

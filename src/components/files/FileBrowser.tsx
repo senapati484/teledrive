@@ -70,6 +70,7 @@ import {
   type SizeRangeFilter,
 } from "@/lib/search/searchEngine";
 import { getFileCategory } from "@/lib/files/fileUtils";
+import { computeFolderItemCounts, getFullFolderPath } from "@/lib/files/storageBreakdown";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import {
   getCachedThumbnailUrl,
@@ -89,22 +90,10 @@ import type { TFunction } from "i18next";
 import { retryIndexNow } from "@/lib/telegram/bootstrap";
 
 // ---------------------------------------------------------------------------
-// Utility: human-readable file size (fast arithmetic loop, avoids Math.log)
+// Utility: human-readable file size (re-exported for existing consumers)
 // ---------------------------------------------------------------------------
-const FILE_SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
-
-export function formatFileSize(bytes: unknown): string {
-  const n = Number(bytes);
-  if (!n || !isFinite(n) || n <= 0) return "—";
-  if (n < 1024) return `${n} B`;
-  let i = 0;
-  let val = n;
-  while (val >= 1024 && i < 4) {
-    val /= 1024;
-    i++;
-  }
-  return `${val.toFixed(val >= 100 || i === 0 ? 0 : val >= 10 ? 1 : 2)} ${FILE_SIZE_UNITS[i]}`;
-}
+import { formatFileSize } from "@/lib/files/formatSize";
+export { formatFileSize };
 
 // ---------------------------------------------------------------------------
 // Utility: cached date formatting & string sorting collator
@@ -328,6 +317,7 @@ const EMPTY_FILES: readonly TeleFile[] = Object.freeze([]) as readonly TeleFile[
 interface FolderGridCardProps {
   folder: TeleFile;
   index: number;
+  itemCount: number;
   isSelected: boolean;
   isBeingDragged: boolean;
   isDragOver: boolean;
@@ -354,6 +344,7 @@ interface FolderGridCardProps {
 const FolderGridCard = React.memo(function FolderGridCard({
   folder,
   index,
+  itemCount,
   isSelected,
   isBeingDragged,
   isDragOver,
@@ -401,12 +392,12 @@ const FolderGridCard = React.memo(function FolderGridCard({
         data-folder-id={folder.id}
         style={{ animationDelay: `${Math.min(index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex items-center justify-between gap-2 h-11 sm:h-12 px-3 sm:px-3.5 rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-slate-300/80 dark:hover:border-white/[0.08]",
+          "group relative flex flex-col justify-between gap-2 min-h-[84px] sm:min-h-[60px] sm:flex-row sm:items-center p-3 sm:px-3.5 sm:py-2.5 rounded-2xl sm:rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-slate-300/80 dark:hover:border-white/[0.08]",
           isSelected
             ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium shadow-xs border-transparent"
             : isDragOver
             ? "bg-[#c2e7ff]/60 dark:bg-[#004a77]/60 ring-2 ring-inset ring-[#0b57d0]"
-            : "bg-[#f0f4f9] dark:bg-[#161719] hover:bg-[#e1e7ef] dark:hover:bg-[#1f2124] text-[#1f1f1f] dark:text-[#e3e3e3]",
+            : "bg-[#f0f4f9] dark:bg-[#111214] hover:bg-[#e1e7ef] dark:hover:bg-[#161719] text-[#1f1f1f] dark:text-[#e3e3e3]",
           isBeingDragged && "opacity-40"
         )}
       >
@@ -415,23 +406,35 @@ const FolderGridCard = React.memo(function FolderGridCard({
             <Plus className="h-3.5 w-3.5" />
           </span>
         )}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 pointer-events-none">
+        <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:text-left gap-1.5 sm:gap-3 min-w-0 flex-1 pointer-events-none">
           <FolderIcon
             size="sm"
             className={cn(
-              "h-4.5 w-4.5 sm:h-5 sm:w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
+              "h-7 w-7 sm:h-5 sm:w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
               isSelected
                 ? "text-[#001d35] dark:text-[#c2e7ff]"
-                : "text-[#444746] dark:text-[#c4c7c5]"
+                : "text-[#0b57d0] dark:text-[#8ab4f8]"
             )}
           />
-          <span className="text-xs sm:text-sm font-medium truncate">
-            {folder.name}
-          </span>
+          <div className="min-w-0 w-full sm:w-auto sm:flex-1">
+            <span className="block text-[13px] sm:text-sm font-medium truncate leading-tight">
+              {folder.name}
+            </span>
+            <span
+              className={cn(
+                "block text-[11px] tabular-nums leading-tight mt-0.5",
+                isSelected
+                  ? "text-[#001d35]/75 dark:text-[#c2e7ff]/80"
+                  : "text-[#444746] dark:text-[#8e918f]"
+              )}
+            >
+              {itemCount === 1 ? "1 item" : `${itemCount} items`}
+            </span>
+          </div>
         </div>
         <div
           className={cn(
-            "shrink-0 ml-auto transition-opacity",
+            "shrink-0 transition-opacity absolute top-2 right-1.5 sm:static sm:ml-auto",
             isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
           )}
           data-no-drag
@@ -544,88 +547,137 @@ const FileGridCard = React.memo(function FileGridCard({
         onTouchMove={onTouchEndItem}
         style={{ animationDelay: `${Math.min(foldersCount + index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex flex-col rounded-xl sm:rounded-2xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer overflow-hidden text-left select-none h-38 sm:h-48 md:h-52 bg-white dark:bg-[#111214] hover:bg-[#f8fafd] dark:hover:bg-[#161719] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
+          "group relative flex flex-col rounded-2xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer overflow-hidden text-left select-none h-44 sm:h-50 md:h-52 bg-white dark:bg-[#111214] hover:bg-[#f8fafd] dark:hover:bg-[#161719] border border-slate-200/90 dark:border-white/[0.06] hover:border-slate-300 dark:hover:border-white/[0.12] hover:shadow-md [content-visibility:auto] [contain-intrinsic-size:auto_208px]",
           isSelected
             ? "bg-[#c2e7ff]/30 dark:bg-[#004a77]/30 ring-2 ring-inset ring-[#0b57d0] dark:ring-[#a8c7fa] border-transparent shadow-xs"
             : "",
           isBeingDragged && "opacity-40"
         )}
       >
-        {/* Top bar with mini typed icon, title, and action menu */}
-        <div className="flex items-center justify-between gap-1 px-2.5 sm:px-3 pt-2.5 pb-1.5 shrink-0">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 pointer-events-none">
-            <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
-            <p className="text-[11px] sm:text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
-              {file.name}
-            </p>
-          </div>
-          <div
-            className={cn(
-              "shrink-0 transition-opacity",
-              isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-            )}
-            data-no-drag
-            onClick={(e) => e.stopPropagation()}
-          >
-            <FileActionsMenu
-              file={file}
-              triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
-              onPreview={onPreview}
-              onEdit={onEdit}
-              onDownload={onDownload}
-              onRename={onRename}
-              onMoveTo={onMoveTo}
-              onStarToggle={onStarToggle}
-              onTrash={onTrash}
-              onDeletePermanently={onDeletePermanently}
-              onArchive={onArchive}
-              onUnarchive={onUnarchive}
-              onOfflineToggle={onOfflineToggle}
-              onGetInfo={onGetInfo}
-            />
-          </div>
-        </div>
+        {thumbSrc ? (
+          <>
+            {/* Clean edge-to-edge rounded thumbnail preview */}
+            <div className="flex-1 mx-1.5 mt-1.5 rounded-xl bg-[#f0f4f9] dark:bg-[#0a0a0a] relative overflow-hidden">
+              <img
+                src={thumbSrc}
+                alt={file.name}
+                loading="lazy"
+                className="w-full h-full object-cover pointer-events-none"
+                onError={() => onThumbError(file, thumbSrc)}
+              />
+              <div
+                className={cn(
+                  "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full bg-black/55 text-white",
+                  isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                )}
+                data-no-drag
+                onClick={(e) => e.stopPropagation()}
+              >
+                <FileActionsMenu
+                  file={file}
+                  triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 text-white hover:bg-black/25 hover:text-white before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
+                  onPreview={onPreview}
+                  onEdit={onEdit}
+                  onDownload={onDownload}
+                  onRename={onRename}
+                  onMoveTo={onMoveTo}
+                  onStarToggle={onStarToggle}
+                  onTrash={onTrash}
+                  onDeletePermanently={onDeletePermanently}
+                  onArchive={onArchive}
+                  onUnarchive={onUnarchive}
+                  onOfflineToggle={onOfflineToggle}
+                  onGetInfo={onGetInfo}
+                />
+              </div>
+              {file.starred && (
+                <Star className="absolute bottom-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs pointer-events-none" />
+              )}
+              {file.offline && (
+                <CheckCircle className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 text-emerald-400 fill-black/45 shrink-0 pointer-events-none" />
+              )}
+            </div>
 
-        {/* Centered Preview Canvas */}
-        <div className="flex-1 bg-[#f8fafd] dark:bg-[#0a0a0a] mx-3 rounded-lg border border-slate-100 dark:border-white/[0.06] flex items-center justify-center relative overflow-hidden pointer-events-none">
-          {thumbSrc ? (
-            <img
-              src={thumbSrc}
-              alt={file.name}
-              loading="lazy"
-              className="w-full h-full object-cover"
-              onError={() => onThumbError(file, thumbSrc)}
-            />
-          ) : (
-            <div className="w-16 h-20 bg-white dark:bg-[#161719] rounded-md shadow-xs border border-slate-200/80 dark:border-white/[0.04] p-2 flex flex-col items-center justify-between pointer-events-none select-none">
-              <div className="w-full space-y-1 mt-0.5 opacity-40">
-                <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
-                <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-4/5" />
-                <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-3/5" />
-              </div>
-              <div className="my-auto py-0.5">
-                <FileIcon name={file.name} mime={file.mime} size="md" bare />
-              </div>
-              <div className="w-full space-y-1 mb-0.5 opacity-30">
-                <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
-                <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-2/3" />
+            {/* Compact bottom name + size/date footer */}
+            <div className="px-2.5 pt-2 pb-2 pointer-events-none shrink-0 space-y-0.5">
+              <p className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate leading-tight">
+                {file.name}
+              </p>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#444746] dark:text-[#8e918f] tabular-nums leading-tight">
+                <span>{formattedSize}</span>
+                <span className="truncate">{formattedDate}</span>
               </div>
             </div>
-          )}
+          </>
+        ) : (
+          <>
+            {/* Top bar with mini typed icon, title, and action menu */}
+            <div className="flex items-center justify-between gap-1 px-2.5 sm:px-3 pt-2.5 pb-1.5 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 pointer-events-none">
+                <FileIcon name={file.name} mime={file.mime} size="sm" bare className="shrink-0" />
+                <p className="text-[11px] sm:text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
+                  {file.name}
+                </p>
+              </div>
+              <div
+                className={cn(
+                  "shrink-0 transition-opacity",
+                  isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                )}
+                data-no-drag
+                onClick={(e) => e.stopPropagation()}
+              >
+                <FileActionsMenu
+                  file={file}
+                  triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
+                  onPreview={onPreview}
+                  onEdit={onEdit}
+                  onDownload={onDownload}
+                  onRename={onRename}
+                  onMoveTo={onMoveTo}
+                  onStarToggle={onStarToggle}
+                  onTrash={onTrash}
+                  onDeletePermanently={onDeletePermanently}
+                  onArchive={onArchive}
+                  onUnarchive={onUnarchive}
+                  onOfflineToggle={onOfflineToggle}
+                  onGetInfo={onGetInfo}
+                />
+              </div>
+            </div>
 
-          {file.starred && (
-            <Star className="absolute top-2 right-2 h-4 w-4 fill-amber-400 text-amber-400 drop-shadow-xs" />
-          )}
-          {file.offline && (
-            <CheckCircle className="absolute top-2 left-2 h-4 w-4 text-emerald-500 fill-emerald-500/20 shrink-0" />
-          )}
-        </div>
+            {/* Centered Document Preview Canvas */}
+            <div className="flex-1 bg-[#f8fafd] dark:bg-[#0a0a0a] mx-2.5 rounded-xl border border-slate-100 dark:border-white/[0.06] flex items-center justify-center relative overflow-hidden pointer-events-none">
+              <div className="w-16 h-20 bg-white dark:bg-[#161719] rounded-md shadow-xs border border-slate-200/80 dark:border-white/[0.04] p-2 flex flex-col items-center justify-between pointer-events-none select-none">
+                <div className="w-full space-y-1 mt-0.5 opacity-40">
+                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
+                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-4/5" />
+                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-3/5" />
+                </div>
+                <div className="my-auto py-0.5">
+                  <FileIcon name={file.name} mime={file.mime} size="md" bare />
+                </div>
+                <div className="w-full space-y-1 mb-0.5 opacity-30">
+                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-full" />
+                  <div className="h-0.5 bg-slate-300 dark:bg-slate-600 rounded-full w-2/3" />
+                </div>
+              </div>
 
-        {/* Bottom details footer */}
-        <div className="px-3 py-2 flex items-center justify-between text-[11px] text-[#747775] dark:text-[#8e918f] pointer-events-none shrink-0 font-normal">
-          <span>{formattedSize}</span>
-          <span>{formattedDate}</span>
-        </div>
+              {file.starred && (
+                <Star className="absolute top-2 right-2 h-4 w-4 fill-amber-400 text-amber-400 drop-shadow-xs" />
+              )}
+              {file.offline && (
+                <CheckCircle className="absolute top-2 left-2 h-4 w-4 text-emerald-500 fill-emerald-500/20 shrink-0" />
+              )}
+            </div>
+
+            {/* Bottom details footer */}
+            <div className="px-3 py-2 flex items-center justify-between text-[11px] text-[#444746] dark:text-[#8e918f] pointer-events-none shrink-0 font-normal tabular-nums">
+              <span>{formattedSize}</span>
+              <span>{formattedDate}</span>
+            </div>
+          </>
+        )}
       </div>
     </FileContextMenu>
   );
@@ -818,6 +870,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   const { t, i18n } = useTranslation("files");
   const navigate = useNavigate();
   const files = useFileStore((state) => state.files);
+  const folderCounts = useMemo(() => computeFolderItemCounts(files), [files]);
   const selectedIds = useFileStore((state) => state.selectedIds);
   const selectedIdsSet = useFileStore((state) => state.selectedIdsSet);
   const isLoading = useFileStore((state) => state.isLoading);
@@ -2340,15 +2393,17 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   ? t("browser.sections.foldersPartial", { shown: Math.min(folders.length, renderLimit), total: folders.length })
                   : t("browser.sections.folders")}
               </h2>
-              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3.5">
+              <div className="grid grid-cols-2 min-[390px]:grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2 sm:gap-3">
                 {folders.slice(0, renderLimit).map((folder, index) => {
                   const isSelected = selectedIdsSet.has(folder.id);
                   const isBeingDragged = draggedId !== null && (draggedId === folder.id || (isSelected && selectedIdsSet.has(draggedId)));
+                  const folderItemCount = folderCounts.get(getFullFolderPath(folder)) ?? 0;
                   return (
                     <FolderGridCard
                       key={folder.id}
                       folder={folder}
                       index={index}
+                      itemCount={folderItemCount}
                       isSelected={isSelected}
                       isBeingDragged={isBeingDragged}
                       isDragOver={dragOverId === folder.id}
