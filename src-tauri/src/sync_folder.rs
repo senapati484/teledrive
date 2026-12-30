@@ -169,6 +169,89 @@ pub(super) fn stop_watch() -> SyncFolderStatus {
     }
 }
 
+fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty() {
+        return Err("Relative sync path cannot be empty.".into());
+    }
+    if trimmed.starts_with('/') || trimmed.contains(':') {
+        return Err("Relative sync path must not be absolute or contain a drive prefix.".into());
+    }
+    let mut out = PathBuf::new();
+    for segment in trimmed.split('/') {
+        if segment.is_empty() {
+            continue;
+        }
+        if segment == "." || segment == ".." {
+            return Err("Relative sync path must not contain traversal segments.".into());
+        }
+        out.push(segment);
+    }
+    if out.as_os_str().is_empty() {
+        return Err("Relative sync path cannot be empty.".into());
+    }
+    Ok(out)
+}
+
+fn resolve_inside_root(root: &str, rel: &str) -> Result<PathBuf, String> {
+    let root_path = validate_sync_folder_path(root)?;
+    let rel_path = validate_relative_path(rel)?;
+    Ok(root_path.join(rel_path))
+}
+
+/// Ensures a subdirectory exists strictly inside the configured sync root.
+pub(super) fn ensure_subdir(root: String, rel_dir: String) -> Result<String, String> {
+    let trimmed = rel_dir.trim().replace('\\', "/");
+    let target = if trimmed.is_empty() || trimmed == "/" {
+        validate_sync_folder_path(&root)?
+    } else {
+        resolve_inside_root(&root, &trimmed)?
+    };
+    std::fs::create_dir_all(&target)
+        .map_err(|e| format!("Could not create sync subfolder: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Atomically moves a completed `*.teledrive-tmp` file into its final target
+/// path strictly inside `root`.
+pub(super) fn commit_temp_file(
+    root: String,
+    temp_rel: String,
+    target_rel: String,
+) -> Result<String, String> {
+    if !temp_rel.to_ascii_lowercase().ends_with(".teledrive-tmp") {
+        return Err("Temporary sync file must end with .teledrive-tmp.".into());
+    }
+    let temp_path = resolve_inside_root(&root, &temp_rel)?;
+    let target_path = resolve_inside_root(&root, &target_rel)?;
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create target parent directory: {e}"))?;
+    }
+    #[cfg(windows)]
+    if target_path.exists() {
+        std::fs::remove_file(&target_path)
+            .map_err(|e| format!("Could not replace existing sync file: {e}"))?;
+    }
+    std::fs::rename(&temp_path, &target_path)
+        .map_err(|e| format!("Could not finalize synced file: {e}"))?;
+    Ok(target_path.to_string_lossy().into_owned())
+}
+
+/// Removes a partial `*.teledrive-tmp` staging file strictly inside `root`.
+/// Refuses to remove arbitrary user files.
+pub(super) fn remove_temp_file(root: String, temp_rel: String) -> Result<(), String> {
+    if !temp_rel.to_ascii_lowercase().ends_with(".teledrive-tmp") {
+        return Err("Only .teledrive-tmp staging files may be removed.".into());
+    }
+    let temp_path = resolve_inside_root(&root, &temp_rel)?;
+    match std::fs::remove_file(&temp_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Could not remove temp sync file: {e}")),
+    }
+}
+
 pub(super) fn status() -> SyncFolderStatus {
     if let Ok(active) = SYNC_WATCH.lock() {
         if let Some((path, _)) = active.as_ref() {
@@ -208,5 +291,27 @@ mod tests {
         assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/video.mp4.part")));
         assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/doc.teledrive-tmp")));
         assert!(!is_ignored_os_entry(Path::new("/tmp/TeleDrive/report.pdf")));
+    }
+
+    #[test]
+    fn validates_relative_paths_and_blocks_traversal() {
+        assert!(validate_relative_path("docs/report.pdf").is_ok());
+        assert!(validate_relative_path("Photos\\img.jpg").is_ok());
+        assert!(validate_relative_path("").is_err());
+        assert!(validate_relative_path("/etc/passwd").is_err());
+        assert!(validate_relative_path("C:\\Windows\\system32").is_err());
+        assert!(validate_relative_path("../outside.txt").is_err());
+        assert!(validate_relative_path("docs/../../outside.txt").is_err());
+    }
+
+    #[test]
+    fn commit_and_remove_refuse_non_temp_files() {
+        assert!(commit_temp_file(
+            "/tmp/TeleDrive".into(),
+            "report.pdf".into(),
+            "report2.pdf".into()
+        )
+        .is_err());
+        assert!(remove_temp_file("/tmp/TeleDrive".into(), "report.pdf".into()).is_err());
     }
 }

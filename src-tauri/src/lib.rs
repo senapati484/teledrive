@@ -976,6 +976,43 @@ fn get_sync_folder_status() -> Result<serde_json::Value, String> {
     }
 }
 
+#[tauri::command]
+fn ensure_sync_subdir(root: String, rel_dir: String) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::ensure_subdir(root, rel_dir);
+    #[cfg(not(desktop))]
+    {
+        let _ = (root, rel_dir);
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn commit_sync_temp_file(
+    root: String,
+    temp_rel: String,
+    target_rel: String,
+) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::commit_temp_file(root, temp_rel, target_rel);
+    #[cfg(not(desktop))]
+    {
+        let _ = (root, temp_rel, target_rel);
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn remove_sync_temp_file(root: String, temp_rel: String) -> Result<(), String> {
+    #[cfg(desktop)]
+    return sync_folder::remove_temp_file(root, temp_rel);
+    #[cfg(not(desktop))]
+    {
+        let _ = (root, temp_rel);
+        Ok(())
+    }
+}
+
 static SCHEDULED_BACKUP_HANDLE: OnceLock<AsyncMutex<Option<JoinHandle<()>>>> = OnceLock::new();
 
 fn handle_slot() -> &'static AsyncMutex<Option<JoinHandle<()>>> {
@@ -2466,6 +2503,9 @@ pub fn run() {
             start_sync_folder_watch,
             stop_sync_folder_watch,
             get_sync_folder_status,
+            ensure_sync_subdir,
+            commit_sync_temp_file,
+            remove_sync_temp_file,
             delete_backed_up_files,
             start_backup_scheduler,
             stop_backup_scheduler,

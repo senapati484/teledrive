@@ -53,6 +53,9 @@ export function saveSyncFolderConfig(config: SyncFolderConfig): void {
   } catch {
     // Storage quota or privacy mode can reject writes; in-memory state still updates.
   }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<SyncFolderConfig>("teledrive:sync-folder-config", { detail: config }));
+  }
 }
 
 /**
@@ -216,4 +219,23 @@ export async function stopSyncFolderWatch(): Promise<SyncFolderStatus> {
 export async function getSyncFolderStatus(): Promise<SyncFolderStatus> {
   if (!isSyncFolderSupported()) return { watching: false, path: null };
   return invoke<SyncFolderStatus>("get_sync_folder_status");
+}
+
+export async function ensureSyncSubdir(root: string, relDir: string): Promise<string> {
+  if (!isSyncFolderSupported()) return root;
+  return invoke<string>("ensure_sync_subdir", { root, relDir });
+}
+
+export async function commitSyncTempFile(
+  root: string,
+  tempRel: string,
+  targetRel: string
+): Promise<string> {
+  if (!isSyncFolderSupported()) return targetRel;
+  return invoke<string>("commit_sync_temp_file", { root, tempRel, targetRel });
+}
+
+export async function removeSyncTempFile(root: string, tempRel: string): Promise<void> {
+  if (!isSyncFolderSupported()) return;
+  return invoke<void>("remove_sync_temp_file", { root, tempRel });
 }

@@ -1,0 +1,390 @@
+import { invoke } from "@tauri-apps/api/core";
+import { create } from "zustand";
+import { logger } from "@/lib/logger";
+import { useAuthStore } from "@/stores/authStore";
+import { useFileStore } from "@/stores/fileStore";
+import { useEncryptionStore } from "@/lib/secure/e2ee";
+import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "@/lib/secure/vault";
+import { enqueueSave } from "@/lib/storage/indexQueue";
+import { reconstructMissingFolders } from "@/lib/storage/metadataStore";
+import { streamFileToLocalPath } from "@/lib/telegram/downloader";
+import { isHashedUploadResult, uploadFileToTelegram } from "@/lib/telegram/uploader";
+import { getMimeFromExtension } from "@/lib/upload/uploadManager";
+import type { TeleFile } from "@/lib/types";
+import {
+  commitSyncTempFile,
+  EchoSuppressionRegistry,
+  ensureSyncFolder,
+  ensureSyncSubdir,
+  isSyncFolderSupported,
+  loadSyncFolderConfig,
+  removeSyncTempFile,
+} from "./syncFolder";
+import {
+  buildSyncPlan,
+  splitRelativePath,
+  type LocalSyncFile,
+  type SyncManifest,
+} from "./syncFolderPlanner";
+
+const MANIFEST_PREFIX = "teledrive-sync-manifest-v1:";
+const ECHO_TTL_MS = 10_000;
+
+interface RustDirEntry {
+  abs_path: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+  mtime_ms: number;
+}
+
+interface RustWalkOutput {
+  entries: RustDirEntry[];
+  complete: boolean;
+  cancelled: boolean;
+}
+
+export interface SyncFolderRuntimeState {
+  syncing: boolean;
+  watching: boolean;
+  currentFile: string | null;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  uploadedCount: number;
+  downloadedCount: number;
+  conflictCount: number;
+  skippedDeletes: number;
+  setState: (partial: Partial<Omit<SyncFolderRuntimeState, "setState">>) => void;
+}
+
+export const useSyncFolderStore = create<SyncFolderRuntimeState>((set) => ({
+  syncing: false,
+  watching: false,
+  currentFile: null,
+  lastSyncAt: null,
+  lastError: null,
+  uploadedCount: 0,
+  downloadedCount: 0,
+  conflictCount: 0,
+  skippedDeletes: 0,
+  setState: (partial) => set(partial),
+}));
+
+const echoRegistry = new EchoSuppressionRegistry(ECHO_TTL_MS);
+
+let activeRun: Promise<void> | null = null;
+let rescanRequested = false;
+
+function manifestKey(channelId: string, rootPath: string): string {
+  const normRoot = rootPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  return `${MANIFEST_PREFIX}${channelId}:${normRoot}`;
+}
+
+export function loadSyncManifest(channelId: string, rootPath: string): SyncManifest {
+  try {
+    const raw = localStorage.getItem(manifestKey(channelId, rootPath));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as SyncManifest) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveSyncManifest(channelId: string, rootPath: string, manifest: SyncManifest): void {
+  try {
+    localStorage.setItem(manifestKey(channelId, rootPath), JSON.stringify(manifest));
+  } catch {
+    // Quota failures shouldn't crash active transfers.
+  }
+}
+
+async function resolveChannelId(): Promise<string | null> {
+  const phone = useAuthStore.getState().phoneNumber;
+  if (phone) {
+    const perAccount = await getSecret(channelIdKey(phone));
+    if (perAccount) return perAccount;
+  }
+  return getSecret(VAULT_KEY_CHANNEL_ID);
+}
+
+function newFileId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === "function") {
+    return cryptoApi.randomUUID();
+  }
+  return `sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function joinOsPath(root: string, relPath: string): string {
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  const cleanRoot = root.replace(/[\\/]+$/, "");
+  const cleanRel = relPath.replace(/[\\/]+/g, sep).replace(/^[\\/]+/, "");
+  return `${cleanRoot}${sep}${cleanRel}`;
+}
+
+function isReadyToSync(): boolean {
+  if (!isSyncFolderSupported()) return false;
+  const auth = useAuthStore.getState();
+  const files = useFileStore.getState();
+  return auth.isAuthenticated && files.bootstrapComplete && files.indexLoadState === "ready";
+}
+
+async function walkLocalSyncRoot(rootPath: string): Promise<LocalSyncFile[]> {
+  const output = await invoke<RustWalkOutput>("read_dir_recursive", {
+    path: rootPath,
+    runId: null,
+  });
+  const files: LocalSyncFile[] = [];
+  for (const entry of output.entries ?? []) {
+    if (entry.is_dir) continue;
+    files.push({
+      absPath: entry.abs_path,
+      relPath: entry.rel_path.replace(/\\/g, "/"),
+      size: entry.size,
+      mtimeMs: entry.mtime_ms,
+    });
+  }
+  return files;
+}
+
+async function executeSyncPass(): Promise<void> {
+  const config = loadSyncFolderConfig();
+  if (!config.enabled || !config.folderPath) return;
+  if (!isReadyToSync()) return;
+
+  const channelId = await resolveChannelId();
+  if (!channelId) return;
+
+  const store = useSyncFolderStore.getState();
+  store.setState({ syncing: true, lastError: null, currentFile: null });
+
+  let uploaded = 0;
+  let downloaded = 0;
+  let conflicts = 0;
+  let skippedDeletes = 0;
+  let firstError: string | null = null;
+
+  try {
+    const canonicalRoot = await ensureSyncFolder(config.folderPath);
+    const localFiles = await walkLocalSyncRoot(canonicalRoot);
+    const remoteFiles = useFileStore.getState().files;
+    const manifest = loadSyncManifest(channelId, canonicalRoot);
+    echoRegistry.prune();
+
+    const plan = buildSyncPlan({
+      localFiles,
+      remoteFiles,
+      manifest,
+      direction: config.direction,
+      echoRegistry,
+    });
+
+    conflicts = plan.conflicts.length;
+    skippedDeletes = plan.skippedDeletes;
+
+    // 1. Adopt matching unmanifested files (avoids re-uploading existing files).
+    if (plan.adopted.length > 0) {
+      const now = Date.now();
+      for (const item of plan.adopted) {
+        manifest[item.relPath] = {
+          relPath: item.relPath,
+          size: item.localFile.size,
+          mtimeMs: item.localFile.mtimeMs,
+          hash: item.remoteFile.hash ?? item.localFile.hash,
+          remoteId: item.remoteFile.id,
+          remoteMessageId: item.remoteFile.messageId,
+          syncedAt: now,
+        };
+      }
+      saveSyncManifest(channelId, canonicalRoot, manifest);
+    }
+
+    // 2. Upload new/modified local files sequentially (gentle on Telegram FLOOD_WAIT).
+    if (plan.uploads.length > 0) {
+      const encState = useEncryptionStore.getState();
+      const shouldEncrypt =
+        encState.configured && encState.encryptNewUploads && Boolean(encState.masterKey);
+      let workingFiles = [...useFileStore.getState().files];
+      let dirtyIndex = false;
+
+      for (const upload of plan.uploads) {
+        if (!loadSyncFolderConfig().enabled || !isReadyToSync()) break;
+        store.setState({ currentFile: upload.fileName });
+        try {
+          const result = await uploadFileToTelegram(
+            channelId,
+            upload.fileName,
+            upload.localFile.size,
+            upload.localFile.absPath,
+            upload.folderPath,
+            undefined,
+            undefined,
+            true,
+            null,
+            {
+              allowMultiSegment: true,
+              encryptionKey: shouldEncrypt ? encState.masterKey : null,
+              encryptionSaltB64: shouldEncrypt ? encState.config?.saltB64 ?? null : null,
+              floodWaitAbortSeconds: 15,
+            }
+          );
+
+          const message = isHashedUploadResult(result) ? result.message : result;
+          const hash = (isHashedUploadResult(result) ? result.hash : undefined) ?? undefined;
+          const segments = isHashedUploadResult(result) ? result.segments : undefined;
+          const enc = isHashedUploadResult(result) ? result.enc : undefined;
+          const now = Date.now();
+
+          const newEntry: TeleFile = {
+            id: upload.replacesRemoteId ?? newFileId(),
+            name: upload.fileName,
+            size: upload.localFile.size,
+            mime: getMimeFromExtension(upload.fileName),
+            folderPath: upload.folderPath,
+            messageId: message.id,
+            channelId,
+            uploadedAt: now,
+            ...(hash ? { hash } : {}),
+            ...(segments ? { segments } : {}),
+            ...(enc ? { enc } : {}),
+          };
+
+          if (upload.replacesRemoteId) {
+            const idx = workingFiles.findIndex((f) => f.id === upload.replacesRemoteId);
+            if (idx >= 0) {
+              const existing = workingFiles[idx];
+              workingFiles[idx] = {
+                ...existing,
+                ...newEntry,
+                starred: existing.starred,
+              };
+            } else {
+              workingFiles.push(newEntry);
+            }
+          } else {
+            workingFiles.push(newEntry);
+          }
+
+          manifest[upload.relPath] = {
+            relPath: upload.relPath,
+            size: upload.localFile.size,
+            mtimeMs: upload.localFile.mtimeMs,
+            hash,
+            remoteId: newEntry.id,
+            remoteMessageId: newEntry.messageId,
+            syncedAt: now,
+          };
+          saveSyncManifest(channelId, canonicalRoot, manifest);
+          dirtyIndex = true;
+          uploaded += 1;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`[sync-folder] Upload failed for ${upload.relPath}: ${msg}`);
+          firstError ??= `Upload failed (${upload.fileName}): ${msg}`;
+        }
+      }
+
+      if (dirtyIndex) {
+        const { healedFiles } = reconstructMissingFolders(workingFiles, channelId);
+        useFileStore.getState().setFiles(healedFiles);
+        await enqueueSave(channelId, healedFiles);
+      }
+    }
+
+    // 3. Download new/modified remote files (and conflict copies) atomically via *.teledrive-tmp.
+    if (plan.downloads.length > 0) {
+      const encState = useEncryptionStore.getState();
+      for (const download of plan.downloads) {
+        if (!loadSyncFolderConfig().enabled || !isReadyToSync()) break;
+        const { folderPath, fileName } = splitRelativePath(download.targetRelPath);
+        store.setState({ currentFile: fileName });
+
+        const tempRel = `${download.targetRelPath}.teledrive-tmp`;
+        const tempAbs = joinOsPath(canonicalRoot, tempRel);
+        try {
+          if (folderPath !== "/") {
+            await ensureSyncSubdir(canonicalRoot, folderPath.slice(1));
+          }
+          await removeSyncTempFile(canonicalRoot, tempRel).catch(() => {});
+
+          await streamFileToLocalPath(
+            channelId,
+            download.remoteFile.messageId,
+            tempAbs,
+            undefined,
+            undefined,
+            download.remoteFile.size,
+            {
+              segments: download.remoteFile.segments,
+              enc: download.remoteFile.enc,
+              encryptionKey: encState.masterKey ?? undefined,
+            }
+          );
+
+          // Register echo suppression BEFORE atomic rename so the watcher ignores our write.
+          echoRegistry.markWritten(download.targetRelPath, download.remoteFile.size);
+          await commitSyncTempFile(canonicalRoot, tempRel, download.targetRelPath);
+
+          if (download.reason !== "conflict-remote-copy") {
+            const now = Date.now();
+            manifest[download.relPath] = {
+              relPath: download.relPath,
+              size: download.remoteFile.size,
+              mtimeMs: now,
+              hash: download.remoteFile.hash,
+              remoteId: download.remoteFile.id,
+              remoteMessageId: download.remoteFile.messageId,
+              syncedAt: now,
+            };
+            saveSyncManifest(channelId, canonicalRoot, manifest);
+          }
+          downloaded += 1;
+        } catch (err) {
+          await removeSyncTempFile(canonicalRoot, tempRel).catch(() => {});
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`[sync-folder] Download failed for ${download.targetRelPath}: ${msg}`);
+          firstError ??= `Download failed (${fileName}): ${msg}`;
+        }
+      }
+    }
+
+    store.setState({
+      lastSyncAt: Date.now(),
+      lastError: firstError,
+      uploadedCount: store.uploadedCount + uploaded,
+      downloadedCount: store.downloadedCount + downloaded,
+      conflictCount: conflicts,
+      skippedDeletes,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logger.warn("[sync-folder] Sync pass failed:", msg);
+    store.setState({ lastError: msg });
+  } finally {
+    store.setState({ syncing: false, currentFile: null });
+  }
+}
+
+/**
+ * Triggers a serialized sync pass. Concurrent calls coalesce into one follow-up
+ * pass so bursty OS watcher events never run overlapping uploads/downloads.
+ */
+export function requestSyncFolderPass(): Promise<void> {
+  if (!isSyncFolderSupported()) return Promise.resolve();
+  if (activeRun) {
+    rescanRequested = true;
+    return activeRun;
+  }
+  activeRun = (async () => {
+    try {
+      do {
+        rescanRequested = false;
+        await executeSyncPass();
+      } while (rescanRequested);
+    } finally {
+      activeRun = null;
+    }
+  })();
+  return activeRun;
+}
