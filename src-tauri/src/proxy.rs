@@ -113,7 +113,7 @@ struct SocketEntry {
     reader_handle: JoinHandle<()>,
 }
 
-enum ProxyReadStream {
+pub(crate) enum ProxyReadStream {
     Plain {
         reader: ReadHalf<TcpStream>,
         buffered: Vec<u8>,
@@ -125,7 +125,7 @@ enum ProxyReadStream {
     },
 }
 
-enum ProxyWriteStream {
+pub(crate) enum ProxyWriteStream {
     Plain {
         writer: WriteHalf<TcpStream>,
     },
@@ -136,7 +136,7 @@ enum ProxyWriteStream {
 }
 
 impl ProxyReadStream {
-    async fn read_chunk(&mut self, out: &mut [u8]) -> Result<usize, String> {
+    pub(crate) async fn read_chunk(&mut self, out: &mut [u8]) -> Result<usize, String> {
         match self {
             ProxyReadStream::Plain { reader, buffered } => {
                 if !buffered.is_empty() {
@@ -250,7 +250,7 @@ impl ProxyReadStream {
 }
 
 impl ProxyWriteStream {
-    async fn write_all_and_flush(&mut self, data: &[u8]) -> Result<(), String> {
+    pub(crate) async fn write_all_and_flush(&mut self, data: &[u8]) -> Result<(), String> {
         match self {
             ProxyWriteStream::Plain { writer } => {
                 writer
@@ -293,7 +293,7 @@ impl ProxyWriteStream {
         }
     }
 
-    async fn shutdown(&mut self) {
+    pub(crate) async fn shutdown(&mut self) {
         match self {
             ProxyWriteStream::Plain { writer } | ProxyWriteStream::FakeTls { writer, .. } => {
                 let _ = writer.shutdown().await;
@@ -540,7 +540,7 @@ pub(crate) fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     outer.finalize().into()
 }
 
-fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     getrandom::fill(buf).map_err(|e| format!("CSPRNG failure: {e}"))
 }
 
@@ -1110,7 +1110,7 @@ async fn perform_http_connect_handshake(
     }
 }
 
-async fn connect_through_proxy(
+pub(crate) async fn connect_through_proxy(
     settings: &ProxySettings,
     target_host: &str,
     target_port: u16,

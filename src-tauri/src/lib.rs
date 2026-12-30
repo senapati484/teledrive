@@ -12,6 +12,8 @@ mod desktop_settings;
 mod drag_out;
 mod ios_lazy_picker;
 mod media_stream;
+#[cfg(feature = "native-mtproto")]
+mod mtproto;
 mod proxy;
 mod search;
 pub mod webdav;
@@ -2852,6 +2854,8 @@ pub fn run() {
             zip_writer::zip_writer_abort,
             search::search_index_sync,
             search::search_index_query,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_m0_smoke_test,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2926,7 +2930,9 @@ pub fn run() {
             match &_event {
                 tauri::RunEvent::Exit => {
                     webdav::shutdown(_app_handle);
+                    #[cfg(desktop)]
                     backup_watch::stop_all();
+                    #[cfg(desktop)]
                     sync_folder::stop_watch();
                     clear_open_file_handles();
                     zip_writer::abort_all();
