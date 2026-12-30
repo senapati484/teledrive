@@ -506,6 +506,53 @@ export function isClientConnected(): boolean {
   return isConnectedStatus && clientInstance !== null;
 }
 
+let lastLayerReassertAt = 0;
+
+/**
+ * Detects GramJS TL schema mismatch errors (e.g. `message#7600b9d3` / Constructor
+ * ID 1979759059 from Layer 233 received by Layer 198 GramJS).
+ */
+export function isTlLayerMismatchError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    msg.includes("Could not find a matching Constructor ID") ||
+    msg.includes("1979759059")
+  );
+}
+
+/**
+ * Re-sends `InvokeWithLayer(LAYER)` on the active GramJS connection (throttled
+ * to once per 10s) to recover an `auth_key` that was bumped to a newer TL Layer.
+ */
+export async function reassertGramJsLayer(): Promise<boolean> {
+  const now = Date.now();
+  if (now - lastLayerReassertAt < 10_000) return false;
+  if (!clientInstance || !clientInstance.connected || !activeApiId) return false;
+  lastLayerReassertAt = now;
+  try {
+    const initQuery = new Api.InitConnection({
+      apiId: activeApiId,
+      deviceModel: resolveDeviceModel(),
+      systemVersion: "1.0.0",
+      appVersion: APP_VERSION,
+      langCode: "en",
+      systemLangCode: "en",
+      langPack: "",
+      query: new Api.help.GetConfig(),
+    });
+    await withTimeout(
+      clientInstance.invoke(new Api.InvokeWithLayer({ layer: LAYER, query: initQuery })),
+      10_000,
+      "reassertGramJsLayer"
+    );
+    logger.info(`[TelegramClient] Re-asserted TL LAYER ${LAYER} on active session.`);
+    return true;
+  } catch (err) {
+    logger.warn("[TelegramClient] Failed to re-assert TL layer:", err);
+    return false;
+  }
+}
+
 /**
  * Returns live credentials for the optional native Rust MTProto backend
  * (`src/lib/telegram/nativeBackend.ts`) without re-authenticating.
