@@ -60,6 +60,19 @@ function getSubtle(): SubtleCrypto {
  * Copies/narrows any Uint8Array into a strict `ArrayBuffer`-backed view to
  * satisfy TypeScript's `BufferSource` (`typescript ~7`) cleanly.
  */
+/**
+ * Returns a strict `ArrayBuffer`-backed view with zero copy whenever possible.
+ * Copies only if backed by a `SharedArrayBuffer`.
+ */
+function asStrictBufferSource(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  const out = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  out.set(bytes);
+  return out;
+}
+
 function toStrictBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(bytes.byteLength));
   out.set(bytes);
@@ -236,7 +249,7 @@ export class StreamEncryptor {
     const ctBuf = await getSubtle().encrypt(
       { name: "AES-GCM", iv: nonce, additionalData: aad },
       this.key,
-      toStrictBytes(plainChunk)
+      asStrictBufferSource(plainChunk)
     );
     const ct = new Uint8Array(ctBuf);
     const frame = new Uint8Array(4 + ct.length);
@@ -325,6 +338,7 @@ export function computeE2eeSeekPlan(
 export class StreamDecryptor {
   private readonly key: CryptoKey;
   private buffer: Uint8Array = new Uint8Array(0);
+  private readOffset = 0;
   private headerParsed = false;
   private fileSalt: Uint8Array = new Uint8Array(0);
   private blockSize = E2EE_BLOCK_SIZE;
@@ -345,18 +359,22 @@ export class StreamDecryptor {
     this.blockIndex = startBlockIndex;
     this.headerParsed = true;
     this.buffer = new Uint8Array(0);
+    this.readOffset = 0;
   }
 
   private append(chunk: Uint8Array): void {
     if (chunk.length === 0) return;
-    if (this.buffer.length === 0) {
+    const remaining = this.buffer.length - this.readOffset;
+    if (remaining <= 0) {
       this.buffer = chunk;
+      this.readOffset = 0;
       return;
     }
-    const merged = new Uint8Array(this.buffer.length + chunk.length);
-    merged.set(this.buffer, 0);
-    merged.set(chunk, this.buffer.length);
+    const merged = new Uint8Array(remaining + chunk.length);
+    merged.set(this.buffer.subarray(this.readOffset), 0);
+    merged.set(chunk, remaining);
     this.buffer = merged;
+    this.readOffset = 0;
   }
 
   async pushChunk(cipherChunk: Uint8Array): Promise<Uint8Array> {
@@ -365,32 +383,37 @@ export class StreamDecryptor {
     let totalOut = 0;
 
     if (!this.headerParsed) {
-      if (this.buffer.length < E2EE_HEADER_BYTES) {
+      if (this.buffer.length - this.readOffset < E2EE_HEADER_BYTES) {
         return new Uint8Array(0);
       }
-      const parsed = parseE2eeHeader(this.buffer);
+      const headerView = this.buffer.subarray(this.readOffset);
+      const parsed = parseE2eeHeader(headerView);
       this.fileSalt = toStrictBytes(parsed.fileSalt);
       this.blockSize = parsed.blockSize;
-      this.buffer = this.buffer.slice(E2EE_HEADER_BYTES);
+      this.readOffset += E2EE_HEADER_BYTES;
       this.headerParsed = true;
     }
 
-    while (this.buffer.length >= 4) {
+    while (this.buffer.length - this.readOffset >= 4) {
       const plainLen = new DataView(
         this.buffer.buffer,
-        this.buffer.byteOffset,
+        this.buffer.byteOffset + this.readOffset,
         4
       ).getUint32(0, false);
       if (plainLen <= 0 || plainLen > this.blockSize) {
         throw new EncryptionError("corrupt_stream", "Invalid E2EE block length.");
       }
       const frameLen = 4 + plainLen + 16;
-      if (this.buffer.length < frameLen) {
+      if (this.buffer.length - this.readOffset < frameLen) {
         break;
       }
 
-      const cipherFrame = this.buffer.slice(4, frameLen);
-      this.buffer = this.buffer.slice(frameLen);
+      // Zero-copy subarray view over the buffered ciphertext frame.
+      const cipherFrame = this.buffer.subarray(
+        this.readOffset + 4,
+        this.readOffset + frameLen
+      );
+      this.readOffset += frameLen;
 
       const idx = this.blockIndex++;
       const nonce = await deriveBlockNonce(this.fileSalt, idx);
@@ -401,7 +424,7 @@ export class StreamDecryptor {
         plainBuf = await getSubtle().decrypt(
           { name: "AES-GCM", iv: nonce, additionalData: aad },
           this.key,
-          toStrictBytes(cipherFrame)
+          asStrictBufferSource(cipherFrame)
         );
       } catch {
         throw new EncryptionError(
@@ -413,6 +436,12 @@ export class StreamDecryptor {
       const plainBytes = new Uint8Array(plainBuf);
       outputs.push(plainBytes);
       totalOut += plainBytes.length;
+    }
+
+    // Release backing buffer immediately once fully drained.
+    if (this.readOffset >= this.buffer.length) {
+      this.buffer = new Uint8Array(0);
+      this.readOffset = 0;
     }
 
     if (outputs.length === 0) return new Uint8Array(0);

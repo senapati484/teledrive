@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Zip, ZipPassThrough } from "fflate";
 import { logger } from "@/lib/logger";
 import { save as tauriSaveDialog } from "@tauri-apps/plugin-dialog";
@@ -263,6 +264,17 @@ export async function downloadSelectionAsZip(
 
   const BROWSER_ZIP_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
   const zipAbortController = new AbortController();
+  const useNativeRustZip =
+    inTauri && Boolean(targetPath) && !targetPath!.startsWith("content://");
+  let nativeZipId: string | null = null;
+  if (useNativeRustZip && targetPath) {
+    try {
+      nativeZipId = await invoke<string>("zip_writer_open", { path: targetPath });
+    } catch (err) {
+      logger.warn("[zipDownloader] Native Rust zip_writer unavailable, falling back to fflate:", err);
+      nativeZipId = null;
+    }
+  }
   const batchThreshold = getWriteBatchBytes();
   let pendingOut: Uint8Array[] = [];
   let pendingOutBytes = 0;
@@ -321,13 +333,15 @@ export async function downloadSelectionAsZip(
     }
 
     let zipStreamError: Error | null = null;
-    const zip = new Zip((err, data, final) => {
-      if (err) {
-        zipStreamError = err instanceof Error ? err : new Error(String(err));
-        return;
-      }
-      enqueueOutWrite(data, final);
-    });
+    const zip = nativeZipId
+      ? null
+      : new Zip((err, data, final) => {
+          if (err) {
+            zipStreamError = err instanceof Error ? err : new Error(String(err));
+            return;
+          }
+          enqueueOutWrite(data, final);
+        });
 
     for (const entry of entries) {
       if ((state as string) === "cancelling") break;
@@ -343,11 +357,30 @@ export async function downloadSelectionAsZip(
         }
       );
 
-      const zipEntry = new ZipPassThrough(archivePath);
-      if (file.uploadedAt && Number.isFinite(file.uploadedAt)) {
-        zipEntry.mtime = new Date(file.uploadedAt);
+      const expectedEntrySize =
+        file.enc?.v === 1 && typeof file.enc.plainSize === "number"
+          ? file.enc.plainSize
+          : Number(file.size) || 0;
+
+      let zipEntry: ZipPassThrough | null = null;
+      if (nativeZipId) {
+        const mtimeUnix =
+          file.uploadedAt && Number.isFinite(file.uploadedAt)
+            ? Math.floor(file.uploadedAt / 1000)
+            : null;
+        await invoke("zip_writer_begin_entry", {
+          id: nativeZipId,
+          name: archivePath,
+          mtimeUnix,
+          expectedSize: expectedEntrySize > 0 ? expectedEntrySize : null,
+        });
+      } else {
+        zipEntry = new ZipPassThrough(archivePath);
+        if (file.uploadedAt && Number.isFinite(file.uploadedAt)) {
+          zipEntry.mtime = new Date(file.uploadedAt);
+        }
+        zip!.add(zipEntry);
       }
-      zip.add(zipEntry);
 
       let entryReceivedBytes = 0;
       for await (const chunk of iterateTelegramPlainChunks({
@@ -362,15 +395,23 @@ export async function downloadSelectionAsZip(
         }
         if ((state as string) === "cancelling") break;
 
-        zipEntry.push(chunk, false);
+        if (nativeZipId) {
+          await invoke("zip_writer_write_chunk", chunk, {
+            headers: { "x-zip-id": nativeZipId },
+          });
+        } else {
+          zipEntry!.push(chunk, false);
+        }
         receivedBytes += chunk.length;
         entryReceivedBytes += chunk.length;
 
         if (zipStreamError) throw zipStreamError;
         if (streamWriteError) throw streamWriteError;
 
-        // Backpressure when buffered disk writes build up
-        await writeChain;
+        if (!nativeZipId) {
+          // Backpressure when buffered JS disk writes build up
+          await writeChain;
+        }
 
         const now = Date.now();
         const elapsed = now - lastTickAt;
@@ -390,33 +431,39 @@ export async function downloadSelectionAsZip(
       }
 
       if ((state as string) === "cancelling") break;
-      const expectedEntrySize =
-        file.enc?.v === 1 && typeof file.enc.plainSize === "number"
-          ? file.enc.plainSize
-          : Number(file.size) || 0;
       if (expectedEntrySize > 0 && entryReceivedBytes !== expectedEntrySize) {
         throw new Error(
           `Incomplete download for "${file.name}": expected ${expectedEntrySize} bytes, received ${entryReceivedBytes}.`
         );
       }
-      zipEntry.push(new Uint8Array(0), true);
+      if (nativeZipId) {
+        await invoke("zip_writer_end_entry", { id: nativeZipId });
+      } else {
+        zipEntry!.push(new Uint8Array(0), true);
+      }
       if (zipStreamError) throw zipStreamError;
       if (streamWriteError) throw streamWriteError;
     }
 
     if ((state as string) === "cancelling") {
-      if (inTauri && targetPath) {
+      if (nativeZipId) {
+        const id = nativeZipId;
+        nativeZipId = null;
+        await invoke("zip_writer_abort", { id }).catch(() => {});
+      } else if (inTauri && targetPath) {
         await discardDownloadFile(targetPath);
       }
       browserChunks = [];
       return;
     }
 
-    zip.end();
-    enqueueOutWrite(new Uint8Array(0), true);
-    await writeChain;
-    if (zipStreamError) throw zipStreamError;
-    if (streamWriteError) throw streamWriteError;
+    if (!nativeZipId) {
+      zip!.end();
+      enqueueOutWrite(new Uint8Array(0), true);
+      await writeChain;
+      if (zipStreamError) throw zipStreamError;
+      if (streamWriteError) throw streamWriteError;
+    }
 
     useTransferStore.getState().updateDownload(jobId, {
       status: "saving",
@@ -426,7 +473,11 @@ export async function downloadSelectionAsZip(
       eta: undefined,
     });
 
-    if (inTauri && targetPath) {
+    if (nativeZipId) {
+      const id = nativeZipId;
+      nativeZipId = null;
+      await invoke("zip_writer_finish", { id });
+    } else if (inTauri && targetPath) {
       await finalizeDownloadFile(targetPath);
     } else if (typeof document !== "undefined") {
       const blob = new Blob(browserChunks, { type: "application/zip" });
@@ -456,7 +507,11 @@ export async function downloadSelectionAsZip(
   } catch (err: any) {
     const cancelled = (state as string) === "cancelling";
     unregisterExternalTransferControl(jobId);
-    if (inTauri && targetPath) {
+    if (nativeZipId) {
+      const id = nativeZipId;
+      nativeZipId = null;
+      await invoke("zip_writer_abort", { id }).catch(() => {});
+    } else if (inTauri && targetPath) {
       await discardDownloadFile(targetPath);
     }
     browserChunks = [];
