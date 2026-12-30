@@ -134,6 +134,58 @@ pub fn decode_gramjs_string_session(raw: &str) -> Result<ImportedSession, String
     })
 }
 
+pub(crate) fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Encodes `(dc_id, server_address, port, auth_key)` into a GramJS v1 `StringSession`
+/// string so logins completed natively stay 100% compatible with GramJS and vault storage.
+pub fn encode_gramjs_string_session(
+    dc_id: i32,
+    server_address: &str,
+    port: u16,
+    auth_key: &[u8; 256],
+) -> Result<String, String> {
+    if !(1..=5).contains(&dc_id) {
+        return Err(format!("Invalid Telegram DC id: {dc_id}"));
+    }
+    let addr = server_address.trim();
+    if addr.is_empty() || addr.len() > 100 {
+        return Err("Invalid server address length for StringSession.".to_string());
+    }
+    if port == 0 {
+        return Err("Invalid port 0 for StringSession.".to_string());
+    }
+    let mut buf = Vec::with_capacity(1 + 2 + addr.len() + 2 + 256);
+    buf.push(dc_id as u8);
+    buf.extend_from_slice(&(addr.len() as i16).to_be_bytes());
+    buf.extend_from_slice(addr.as_bytes());
+    buf.extend_from_slice(&port.to_be_bytes());
+    buf.extend_from_slice(auth_key);
+    Ok(format!("1{}", encode_base64(&buf)))
+}
+
 /// Converts an imported GramJS/Telethon session into a seeded `grammers_session::SessionData`
 /// without losing canonical DC endpoints or re-authenticating.
 pub fn to_session_data(imported: &ImportedSession) -> SessionData {
@@ -179,31 +231,6 @@ mod tests {
     const GRAMJS_V4: &str = "1BAAOMTQ5LjE1NC4xNjcuOTEBuwABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8=";
     const GRAMJS_V6: &str = "1AgAVMjAwMTpiMjg6ZjIzZDpmMDAxOjphAbsAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/";
     const TELETHON_V4: &str = "1BJWap1sBuwABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs/Q0dLT1NXW19jZ2tvc3d7f4OHi4+Tl5ufo6err7O3u7/Dx8vP09fb3+Pn6+/z9/v8=";
-
-    fn encode_base64(input: &[u8]) -> String {
-        const TABLE: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-        for chunk in input.chunks(3) {
-            let b0 = chunk[0] as u32;
-            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-            let triple = (b0 << 16) | (b1 << 8) | b2;
-            out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-            out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-            out.push(if chunk.len() > 1 {
-                TABLE[((triple >> 6) & 0x3f) as usize] as char
-            } else {
-                '='
-            });
-            out.push(if chunk.len() > 2 {
-                TABLE[(triple & 0x3f) as usize] as char
-            } else {
-                '='
-            });
-        }
-        out
-    }
 
     fn expected_key() -> [u8; 256] {
         let mut key = [0u8; 256];
@@ -254,6 +281,17 @@ mod tests {
         assert_eq!(imported.server_address, "149.154.167.91");
         assert_eq!(imported.port, 443);
         assert_eq!(imported.auth_key, expected_key());
+    }
+
+    #[test]
+    fn encodes_gramjs_string_session_byte_identically() {
+        let v4 = encode_gramjs_string_session(4, "149.154.167.91", 443, &expected_key()).unwrap();
+        assert_eq!(v4, GRAMJS_V4);
+        let v6 =
+            encode_gramjs_string_session(2, "2001:b28:f23d:f001::a", 443, &expected_key()).unwrap();
+        assert_eq!(v6, GRAMJS_V6);
+        assert!(encode_gramjs_string_session(0, "1.2.3.4", 443, &expected_key()).is_err());
+        assert!(encode_gramjs_string_session(4, "", 443, &expected_key()).is_err());
     }
 
     #[test]

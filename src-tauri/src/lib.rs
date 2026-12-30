@@ -2874,6 +2874,18 @@ pub fn run() {
             mtproto::mtproto_gzip_compress,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_gzip_decompress,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_send_code,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_sign_in,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_check_password,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_export_qr,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_cancel,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_start_realtime_sync,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2955,6 +2967,8 @@ pub fn run() {
                     clear_open_file_handles();
                     zip_writer::abort_all();
                     search::clear();
+                    #[cfg(feature = "native-mtproto")]
+                    mtproto::auth::cancel_auth_sync();
                     #[cfg(feature = "native-mtproto")]
                     mtproto::upload::cancel_all_uploads();
                     #[cfg(feature = "native-mtproto")]

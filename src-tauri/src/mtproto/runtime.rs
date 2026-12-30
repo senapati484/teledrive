@@ -9,13 +9,80 @@ use grammers_client::Client;
 use grammers_mtproto::transport;
 use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool, SenderPoolHandle};
 use grammers_session::storages::MemorySession;
+use grammers_session::updates::UpdatesLike;
 use grammers_tl_types as tl;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
 use crate::mtproto::proxy_bridge::ProxyBridge;
 use crate::mtproto::session;
 use crate::proxy::{ProxySettings, ProxyType};
+
+pub const EVENT_REMOTE_UPDATE: &str = "teledrive-remote-update";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteChannelDelta {
+    pub kind: String,
+    pub channel_id: String,
+}
+
+/// Extracts channel delta events from `grammers` updates, mirroring
+/// `extractChannelIdFromUpdate` in `src/lib/sync/realtimeListener.ts`.
+pub fn extract_channel_deltas(updates_like: &UpdatesLike) -> Vec<RemoteChannelDelta> {
+    let mut out = Vec::new();
+    let UpdatesLike::Updates(updates) = updates_like else {
+        return out;
+    };
+    let push_msg = |out: &mut Vec<RemoteChannelDelta>, kind: &str, msg: &tl::enums::Message| {
+        let peer_opt = match msg {
+            tl::enums::Message::Message(m) => Some(&m.peer_id),
+            tl::enums::Message::Service(s) => Some(&s.peer_id),
+            tl::enums::Message::Empty(_) => None,
+        };
+        if let Some(tl::enums::Peer::Channel(ch)) = peer_opt {
+            out.push(RemoteChannelDelta {
+                kind: kind.to_string(),
+                channel_id: ch.channel_id.to_string(),
+            });
+        }
+    };
+    let push_upd = |out: &mut Vec<RemoteChannelDelta>, upd: &tl::enums::Update| match upd {
+        tl::enums::Update::NewChannelMessage(u) => {
+            push_msg(out, "UpdateNewChannelMessage", &u.message)
+        }
+        tl::enums::Update::EditChannelMessage(u) => {
+            push_msg(out, "UpdateEditChannelMessage", &u.message)
+        }
+        tl::enums::Update::DeleteChannelMessages(u) => out.push(RemoteChannelDelta {
+            kind: "UpdateDeleteChannelMessages".to_string(),
+            channel_id: u.channel_id.to_string(),
+        }),
+        tl::enums::Update::ChannelTooLong(u) => out.push(RemoteChannelDelta {
+            kind: "UpdateChannelTooLong".to_string(),
+            channel_id: u.channel_id.to_string(),
+        }),
+        _ => {}
+    };
+
+    match updates {
+        tl::enums::Updates::Updates(u) => {
+            for upd in &u.updates {
+                push_upd(&mut out, upd);
+            }
+        }
+        tl::enums::Updates::Combined(c) => {
+            for upd in &c.updates {
+                push_upd(&mut out, upd);
+            }
+        }
+        tl::enums::Updates::UpdateShort(s) => push_upd(&mut out, &s.update),
+        _ => {}
+    }
+    out
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeKey {
@@ -28,6 +95,7 @@ pub struct MtprotoRuntime {
     pub client: Client,
     handle: SenderPoolHandle,
     runner_task: AsyncMutex<Option<JoinHandle<()>>>,
+    updates_task: AsyncMutex<Option<JoinHandle<()>>>,
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
     home_dc: i32,
@@ -38,6 +106,7 @@ impl MtprotoRuntime {
         api_id: i32,
         session_string: &str,
         proxy_settings: ProxySettings,
+        app_handle: Option<AppHandle>,
     ) -> Result<Self, String> {
         let imported = session::decode_gramjs_string_session(session_string)?;
         let mut session_data = session::to_session_data(&imported);
@@ -85,12 +154,23 @@ impl MtprotoRuntime {
         let pool = SenderPool::with_configuration(Arc::clone(&mem_session), api_id, params);
         let handle = pool.handle.thin.clone();
         let client = Client::new(pool.handle);
+        let mut updates_rx = pool.updates;
         let runner_task = tokio::spawn(pool.runner.run());
+        let updates_task = tokio::spawn(async move {
+            while let Some(update) = updates_rx.recv().await {
+                if let Some(app) = app_handle.as_ref() {
+                    for delta in extract_channel_deltas(&update) {
+                        let _ = app.emit(EVENT_REMOTE_UPDATE, delta);
+                    }
+                }
+            }
+        });
 
         Ok(Self {
             client,
             handle,
             runner_task: AsyncMutex::new(Some(runner_task)),
+            updates_task: AsyncMutex::new(Some(updates_task)),
             _bridge: AsyncMutex::new(bridge),
             exported_dcs: AsyncMutex::new(HashSet::new()),
             home_dc,
@@ -129,6 +209,9 @@ impl MtprotoRuntime {
 
     pub async fn shutdown(&self) {
         self.handle.quit();
+        if let Some(task) = self.updates_task.lock().await.take() {
+            task.abort();
+        }
         if let Some(task) = self.runner_task.lock().await.take() {
             let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
         }
@@ -154,6 +237,15 @@ pub async fn get_or_connect(
     session_string: &str,
     proxy_settings: ProxySettings,
 ) -> Result<Arc<MtprotoRuntime>, String> {
+    get_or_connect_with_app(api_id, session_string, proxy_settings, None).await
+}
+
+pub async fn get_or_connect_with_app(
+    api_id: i32,
+    session_string: &str,
+    proxy_settings: ProxySettings,
+    app_handle: Option<AppHandle>,
+) -> Result<Arc<MtprotoRuntime>, String> {
     let key = RuntimeKey {
         api_id,
         session_string: session_string.to_string(),
@@ -169,7 +261,9 @@ pub async fn get_or_connect(
     if let Some(prev) = old {
         prev.runtime.shutdown().await;
     }
-    let rt = Arc::new(MtprotoRuntime::connect(api_id, session_string, proxy_settings).await?);
+    let rt = Arc::new(
+        MtprotoRuntime::connect(api_id, session_string, proxy_settings, app_handle).await?,
+    );
     *slot = Some(SharedState {
         key,
         runtime: Arc::clone(&rt),
@@ -185,5 +279,46 @@ pub fn shutdown_shared_sync() {
                 state.runtime.handle.quit();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_channel_deltas_for_delete_and_too_long_updates() {
+        let upd = UpdatesLike::Updates(tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![
+                tl::enums::Update::DeleteChannelMessages(tl::types::UpdateDeleteChannelMessages {
+                    channel_id: 123456,
+                    messages: vec![1, 2],
+                    pts: 10,
+                    pts_count: 2,
+                }),
+                tl::enums::Update::ChannelTooLong(tl::types::UpdateChannelTooLong {
+                    channel_id: 654321,
+                    pts: Some(20),
+                }),
+            ],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 0,
+            seq: 0,
+        }));
+        let deltas = extract_channel_deltas(&upd);
+        assert_eq!(
+            deltas,
+            vec![
+                RemoteChannelDelta {
+                    kind: "UpdateDeleteChannelMessages".to_string(),
+                    channel_id: "123456".to_string(),
+                },
+                RemoteChannelDelta {
+                    kind: "UpdateChannelTooLong".to_string(),
+                    channel_id: "654321".to_string(),
+                },
+            ]
+        );
     }
 }
