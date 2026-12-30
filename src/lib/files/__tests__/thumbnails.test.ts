@@ -5,11 +5,17 @@ const {
   convertFileSrcMock,
   writeDownloadChunkMock,
   finalizeDownloadFileMock,
+  getInputEntityMock,
+  getMessagesMock,
+  downloadMediaMock,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   convertFileSrcMock: vi.fn((p: string) => `asset://localhost${p}`),
   writeDownloadChunkMock: vi.fn(),
   finalizeDownloadFileMock: vi.fn(),
+  getInputEntityMock: vi.fn(),
+  getMessagesMock: vi.fn(),
+  downloadMediaMock: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -23,13 +29,20 @@ vi.mock("../../storage/downloadStreamWriter", () => ({
 }));
 
 vi.mock("../../telegram/client", () => ({
+  getActiveNativeCredentials: () => null,
   getClient: () => ({
     connected: true,
     connect: vi.fn(),
-    getInputEntity: vi.fn(),
-    getMessages: vi.fn(),
-    downloadMedia: vi.fn(),
+    getInputEntity: getInputEntityMock,
+    getMessages: getMessagesMock,
+    downloadMedia: downloadMediaMock,
   }),
+}));
+
+vi.mock("../../telegram/nativeBackend", () => ({
+  fetchThumbnailsNative: vi.fn(async () => []),
+  getMtprotoBackendMode: () => "gramjs",
+  isNativeMtprotoAvailable: vi.fn(async () => false),
 }));
 
 import {
@@ -37,11 +50,14 @@ import {
   getCachedThumbnailUrl,
   isLegacyRasterThumbCandidate,
   isLegacyVideoThumbCandidate,
+  isNativeMacThumbCandidate,
   isPdfThumbCandidate,
   isThumbnailEligible,
   isValidRasterImageBytes,
   pickBestTelegramThumb,
+  requestFileThumbnails,
   seedThumbnailCache,
+  subscribeThumbnailResolved,
   thumbnailCacheFilename,
 } from "../thumbnails";
 
@@ -50,7 +66,11 @@ beforeEach(() => {
   invokeMock.mockReset();
   writeDownloadChunkMock.mockReset().mockResolvedValue(undefined);
   finalizeDownloadFileMock.mockReset().mockResolvedValue(undefined);
+  getInputEntityMock.mockReset();
+  getMessagesMock.mockReset();
+  downloadMediaMock.mockReset();
   delete (globalThis as any).window;
+  vi.unstubAllGlobals();
 });
 
 describe("pickBestTelegramThumb", () => {
@@ -226,6 +246,171 @@ describe("thumbnail eligibility and caching", () => {
     expect(
       getCachedThumbnailUrl({ channelId: "-100123", messageId: 99 })
     ).toBe("asset://localhost/app/cache/thumb_-100123_99.jpg");
+  });
+
+  it("enables universal macOS native thumbnails (RAW/DNG/PSD/HEIC/Office/3D) with bounded size caps", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 Macintosh" });
+    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
+    expect(
+      isThumbnailEligible(
+        { name: "IMG_0262.DNG", mime: "image/x-adobe-dng", messageId: 21, trashed: false },
+        { nativePreview: true }
+      )
+    ).toBe(true);
+    expect(
+      isThumbnailEligible(
+        { name: "deck.key", mime: "application/octet-stream", messageId: 22, trashed: false },
+        { nativePreview: true }
+      )
+    ).toBe(true);
+    expect(
+      isThumbnailEligible(
+        { name: "vector.svg", mime: "image/svg+xml", messageId: 23, trashed: false },
+        { nativePreview: true }
+      )
+    ).toBe(false);
+    expect(
+      isNativeMacThumbCandidate({
+        name: "IMG_0159.HEIC",
+        mime: "image/heic",
+        size: 18 * 1024 * 1024,
+        messageId: 24,
+        trashed: false,
+      })
+    ).toBe(true);
+    expect(
+      isNativeMacThumbCandidate({
+        name: "IMG_0262.DNG",
+        mime: "image/x-adobe-dng",
+        size: 33.6 * 1024 * 1024,
+        messageId: 25,
+        trashed: false,
+      })
+    ).toBe(true);
+    expect(
+      isNativeMacThumbCandidate({
+        name: "huge.dng",
+        mime: "image/x-adobe-dng",
+        size: 60 * 1024 * 1024,
+        messageId: 26,
+        trashed: false,
+      })
+    ).toBe(false);
+    expect(
+      isNativeMacThumbCandidate({
+        name: "report.docx",
+        mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: 2 * 1024 * 1024,
+        messageId: 27,
+        trashed: false,
+      })
+    ).toBe(true);
+  });
+
+  it("persists HEIC direct conversion even if cancelled mid-flight and broadcasts to listeners", async () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 Macintosh" });
+    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
+    let resolveDownload!: (val: Uint8Array) => void;
+    const downloadPromise = new Promise<Uint8Array>((res) => {
+      resolveDownload = res;
+    });
+
+    getInputEntityMock.mockResolvedValue({ channelId: "100", accessHash: "1" });
+    getMessagesMock.mockResolvedValue([{ id: 501, media: { document: { thumbs: [] } } }]);
+    downloadMediaMock.mockReturnValueOnce(downloadPromise);
+    invokeMock.mockImplementation(async (cmd: string, args: any) => {
+      if (cmd === "cleanup_preview_cache") return undefined;
+      if (cmd === "check_preview_cache") return null;
+      if (cmd === "get_preview_cache_path") return `/app/cache/${args.fileName}`;
+      if (cmd === "convert_image_for_preview") {
+        expect(args.destFileName).toBe("thumb_-100_501.jpg");
+        expect(args.deleteSource).toBe(true);
+        return `/app/cache/${args.destFileName}`;
+      }
+      return null;
+    });
+
+    const resolvedViaListener: string[] = [];
+    const unsub = subscribeThumbnailResolved((ch, msgId, url) => {
+      resolvedViaListener.push(`${ch}:${msgId}=${url}`);
+    });
+    const onResolved = vi.fn();
+    const cancel = requestFileThumbnails(
+      [
+        {
+          id: "heic-501",
+          name: "IMG_0159.HEIC",
+          mime: "image/heic",
+          size: 2_892_615,
+          channelId: "-100",
+          messageId: 501,
+          folderPath: "/Photos",
+          uploadedAt: Date.now(),
+          trashed: false,
+          starred: false,
+        } as any,
+      ],
+      onResolved
+    );
+
+    // Wait until downloadMedia is actively in flight, then cancel as if user scrolled away.
+    await vi.waitFor(() => expect(downloadMediaMock).toHaveBeenCalledTimes(1));
+    cancel();
+
+    resolveDownload(new Uint8Array([0x00, 0x00, 0x00, 0x18]));
+
+    await vi.waitFor(() => {
+      expect(getCachedThumbnailUrl({ channelId: "-100", messageId: 501 })).toBe(
+        "asset://localhost/app/cache/thumb_-100_501.jpg"
+      );
+    });
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(resolvedViaListener).toEqual([
+      "-100:501=asset://localhost/app/cache/thumb_-100_501.jpg",
+    ]);
+    unsub();
+  });
+
+  it("does not permanently poison thumbMemoryCache with null after transient errors", async () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 Macintosh" });
+    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
+    getInputEntityMock.mockResolvedValue({ channelId: "100", accessHash: "1" });
+    getMessagesMock.mockResolvedValue([{ id: 601, media: { document: { thumbs: [] } } }]);
+    downloadMediaMock.mockRejectedValueOnce(new Error("FLOOD_WAIT_5"));
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "check_preview_cache") return null;
+      return undefined;
+    });
+
+    const onResolved = vi.fn();
+    requestFileThumbnails(
+      [
+        {
+          id: "heic-601",
+          name: "IMG_0160.HEIC",
+          mime: "image/heic",
+          size: 1_087_696,
+          channelId: "-100",
+          messageId: 601,
+          folderPath: "/Photos",
+          uploadedAt: Date.now(),
+          trashed: false,
+          starred: false,
+        } as any,
+      ],
+      onResolved
+    );
+
+    await vi.waitFor(() => expect(downloadMediaMock).toHaveBeenCalledTimes(1));
+    // Give finally block a tick to settle
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Must remain undefined (not cached null) so retry after backoff succeeds.
+    expect(getCachedThumbnailUrl({ channelId: "-100", messageId: 601 })).toBeUndefined();
+    expect(onResolved).not.toHaveBeenCalled();
   });
 });
 

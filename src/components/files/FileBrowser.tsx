@@ -79,6 +79,7 @@ import {
   invalidateThumbnailCache,
   requestFileThumbnails,
   subscribeThumbnailCacheClear,
+  subscribeThumbnailResolved,
 } from "@/lib/files/thumbnails";
 import {
   computeFixedRange,
@@ -1362,44 +1363,65 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
   // Lazily resolve compact thumbnails for visible Grid cards without writing
   // ephemeral local/blob URLs back into the synced Telegram Schema v3 index.
-  // Batches state commits in 50ms windows to avoid N full-grid re-renders per scroll.
-  useEffect(() => {
-    if (viewMode !== "grid" || visibleGridFiles.length === 0) return;
-    const pendingBatch = new Map<string, string>();
-    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  // Also subscribes to background completions so active downloads that finish
+  // after a scroll cancel still populate the grid immediately once scrolled back.
+  const visibleByKeyRef = useRef<Map<string, string>>(new Map());
+  const pendingThumbBatchRef = useRef<Map<string, string>>(new Map());
+  const thumbFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    const flush = () => {
-      flushTimer = null;
-      if (pendingBatch.size === 0) return;
-      const entries = Array.from(pendingBatch.entries());
-      pendingBatch.clear();
-      setThumbUrls((prev) => {
-        let changed = false;
-        for (const [id, url] of entries) {
-          if (prev[id] !== url) {
-            changed = true;
-            break;
+  const enqueueThumbResolved = useCallback((fileId: string, url: string) => {
+    pendingThumbBatchRef.current.set(fileId, url);
+    if (!thumbFlushTimerRef.current) {
+      thumbFlushTimerRef.current = setTimeout(() => {
+        thumbFlushTimerRef.current = null;
+        if (pendingThumbBatchRef.current.size === 0) return;
+        const entries = Array.from(pendingThumbBatchRef.current.entries());
+        pendingThumbBatchRef.current.clear();
+        setThumbUrls((prev) => {
+          let changed = false;
+          for (const [id, u] of entries) {
+            if (prev[id] !== u) {
+              changed = true;
+              break;
+            }
           }
-        }
-        if (!changed) return prev;
-        const next = { ...prev };
-        for (const [id, url] of entries) next[id] = url;
-        return next;
-      });
-    };
+          if (!changed) return prev;
+          const next = { ...prev };
+          for (const [id, u] of entries) next[id] = u;
+          return next;
+        });
+      }, 50);
+    }
+  }, []);
 
-    const cancel = requestFileThumbnails(visibleGridFiles, (fileId, url) => {
-      pendingBatch.set(fileId, url);
-      if (!flushTimer) {
-        flushTimer = setTimeout(flush, 50);
-      }
+  useEffect(() => {
+    const unsub = subscribeThumbnailResolved((channelId, messageId, url) => {
+      const fileId = visibleByKeyRef.current.get(`${channelId}:${messageId}`);
+      if (fileId) enqueueThumbResolved(fileId, url);
     });
-
     return () => {
-      if (flushTimer) clearTimeout(flushTimer);
+      unsub();
+      if (thumbFlushTimerRef.current) {
+        clearTimeout(thumbFlushTimerRef.current);
+        thumbFlushTimerRef.current = null;
+      }
+      pendingThumbBatchRef.current.clear();
+    };
+  }, [enqueueThumbResolved]);
+
+  useEffect(() => {
+    const keyMap = new Map<string, string>();
+    for (const f of visibleGridFiles) {
+      if (f.messageId) keyMap.set(`${f.channelId}:${f.messageId}`, f.id);
+    }
+    visibleByKeyRef.current = keyMap;
+    if (viewMode !== "grid" || visibleGridFiles.length === 0) return;
+
+    const cancel = requestFileThumbnails(visibleGridFiles, enqueueThumbResolved);
+    return () => {
       cancel();
     };
-  }, [viewMode, visibleGridFiles]);
+  }, [viewMode, visibleGridFiles, enqueueThumbResolved]);
 
   // Breadcrumbs — only recompute when folderPath/mode change.
   // For `mode === "backups"` the link prefix is the Backups route so the

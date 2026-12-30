@@ -2487,6 +2487,8 @@ async fn convert_image_for_preview(
     app: AppHandle,
     source_path: String,
     max_dimension: Option<u32>,
+    dest_file_name: Option<String>,
+    delete_source: Option<bool>,
 ) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
@@ -2499,32 +2501,74 @@ async fn convert_image_for_preview(
         }
         let max_dim = max_dimension.unwrap_or(2048).clamp(64, 4096);
         let root = preview_cache_root(&app)?;
-        let mtime_secs = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let explicit_dest = dest_file_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(sanitize_preview_cache_filename);
+        let has_explicit_dest = explicit_dest.is_some();
 
-        let mut hasher = Sha256::new();
-        hasher.update(src.to_string_lossy().as_bytes());
-        hasher.update(meta.len().to_le_bytes());
-        hasher.update(mtime_secs.to_le_bytes());
-        hasher.update(max_dim.to_le_bytes());
-        let digest = hasher.finalize();
-        let mut key = String::with_capacity(24);
-        for b in &digest[..12] {
-            use std::fmt::Write;
-            let _ = write!(&mut key, "{b:02x}");
-        }
-        let dest = root.join(format!("img_{key}_{max_dim}.jpg"));
+        let dest = if let Some(name) = explicit_dest {
+            root.join(name)
+        } else {
+            let mtime_secs = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let mut hasher = Sha256::new();
+            hasher.update(src.to_string_lossy().as_bytes());
+            hasher.update(meta.len().to_le_bytes());
+            hasher.update(mtime_secs.to_le_bytes());
+            hasher.update(max_dim.to_le_bytes());
+            let digest = hasher.finalize();
+            let mut key = String::with_capacity(24);
+            for b in &digest[..12] {
+                use std::fmt::Write;
+                let _ = write!(&mut key, "{b:02x}");
+            }
+            root.join(format!("img_{key}_{max_dim}.jpg"))
+        };
+
+        // Safety guard: only delete staged temp sources that live strictly inside preview_cache/.
+        let cleanup_src = if delete_source.unwrap_or(false) {
+            match (std::fs::canonicalize(&root), std::fs::canonicalize(&src)) {
+                (Ok(canon_root), Ok(canon_src))
+                    if canon_src.starts_with(&canon_root) && canon_src != dest =>
+                {
+                    Some(canon_src)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         if std::fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            if let Some(ref temp_src) = cleanup_src {
+                if temp_src != &dest {
+                    let _ = std::fs::remove_file(temp_src);
+                }
+            }
             return Ok(Some(dest.to_string_lossy().into_owned()));
         }
 
         let res = tauri::async_runtime::spawn_blocking(move || {
+            struct RemoveOnDrop(Option<PathBuf>);
+            impl Drop for RemoveOnDrop {
+                fn drop(&mut self) {
+                    if let Some(path) = self.0.take() {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+            let _src_guard = RemoveOnDrop(cleanup_src);
+
             let tmp = temp_sibling(&dest, "jpg")?;
             let dim_str = max_dim.to_string();
+            let jpeg_quality = if has_explicit_dest { "80" } else { "86" };
             let sips_ok = std::process::Command::new("/usr/bin/sips")
                 .args([
                     "-s",
@@ -2532,7 +2576,7 @@ async fn convert_image_for_preview(
                     "jpeg",
                     "-s",
                     "formatOptions",
-                    "86",
+                    jpeg_quality,
                     "-Z",
                     &dim_str,
                 ])
@@ -2552,7 +2596,7 @@ async fn convert_image_for_preview(
             }
             let _ = std::fs::remove_file(&tmp);
 
-            // Fallback to QuickLook (`qlmanage -t`) for camera RAW/PSD variants `sips` declines.
+            // Fallback to QuickLook (`qlmanage -t`) for camera RAW/PSD/Office/iWork/3D variants `sips` declines.
             let ql_dir = temp_sibling(&dest, "qldir")?;
             let _ = std::fs::create_dir_all(&ql_dir);
             let ql_ok = std::process::Command::new("/usr/bin/qlmanage")
@@ -2566,10 +2610,47 @@ async fn convert_image_for_preview(
                 if let Some(file_name) = src.file_name().and_then(|n| n.to_str()) {
                     let ql_out = ql_dir.join(format!("{file_name}.png"));
                     if std::fs::metadata(&ql_out).is_ok_and(|m| m.is_file() && m.len() > 0) {
-                        let png_dest = dest.with_extension("png");
-                        let _ = std::fs::rename(&ql_out, &png_dest);
-                        let _ = std::fs::remove_dir_all(&ql_dir);
-                        return Ok(Some(png_dest.to_string_lossy().into_owned()));
+                        let wants_jpg = has_explicit_dest
+                            && dest
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .is_some_and(|e| {
+                                    e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg")
+                                });
+                        if wants_jpg {
+                            let reencode_ok = std::process::Command::new("/usr/bin/sips")
+                                .args([
+                                    "-s",
+                                    "format",
+                                    "jpeg",
+                                    "-s",
+                                    "formatOptions",
+                                    "80",
+                                    "-Z",
+                                    &dim_str,
+                                ])
+                                .arg(&ql_out)
+                                .arg("--out")
+                                .arg(&tmp)
+                                .output()
+                                .is_ok_and(|out| {
+                                    out.status.success()
+                                        && std::fs::metadata(&tmp)
+                                            .is_ok_and(|m| m.is_file() && m.len() > 0)
+                                });
+                            if reencode_ok {
+                                let _ = std::fs::remove_dir_all(&ql_dir);
+                                std::fs::rename(&tmp, &dest)
+                                    .map_err(|e| format!("Failed caching QuickLook thumb: {e}"))?;
+                                return Ok(Some(dest.to_string_lossy().into_owned()));
+                            }
+                            let _ = std::fs::remove_file(&tmp);
+                        } else {
+                            let png_dest = dest.with_extension("png");
+                            let _ = std::fs::rename(&ql_out, &png_dest);
+                            let _ = std::fs::remove_dir_all(&ql_dir);
+                            return Ok(Some(png_dest.to_string_lossy().into_owned()));
+                        }
                     }
                 }
             }
@@ -2584,9 +2665,16 @@ async fn convert_image_for_preview(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, source_path, max_dimension);
+        let _ = (app, source_path, max_dimension, dest_file_name, delete_source);
         Ok(None)
     }
+}
+
+fn is_temp_preview_cache_filename(name: &str) -> bool {
+    name.ends_with(".part")
+        || name.contains(".tmp-")
+        || name.starts_with("heic_src_")
+        || name.starts_with("thumb_src_")
 }
 
 #[tauri::command]
@@ -2692,7 +2780,7 @@ async fn cleanup_preview_cache(
             let is_temp = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.ends_with(".part") || n.contains(".tmp-"))
+                .map(is_temp_preview_cache_filename)
                 .unwrap_or(false);
             if is_temp {
                 if let Ok(age) = now.duration_since(modified) {
@@ -3413,5 +3501,15 @@ mod tests {
         assert!(res.empty_folder_paths.contains(&"/EmptyRoot".to_string()));
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn is_temp_preview_cache_filename_identifies_staged_sources() {
+        assert!(is_temp_preview_cache_filename("foo.part"));
+        assert!(is_temp_preview_cache_filename("thumb.tmp-1234.jpg"));
+        assert!(is_temp_preview_cache_filename("heic_src_abc_IMG_0159.HEIC"));
+        assert!(is_temp_preview_cache_filename("thumb_src_-1004372075300_5509.heic"));
+        assert!(!is_temp_preview_cache_filename("thumb_-1004372075300_5509.jpg"));
+        assert!(!is_temp_preview_cache_filename("img_4a288e7a65e142609d4bf4ed_320.jpg"));
     }
 }
