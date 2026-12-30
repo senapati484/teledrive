@@ -2549,7 +2549,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-[84px] md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 h-14 md:h-auto max-w-[calc(100vw-1.5rem)] bg-card text-foreground px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-2xl border border-border/85 animate-bulk-bar-in select-none">
+        <div className="fixed bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-3 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 h-14 md:h-auto max-w-[calc(100vw-1.5rem)] bg-card text-foreground px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-2xl border border-border/85 animate-bulk-bar-in select-none">
           <div className="flex items-center gap-2 min-w-0 pr-3 border-r border-border shrink-0">
             <span className="text-xs font-bold bg-primary px-2.5 py-1 rounded-full text-primary-foreground shrink-0 tabular-nums leading-none">{selectedIds.length}</span>
             <span className="hidden min-[440px]:inline text-xs font-medium whitespace-nowrap text-foreground">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>

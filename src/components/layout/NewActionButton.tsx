@@ -13,6 +13,7 @@ import {
   triggerPhotoPicker,
 } from "@/lib/upload/fileSelector";
 import { getPlatform } from "@/lib/platform";
+import { MOBILE_DOCK_SURFACE_CLASS } from "./MobileBottomNav";
 import { cn } from "@/lib/utils";
 
 // Google Drive multi-color Plus icon
@@ -76,7 +77,10 @@ export const NewActionButton = React.memo(function NewActionButton({
           className={cn(
             "outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             isFab
-              ? "fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] right-[max(1rem,var(--safe-area-right,0px))] z-40 h-14 w-14 rounded-2xl bg-card text-foreground border border-border/80 shadow-xl flex items-center justify-center cursor-pointer active:scale-[0.92] transition-[transform,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:shadow-2xl"
+              ? cn(
+                  "h-[var(--mobile-nav-height)] w-[var(--mobile-nav-height)] shrink-0 rounded-full text-foreground flex items-center justify-center cursor-pointer active:scale-[0.92] transition-[transform,box-shadow,background-color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] hover:shadow-2xl",
+                  MOBILE_DOCK_SURFACE_CLASS
+                )
               : "inline-flex items-center gap-3.5 h-14 min-w-[124px] px-5 rounded-2xl bg-card text-foreground border border-transparent dark:border-white/[0.06] shadow-[0_1px_2px_0_rgba(60,64,67,0.3),0_1px_3px_1px_rgba(60,64,67,0.15)] hover:shadow-[0_1px_3px_0_rgba(60,64,67,0.3),0_4px_8px_3px_rgba(60,64,67,0.15)] dark:shadow-[0_1px_2px_0_rgba(0,0,0,0.5)] dark:hover:shadow-[0_2px_6px_2px_rgba(0,0,0,0.6)] hover:bg-muted transition-[transform,box-shadow,background-color] duration-150 cursor-pointer select-none active:scale-[0.97]",
             className
           )}
@@ -97,7 +101,7 @@ export const NewActionButton = React.memo(function NewActionButton({
       <DropdownMenuContent
         align={isFab ? "end" : "start"}
         side={isFab ? "top" : "bottom"}
-        sideOffset={8}
+        sideOffset={isFab ? 12 : 8}
         className={cn(
           "w-56 p-1.5 rounded-2xl bg-card border border-border/90 shadow-[0_4px_16px_rgba(0,0,0,0.12),0_1px_4px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.6)] z-50 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-120",
           isFab ? "origin-bottom-right" : "origin-top-left"

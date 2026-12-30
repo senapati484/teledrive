@@ -182,8 +182,8 @@ export function BackupProgressOverlay() {
       className={cn(
         "fixed right-[max(0.75rem,var(--safe-area-right,0px))] md:right-6 z-50 w-[360px] max-w-[calc(100vw-24px)] animate-in slide-in-from-bottom-4 fade-in duration-300 select-none",
         hasActiveTransfers
-          ? "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+9.25rem)] md:bottom-[max(5.25rem,calc(var(--safe-area-bottom,0px)+4.5rem))]"
-          : "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+5.25rem)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))]"
+          ? "bottom-[calc(var(--mobile-dock-clearance)+4.75rem)] md:bottom-[max(5.25rem,calc(var(--safe-area-bottom,0px)+4.5rem))]"
+          : "bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))]"
       )}
       role="status"
       aria-live="polite"

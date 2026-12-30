@@ -158,7 +158,9 @@ html.teledrive-privacy-shield *::after {
 
   --sidebar-width: 256px;
   --topbar-height: 64px;
-  --mobile-nav-height: 56px;
+  --mobile-nav-height: 60px;
+  --mobile-dock-offset: max(12px, var(--safe-area-bottom, 0px));
+  --mobile-dock-clearance: calc(var(--mobile-nav-height) + var(--mobile-dock-offset));
   --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);

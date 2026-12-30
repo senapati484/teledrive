@@ -314,7 +314,7 @@ export default function SettingsPage() {
           <aside
             className={`w-full md:w-[var(--sidebar-width)] shrink-0 overflow-y-auto px-3.5 py-2 md:pt-1 md:pb-[max(0.75rem,var(--safe-area-bottom,0px))] flex flex-col justify-between gap-4 ${
               isMobile && !mobileShowContent
-                ? "pb-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+1.5rem)]"
+                ? "pb-[calc(var(--mobile-dock-clearance)+1.5rem)]"
                 : "pb-[max(var(--safe-area-bottom,1.5rem),1.5rem)]"
             }`}
           >
