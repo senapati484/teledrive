@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -73,6 +73,8 @@ export default function HomePage() {
 
   const [renameTarget, setRenameTarget] = useState<TeleFile | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const recentGridRef = useRef<HTMLDivElement | null>(null);
+  const [recentMaxItems, setRecentMaxItems] = useState(8);
 
   const breakdown = useMemo(() => computeStorageBreakdown(files), [files]);
   const folderCounts = useMemo(() => computeFolderItemCounts(files), [files]);
@@ -120,7 +122,7 @@ export default function HomePage() {
     });
 
     return {
-      recentFiles: visibleFiles.slice(0, 12),
+      recentFiles: visibleFiles.slice(0, 16),
       topFolders: rootFolders.slice(0, 6),
       starredCount: starred,
       offlineCount: offline,
@@ -128,6 +130,29 @@ export default function HomePage() {
       hasFromTelegram: fromTg,
     };
   }, [files, folderCounts]);
+
+  // Match Home Recent card count to 2 full auto-fill rows on desktop so cards stay
+  // uniformly sized across narrow laptops and wide monitors without stretching or orphans.
+  useEffect(() => {
+    const el = recentGridRef.current;
+    if (!el || typeof window === "undefined") return;
+    const syncCount = () => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "grid") {
+        const cols = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+        if (cols > 0) {
+          setRecentMaxItems(Math.min(16, cols * 2));
+          return;
+        }
+      }
+      setRecentMaxItems(8);
+    };
+    syncCount();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncCount);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [recentFiles.length]);
 
   const { getThumbSrc, handleThumbError } = useFileThumbnails(recentFiles);
 
@@ -292,8 +317,11 @@ export default function HomePage() {
                 </Button>
               </div>
             ) : (
-              <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x pb-1 -mx-1 px-1 lg:grid lg:grid-cols-3 lg:overflow-visible lg:mx-0 lg:px-0">
-                {recentFiles.slice(0, 6).map((file) => {
+              <div
+                ref={recentGridRef}
+                className="flex gap-3 overflow-x-auto no-scrollbar snap-x pb-1 -mx-1 px-1 lg:grid lg:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] lg:gap-3.5 lg:overflow-visible lg:mx-0 lg:px-0"
+              >
+                {recentFiles.slice(0, recentMaxItems).map((file) => {
                   const thumb = getThumbSrc(file);
                   const isVideo = isGalleryVideo(file);
                   const dateLabel = formatShortDate(file.uploadedAt, i18n.language);
@@ -309,7 +337,7 @@ export default function HomePage() {
                           openPreview(file);
                         }
                       }}
-                      className="group relative flex flex-col w-[204px] sm:w-[220px] lg:w-auto h-48 sm:h-52 shrink-0 snap-start rounded-2xl bg-card border border-border/85 hover:border-border hover:shadow-md overflow-hidden text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="group relative flex flex-col w-[210px] lg:w-auto h-48 sm:h-52 shrink-0 snap-start rounded-2xl bg-card border border-border/85 hover:border-border hover:shadow-md overflow-hidden text-left transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {/* Shared unobstructed top preview well */}
                       <FilePreviewWell
@@ -361,16 +389,7 @@ export default function HomePage() {
                 </button>
               </div>
 
-              <div
-                className={cn(
-                  "grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3",
-                  topFolders.length === 4
-                    ? "sm:grid-cols-2 xl:grid-cols-4"
-                    : topFolders.length <= 2
-                      ? "sm:grid-cols-2"
-                      : "sm:grid-cols-3"
-                )}
-              >
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(224px,1fr))] gap-2.5 sm:gap-3">
                 {topFolders.map((folder) => {
                   const count = folderCounts.get(getFullFolderPath(folder)) ?? 0;
                   return (

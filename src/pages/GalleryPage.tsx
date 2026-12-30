@@ -126,8 +126,8 @@ export default function GalleryPage() {
   ];
 
   const gridColsClass = compactGrid
-    ? "grid-cols-4 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 gap-1"
-    : "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 sm:gap-2";
+    ? "grid-cols-4 sm:grid-cols-[repeat(auto-fill,minmax(116px,1fr))] gap-1"
+    : "grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-1.5 sm:gap-2";
 
   return (
     <div className="px-4 pt-4 pb-6 sm:px-6 sm:py-6 space-y-5 select-none">
@@ -288,7 +288,7 @@ export default function GalleryPage() {
                 <h2 className="text-xs font-semibold text-muted-foreground tracking-wide">
                   {t("home.folders.title", "Folders")}
                 </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3 sm:gap-4">
                   {folderAlbums.map((album) => {
                     const cover = getThumbSrc(album.coverFile);
                     return (
