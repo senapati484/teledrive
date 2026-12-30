@@ -130,10 +130,10 @@ export const TrashTreeView = React.memo(function TrashTreeView({
   return (
     <div
       data-testid="trash-tree-view"
-      className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-20 md:pb-2 border border-slate-200/80 dark:border-white/[0.08] rounded-xl sm:rounded-2xl bg-white dark:bg-[#0a0a0a] shadow-xs"
+      className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-20 md:pb-2 border border-border/80 rounded-2xl bg-card shadow-xs"
     >
       {/* Header */}
-      <div className="sticky top-0 z-10 flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-[#111214] text-[11px] font-semibold text-[#444746] dark:text-[#8e918f]">
+      <div className="sticky top-0 z-10 flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 border-b border-border/80 bg-muted text-[11px] font-semibold text-muted-foreground">
         <input
           type="checkbox"
           aria-label={t("browser.selectAll", "Select all items")}
@@ -197,8 +197,8 @@ export const TrashTreeView = React.memo(function TrashTreeView({
               className={cn(
                 "group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors",
                 allNodeSelected
-                  ? "bg-[#c2e7ff]/35 dark:bg-[#004a77]/25"
-                  : "hover:bg-[#f0f4f9]/70 dark:hover:bg-[#1f2124]/60"
+                  ? "bg-accent/35"
+                  : "hover:bg-muted/70"
               )}
             >
               <input

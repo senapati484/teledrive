@@ -42,7 +42,11 @@
       "manageFoldersCta": "Choisir des dossiers",
       "setupCta": "Choisir des dossiers",
       "readyBody_one": "1 dossier synchronisé avec votre canal privé.",
-      "readyBody_other": "{{count}} dossiers synchronisés avec votre canal privé."
+      "readyBody_other": "{{count}} dossiers synchronisés avec votre canal privé.",
+      "statusRunning": "En cours",
+      "statusAttention": "Attention requise",
+      "statusActive": "Actif",
+      "statusOff": "Non configuré"
     },
     "recent": {
       "title": "Récents",

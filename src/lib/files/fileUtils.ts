@@ -83,6 +83,11 @@ export const CODE_EXTS = new Set([
   "php","phtml","asp","aspx","jsp","erb","haml","jade","pug","mustache","hbs",
 ]);
 
+export function isVideoMimeOrExt(ext: string, m: string): boolean {
+  const isTypeScriptSource = ext === "ts" && (m.startsWith("text/") || m.includes("typescript"));
+  return m.startsWith("video/") || (VIDEO_EXTS.has(ext) && !isTypeScriptSource);
+}
+
 /**
  * Categorizes a file based on its MIME type and/or file extension.
  * Extension takes priority over generic MIME (application/octet-stream) so
@@ -98,8 +103,8 @@ export function getFileCategory(fileName: string, mime: string): FileCategory {
   // 2. Images — MIME first, then extension
   if (m.startsWith("image/") || IMAGE_EXTS.has(ext)) return "Images";
 
-  // 3. Videos
-  if (m.startsWith("video/") || VIDEO_EXTS.has(ext)) return "Videos";
+  // 3. Videos (keep real video/mp2t .ts streams while avoiding text/typescript source files)
+  if (isVideoMimeOrExt(ext, m)) return "Videos";
 
   // 4. Audio
   if (m.startsWith("audio/") || AUDIO_EXTS.has(ext)) return "Audio";
@@ -134,7 +139,7 @@ export function getFileIconType(fileName: string, mime: string): FileIconType {
   if (m === "inode/directory" || m === "application/x-directory") return "folder";
 
   if (m.startsWith("image/") || IMAGE_EXTS.has(ext)) return "image";
-  if (m.startsWith("video/") || VIDEO_EXTS.has(ext)) return "video";
+  if (isVideoMimeOrExt(ext, m)) return "video";
   if (m.startsWith("audio/") || AUDIO_EXTS.has(ext)) return "audio";
 
   if (m === "application/pdf" || ext === "pdf") return "pdf";

@@ -22,7 +22,6 @@ import {
   CheckCircle,
   Check,
   Plus,
-  Play,
   MoreHorizontal,
   Shield,
   AlertTriangle,
@@ -50,7 +49,8 @@ import { useFileStore } from "@/stores/fileStore";
 import { useUIStore } from "@/stores/uiStore";
 import { useFileActions } from "@/hooks/useFileActions";
 import { FileIcon } from "./FileIcon";
-import { FolderIcon } from "./FolderIcon";
+import { FileCardFooter, FilePreviewWell } from "./FilePreviewWell";
+import { FOLDER_CARD_BASE_CLASS, FolderCardContent } from "./FolderCard";
 import { FileContextMenu } from "./FileContextMenu";
 import { FileActionsMenu } from "./FileActionsMenu";
 import { FileInfoDialog } from "./FileInfoDialog";
@@ -299,6 +299,7 @@ const EMPTY_FILES: readonly TeleFile[] = Object.freeze([]) as readonly TeleFile[
 interface FolderGridCardProps {
   folder: TeleFile;
   index: number;
+  itemCount: number;
   itemCountLabel: string;
   isSelected: boolean;
   isBeingDragged: boolean;
@@ -326,6 +327,7 @@ interface FolderGridCardProps {
 const FolderGridCard = React.memo(function FolderGridCard({
   folder,
   index,
+  itemCount,
   itemCountLabel,
   isSelected,
   isBeingDragged,
@@ -374,7 +376,7 @@ const FolderGridCard = React.memo(function FolderGridCard({
         data-folder-id={folder.id}
         style={{ animationDelay: `${Math.min(index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex flex-row items-center gap-1.5 sm:gap-2.5 min-h-[56px] sm:min-h-[58px] pl-2.5 pr-1 sm:px-3 py-2.5 rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-border",
+          FOLDER_CARD_BASE_CLASS,
           isSelected
             ? "bg-accent text-accent-foreground font-medium shadow-xs border-transparent"
             : isDragOver
@@ -384,36 +386,16 @@ const FolderGridCard = React.memo(function FolderGridCard({
         )}
       >
         {isDragOver && isDraggingActive && (
-          <span className="absolute -right-2 -top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-[#0b57d0] text-white shadow-md ring-2 ring-white dark:ring-[#161719] pointer-events-none animate-folder-drop-badge">
+          <span className="absolute -right-2 -top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md ring-2 ring-card pointer-events-none animate-folder-drop-badge">
             <Plus className="h-3.5 w-3.5" />
           </span>
         )}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 pointer-events-none">
-          <FolderIcon
-            size="sm"
-            className={cn(
-              "h-5 w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
-              isSelected
-                ? "text-accent-foreground dark:text-accent-foreground"
-                : "text-primary dark:text-primary"
-            )}
-          />
-          <div className="min-w-0 flex-1">
-            <span className="block text-[13px] sm:text-sm font-medium truncate leading-tight">
-              {folder.name}
-            </span>
-            <span
-              className={cn(
-                "block text-[11px] tabular-nums leading-tight mt-0.5 truncate",
-                isSelected
-                  ? "text-accent-foreground/80"
-                  : "text-muted-foreground"
-              )}
-            >
-              {itemCountLabel}
-            </span>
-          </div>
-        </div>
+        <FolderCardContent
+          name={folder.name}
+          itemCount={itemCount}
+          itemCountLabel={itemCountLabel}
+          isSelected={isSelected}
+        />
         <div
           className={cn(
             "shrink-0 transition-opacity ml-auto",
@@ -538,100 +520,33 @@ const FileGridCard = React.memo(function FileGridCard({
           isBeingDragged && "opacity-40"
         )}
       >
-        {/* 100% unobstructed rounded top preview well */}
-        <div
-          className={cn(
-            "flex-1 mx-1.5 mt-1.5 rounded-xl relative overflow-hidden flex items-center justify-center border border-border/45",
-            thumbSrc ? "bg-muted/45" : "bg-muted/75"
-          )}
-        >
-          {thumbSrc ? (
-            <img
-              src={thumbSrc}
-              alt={file.name}
-              loading="lazy"
-              className="w-full h-full object-cover pointer-events-none"
-              onError={() => onThumbError(file, thumbSrc)}
-            />
-          ) : isVideo ? (
-            <div className="flex flex-col items-center justify-center gap-1.5 pointer-events-none select-none">
-              <div className="h-11 w-11 rounded-full bg-card border border-border/70 flex items-center justify-center shadow-xs">
-                <Play className="h-5 w-5 text-primary fill-primary/20 ml-0.5" />
-              </div>
-            </div>
-          ) : (
-            <div className="w-16 h-20 bg-card rounded-md shadow-xs border border-border/80 p-2 flex flex-col items-center justify-between pointer-events-none select-none">
-              <div className="w-full space-y-1 mt-0.5 opacity-40">
-                <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
-                <div className="h-0.5 bg-muted-foreground rounded-full w-4/5" />
-                <div className="h-0.5 bg-muted-foreground rounded-full w-3/5" />
-              </div>
-              <div className="my-auto py-0.5">
-                <FileIcon name={file.name} mime={file.mime} size="md" bare />
-              </div>
-              <div className="w-full space-y-1 mb-0.5 opacity-30">
-                <div className="h-0.5 bg-muted-foreground rounded-full w-full" />
-                <div className="h-0.5 bg-muted-foreground rounded-full w-2/3" />
-              </div>
-            </div>
-          )}
+        {/* Shared unobstructed rounded top preview well */}
+        <FilePreviewWell
+          file={file}
+          thumbSrc={thumbSrc}
+          isVideo={isVideo}
+          onThumbError={onThumbError}
+        />
 
-          {thumbSrc && isVideo && (
-            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/65 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none pointer-events-none">
-              <Play className="h-2.5 w-2.5 fill-white" />
-            </span>
-          )}
-        </div>
-
-        {/* Unified 2-line bottom footer with blended 3-dot actions menu (no dark overlay on images/PDFs) */}
-        <div className="pl-2.5 pr-1 pt-1.5 pb-2 shrink-0">
-          <div className="flex items-center justify-between gap-1 min-w-0">
-            <p className="text-xs font-medium text-foreground truncate leading-tight flex-1 min-w-0 pointer-events-none">
-              {file.name}
-            </p>
-            <div className="flex items-center gap-0.5 shrink-0">
-              {file.starred && (
-                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0 pointer-events-none" />
-              )}
-              <div
-                className={cn(
-                  "shrink-0 transition-opacity",
-                  isMobile
-                    ? "opacity-100"
-                    : "opacity-75 group-hover:opacity-100 focus-within:opacity-100"
-                )}
-                data-no-drag
-                onClick={(e) => e.stopPropagation()}
-              >
-                <FileActionsMenu
-                  file={file}
-                  triggerClassName="relative h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-muted before:content-[''] before:absolute before:-inset-2 sm:before:hidden"
-                  onPreview={onPreview}
-                  onEdit={onEdit}
-                  onDownload={onDownload}
-                  onRename={onRename}
-                  onMoveTo={onMoveTo}
-                  onStarToggle={onStarToggle}
-                  onTrash={onTrash}
-                  onDeletePermanently={onDeletePermanently}
-                  onArchive={onArchive}
-                  onUnarchive={onUnarchive}
-                  onOfflineToggle={onOfflineToggle}
-                  onGetInfo={onGetInfo}
-                />
-              </div>
-            </div>
-          </div>
-          <div className="pr-1.5 mt-0.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums leading-tight pointer-events-none">
-            <span className="inline-flex items-center gap-1 min-w-0">
-              <span className="truncate">{formattedSize}</span>
-              {file.offline && (
-                <CheckCircle className="h-3 w-3 text-emerald-500 shrink-0" />
-              )}
-            </span>
-            <span className="truncate shrink-0">{formattedDate}</span>
-          </div>
-        </div>
+        {/* Shared 2-line bottom footer with blended 3-dot actions menu */}
+        <FileCardFooter
+          file={file}
+          formattedSize={formattedSize}
+          formattedDate={formattedDate}
+          alwaysShowMenu={isMobile}
+          onPreview={onPreview}
+          onEdit={onEdit}
+          onDownload={onDownload}
+          onRename={onRename}
+          onMoveTo={onMoveTo}
+          onStarToggle={onStarToggle}
+          onTrash={onTrash}
+          onDeletePermanently={onDeletePermanently}
+          onArchive={onArchive}
+          onUnarchive={onUnarchive}
+          onOfflineToggle={onOfflineToggle}
+          onGetInfo={onGetInfo}
+        />
       </div>
     </FileContextMenu>
   );
@@ -987,8 +902,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
   // ── Memoized derived data ───────────────────────────────────────────────
 
+  const activeSortBy = useMemo(
+    () => (mode === "recent" && sortBy === "name_asc" ? "date_desc" : sortBy),
+    [mode, sortBy],
+  );
+
   const sortLabel = useMemo(() => {
-    switch (sortBy) {
+    switch (activeSortBy) {
       case "name_asc": return t("browser.sort.short.nameAsc");
       case "name_desc": return t("browser.sort.short.nameDesc");
       case "date_desc": return t("browser.sort.short.newest");
@@ -997,12 +917,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       case "size_asc": return t("browser.sort.short.smallest");
       default: return t("browser.sort.short.nameAsc");
     }
-  }, [sortBy, t]);
-
-  const activeSortBy = useMemo(
-    () => (mode === "recent" && sortBy === "name_asc" ? "date_desc" : sortBy),
-    [mode, sortBy],
-  );
+  }, [activeSortBy, t]);
 
   // Restore saved scroll offset on folder/mode entry; reset cleanly when filters/sort change
   useEffect(() => {
@@ -1093,7 +1008,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       case "starred":
         return dedupedActiveFiles.filter((file) => file.starred);
       case "recent":
-        return dedupedActiveFiles;
+        // Recent surfaces files directly without cluttering the shelf with folder buckets.
+        return dedupedActiveFiles.filter((file) => !isDirectory(file));
       case "trash":
         // Include deleted Device Backup files and folders so Trash matches
         // the Trash sidebar badge count, storage stats, and Empty Trash (#253).
@@ -1828,17 +1744,24 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   };
 
   return (
-    <div className={cn("flex flex-col h-full min-w-0 overflow-x-clip px-3.5 pt-2.5 pb-3 md:p-5 space-y-3.5", isDraggingActive && "dragging-active")}>
-      {/* File Browser Header Toolbar: Show on desktop OR when there are breadcrumbs on mobile */}
+    <div className={cn("flex flex-col h-full min-w-0 overflow-x-clip px-4 pt-4 pb-6 sm:px-6 sm:py-6 space-y-4", isDraggingActive && "dragging-active")}>
+      {/* File Browser Header Toolbar — shared horizontal datum & hairline across all Drive views */}
       {(!isMobile || breadcrumbs.length > 0) && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between shrink-0">
-          <div className="space-y-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between pb-2.5 sm:pb-3 border-b border-border/70 shrink-0">
+          <div className="space-y-1 min-w-0">
             {/* Hide h1 on mobile — the DriveLayout topbar already shows the page title inline */}
-            <h1 className="hidden md:block text-2xl font-semibold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]">
-              {headerTitle}
-            </h1>
+            <div className="hidden md:flex items-baseline gap-2.5 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground truncate">
+                {headerTitle}
+              </h1>
+              {bootstrapComplete && !isLoading && displayFiles.length > 0 && (
+                <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                  {t("browser.dragPreview.items", { count: displayFiles.length })}
+                </span>
+              )}
+            </div>
             {(mode === "drive" || mode === "backups") && breadcrumbs.length > 0 && (
-              <div className="flex items-center gap-1.5 text-xs text-[#444746] dark:text-[#c4c7c5] overflow-x-auto no-scrollbar whitespace-nowrap py-0.5">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground overflow-x-auto no-scrollbar whitespace-nowrap py-0.5">
                 {mode === "drive" ? (
                   <Link
                     to="/drive/my-drive"
@@ -1847,9 +1770,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     onDrop={(e) => handleDrop(e, "/")}
                     data-drop-path="/"
                     className={cn(
-                      "flex items-center gap-1 hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] transition-colors font-medium text-[#444746] dark:text-[#c4c7c5] px-1.5 py-0.5 rounded-md",
+                      "flex items-center gap-1 hover:text-primary transition-colors font-medium text-muted-foreground px-1.5 py-0.5 rounded-md",
                       isDraggingActive && "pointer-events-none-children",
-                      dragOverId === "crumb_home" && "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                      dragOverId === "crumb_home" && "bg-accent text-accent-foreground"
                     )}
                   >
                     <Home className="h-3.5 w-3.5 shrink-0" />
@@ -1860,7 +1783,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     to="/drive/backups"
                     onClick={clearSelection}
                     className={cn(
-                      "flex items-center gap-1 hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] transition-colors font-medium text-[#444746] dark:text-[#c4c7c5] px-1.5 py-0.5 rounded-md",
+                      "flex items-center gap-1 hover:text-primary transition-colors font-medium text-muted-foreground px-1.5 py-0.5 rounded-md",
                       isDraggingActive && "pointer-events-none-children",
                     )}
                   >
@@ -1871,9 +1794,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
                 {breadcrumbs.map((crumb, idx) => (
                   <div key={crumb.link} className="flex items-center gap-1 shrink-0">
-                    <ChevronRight className="h-3.5 w-3.5 text-[#747775] dark:text-[#8e918f] shrink-0" />
+                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     {idx === breadcrumbs.length - 1 ? (
-                      <span className="font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] px-2 py-0.5 rounded-md bg-[#f0f4f9] dark:bg-[#161719]">
+                      <span className="font-semibold text-foreground px-2 py-0.5 rounded-md bg-muted">
                         {crumb.name}
                       </span>
                     ) : (
@@ -1884,9 +1807,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         onDrop={mode !== "backups" ? (e) => handleDrop(e, crumb.path) : undefined}
                         data-drop-path={mode === "backups" ? undefined : crumb.path}
                         className={cn(
-                          "hover:text-[#0b57d0] dark:hover:text-[#a8c7fa] transition-colors font-medium text-[#444746] dark:text-[#c4c7c5] px-1.5 py-0.5 rounded-md",
+                          "hover:text-primary transition-colors font-medium text-muted-foreground px-1.5 py-0.5 rounded-md",
                           isDraggingActive && "pointer-events-none-children",
-                          dragOverId === `crumb_${crumb.link}` && "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff]"
+                          dragOverId === `crumb_${crumb.link}` && "bg-accent text-accent-foreground"
                         )}
                       >
                         {crumb.name}
@@ -1899,15 +1822,15 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           </div>
 
           {/* Desktop Toolbar Controls */}
-          <div className="hidden md:flex items-center gap-1.5">
+          <div className="hidden md:flex items-center gap-1.5 shrink-0">
             {mode === "drive" && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setCreateDialogOpen(true)}
-                className="h-8.5 rounded-full text-xs border-slate-300/80 dark:border-white/[0.1] bg-white dark:bg-[#161719] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#1f1f1f] dark:text-[#e3e3e3] font-medium cursor-pointer mr-1"
+                className="h-8.5 rounded-full text-xs border-border bg-card hover:bg-muted text-foreground font-medium cursor-pointer mr-1"
               >
-                <FolderPlus className="mr-1.5 h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa]" />
+                <FolderPlus className="mr-1.5 h-3.5 w-3.5 text-primary" />
                 {t("browser.emptyState.newFolder")}
               </Button>
             )}
@@ -2003,18 +1926,23 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         </div>
       )}
 
-      {/* Read-only banner for Backups */}
+      {/* Read-only banner for Backups — Quiet Vault neutral callout with clickable Settings link */}
       {mode === "backups" && (
-        <div className="flex items-start gap-2.5 px-4 py-3 rounded-2xl border border-emerald-200/80 dark:border-emerald-800/40 bg-emerald-50/70 dark:bg-emerald-950/20 text-xs text-emerald-900 dark:text-emerald-200 shrink-0">
-          <Shield className="h-4 w-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <div className="flex items-start gap-3 px-4 py-3 rounded-2xl border border-border/80 bg-muted/60 text-xs text-foreground shrink-0">
+          <Shield className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
           <div className="flex-1 min-w-0 leading-relaxed">
-            <p className="font-bold">{t("browser.backupsBanner.title")}</p>
-            <p className="mt-0.5 text-emerald-900/80 dark:text-emerald-300/80">
+            <p className="font-semibold text-foreground">{t("browser.backupsBanner.title")}</p>
+            <p className="mt-0.5 text-muted-foreground">
               <Trans
                 t={t}
                 i18nKey="browser.backupsBanner.description"
                 components={{
-                  settingsPath: <span className="font-mono text-[11px] bg-emerald-100/70 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded" />,
+                  settingsPath: (
+                    <Link
+                      to="/settings?section=backup"
+                      className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+                    />
+                  ),
                 }}
               />
             </p>
@@ -2196,11 +2124,12 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   key={opt.value}
                   onClick={() => setSortBy(opt.value)}
                   className={cn(
-                    "flex items-center justify-between px-3 py-2 text-xs rounded-lg cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] text-[#1f1f1f] dark:text-[#e3e3e3]",
-                    sortBy === opt.value && "font-bold text-[#0b57d0] dark:text-[#a8c7fa] bg-[#c2e7ff]/30 dark:bg-[#004a77]/30"
+                    "flex items-center justify-between px-3 py-2 text-xs rounded-lg cursor-pointer hover:bg-muted text-foreground",
+                    activeSortBy === opt.value && "font-semibold text-primary bg-accent/40"
                   )}
                 >
                   <span>{t(opt.labelKey)}</span>
+                  {activeSortBy === opt.value && <Check className="h-3.5 w-3.5 shrink-0" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -2347,7 +2276,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   ? t("browser.sections.foldersPartial", { shown: Math.min(folders.length, renderLimit), total: folders.length })
                   : t("browser.sections.folders")}
               </h2>
-              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(224px,1fr))] gap-2.5 sm:gap-3">
                 {folders.slice(0, renderLimit).map((folder, index) => {
                   const isSelected = selectedIdsSet.has(folder.id);
                   const isBeingDragged = draggedId !== null && (draggedId === folder.id || (isSelected && selectedIdsSet.has(draggedId)));
@@ -2357,6 +2286,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       key={folder.id}
                       folder={folder}
                       index={index}
+                      itemCount={folderItemCount}
                       itemCountLabel={t("browser.dragPreview.items", { count: folderItemCount })}
                       isSelected={isSelected}
                       isBeingDragged={isBeingDragged}
@@ -2463,14 +2393,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         /* LIST VIEW */
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-14 md:pb-0 border border-slate-200/80 dark:border-white/[0.08] rounded-xl sm:rounded-2xl bg-white dark:bg-[#0a0a0a] shadow-xs"
+          className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-14 md:pb-0 border border-border/80 rounded-2xl bg-card shadow-xs"
           onDragOver={handleGlobalDragOver}
           onDrop={handleGlobalDrop}
           onScroll={handleScroll}
         >
           <table className="w-full table-fixed text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold text-[#444746] dark:text-[#8e918f] select-none bg-slate-50/70 dark:bg-[#111214]/60">
+              <tr className="border-b border-border/80 text-[11px] font-semibold text-muted-foreground select-none bg-muted">
                 <th className="py-3 px-3 sm:px-4 w-11 sm:w-12 text-center">
                   <input
                     type="checkbox"

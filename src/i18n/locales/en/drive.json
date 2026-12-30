@@ -42,7 +42,11 @@
       "manageFoldersCta": "Choose folders",
       "setupCta": "Choose folders",
       "readyBody_one": "1 folder synced directly to your private channel.",
-      "readyBody_other": "{{count}} folders synced directly to your private channel."
+      "readyBody_other": "{{count}} folders synced directly to your private channel.",
+      "statusRunning": "In progress",
+      "statusAttention": "Needs attention",
+      "statusActive": "Active",
+      "statusOff": "Not set up"
     },
     "recent": {
       "title": "Recent",

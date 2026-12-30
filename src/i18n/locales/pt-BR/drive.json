@@ -42,7 +42,11 @@
       "manageFoldersCta": "Escolher pastas",
       "setupCta": "Escolher pastas",
       "readyBody_one": "1 pasta sincronizada com seu canal privado.",
-      "readyBody_other": "{{count}} pastas sincronizadas com seu canal privado."
+      "readyBody_other": "{{count}} pastas sincronizadas com seu canal privado.",
+      "statusRunning": "Em andamento",
+      "statusAttention": "Precisa de atenção",
+      "statusActive": "Ativo",
+      "statusOff": "Não configurado"
     },
     "recent": {
       "title": "Recentes",

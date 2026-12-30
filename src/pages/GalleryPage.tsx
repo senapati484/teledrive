@@ -8,11 +8,11 @@ import {
   Grid2x2,
   Grid3x3,
   Images,
-  Play,
   Star,
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { VideoCornerBadge, VideoPlaceholderIcon } from "@/components/files/FilePreviewWell";
 import { useFileStore } from "@/stores/fileStore";
 import { useFileThumbnails } from "@/hooks/useFileThumbnails";
 import {
@@ -130,7 +130,7 @@ export default function GalleryPage() {
     : "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 sm:gap-2";
 
   return (
-    <div className="px-3 sm:px-6 py-4 sm:py-6 max-w-6xl mx-auto space-y-5 select-none">
+    <div className="px-4 pt-4 pb-6 sm:px-6 sm:py-6 space-y-5 select-none">
       {/* Unified Toolbar Header: Title left, inline underline switcher + density toggle right */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/70">
         <div className="flex items-center gap-2.5 min-w-0 pb-1 sm:pb-3">
@@ -378,24 +378,21 @@ export default function GalleryPage() {
                           onError={() => handleThumbError(item, thumb)}
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center gap-1">
+                        <div className="w-full h-full relative flex items-center justify-center bg-muted/75 border border-border/45 rounded-lg sm:rounded-xl p-2">
                           {isVideo ? (
-                            <Play className="h-6 w-6 text-primary" />
+                            <VideoPlaceholderIcon className="h-10 w-10 sm:h-11 sm:w-11" />
                           ) : (
                             <Images className="h-6 w-6 text-muted-foreground" />
                           )}
-                          <span className="text-[11px] text-muted-foreground line-clamp-2 break-all leading-tight">
+                          <span className="absolute inset-x-2 bottom-2 text-[11px] text-muted-foreground truncate text-center leading-tight">
                             {item.name}
                           </span>
                         </div>
                       )}
 
-                      {/* Bottom-left video pill (only when a thumbnail exists, avoiding double play icon) */}
+                      {/* Shared bottom-left video pill (only when a thumbnail exists, avoiding double play icon) */}
                       {thumb && isVideo && (
-                        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none">
-                          <Play className="h-2.5 w-2.5 fill-white" />
-                          <span className="hidden sm:inline">{t("home.videoBadge", "Video")}</span>
-                        </span>
+                        <VideoCornerBadge className="absolute bottom-1.5 left-1.5" />
                       )}
 
                       {item.starred && (
@@ -403,7 +400,12 @@ export default function GalleryPage() {
                       )}
 
                       {item.offline && !isVideo && (
-                        <CheckCircle className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 text-emerald-400 fill-black/45" />
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-1.5 left-1.5 inline-flex items-center justify-center h-5 w-5 rounded-full bg-black/65 ring-1 ring-white/20"
+                        >
+                          <CheckCircle className="h-3 w-3 text-emerald-400" />
+                        </span>
                       )}
 
                       {/* Hover filename reveal on desktop pointer devices */}

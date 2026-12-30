@@ -42,7 +42,11 @@
       "manageFoldersCta": "Pilih folder",
       "setupCta": "Pilih folder",
       "readyBody_one": "1 folder disinkronkan langsung ke channel pribadi Anda.",
-      "readyBody_other": "{{count}} folder disinkronkan langsung ke channel pribadi Anda."
+      "readyBody_other": "{{count}} folder disinkronkan langsung ke channel pribadi Anda.",
+      "statusRunning": "Berlangsung",
+      "statusAttention": "Perlu perhatian",
+      "statusActive": "Aktif",
+      "statusOff": "Belum diatur"
     },
     "recent": {
       "title": "Terbaru",

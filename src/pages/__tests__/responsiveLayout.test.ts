@@ -120,13 +120,24 @@ describe("Responsive UI & Display-Size Invariants", () => {
     vi.unstubAllGlobals();
   });
 
-  it("prevents FAB/Upload/Backup overlay collisions and mobile duplicate toolbar buttons", () => {
+  it("prevents FAB/Upload/Backup overlay collisions, mobile duplicate toolbar buttons, and cross-section layout drift", () => {
     const fileBrowserSrc = fs.readFileSync(path.join(ROOT_DIR, "src/components/files/FileBrowser.tsx"), "utf8");
+    const homePageSrc = fs.readFileSync(path.join(ROOT_DIR, "src/pages/HomePage.tsx"), "utf8");
+    const galleryPageSrc = fs.readFileSync(path.join(ROOT_DIR, "src/pages/GalleryPage.tsx"), "utf8");
     const uploadPanelSrc = fs.readFileSync(path.join(ROOT_DIR, "src/components/upload/UploadProgressPanel.tsx"), "utf8");
     const sonnerSrc = fs.readFileSync(path.join(ROOT_DIR, "src/components/ui/sonner.tsx"), "utf8");
 
     expect(fileBrowserSrc).toContain("hidden md:flex items-center gap-1.5");
-    expect(fileBrowserSrc).toContain("md:p-5 space-y-3.5");
+    expect(fileBrowserSrc).toContain("px-4 pt-4 pb-6 sm:px-6 sm:py-6");
+    expect(homePageSrc).toContain("px-4 pt-4 pb-6 sm:px-6 sm:py-6");
+    expect(galleryPageSrc).toContain("px-4 pt-4 pb-6 sm:px-6 sm:py-6");
+    expect(homePageSrc).not.toContain("max-w-6xl mx-auto");
+    expect(galleryPageSrc).not.toContain("max-w-6xl mx-auto");
+    expect(fileBrowserSrc).not.toContain("bg-black/45");
+    expect(homePageSrc).not.toContain("bg-black/45");
+    expect(fileBrowserSrc).toContain("FilePreviewWell");
+    expect(homePageSrc).toContain("FilePreviewWell");
+    expect(galleryPageSrc).toContain("VideoCornerBadge");
     expect(fileBrowserSrc).not.toContain("2xl:px-10");
     expect(fileBrowserSrc).not.toContain("-m-0.5");
     expect(fileBrowserSrc).toContain("overflow-y-auto overflow-x-hidden min-h-0");
