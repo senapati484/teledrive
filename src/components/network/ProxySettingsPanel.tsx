@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  ClipboardPaste,
+  CaretDown as ChevronDown,
+  CaretUp as ChevronUp,
+  CheckCircle as CheckCircle2,
+  CircleNotch as Loader2,
+  ClipboardText as ClipboardPaste,
   Globe,
-  Loader2,
+  Plug as Unplug,
   ShieldCheck,
-  TriangleAlert,
-  Unplug,
-} from "lucide-react";
+  Warning as TriangleAlert,
+} from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn, getErrorMessage } from "@/lib/utils";
@@ -225,11 +225,11 @@ export default function ProxySettingsPanel({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           {isBusy ? (
-            <Loader2 className="h-4 w-4 animate-spin text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
+            <Loader2 weight="bold" className="h-4 w-4 animate-spin text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
           ) : savedSettings.enabled ? (
-            <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <ShieldCheck weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           ) : (
-            <Globe className="h-4 w-4 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
+            <Globe weight="duotone" className="h-4 w-4 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
           )}
           <div className="min-w-0">
             <span className="font-semibold block truncate">
@@ -260,7 +260,7 @@ export default function ProxySettingsPanel({
             onClick={() => void handleUseDirect()}
             className="h-9 sm:h-7 px-2.5 rounded-lg text-xs font-medium text-emerald-900 dark:text-emerald-200 hover:bg-emerald-500/15 self-start sm:self-auto shrink-0 cursor-pointer"
           >
-            <Unplug className="h-3.5 w-3.5 mr-1.5" />
+            <Unplug weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
             {t("network.actions.useDirect", "Use Direct")}
           </Button>
         )}
@@ -314,7 +314,7 @@ export default function ProxySettingsPanel({
               aria-label={t("network.actions.paste", "Paste proxy link")}
               className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 w-8 sm:h-7 sm:w-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-slate-200/60 dark:hover:bg-white/[0.08] cursor-pointer transition-colors"
             >
-              <ClipboardPaste className="h-3.5 w-3.5" />
+              <ClipboardPaste weight="duotone" className="h-3.5 w-3.5" />
             </button>
           </div>
           <Button
@@ -324,7 +324,7 @@ export default function ProxySettingsPanel({
             className="h-11 sm:h-9.5 px-4 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] text-white shrink-0 cursor-pointer"
           >
             {busyAction === "link" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+              <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin mr-1.5" />
             ) : null}
             {t("network.actions.connect", "Test & Connect")}
           </Button>
@@ -344,7 +344,7 @@ export default function ProxySettingsPanel({
           className="p-3 rounded-xl bg-destructive/10 border border-destructive/25 text-xs text-destructive space-y-2"
         >
           <div className="flex items-start gap-2">
-            <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+            <TriangleAlert weight="duotone" className="h-4 w-4 shrink-0 mt-0.5" />
             <span className="leading-relaxed break-words">{errorMsg}</span>
           </div>
           {pendingFailedCandidate && (
@@ -374,9 +374,9 @@ export default function ProxySettingsPanel({
         >
           <span>{t("network.manual.toggle", "Manual server configuration")}</span>
           {manualOpen ? (
-            <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            <ChevronUp weight="bold" className="h-4 w-4 text-muted-foreground" />
           ) : (
-            <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            <ChevronDown weight="bold" className="h-4 w-4 text-muted-foreground" />
           )}
         </button>
 
@@ -528,9 +528,9 @@ export default function ProxySettingsPanel({
                 className="h-11 sm:h-9 px-4 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] dark:text-[#003258] text-white cursor-pointer"
               >
                 {busyAction === "manual" ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin mr-1.5" />
                 ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                  <CheckCircle2 weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
                 )}
                 {t("network.actions.testAndSave", "Test & Save Proxy")}
               </Button>

@@ -1,14 +1,14 @@
 import React, { useMemo, useState, useCallback, useEffect } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  ChevronsDownUp,
-  ChevronsUpDown,
+  ArrowCounterClockwise as RotateCcw,
+  ArrowsInLineVertical as ChevronsDownUp,
+  CaretDown as ChevronDown,
+  CaretRight as ChevronRight,
+  CaretUpDown as ChevronsUpDown,
   FolderOpen,
-  RotateCcw,
   Shield,
-  Trash2,
-} from "lucide-react";
+  Trash as Trash2,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import type { TeleFile } from "@/lib/types";
@@ -166,9 +166,9 @@ export const TrashTreeView = React.memo(function TrashTreeView({
               }
             >
               {anyCollapsed ? (
-                <ChevronsUpDown className="h-3.5 w-3.5" />
+                <ChevronsUpDown weight="bold" className="h-3.5 w-3.5" />
               ) : (
-                <ChevronsDownUp className="h-3.5 w-3.5" />
+                <ChevronsDownUp weight="bold" className="h-3.5 w-3.5" />
               )}
             </button>
           )}
@@ -234,9 +234,9 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                     className="relative h-9 w-9 sm:h-6 sm:w-6 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-md flex items-center justify-center text-[#747775] dark:text-[#8e918f] hover:bg-slate-200/70 dark:hover:bg-white/[0.08] cursor-pointer shrink-0 border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                   >
                     {expanded ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <ChevronDown weight="bold" className="h-3.5 w-3.5" />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <ChevronRight weight="bold" className="h-3.5 w-3.5" />
                     )}
                   </button>
                 ) : (
@@ -251,7 +251,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                     className="shrink-0"
                   />
                 ) : node.kind === "group" ? (
-                  <FolderOpen className="h-4.5 w-4.5 text-[#747775] dark:text-[#8e918f] shrink-0" />
+                  <FolderOpen weight="duotone" className="h-4.5 w-4.5 text-[#747775] dark:text-[#8e918f] shrink-0" />
                 ) : (
                   <FolderIcon size="sm" className="shrink-0" />
                 )}
@@ -279,7 +279,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
 
                     {node.isBackup && (depth === 0 || node.kind === "file") && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium shrink-0">
-                        <Shield className="h-2.5 w-2.5" />
+                        <Shield weight="duotone" className="h-2.5 w-2.5" />
                         <span className="hidden sm:inline">
                           {t("browser.trashTree.backupBadge", "Backup")}
                         </span>
@@ -338,7 +338,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                   }
                   className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] rounded-full flex items-center justify-center text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#c2e7ff]/50 dark:hover:bg-[#004a77]/50 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <RotateCcw weight="bold" className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
@@ -361,7 +361,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
                   }
                   className="min-h-[36px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] rounded-full flex items-center justify-center text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer transition-colors border-0 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 weight="duotone" className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>

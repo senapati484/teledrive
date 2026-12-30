@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowsIn as Minimize2,
   BatteryCharging,
   Bell,
-  BellRing,
-  CheckCircle2,
-  Minimize2,
+  BellRinging as BellRing,
+  CheckCircle as CheckCircle2,
+  PaperPlaneRight as Send,
   Power,
-  Send,
-  ShieldAlert,
+  ShieldWarning as ShieldAlert,
   SlidersHorizontal,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { Trans, useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -356,7 +356,7 @@ export default function GeneralSection() {
     <div className="space-y-6 select-none">
       <div className="space-y-1">
         <h2 className="text-xl font-semibold tracking-tight text-foreground flex items-center gap-2">
-          <SlidersHorizontal className="h-5 w-5 text-primary" />
+          <SlidersHorizontal weight="duotone" className="h-5 w-5 text-primary" />
           <span>{t("general.title", "General")}</span>
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -384,7 +384,7 @@ export default function GeneralSection() {
             <div className="pb-4 flex items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                  <Power className="h-4.5 w-4.5" />
+                  <Power weight="duotone" className="h-4.5 w-4.5" />
                 </div>
                 <div className="space-y-0.5">
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -418,7 +418,7 @@ export default function GeneralSection() {
             <div className="pt-4 flex items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
-                  <Minimize2 className="h-4.5 w-4.5" />
+                  <Minimize2 weight="bold" className="h-4.5 w-4.5" />
                 </div>
                 <div className="space-y-0.5">
                   <div className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -484,9 +484,9 @@ export default function GeneralSection() {
                   )}
                 >
                   {androidBatteryUnrestricted ? (
-                    <BatteryCharging className="h-4.5 w-4.5" />
+                    <BatteryCharging weight="duotone" className="h-4.5 w-4.5" />
                   ) : (
-                    <ShieldAlert className="h-4.5 w-4.5" />
+                    <ShieldAlert weight="duotone" className="h-4.5 w-4.5" />
                   )}
                 </div>
                 <div className="space-y-0.5">
@@ -547,7 +547,7 @@ export default function GeneralSection() {
                       : "bg-amber-500/15 text-amber-600 dark:text-amber-400",
                   )}
                 >
-                  <BellRing className="h-4.5 w-4.5" />
+                  <BellRing weight="duotone" className="h-4.5 w-4.5" />
                 </div>
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -558,7 +558,7 @@ export default function GeneralSection() {
                       )}
                     </span>
                     {androidNotificationsAllowed && (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <CheckCircle2 weight="duotone" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     )}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -654,7 +654,7 @@ export default function GeneralSection() {
                 onClick={() => void handleSendTestNotification()}
                 className="rounded-lg text-xs font-medium h-8 px-3.5 cursor-pointer"
               >
-                <Send className="h-3.5 w-3.5 mr-1.5" />
+                <Send weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
                 {t("general.notifications.testBtn", "Test notification")}
               </Button>
             )}
@@ -665,7 +665,7 @@ export default function GeneralSection() {
           <div className="pb-4 flex items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0">
               <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                <Bell className="h-4.5 w-4.5" />
+                <Bell weight="duotone" className="h-4.5 w-4.5" />
               </div>
               <div className="space-y-0.5">
                 <div className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -700,7 +700,7 @@ export default function GeneralSection() {
           <div className="pt-4 flex items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0">
               <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 mt-0.5">
-                <BellRing className="h-4.5 w-4.5" />
+                <BellRing weight="duotone" className="h-4.5 w-4.5" />
               </div>
               <div className="space-y-0.5">
                 <div className="text-sm font-semibold text-slate-900 dark:text-white">

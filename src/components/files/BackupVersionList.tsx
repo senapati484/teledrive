@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Download, History } from "lucide-react";
+import { ClockCounterClockwise as History, DownloadSimple as Download } from "@phosphor-icons/react";
 import { logger } from "@/lib/logger";
 import { findBackupVersions, type ManifestVersion } from "@/lib/backup/manifest";
 import { isWebRuntime } from "@/lib/runtime/bridge";
@@ -75,7 +75,7 @@ export function BackupVersionList({ file, formatBytes, formatDateTime }: BackupV
   return (
     <div className="space-y-2 pt-1">
       <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#747775] dark:text-[#8e918f]">
-        <History className="h-3.5 w-3.5" />
+        <History weight="duotone" className="h-3.5 w-3.5" />
         {t("info.versions.title", "Previous versions")}
       </span>
       {versions.length === 0 ? (
@@ -96,7 +96,7 @@ export function BackupVersionList({ file, formatBytes, formatDateTime }: BackupV
                 aria-label={`${t("info.versions.download", "Download")} ${versionFileName(file.name, version.uploadedAt)}`}
                 className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium cursor-pointer text-[#0B57D0] dark:text-[#8ab4f8] hover:bg-[#e8f0fe] dark:hover:bg-[#1f2124]"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download weight="duotone" className="h-3.5 w-3.5" />
                 {t("info.versions.download", "Download")}
               </button>
             </li>

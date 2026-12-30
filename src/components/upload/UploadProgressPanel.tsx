@@ -4,20 +4,20 @@ import { useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
 import { useTransferStore } from "@/stores/transferStore";
 import {
-  Upload,
-  Download,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  ChevronDown,
-  ChevronUp,
-  X,
-  RefreshCw,
+  ArrowsClockwise as RefreshCw,
+  CaretDown as ChevronDown,
+  CaretUp as ChevronUp,
+  CheckCircle as CheckCircle2,
+  CircleNotch as Loader2,
+  ClockCounterClockwise as History,
+  DownloadSimple as Download,
   Pause,
   Play,
-  History,
-  AlertTriangle,
-} from "lucide-react";
+  UploadSimple as Upload,
+  Warning as AlertTriangle,
+  X,
+  XCircle,
+} from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -308,8 +308,8 @@ export function UploadProgressPanel() {
       className={cn(
         "fixed z-50 flex flex-col bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl rounded-2xl overflow-hidden transition-all duration-300 transform select-none",
         isMinimized
-          ? "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-12 left-3 right-20 md:left-auto md:right-6 md:w-88"
-          : "bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+5.25rem)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-[min(22rem,calc(100dvh-13rem))] md:h-[min(24rem,calc(100dvh-6rem))] left-3 right-3 md:left-auto md:right-6 md:w-88"
+          ? "bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-12 left-3 right-3 md:left-auto md:right-6 md:w-88"
+          : "bottom-[calc(var(--mobile-dock-clearance)+12px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] h-[min(22rem,calc(100dvh-10rem))] md:h-[min(24rem,calc(100dvh-6rem))] left-3 right-3 md:left-auto md:right-6 md:w-88"
       )}
     >
       <div
@@ -319,16 +319,16 @@ export function UploadProgressPanel() {
         <div className="flex items-center gap-2.5 min-w-0">
           {isAllFinished ? (
             errorCount > 0 ? (
-              <XCircle className="h-4.5 w-4.5 text-red-500 shrink-0" />
+              <XCircle weight="duotone" className="h-4.5 w-4.5 text-red-500 shrink-0" />
             ) : (
-              <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <CheckCircle2 weight="duotone" className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             )
           ) : activeCount === 0 && pausedCount > 0 ? (
-            <Pause className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+            <Pause weight="fill" className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
           ) : isMinimized ? (
             <CircularProgress value={overallProgressPercent} />
           ) : (
-            <Loader2 className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] animate-spin shrink-0" />
+            <Loader2 weight="bold" className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] animate-spin shrink-0" />
           )}
           <span className="text-xs font-medium truncate pr-2 tabular-nums">
             {activeCount > 0 || uploadPendingCount > 0
@@ -392,7 +392,7 @@ export function UploadProgressPanel() {
               title={t("transfers.historyTitle", "Transfer history")}
               aria-label={t("transfers.historyTitle", "Transfer history")}
             >
-              <History className="h-3.5 w-3.5" />
+              <History weight="duotone" className="h-3.5 w-3.5" />
             </button>
           )}
           <button
@@ -404,9 +404,9 @@ export function UploadProgressPanel() {
             aria-expanded={!isMinimized}
           >
             {isMinimized ? (
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUp weight="bold" className="h-4 w-4" />
             ) : (
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown weight="bold" className="h-4 w-4" />
             )}
           </button>
           <button
@@ -416,7 +416,7 @@ export function UploadProgressPanel() {
             title={t("upload.close")}
             aria-label={t("upload.close")}
           >
-            <X className="h-4 w-4" />
+            <X weight="bold" className="h-4 w-4" />
           </button>
         </div>
       </div>
@@ -457,7 +457,7 @@ export function UploadProgressPanel() {
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <Download className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+                    <Download weight="duotone" className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
                     <span className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate pr-2">
                       {item.name}
                     </span>
@@ -468,11 +468,11 @@ export function UploadProgressPanel() {
                     onClick={(e) => e.stopPropagation()}
                   >
                     {item.status === "done" && (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <CheckCircle2 weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                     )}
                     {item.status === "error" && (
                       <span title={item.error}>
-                        <XCircle className="h-4 w-4 text-red-500" />
+                        <XCircle weight="duotone" className="h-4 w-4 text-red-500" />
                       </span>
                     )}
                     {(item.status === "downloading" ||
@@ -496,7 +496,7 @@ export function UploadProgressPanel() {
                         title={t("transfers.retry")}
                         aria-label={t("transfers.retry")}
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
+                        <RefreshCw weight="bold" className="h-3.5 w-3.5" />
                       </button>
                     )}
 
@@ -521,9 +521,9 @@ export function UploadProgressPanel() {
                         }
                       >
                         {item.status === "paused" ? (
-                          <Play className="h-3.5 w-3.5" />
+                          <Play weight="fill" className="h-3.5 w-3.5" />
                         ) : (
-                          <Pause className="h-3.5 w-3.5" />
+                          <Pause weight="fill" className="h-3.5 w-3.5" />
                         )}
                       </button>
                     )}
@@ -535,7 +535,7 @@ export function UploadProgressPanel() {
                         title={t("transfers.cancel")}
                         aria-label={t("transfers.cancel")}
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X weight="bold" className="h-3.5 w-3.5" />
                       </button>
                     )}
 
@@ -546,7 +546,7 @@ export function UploadProgressPanel() {
                         title={t("transfers.remove")}
                         aria-label={t("transfers.remove")}
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X weight="bold" className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
@@ -636,7 +636,7 @@ export function UploadProgressPanel() {
                         onClick={() => pauseAllUploads()}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 rounded"
                       >
-                        <Pause className="h-3 w-3" />
+                        <Pause weight="fill" className="h-3 w-3" />
                         <span>{t("upload.pauseAll", "Pause all")}</span>
                       </button>
                     )}
@@ -646,7 +646,7 @@ export function UploadProgressPanel() {
                         onClick={() => resumeAllUploads()}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 rounded"
                       >
-                        <Play className="h-3 w-3" />
+                        <Play weight="fill" className="h-3 w-3" />
                         <span>{t("upload.resumeAll", "Resume all")}</span>
                       </button>
                     )}
@@ -656,7 +656,7 @@ export function UploadProgressPanel() {
                         onClick={() => retryAllFailedUploads()}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b57d0] dark:text-[#a8c7fa] hover:underline cursor-pointer bg-transparent border-0 p-0"
                       >
-                        <RefreshCw className="h-3 w-3" />
+                        <RefreshCw weight="bold" className="h-3 w-3" />
                         <span>
                           {t("upload.retryAllFailed", {
                             count: uploadError,
@@ -687,7 +687,7 @@ export function UploadProgressPanel() {
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <Upload className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+                          <Upload weight="duotone" className="h-3.5 w-3.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
                           <div className="min-w-0">
                             <span className="block text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate pr-2">
                               {item.name}
@@ -705,11 +705,11 @@ export function UploadProgressPanel() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           {item.status === "done" && (
-                            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                            <CheckCircle2 weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                           )}
                           {item.status === "error" && (
                             <span title={item.error}>
-                              <XCircle className="h-4 w-4 text-red-500" />
+                              <XCircle weight="duotone" className="h-4 w-4 text-red-500" />
                             </span>
                           )}
                           {(item.status === "uploading" || item.status === "paused") && (
@@ -731,7 +731,7 @@ export function UploadProgressPanel() {
                               title={t("upload.retry")}
                               aria-label={t("upload.retry")}
                             >
-                              <RefreshCw className="h-3.5 w-3.5" />
+                              <RefreshCw weight="bold" className="h-3.5 w-3.5" />
                             </button>
                           )}
 
@@ -756,9 +756,9 @@ export function UploadProgressPanel() {
                               }
                             >
                               {item.status === "paused" ? (
-                                <Play className="h-3.5 w-3.5" />
+                                <Play weight="fill" className="h-3.5 w-3.5" />
                               ) : (
-                                <Pause className="h-3.5 w-3.5" />
+                                <Pause weight="fill" className="h-3.5 w-3.5" />
                               )}
                             </button>
                           )}
@@ -771,7 +771,7 @@ export function UploadProgressPanel() {
                               title={t("upload.cancel", "Cancel upload")}
                               aria-label={t("upload.cancel", "Cancel upload")}
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X weight="bold" className="h-3.5 w-3.5" />
                             </button>
                           ) : (
                             <button
@@ -781,7 +781,7 @@ export function UploadProgressPanel() {
                               title={t("upload.remove") || "Remove"}
                               aria-label={t("upload.remove") || "Remove"}
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X weight="bold" className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
@@ -858,7 +858,7 @@ export function UploadProgressPanel() {
             <>
               <div className="flex items-center justify-between px-3.5 pt-2.5 pb-1">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-[#747775] dark:text-[#8e918f] flex items-center gap-1.5">
-                  <AlertTriangle className="h-3 w-3 text-amber-500" />
+                  <AlertTriangle weight="duotone" className="h-3 w-3 text-amber-500" />
                   {interruptedEntries.length > 0 && !showHistory
                     ? t("transfers.interruptedTitle", "Interrupted")
                     : t("transfers.historyTitle", "Transfer history")}
@@ -885,11 +885,11 @@ export function UploadProgressPanel() {
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       {entry.status === "done" ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <CheckCircle2 weight="duotone" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                       ) : entry.status === "interrupted" ? (
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <AlertTriangle weight="duotone" className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                       ) : (
-                        <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" />
+                        <XCircle weight="duotone" className="h-3.5 w-3.5 text-red-500 shrink-0" />
                       )}
                       <span className="text-xs font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
                         {entry.name}
@@ -912,7 +912,7 @@ export function UploadProgressPanel() {
                             className="h-7 px-2 rounded-full text-[11px] font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#c2e7ff]/30 dark:hover:bg-[#004a77]/30 bg-transparent border-0 cursor-pointer inline-flex items-center gap-1"
                             title={t("upload.resume", "Resume upload")}
                           >
-                            <RefreshCw className="h-3 w-3" />
+                            <RefreshCw weight="bold" className="h-3 w-3" />
                             <span>{t("upload.resumeShort", "Resume")}</span>
                           </button>
                         )}
@@ -926,7 +926,7 @@ export function UploadProgressPanel() {
                         title={t("upload.remove", "Remove")}
                         aria-label={t("upload.remove", "Remove")}
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X weight="bold" className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>

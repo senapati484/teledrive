@@ -149,7 +149,17 @@ describe("Responsive UI & Display-Size Invariants", () => {
     expect(fileBrowserSrc).toContain("no-scrollbar");
     expect(fileBrowserSrc).toContain("grid-cols-1 min-[360px]:grid-cols-2");
     expect(uploadPanelSrc).not.toContain("sm:right-6");
+    expect(uploadPanelSrc).not.toContain("right-20");
+    expect(fileBrowserSrc).not.toContain("right-[84px]");
     expect(sonnerSrc).toContain("top-center");
+
+    const css = fs.readFileSync(path.join(ROOT_DIR, "src/index.css"), "utf8");
+    const mobileNavSrc = fs.readFileSync(path.join(ROOT_DIR, "src/components/layout/MobileBottomNav.tsx"), "utf8");
+    const driveLayoutSrc = fs.readFileSync(path.join(ROOT_DIR, "src/components/layout/DriveLayout.tsx"), "utf8");
+    expect(css).toContain("--mobile-dock-clearance");
+    expect(mobileNavSrc).toContain("rounded-full");
+    expect(mobileNavSrc).toContain("MOBILE_DOCK_SURFACE_CLASS");
+    expect(driveLayoutSrc).toContain("<MobileBottomNav action={<NewActionButton isFab />} />");
   });
 
   it("uses fluid Toast sizing on 320px screens, accessible dark border contrast, and non-blocking viewport zoom", () => {

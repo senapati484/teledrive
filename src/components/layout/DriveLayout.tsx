@@ -22,6 +22,7 @@ import {
   Sun,
   Trash,
   Warning,
+  WifiSlash,
   type IconWeight,
 } from "@phosphor-icons/react";
 import { DriveSidebar } from "./DriveSidebar";
@@ -883,7 +884,7 @@ export default function DriveLayout() {
       
       {/* Topbar: Mobile Google Drive Search Pill & Desktop Workspace App Bar */}
       {isMobile ? (
-        <header className="relative z-40 flex items-center pl-[max(0.625rem,var(--safe-area-left,0px))] pr-[max(0.625rem,var(--safe-area-right,0px))] sm:px-3 h-[calc(3.75rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pb-1.5 shrink-0 bg-background select-none">
+        <header className="relative z-40 flex items-center pl-[max(0.75rem,var(--safe-area-left,0px))] pr-[max(0.75rem,var(--safe-area-right,0px))] sm:pl-[max(1rem,var(--safe-area-left,0px))] sm:pr-[max(1rem,var(--safe-area-right,0px))] h-[calc(3.75rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pb-1.5 shrink-0 bg-background select-none">
           {mobileSearchOpen ? (
             <div className="flex-1 flex items-center gap-2 animate-in fade-in duration-150">
               <Button
@@ -902,13 +903,13 @@ export default function DriveLayout() {
           ) : (
             <div className="w-full flex items-center gap-1.5 sm:gap-2">
               {/* Google Drive Mobile Floating Search Bar */}
-              <div className="flex-1 min-w-0 flex items-center gap-1 sm:gap-2 h-12 px-1.5 sm:px-2.5 rounded-full bg-[#f0f4f9] dark:bg-[#1a1b1e] border border-slate-200/80 dark:border-white/[0.08] shadow-xs">
+              <div className="flex-1 min-w-0 flex items-center gap-1.5 h-12 p-1 rounded-full bg-muted dark:bg-[#1a1b1e] ring-1 ring-inset ring-border/90 dark:ring-white/[0.1] shadow-xs">
                 <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
                   <SheetTrigger asChild>
                     <button
                       type="button"
                       aria-label={t("nav.myDrive") ?? "Menu"}
-                      className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.92] transition-[transform,background-color] duration-150 cursor-pointer shrink-0"
+                      className="h-10 w-10 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.92] transition-[transform,background-color,color] duration-150 cursor-pointer shrink-0"
                     >
                       <List weight="bold" className="h-5 w-5" />
                     </button>
@@ -964,7 +965,7 @@ export default function DriveLayout() {
                         }
                       }
                     }}
-                    className="w-[280px] max-w-[82vw] p-0 pt-[var(--safe-area-top,0px)] bg-background flex flex-col border-r border-slate-200/60 dark:border-white/[0.04]"
+                    className="teledrive-drawer-content w-[280px] max-w-[82vw] p-0 pt-[var(--safe-area-top,0px)] bg-background flex flex-col border-r border-border/70 shadow-2xl"
                   >
                     <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200/50 dark:border-white/[0.04]">
                       <div className="flex items-center gap-2.5">
@@ -1018,7 +1019,7 @@ export default function DriveLayout() {
                 <button
                   type="button"
                   onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                  className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.92] transition-[transform,background-color] duration-150 cursor-pointer shrink-0"
+                  className="h-10 w-10 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-black/[0.06] dark:hover:bg-white/[0.08] active:scale-[0.92] transition-[transform,background-color,color] duration-150 cursor-pointer shrink-0"
                   title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                   aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                 >
@@ -1031,9 +1032,9 @@ export default function DriveLayout() {
                   onClick={() => navigate("/settings")}
                   title={accountLabel}
                   aria-label={accountLabel}
-                  className="rounded-full shrink-0 mr-0.5 cursor-pointer active:scale-[0.92] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                  className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] cursor-pointer active:scale-[0.92] transition-[transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Avatar className="h-8.5 w-8.5 border border-border">
+                  <Avatar className="h-9 w-9 border border-border">
                     <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-[11px] select-none">
                       {accountInitials}
                     </AvatarFallback>
@@ -1063,7 +1064,7 @@ export default function DriveLayout() {
             <SearchBar />
           </div>
 
-          <div className="pr-3 lg:pr-4 flex items-center justify-end gap-2 lg:gap-2.5 min-w-0">
+          <div className="pr-4 flex items-center justify-end gap-2 lg:gap-2.5 min-w-0">
             <IndexQueuePill />
 
             <Button
@@ -1121,9 +1122,7 @@ export default function DriveLayout() {
       {/* Offline banner */}
       {!isOnline && (
         <div className="bg-amber-500 text-white text-xs font-semibold py-1.5 px-4 flex items-center justify-center gap-2 select-none animate-fade-in shrink-0">
-          <svg className="h-4 w-4 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 5.636a9 9 0 010 12.728m0 0l-2.829-2.829m2.829 2.829L21 21M15.536 8.464a5 5 0 010 7.072m0 0l-2.829-2.829m-4.243 2.829a4.978 4.978 0 01-1.414-3.536 4.978 4.978 0 011.414-3.536m0 0L8.464 8.464" />
-          </svg>
+          <WifiSlash weight="duotone" className="h-4 w-4 animate-pulse" />
           <span>{t("offlineBanner")}</span>
         </div>
       )}
@@ -1157,11 +1156,9 @@ export default function DriveLayout() {
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
-          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-surface dark:bg-surface md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] md:border md:border-slate-200/60 md:dark:border-white/[0.08] md:shadow-xs border-0 pb-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+4.5rem)] md:pb-[var(--safe-area-bottom,0px)] relative z-10"
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-surface dark:bg-surface md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] md:border md:border-slate-200/60 md:dark:border-white/[0.08] md:shadow-xs border-0 pb-[calc(var(--mobile-dock-clearance)+1.5rem)] md:pb-[var(--safe-area-bottom,0px)] relative z-10"
         >
           <IndexLoadBanner />
-          {/* Mobile FAB */}
-          {isMobile && <NewActionButton isFab />}
           {/* Pull to refresh spinner — GPU transform only while dragging */}
           {(pullProgress > 0 || isRefreshing) && (
             <div
@@ -1193,8 +1190,8 @@ export default function DriveLayout() {
         </main>
       </div>
 
-      {/* Bottom Nav (Mobile): Shared 4-destination Material 3 bar */}
-      {isMobile && <MobileBottomNav />}
+      {/* Bottom Dock (Mobile): Split floating 4-tab pill + paired circular `+` trigger */}
+      {isMobile && <MobileBottomNav action={<NewActionButton isFab />} />}
       <FilePreviewModal
         file={previewFile}
         initialEditMode={previewInitialEditMode}

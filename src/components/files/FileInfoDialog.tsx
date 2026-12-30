@@ -12,7 +12,16 @@ import { FileIcon } from "./FileIcon";
 import { FolderIcon } from "./FolderIcon";
 import { BackupVersionList } from "./BackupVersionList";
 import { isBackupItem } from "@/lib/backup/visibility";
-import { Lock, CheckCircle, Star, HardDrive, Folder, FileText, Clock, MapPin } from "lucide-react";
+import {
+  CheckCircle,
+  Clock,
+  FileText,
+  FolderSimple as Folder,
+  HardDrives as HardDrive,
+  LockKey as Lock,
+  MapPin,
+  Star,
+} from "@phosphor-icons/react";
 
 interface FileInfoDialogProps {
   file: TeleFile | null;
@@ -88,19 +97,19 @@ export function FileInfoDialog({
           <div className="flex flex-wrap gap-1.5">
             {file.enc && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                <Lock className="h-3 w-3" />
+                <Lock weight="duotone" className="h-3 w-3" />
                 {t("info.encrypted", "End-to-end encrypted")}
               </span>
             )}
             {file.offline && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-                <CheckCircle className="h-3 w-3" />
+                <CheckCircle weight="duotone" className="h-3 w-3" />
                 {t("info.offline", "Available offline")}
               </span>
             )}
             {file.starred && (
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-500/20">
-                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                <Star weight="fill" className="h-3 w-3 text-amber-400" />
                 {t("info.starred", "Starred")}
               </span>
             )}
@@ -110,7 +119,7 @@ export function FileInfoDialog({
           <dl className="divide-y divide-border/60 rounded-xl border border-border/80 bg-muted/50 px-3.5 text-xs">
             <div className="py-2.5 flex items-center justify-between gap-3">
               <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
-                <HardDrive className="h-3.5 w-3.5" />
+                <HardDrive weight="duotone" className="h-3.5 w-3.5" />
                 <span>{stats.isDirectory ? t("info.totalSize", "Total size") : t("info.size", "Size")}</span>
               </dt>
               <dd className="font-semibold text-foreground text-right">
@@ -121,7 +130,7 @@ export function FileInfoDialog({
             {stats.isDirectory && (
               <div className="py-2.5 flex items-center justify-between gap-3">
                 <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
-                  <Folder className="h-3.5 w-3.5" />
+                  <Folder weight="duotone" className="h-3.5 w-3.5" />
                   <span>{t("info.contents", "Contents")}</span>
                 </dt>
                 <dd className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3] text-right">
@@ -136,7 +145,7 @@ export function FileInfoDialog({
 
             <div className="py-2.5 flex items-center justify-between gap-3">
               <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
-                <FileText className="h-3.5 w-3.5" />
+                <FileText weight="duotone" className="h-3.5 w-3.5" />
                 <span>{t("info.type", "Type")}</span>
               </dt>
               <dd className="font-mono text-[11px] text-[#444746] dark:text-[#c4c7c5] truncate max-w-[220px]" title={file.mime}>
@@ -146,7 +155,7 @@ export function FileInfoDialog({
 
             <div className="py-2.5 flex items-center justify-between gap-3">
               <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
-                <MapPin className="h-3.5 w-3.5" />
+                <MapPin weight="duotone" className="h-3.5 w-3.5" />
                 <span>{t("info.location", "Location")}</span>
               </dt>
               <dd className="font-mono text-[11px] text-[#444746] dark:text-[#c4c7c5] truncate max-w-[220px]" title={stats.fullPath}>
@@ -156,7 +165,7 @@ export function FileInfoDialog({
 
             <div className="py-2.5 flex items-center justify-between gap-3">
               <dt className="flex items-center gap-2 text-muted-foreground shrink-0">
-                <Clock className="h-3.5 w-3.5" />
+                <Clock weight="duotone" className="h-3.5 w-3.5" />
                 <span>{t("info.modified", "Last modified")}</span>
               </dt>
               <dd className="font-medium text-[#444746] dark:text-[#c4c7c5] text-right">

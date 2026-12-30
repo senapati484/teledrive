@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from "react";
-import { Lock, Eye, EyeOff, Loader2 } from "lucide-react";
+import {
+  CircleNotch as Loader2,
+  Eye,
+  EyeSlash as EyeOff,
+  LockKey as Lock,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -64,7 +69,7 @@ export function UnlockEncryptionDialog() {
         <DialogHeader>
           <div className="flex items-center gap-2.5 pr-8">
             <div className="h-9 w-9 rounded-xl bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
-              <Lock className="h-4.5 w-4.5" />
+              <Lock weight="duotone" className="h-4.5 w-4.5" />
             </div>
             <DialogTitle className="pr-0">
               {t("encryption.unlockDialog.title", "Unlock Encrypted Files")}
@@ -95,7 +100,7 @@ export function UnlockEncryptionDialog() {
               className="absolute right-1 sm:right-2 top-1/2 -translate-y-1/2 h-9 w-9 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
               aria-label={showPass ? "Hide passphrase" : "Show passphrase"}
             >
-              {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              {showPass ? <EyeOff weight="duotone" className="h-4 w-4" /> : <Eye weight="duotone" className="h-4 w-4" />}
             </button>
           </div>
 
@@ -127,7 +132,7 @@ export function UnlockEncryptionDialog() {
               disabled={submitting || !passphrase.trim()}
               className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
             >
-              {submitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+              {submitting && <Loader2 weight="bold" className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
               {t("encryption.unlockButton", "Unlock")}
             </Button>
           </DialogFooter>

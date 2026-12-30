@@ -2,21 +2,21 @@ import { useState, useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { logger } from "@/lib/logger";
 import {
-  ArrowLeftRight,
+  ArrowCounterClockwise as RotateCcw,
+  ArrowsClockwise as RefreshCw,
+  ArrowsLeftRight as ArrowLeftRight,
+  ChatCircle as MessageSquare,
   Check,
+  CircleNotch as Loader2,
   Copy,
   Files,
-  Folder,
-  HardDrive,
+  FolderSimple as Folder,
+  HardDrives as HardDrive,
   Info,
-  Loader2,
-  MessageSquare,
   Radio,
-  RefreshCw,
-  RotateCcw,
   ShieldCheck,
-  Trash2,
-} from "lucide-react";
+  Trash as Trash2,
+} from "@phosphor-icons/react";
 import { Trans, useTranslation } from "react-i18next";
 import { useFileStore } from "@/stores/fileStore";
 import { useUIStore, type SyncIntervalMs } from "@/stores/uiStore";
@@ -311,7 +311,7 @@ export default function StorageSection() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <div className="h-10 w-10 rounded-xl bg-muted border border-border/70 flex items-center justify-center text-primary shrink-0">
-              <HardDrive className="h-5 w-5" />
+              <HardDrive weight="duotone" className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <span className="text-xs font-medium text-muted-foreground block">
@@ -319,7 +319,7 @@ export default function StorageSection() {
               </span>
               {isRefreshing ? (
                 <span className="text-lg font-semibold flex items-center gap-2 text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  <Loader2 weight="bold" className="h-4 w-4 animate-spin text-primary" />
                   {t("storage.calculating")}
                 </span>
               ) : (
@@ -336,7 +336,7 @@ export default function StorageSection() {
           </div>
 
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-500/20 rounded-full px-3 py-1 self-start sm:self-auto shrink-0">
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck weight="duotone" className="h-3.5 w-3.5" />
             {t("storage.unlimitedBadge")}
           </span>
         </div>
@@ -354,7 +354,7 @@ export default function StorageSection() {
             className="p-3.5 rounded-xl bg-muted/65 hover:bg-muted border border-border/60 flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div className="h-9 w-9 rounded-lg bg-card border border-border/70 text-muted-foreground flex items-center justify-center shrink-0">
-              <Files className="h-4 w-4" />
+              <Files weight="duotone" className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-medium text-muted-foreground block truncate">
@@ -372,7 +372,7 @@ export default function StorageSection() {
             className="p-3.5 rounded-xl bg-muted/65 hover:bg-muted border border-border/60 flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div className="h-9 w-9 rounded-lg bg-card border border-border/70 text-muted-foreground flex items-center justify-center shrink-0">
-              <Folder className="h-4 w-4" />
+              <Folder weight="duotone" className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-medium text-muted-foreground block truncate">
@@ -390,7 +390,7 @@ export default function StorageSection() {
             className="p-3.5 rounded-xl bg-muted/65 hover:bg-muted border border-border/60 flex items-center gap-3 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <div className="h-9 w-9 rounded-lg bg-card border border-border/70 text-muted-foreground flex items-center justify-center shrink-0">
-              <Trash2 className="h-4 w-4" />
+              <Trash2 weight="duotone" className="h-4 w-4" />
             </div>
             <div className="min-w-0">
               <span className="text-[11px] font-medium text-muted-foreground block truncate">
@@ -412,9 +412,9 @@ export default function StorageSection() {
             className="rounded-full text-xs font-medium gap-2 h-9 px-4 cursor-pointer"
           >
             {isRefreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin text-primary" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw weight="bold" className="h-3.5 w-3.5" />
             )}
             {isRefreshing ? t("storage.recalculating") : t("storage.recalculate")}
           </Button>
@@ -424,7 +424,7 @@ export default function StorageSection() {
             onClick={handleOpenRecovery}
             className="rounded-full text-xs font-medium gap-2 h-9 px-4 border-amber-500/40 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-950/30 cursor-pointer"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <RotateCcw weight="bold" className="h-3.5 w-3.5" />
             {t("storage.recovery.button")}
           </Button>
         </div>
@@ -444,7 +444,7 @@ export default function StorageSection() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-muted border border-border/70 text-muted-foreground flex items-center justify-center shrink-0">
-              <Radio className="h-4.5 w-4.5" />
+              <Radio weight="duotone" className="h-4.5 w-4.5" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-foreground">
@@ -468,9 +468,9 @@ export default function StorageSection() {
             className="rounded-full text-xs font-medium gap-1.5 h-9 px-4 cursor-pointer self-start sm:self-auto shrink-0"
           >
             {isSyncingNow ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin text-primary" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5" />
+              <RefreshCw weight="bold" className="h-3.5 w-3.5" />
             )}
             {isSyncingNow
               ? t("account.syncing", "Syncing...")
@@ -571,7 +571,7 @@ export default function StorageSection() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-muted border border-border/70 text-muted-foreground flex items-center justify-center shrink-0">
-              <MessageSquare className="h-4.5 w-4.5" />
+              <MessageSquare weight="duotone" className="h-4.5 w-4.5" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-foreground">
@@ -595,9 +595,9 @@ export default function StorageSection() {
                     className="inline-flex items-center justify-center h-6 w-6 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {copiedId ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <Check weight="bold" className="h-3.5 w-3.5 text-emerald-500" />
                     ) : (
-                      <Copy className="h-3.5 w-3.5" />
+                      <Copy weight="duotone" className="h-3.5 w-3.5" />
                     )}
                   </button>
                 )}
@@ -612,7 +612,7 @@ export default function StorageSection() {
             disabled={switchingChannel}
             className="rounded-full text-xs font-medium gap-1.5 h-9 px-4 cursor-pointer self-start sm:self-auto shrink-0"
           >
-            <ArrowLeftRight className="h-3.5 w-3.5" />
+            <ArrowLeftRight weight="bold" className="h-3.5 w-3.5" />
             {t("storage.channel.switchButton", "Switch Channel")}
           </Button>
         </div>
@@ -653,7 +653,7 @@ export default function StorageSection() {
                 className="rounded-xl text-xs font-semibold h-9 px-4 cursor-pointer shrink-0"
               >
                 {switchingChannel ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   t("storage.channel.connectButton", "Connect")
                 )}
@@ -662,7 +662,7 @@ export default function StorageSection() {
 
             {loadingChannels ? (
               <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                 {t("storage.channel.loadingList", "Loading your Telegram channels…")}
               </div>
             ) : channelsError ? (
@@ -723,7 +723,7 @@ export default function StorageSection() {
 
       {/* Storage Guidelines Info Box */}
       <div className="p-4 rounded-2xl border border-border/70 bg-muted/60 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <div className="space-y-1">
           <p>{t("storage.info.noLimit")}</p>
           <p>

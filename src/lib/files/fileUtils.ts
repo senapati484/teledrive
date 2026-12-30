@@ -231,8 +231,13 @@ export const NON_PREVIEWABLE_BINARY_EXTS = new Set([
   "djvu", "xps", "oxps", "wpd", "wps",
   "sqlite", "sqlite3", "db", "mdb", "accdb",
   "wasm", "class", "pyc", "pyo", "o", "a", "lib",
-  "ttf", "otf", "woff", "woff2", "eot",
+  "eot",
 ]);
+
+export const FONT_PREVIEW_EXTS = new Set(["ttf", "otf", "woff", "woff2"]);
+export const EMAIL_PREVIEW_EXTS = new Set(["eml"]);
+export const VCARD_PREVIEW_EXTS = new Set(["vcf", "vcard"]);
+export const CALENDAR_PREVIEW_EXTS = new Set(["ics", "ifb"]);
 
 export const RICH_DOCUMENT_EXTS = new Set(["docx", "odt", "rtf", "epub"]);
 export const SPREADSHEET_WORKBOOK_EXTS = new Set(["xlsx", "ods"]);

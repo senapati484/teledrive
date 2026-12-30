@@ -6,9 +6,60 @@ import path from "path";
 
 const host = process.env.TAURI_DEV_HOST;
 
+/**
+ * Rewrites barrel imports from `@phosphor-icons/react` to direct CSR icon
+ * module imports (`@phosphor-icons/react/dist/csr/<Icon>`).
+ *
+ * Without this, Vite's dev pre-bundler resolves the entire barrel (1,500+ CSR
+ * icons PLUS `import * as ssr` = 3,000+ components) into a single 6.6 MB file
+ * with an inline base64 sourcemap (>60 MB HTTP response), stalling WebKit/WKWebView
+ * past the 10-second boot watchdog on startup.
+ */
+function phosphorDirectImports() {
+  const importRe = /import\s+\{([^}]+)\}\s+from\s+["']@phosphor-icons\/react["'];?/g;
+  return {
+    name: "teledrive-phosphor-direct-imports",
+    enforce: "pre" as const,
+    transform(code: string, id: string) {
+      if (!code.includes("@phosphor-icons/react") || id.includes("node_modules")) {
+        return null;
+      }
+      let changed = false;
+      const transformed = code.replace(importRe, (_match, specifiers: string) => {
+        const directLines: string[] = [];
+        const typeSpecs: string[] = [];
+        for (const raw of specifiers.split(",")) {
+          const part = raw.trim();
+          if (!part) continue;
+          if (part.startsWith("type ")) {
+            typeSpecs.push(part.slice(5).trim());
+            continue;
+          }
+          const m = part.match(/^([A-Za-z0-9_]+)(?:\s+as\s+([A-Za-z0-9_]+))?$/);
+          if (!m) return _match;
+          const orig = m[1];
+          const local = m[2];
+          directLines.push(
+            local && local !== orig
+              ? `import { ${orig} as ${local} } from "@phosphor-icons/react/dist/csr/${orig}";`
+              : `import { ${orig} } from "@phosphor-icons/react/dist/csr/${orig}";`
+          );
+        }
+        changed = true;
+        if (typeSpecs.length > 0) {
+          directLines.push(`import type { ${typeSpecs.join(", ")} } from "@phosphor-icons/react";`);
+        }
+        return directLines.join("\n");
+      });
+      return changed ? { code: transformed, map: null } : null;
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [
+    phosphorDirectImports(),
     react(),
     tailwindcss(),
     // CRITICAL: protocolRoot must be set so the polyfill's Buffer class is
@@ -64,6 +115,7 @@ export default defineConfig(async () => ({
     },
 
     optimizeDeps: {
+      exclude: ["@phosphor-icons/react"],
       include: [
         "react",
         "react-dom",
@@ -73,7 +125,6 @@ export default defineConfig(async () => ({
         "i18next",
         "react-i18next",
         "i18next-browser-languagedetector",
-        "lucide-react",
         "sonner",
         "radix-ui",
         "next-themes",

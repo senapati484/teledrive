@@ -10,46 +10,47 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Component, ReactNode } from "react";
 import { logger } from "@/lib/logger";
 import {
-  X,
-  Download,
-  Loader2,
-  File as FallbackIcon,
-  Pencil,
-  Save,
-  X as XIcon,
-  CheckCircle2,
-  FileCode2,
-  FileText,
-  Image as ImageIcon,
-  Film,
-  Music,
-  FileSpreadsheet,
-  ExternalLink,
-  ZoomIn,
-  ZoomOut,
-  RotateCcw,
-  RotateCw,
-  Grid3X3,
-  Info,
-  Play,
-  Pause,
-  Volume2,
-  VolumeX,
-  Maximize,
-  Minimize,
-  SkipForward,
-  SkipBack,
-  Eye,
+  ArrowClockwise as RotateCw,
+  ArrowCounterClockwise as RotateCcw,
+  ArrowSquareOut as ExternalLink,
+  Check,
+  CheckCircle as CheckCircle2,
+  CircleNotch as Loader2,
   Code,
   Copy,
-  Check,
-  WrapText,
-  FolderArchive,
-  Sparkles,
-  FileJson,
-  Type,
-  MoreVertical,
-} from "lucide-react";
+  CornersIn as Minimize,
+  CornersOut as Maximize,
+  DotsThreeVertical as MoreVertical,
+  DownloadSimple as Download,
+  Eye,
+  File as FallbackIcon,
+  FileArchive as FolderArchive,
+  FileCode as FileCode2,
+  FileCode as FileJson,
+  FileText,
+  FileXls as FileSpreadsheet,
+  FilmStrip as Film,
+  FloppyDisk as Save,
+  GridNine as Grid3X3,
+  Image as ImageIcon,
+  Info,
+  MagnifyingGlassMinus as ZoomOut,
+  MagnifyingGlassPlus as ZoomIn,
+  MusicNote as Music,
+  Pause,
+  PencilSimple as Pencil,
+  Play,
+  SkipBack,
+  SkipForward,
+  Sparkle as Sparkles,
+  SpeakerHigh as Volume2,
+  SpeakerSlash as VolumeX,
+  TextIndent as WrapText,
+  TextT as Type,
+  Warning,
+  X,
+  X as XIcon,
+} from "@phosphor-icons/react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -98,9 +99,26 @@ import {
   SPREADSHEET_WORKBOOK_EXTS,
   PRESENTATION_EXTS,
   INSPECTABLE_ARCHIVE_EXTS,
+  FONT_PREVIEW_EXTS,
+  EMAIL_PREVIEW_EXTS,
+  VCARD_PREVIEW_EXTS,
+  CALENDAR_PREVIEW_EXTS,
   decodeTextBuffer,
   getMediaMimeType,
 } from "@/lib/files/fileUtils";
+import {
+  getFontMimeType,
+  parseEmailPreview,
+  parseIcsPreview,
+  parseVCardPreview,
+  type ExtraPreviewData,
+} from "@/lib/files/extraPreviewExtractors";
+import {
+  CalendarPreviewView,
+  EmailPreviewView,
+  FontPreviewView,
+  VCardPreviewView,
+} from "./ExtraPreviewViews";
 import {
   extractDocumentPreview,
   extractPresentationSlides,
@@ -134,7 +152,7 @@ class PdfErrorBoundary extends Component<{ children: ReactNode; onRetry?: () => 
       return (
         <div className="w-full h-full flex flex-col items-center justify-center bg-[#1a1b1e] text-white p-6 text-center select-none">
           <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 mb-4">
-            <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" /></svg>
+            <Warning weight="duotone" className="h-7 w-7" />
           </div>
           <h3 className="text-base font-semibold mb-2">{i18n.t("preview:pdfErrorBoundary.title")}</h3>
           <p className="text-sm text-slate-400 mb-5">{i18n.t("preview:pdfErrorBoundary.description")}</p>
@@ -175,16 +193,16 @@ const O2_LANG_MAP: Record<string, string> = {
 function FileTypeIcon({ mime, name }: { mime: string; name: string }) {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const isPdf = ext === "pdf" || mime === "application/pdf" || (mime && mime.toLowerCase().includes("pdf"));
-  if (isPdf) return <FileText className="h-4 w-4 text-red-500 shrink-0" />;
-  if (mime.startsWith("image/") || ext === "svg" || IMAGE_EXTS.has(ext)) return <ImageIcon className="h-4 w-4 text-purple-500 shrink-0" />;
-  if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) return <Film className="h-4 w-4 text-pink-500 shrink-0" />;
-  if (mime.startsWith("audio/") || AUDIO_EXTS.has(ext)) return <Music className="h-4 w-4 text-teal-500 shrink-0" />;
-  if (["csv", "tsv", "xls", "xlsx", "ods"].includes(ext)) return <FileSpreadsheet className="h-4 w-4 text-emerald-500 shrink-0" />;
-  if (ARCHIVE_EXTS.has(ext)) return <FolderArchive className="h-4 w-4 text-amber-500 shrink-0" />;
-  if (["json", "jsonc", "json5"].includes(ext)) return <FileJson className="h-4 w-4 text-yellow-500 shrink-0" />;
-  if (["md", "markdown"].includes(ext) || RICH_DOCUMENT_EXTS.has(ext) || PRESENTATION_EXTS.has(ext)) return <FileText className="h-4 w-4 text-blue-500 shrink-0" />;
-  if (isEditableFile({ mime, name } as TeleFile)) return <FileCode2 className="h-4 w-4 text-blue-500 shrink-0" />;
-  return <FileText className="h-4 w-4 text-slate-400 shrink-0" />;
+  if (isPdf) return <FileText weight="duotone" className="h-4 w-4 text-red-500 shrink-0" />;
+  if (mime.startsWith("image/") || ext === "svg" || IMAGE_EXTS.has(ext)) return <ImageIcon weight="duotone" className="h-4 w-4 text-purple-500 shrink-0" />;
+  if (mime.startsWith("video/") || VIDEO_EXTS.has(ext)) return <Film weight="duotone" className="h-4 w-4 text-pink-500 shrink-0" />;
+  if (mime.startsWith("audio/") || AUDIO_EXTS.has(ext)) return <Music weight="duotone" className="h-4 w-4 text-teal-500 shrink-0" />;
+  if (["csv", "tsv", "xls", "xlsx", "ods"].includes(ext)) return <FileSpreadsheet weight="duotone" className="h-4 w-4 text-emerald-500 shrink-0" />;
+  if (ARCHIVE_EXTS.has(ext)) return <FolderArchive weight="duotone" className="h-4 w-4 text-amber-500 shrink-0" />;
+  if (["json", "jsonc", "json5"].includes(ext)) return <FileJson weight="duotone" className="h-4 w-4 text-yellow-500 shrink-0" />;
+  if (["md", "markdown"].includes(ext) || RICH_DOCUMENT_EXTS.has(ext) || PRESENTATION_EXTS.has(ext)) return <FileText weight="duotone" className="h-4 w-4 text-blue-500 shrink-0" />;
+  if (isEditableFile({ mime, name } as TeleFile)) return <FileCode2 weight="duotone" className="h-4 w-4 text-blue-500 shrink-0" />;
+  return <FileText weight="duotone" className="h-4 w-4 text-slate-400 shrink-0" />;
 }
 
 function formatSize(bytes: number): string {
@@ -241,6 +259,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [presentationSlides, setPresentationSlides] = useState<ExtractedSlide[] | null>(null);
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryInfo[] | null>(null);
+  const [extraPreview, setExtraPreview] = useState<ExtraPreviewData | null>(null);
 
   // ── Multi-format View Mode states ───────────────────────────────────────
   const [mdViewMode, setMdViewMode]     = useState<"preview" | "source">("preview");
@@ -849,6 +868,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       setActiveSheetIdx(0);
       setPresentationSlides(null);
       setArchiveEntries(null);
+      setExtraPreview(null);
       setMdViewMode("preview"); setHtmlViewMode("preview"); setCsvViewMode("table"); setSvgViewMode("image");
       setWrapLines(false); setCopiedCode(false);
       pdfBufferRef.current = null;
@@ -887,6 +907,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       const isRichDocument = RICH_DOCUMENT_EXTS.has(ext) && file.size <= 50 * 1024 * 1024;
       const isWorkbook = SPREADSHEET_WORKBOOK_EXTS.has(ext) && file.size <= 40 * 1024 * 1024;
       const isPresentation = PRESENTATION_EXTS.has(ext) && file.size <= 60 * 1024 * 1024;
+      const isFontFile = FONT_PREVIEW_EXTS.has(ext) && file.size <= 20 * 1024 * 1024;
+      const isEmailFile = EMAIL_PREVIEW_EXTS.has(ext) && file.size <= 25 * 1024 * 1024;
+      const isVCardFile = VCARD_PREVIEW_EXTS.has(ext) && file.size <= 10 * 1024 * 1024;
+      const isCalendarFile = CALENDAR_PREVIEW_EXTS.has(ext) && file.size <= 10 * 1024 * 1024;
+      const isExtraPreview = isFontFile || isEmailFile || isVCardFile || isCalendarFile;
       const isInspectableArchive =
         (INSPECTABLE_ARCHIVE_EXTS.has(ext) || lowerName.endsWith(".tar.gz")) &&
         file.size <= 80 * 1024 * 1024;
@@ -910,6 +935,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           !isRichDocument &&
           !isWorkbook &&
           !isPresentation &&
+          !isExtraPreview &&
           !isInspectableArchive);
       const isUnrenderableImage =
         isImageFile &&
@@ -1177,6 +1203,36 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           }
         }
 
+        if (isFontFile) {
+          if (current) {
+            setExtraPreview({
+              kind: "font",
+              fileName: file.name,
+              mimeType: getFontMimeType(file.name),
+              bytes: buffer,
+            });
+          }
+          return;
+        }
+
+        if (isEmailFile || isVCardFile || isCalendarFile) {
+          const decoded = decodeTextBuffer(buffer);
+          if (current && decoded.isText) {
+            if (isEmailFile) {
+              setExtraPreview(parseEmailPreview(decoded.text));
+              return;
+            }
+            if (isVCardFile) {
+              setExtraPreview(parseVCardPreview(decoded.text));
+              return;
+            }
+            if (isCalendarFile) {
+              setExtraPreview(parseIcsPreview(decoded.text));
+              return;
+            }
+          }
+        }
+
         if (isInspectableArchive) {
           try {
             const entries = inspectArchiveEntries(buffer, file.name);
@@ -1329,7 +1385,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     }
   }, [currentFile]);
 
-  const handleOpenInSystemApp = useCallback(async () => {
+  const openStagedFile = useCallback(async (mode: "system" | "quicklook") => {
     if (!currentFile) return;
     if (isWebRuntime()) {
       handleDownload();
@@ -1397,13 +1453,17 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         targetPath = tempFilePath;
       }
 
-      try {
-        await openPath(targetPath);
-      } catch (openerErr) {
-        logger.warn("plugin-opener failed, invoking native open_file_in_system_viewer:", openerErr);
-        await invoke("open_file_in_system_viewer", { path: targetPath });
+      if (mode === "quicklook") {
+        await invoke("quick_look_file", { path: targetPath });
+      } else {
+        try {
+          await openPath(targetPath);
+        } catch (openerErr) {
+          logger.warn("plugin-opener failed, invoking native open_file_in_system_viewer:", openerErr);
+          await invoke("open_file_in_system_viewer", { path: targetPath });
+        }
+        toast.success(t("toast.openedInSystemViewer"));
       }
-      toast.success(t("toast.openedInSystemViewer"));
     } catch (err: any) {
       logger.error("Failed to open document in system app:", err);
       toast.error(t("toast.systemViewerFailed"));
@@ -1420,6 +1480,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       ).catch(() => {});
     }
   }, [currentFile, t]);
+
+  const handleOpenInSystemApp = useCallback(() => openStagedFile("system"), [openStagedFile]);
+  const handleQuickLook = useCallback(() => openStagedFile("quicklook"), [openStagedFile]);
 
   const handleMediaError = useCallback(async () => {
     if (!currentFile) {
@@ -1698,6 +1761,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const isRichDocView       = richDocHtml !== null && !isEditMode;
   const isPresentationView  = presentationSlides !== null && !isEditMode;
   const isArchiveExplorer   = archiveEntries !== null;
+  const isExtraPreviewView  = extraPreview !== null && !isEditMode;
   const isTableView         = isTableData && csvViewMode === "table" && !isEditMode && activeTableContent !== null;
   const isSvgImageView      = isSvg && svgViewMode === "image" && !isEditMode;
   const isCode              =
@@ -1799,7 +1863,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             <span
               className="shrink-0 flex items-center gap-1 text-[11px] font-bold text-emerald-500"
             >
-              <CheckCircle2 className="h-3 w-3" />
+              <CheckCircle2 weight="duotone" className="h-3 w-3" />
               <span className="hidden xs:inline">{t("topbar.saved")}</span>
             </span>
           )}
@@ -1820,7 +1884,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 onMouseEnter={e => { if (!wrapLines) e.currentTarget.style.background = colors.hover; }}
                 onMouseLeave={e => { if (!wrapLines) e.currentTarget.style.background = "transparent"; }}
               >
-                <WrapText className="h-3.5 w-3.5" />
+                <WrapText weight="duotone" className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -1832,7 +1896,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                 onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
               >
-                <Type className="h-3 w-3" />
+                <Type weight="duotone" className="h-3 w-3" />
                 <span>{codeFontSize}</span>
               </button>
               <button
@@ -1843,7 +1907,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                 onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
               >
-                <XIcon className="h-3.5 w-3.5" />
+                <XIcon weight="bold" className="h-3.5 w-3.5" />
                 <span>{t("topbar.cancel")}</span>
               </button>
               <Button
@@ -1853,8 +1917,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 className="h-7 px-2.5 sm:px-3 text-[11px] sm:text-[12px] font-bold bg-blue-600 hover:bg-blue-500 text-white rounded-lg cursor-pointer disabled:opacity-50 transition-colors duration-150"
               >
                 {isSaving
-                  ? <><Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />{t("topbar.saving")}</>
-                  : <><Save className="h-3.5 w-3.5 mr-1.5" />{t("topbar.save")}</>
+                  ? <><Loader2 weight="bold" className="h-3.5 w-3.5 mr-1.5 animate-spin" />{t("topbar.saving")}</>
+                  : <><Save weight="duotone" className="h-3.5 w-3.5 mr-1.5" />{t("topbar.save")}</>
                 }
               </Button>
             </>
@@ -1876,7 +1940,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <Eye className="h-3 w-3" />
+                      <Eye weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.preview")}</span>
                     </button>
                     <button
@@ -1887,7 +1951,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <Code className="h-3 w-3" />
+                      <Code weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.source")}</span>
                     </button>
                   </div>
@@ -1906,7 +1970,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <Eye className="h-3 w-3" />
+                      <Eye weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.preview")}</span>
                     </button>
                     <button
@@ -1917,7 +1981,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <Code className="h-3 w-3" />
+                      <Code weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.source")}</span>
                     </button>
                   </div>
@@ -1936,7 +2000,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <FileSpreadsheet className="h-3 w-3" />
+                      <FileSpreadsheet weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.table")}</span>
                     </button>
                     <button
@@ -1947,7 +2011,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f] hover:text-black dark:hover:text-white"
                       }`}
                     >
-                      <Code className="h-3 w-3" />
+                      <Code weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.raw")}</span>
                     </button>
                   </div>
@@ -1966,7 +2030,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f]"
                       }`}
                     >
-                      <ImageIcon className="h-3 w-3" />
+                      <ImageIcon weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.vector")}</span>
                     </button>
                     <button
@@ -1977,7 +2041,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           : "text-[#444746] dark:text-[#8e918f]"
                       }`}
                     >
-                      <Code className="h-3 w-3" />
+                      <Code weight="duotone" className="h-3 w-3" />
                       <span>{t("viewMode.code")}</span>
                     </button>
                   </div>
@@ -1993,7 +2057,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                    <Sparkles weight="duotone" className="h-3.5 w-3.5 text-amber-500" />
                     <span className="hidden md:inline">{t("topbar.format")}</span>
                   </button>
                 )}
@@ -2011,7 +2075,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       onMouseEnter={e => { if (!wrapLines) e.currentTarget.style.background = colors.hover; }}
                       onMouseLeave={e => { if (!wrapLines) e.currentTarget.style.background = "transparent"; }}
                     >
-                      <WrapText className="h-3.5 w-3.5" />
+                      <WrapText weight="duotone" className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={cycleFontSize}
@@ -2022,7 +2086,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                       onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                     >
-                      <Type className="h-3 w-3" />
+                      <Type weight="duotone" className="h-3 w-3" />
                       <span>{codeFontSize}</span>
                     </button>
                   </>
@@ -2038,7 +2102,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedCode ? <Check weight="bold" className="h-3.5 w-3.5 text-emerald-500" /> : <Copy weight="duotone" className="h-3.5 w-3.5" />}
                   </button>
                 )}
 
@@ -2054,7 +2118,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     }}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <ExternalLink weight="duotone" className="h-3.5 w-3.5" />
                     <span className="hidden md:inline">{t("topbar.run")}</span>
                   </button>
                 )}
@@ -2069,7 +2133,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    <Pencil className="h-3.5 w-3.5" />
+                    <Pencil weight="duotone" className="h-3.5 w-3.5" />
                     <span className="hidden md:inline">{t("topbar.edit")}</span>
                   </button>
                 )}
@@ -2085,7 +2149,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => { if (!showDetails) e.currentTarget.style.background = colors.hover; }}
                     onMouseLeave={e => { if (!showDetails) e.currentTarget.style.background = "transparent"; }}
                   >
-                    <Info className="h-4 w-4" />
+                    <Info weight="duotone" className="h-4 w-4" />
                   </button>
                 )}
 
@@ -2103,7 +2167,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = colors.badgeBg)}
                   >
-                    <ExternalLink className="h-3.5 w-3.5 text-blue-500" />
+                    <ExternalLink weight="duotone" className="h-3.5 w-3.5 text-blue-500" />
                     <span className="hidden lg:inline">{t("topbar.openInSystemViewer", "Open in System App")}</span>
                   </button>
                 )}
@@ -2117,7 +2181,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                   onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                 >
-                  <Download className="h-4 w-4" />
+                  <Download weight="duotone" className="h-4 w-4" />
                 </button>
               </div>
 
@@ -2133,7 +2197,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    <Pencil className="h-3.5 w-3.5" />
+                    <Pencil weight="duotone" className="h-3.5 w-3.5" />
                   </button>
                 )}
 
@@ -2147,7 +2211,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                     onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                   >
-                    {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedCode ? <Check weight="bold" className="h-3.5 w-3.5 text-emerald-500" /> : <Copy weight="duotone" className="h-3.5 w-3.5" />}
                   </button>
                 )}
 
@@ -2161,7 +2225,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
                       onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
                     >
-                      <MoreVertical className="h-4 w-4" />
+                      <MoreVertical weight="bold" className="h-4 w-4" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
@@ -2174,7 +2238,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
                         <span className="flex items-center gap-2">
-                          {mdViewMode === "preview" ? <Code className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <Eye className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
+                          {mdViewMode === "preview" ? <Code weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <Eye weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
                           {mdViewMode === "preview" ? t("viewMode.source") : t("viewMode.preview")}
                         </span>
                       </DropdownMenuItem>
@@ -2186,7 +2250,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
                         <span className="flex items-center gap-2">
-                          {htmlViewMode === "preview" ? <Code className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <Eye className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
+                          {htmlViewMode === "preview" ? <Code weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <Eye weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
                           {htmlViewMode === "preview" ? t("viewMode.source") : t("viewMode.preview")}
                         </span>
                       </DropdownMenuItem>
@@ -2198,7 +2262,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
                         <span className="flex items-center gap-2">
-                          {csvViewMode === "table" ? <Code className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <FileSpreadsheet className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
+                          {csvViewMode === "table" ? <Code weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <FileSpreadsheet weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
                           {csvViewMode === "table" ? t("viewMode.raw") : t("viewMode.table")}
                         </span>
                       </DropdownMenuItem>
@@ -2210,7 +2274,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
                         <span className="flex items-center gap-2">
-                          {svgViewMode === "image" ? <Code className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <ImageIcon className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
+                          {svgViewMode === "image" ? <Code weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" /> : <ImageIcon weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />}
                           {svgViewMode === "image" ? t("viewMode.code") : t("viewMode.vector")}
                         </span>
                       </DropdownMenuItem>
@@ -2223,7 +2287,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                         >
                           <span className="flex items-center gap-2">
-                            <WrapText className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                            <WrapText weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                             {wrapLines ? t("topbar.disableWrap") : t("topbar.enableWrap")}
                           </span>
                           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
@@ -2236,7 +2300,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           className="flex items-center justify-between text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                         >
                           <span className="flex items-center gap-2">
-                            <Type className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                            <Type weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                             {t("topbar.fontSizeTitle", { size: codeFontSize })}
                           </span>
                           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">{codeFontSize}px</span>
@@ -2249,7 +2313,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         onClick={handleFormatJson}
                         className="flex items-center gap-2 text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
+                        <Sparkles weight="duotone" className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                         {t("topbar.format")}
                       </DropdownMenuItem>
                     )}
@@ -2259,7 +2323,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         onClick={handleOpenInO2}
                         className="flex items-center gap-2 text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08] text-emerald-600 dark:text-emerald-400"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
+                        <ExternalLink weight="duotone" className="h-3.5 w-3.5" />
                         {t("topbar.run")}
                       </DropdownMenuItem>
                     )}
@@ -2269,7 +2333,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         onClick={() => setShowDetails(!showDetails)}
                         className="flex items-center gap-2 text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                       >
-                        <Info className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                        <Info weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                         {showDetails ? t("topbar.toggleDetails") : t("topbar.toggleDetails")}
                       </DropdownMenuItem>
                     )}
@@ -2281,14 +2345,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           onClick={handleOpenInSystemApp}
                           className="flex items-center gap-2 text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                         >
-                          <ExternalLink className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
+                          <ExternalLink weight="duotone" className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
                           {t("topbar.openInSystemViewer", "Open in System App")}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={handleDownload}
                           className="flex items-center gap-2 text-xs py-2 px-2.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-white/[0.08]"
                         >
-                          <Download className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                          <Download weight="duotone" className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                           {t("topbar.download")}
                         </DropdownMenuItem>
                       </>
@@ -2308,7 +2372,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             onMouseEnter={e => (e.currentTarget.style.background = colors.hover)}
             onMouseLeave={e => (e.currentTarget.style.background = "transparent")}
           >
-            <X className="h-4.5 w-4.5 sm:h-4 sm:w-4" />
+            <X weight="bold" className="h-4.5 w-4.5 sm:h-4 sm:w-4" />
           </button>
         </div>
       </div>
@@ -2331,7 +2395,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               />
             )}
             <div className="relative z-10 flex flex-col items-center gap-3 px-5 py-4 rounded-2xl bg-background/70 backdrop-blur-md">
-              <Loader2 className="h-7 w-7 animate-spin text-blue-500" />
+              <Loader2 weight="bold" className="h-7 w-7 animate-spin text-blue-500" />
               <div className="flex flex-col items-center gap-2">
                 <span
                   className="text-[11px] font-bold font-mono uppercase tracking-widest"
@@ -2404,7 +2468,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     }}
                   >
                     <div className="h-16 w-16 rounded-2xl bg-purple-500/10 text-purple-500 flex items-center justify-center mb-4">
-                      <ImageIcon className="h-8 w-8" strokeWidth={1.5} />
+                      <ImageIcon weight="duotone" className="h-8 w-8" />
                     </div>
                     <h3 className="text-base font-bold mb-1 truncate max-w-full" style={{ color: colors.text }}>
                       {file.name}
@@ -2425,14 +2489,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         onClick={handleOpenInSystemApp}
                         className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-xs transition-colors cursor-pointer"
                       >
-                        <ExternalLink className="h-4 w-4" />
+                        <ExternalLink weight="duotone" className="h-4 w-4" />
                         {t("unsupported.openInSystem", "Open in System App")}
                       </button>
                       <button
                         onClick={handleDownload}
                         className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                       >
-                        <Download className="h-4 w-4" />
+                        <Download weight="duotone" className="h-4 w-4" />
                         {t("archive.download", "Download")}
                       </button>
                     </div>
@@ -2443,7 +2507,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   {/* HEIC Conversion overlay */}
                   {isConvertingHeic && (
                     <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/60 backdrop-blur-xs text-white">
-                      <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
+                      <Loader2 weight="bold" className="h-8 w-8 animate-spin text-blue-400" />
                       <span className="text-xs font-semibold">
                         {t("image.convertingHeic", "Converting image preview…")}
                       </span>
@@ -2537,7 +2601,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("image.zoomOut")}
                       className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
-                      <ZoomOut className="h-4 w-4" />
+                      <ZoomOut weight="bold" className="h-4 w-4" />
                     </button>
                     <span className="text-[11px] font-mono font-bold min-w-[40px] text-center tabular-nums">
                       {Math.round(zoom * 100)}%
@@ -2548,7 +2612,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("image.zoomIn")}
                       className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
-                      <ZoomIn className="h-4 w-4" />
+                      <ZoomIn weight="bold" className="h-4 w-4" />
                     </button>
                     <div className="h-4 w-px bg-slate-200 dark:bg-white/[0.06]" />
                     <button
@@ -2557,7 +2621,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("image.resetZoom")}
                       className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
-                      <RotateCcw className="h-4 w-4" />
+                      <RotateCcw weight="bold" className="h-4 w-4" />
                     </button>
                     <div className="h-4 w-px bg-slate-200 dark:bg-white/[0.06]" />
                     <button
@@ -2566,7 +2630,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("image.rotateCounterClockwise")}
                       className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
-                      <RotateCw className="h-4 w-4 -scale-x-100" />
+                      <RotateCw weight="bold" className="h-4 w-4 -scale-x-100" />
                     </button>
                     <button
                       onClick={rotateClockwise}
@@ -2574,7 +2638,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-label={t("image.rotateClockwise")}
                       className="p-1.5 sm:p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                     >
-                      <RotateCw className="h-4 w-4" />
+                      <RotateCw weight="bold" className="h-4 w-4" />
                     </button>
                     <div className="h-4 w-px bg-slate-200 dark:bg-white/[0.06]" />
                     <button
@@ -2584,7 +2648,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       aria-pressed={showGrid}
                       className={`p-1 rounded-lg transition-colors cursor-pointer ${showGrid ? "text-blue-500" : ""}`}
                     >
-                      <Grid3X3 className="h-4 w-4" />
+                      <Grid3X3 weight="duotone" className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -2607,7 +2671,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         aria-label={t("details.close", "Close details")}
                         className="p-1 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
                       >
-                        <X className="h-4 w-4" />
+                        <X weight="bold" className="h-4 w-4" />
                       </button>
                     </div>
                     <div className="p-4 flex flex-col gap-4 overflow-y-auto text-[12px]">
@@ -2657,9 +2721,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 >
                   <div className="h-16 w-16 rounded-2xl bg-pink-500/10 text-pink-500 flex items-center justify-center mb-4">
                     {isVideo ? (
-                      <Film className="h-8 w-8" strokeWidth={1.5} />
+                      <Film weight="duotone" className="h-8 w-8" />
                     ) : (
-                      <Music className="h-8 w-8" strokeWidth={1.5} />
+                      <Music weight="duotone" className="h-8 w-8" />
                     )}
                   </div>
                   <h3 className="text-base font-bold mb-1 truncate max-w-full" style={{ color: colors.text }}>
@@ -2681,14 +2745,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       onClick={handleOpenInSystemApp}
                       className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-xs transition-colors cursor-pointer"
                     >
-                      <ExternalLink className="h-4 w-4" />
+                      <ExternalLink weight="duotone" className="h-4 w-4" />
                       {t("media.openInSystemPlayer")}
                     </button>
                     <button
                       onClick={handleDownload}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
-                      <Download className="h-4 w-4" />
+                      <Download weight="duotone" className="h-4 w-4" />
                       {t("topbar.download")}
                     </button>
                   </div>
@@ -2738,9 +2802,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     className="h-16 w-16 flex items-center justify-center rounded-full bg-black/50 border border-white/20 text-white backdrop-blur-md cursor-pointer hover:scale-110 active:scale-95 transition-all pointer-events-auto duration-200 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                   >
                     {isVideoPlaying ? (
-                      <Pause className="h-6 w-6 fill-white" />
+                      <Pause weight="fill" className="h-6 w-6" />
                     ) : (
-                      <Play className="h-6 w-6 fill-white ml-1" />
+                      <Play weight="fill" className="h-6 w-6 ml-1" />
                     )}
                   </button>
                 </div>
@@ -2800,7 +2864,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         title={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
                         className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
-                        {isVideoPlaying ? <Pause className="h-4.5 w-4.5" /> : <Play className="h-4.5 w-4.5" />}
+                        {isVideoPlaying ? <Pause weight="fill" className="h-4.5 w-4.5" /> : <Play weight="fill" className="h-4.5 w-4.5" />}
                       </button>
 
                       <button
@@ -2810,7 +2874,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         aria-label={t("media.skipBack")}
                         className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
-                        <SkipBack className="h-4 w-4" />
+                        <SkipBack weight="fill" className="h-4 w-4" />
                       </button>
 
                       <button
@@ -2820,7 +2884,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         aria-label={t("media.skipForward")}
                         className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
-                        <SkipForward className="h-4 w-4" />
+                        <SkipForward weight="fill" className="h-4 w-4" />
                       </button>
 
                       <div className="h-4 w-px bg-white/10 hidden sm:block" />
@@ -2835,9 +2899,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                         >
                           {isVideoMuted || videoVolume === 0 ? (
-                            <VolumeX className="h-4.5 w-4.5" />
+                            <VolumeX weight="duotone" className="h-4.5 w-4.5" />
                           ) : (
-                            <Volume2 className="h-4.5 w-4.5" />
+                            <Volume2 weight="duotone" className="h-4.5 w-4.5" />
                           )}
                         </button>
                         <input
@@ -2892,7 +2956,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           title={t("media.openInSystemPlayer", "Open in System Player")}
                           className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                         >
-                          <ExternalLink className="h-4 w-4" />
+                          <ExternalLink weight="duotone" className="h-4 w-4" />
                         </button>
                       )}
 
@@ -2903,7 +2967,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         title={isVideoFullscreen ? t("media.exitFullscreen", "Exit fullscreen") : t("media.fullscreen", "Enter fullscreen")}
                         className="p-1.5 sm:p-1 hover:bg-white/10 rounded-lg transition-colors cursor-pointer text-white/85 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
                       >
-                        {isVideoFullscreen ? <Minimize className="h-4.5 w-4.5" /> : <Maximize className="h-4.5 w-4.5" />}
+                        {isVideoFullscreen ? <Minimize weight="bold" className="h-4.5 w-4.5" /> : <Maximize weight="bold" className="h-4.5 w-4.5" />}
                       </button>
                     </div>
                   </div>
@@ -2976,7 +3040,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                           boxShadow: "inset 0 2px 4px rgba(255,255,255,0.2)",
                         }}
                       >
-                        <Music className="h-6 w-6 animate-pulse" style={{ animationPlayState: isAudioPlaying ? "running" : "paused" }} />
+                        <Music weight="duotone" className="h-6 w-6 animate-pulse" style={{ animationPlayState: isAudioPlaying ? "running" : "paused" }} />
                         {/* Spindle hole */}
                         <div className="absolute h-3 w-3 rounded-full bg-slate-950 dark:bg-black border border-white/10" />
                       </div>
@@ -3043,7 +3107,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                       style={{ color: colors.muted }}
                     >
-                      <SkipBack className="h-5 w-5" />
+                      <SkipBack weight="fill" className="h-5 w-5" />
                     </button>
 
                     <button
@@ -3054,9 +3118,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       className="h-14 w-14 flex items-center justify-center rounded-full bg-teal-500 hover:bg-teal-400 hover:scale-105 active:scale-95 text-white cursor-pointer shadow-lg transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/80 focus-visible:ring-offset-2"
                     >
                       {isAudioPlaying ? (
-                        <Pause className="h-5.5 w-5.5 fill-white" />
+                        <Pause weight="fill" className="h-5.5 w-5.5" />
                       ) : (
-                        <Play className="h-5.5 w-5.5 fill-white ml-1" />
+                        <Play weight="fill" className="h-5.5 w-5.5 ml-1" />
                       )}
                     </button>
 
@@ -3068,7 +3132,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       className="p-2 hover:bg-slate-100 dark:hover:bg-[#1f2124] rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
                       style={{ color: colors.muted }}
                     >
-                      <SkipForward className="h-5 w-5" />
+                      <SkipForward weight="fill" className="h-5 w-5" />
                     </button>
                   </div>
 
@@ -3085,9 +3149,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                         style={{ color: colors.muted }}
                       >
                         {isAudioMuted || audioVolume === 0 ? (
-                          <VolumeX className="h-4 w-4" />
+                          <VolumeX weight="duotone" className="h-4 w-4" />
                         ) : (
-                          <Volume2 className="h-4 w-4" />
+                          <Volume2 weight="duotone" className="h-4 w-4" />
                         )}
                       </button>
                       <input
@@ -3239,6 +3303,20 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               />
             )}
 
+            {/* EXTRA BUILT-IN PREVIEWERS (Font, Email, vCard, Calendar) */}
+            {isExtraPreviewView && extraPreview?.kind === "font" && (
+              <FontPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "email" && (
+              <EmailPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "vcard" && (
+              <VCardPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "calendar" && (
+              <CalendarPreviewView data={extraPreview} />
+            )}
+
             {/* INSPECTABLE ARCHIVE EXPLORER */}
             {isArchiveExplorer && (
               <ArchiveExplorer
@@ -3262,7 +3340,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   }}
                 >
                   <div className="h-16 w-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-4">
-                    <FolderArchive className="h-8 w-8" />
+                    <FolderArchive weight="duotone" className="h-8 w-8" />
                   </div>
                   <h3 className="text-base font-bold mb-1 truncate max-w-full" style={{ color: colors.text }}>
                     {currentFile.name}
@@ -3283,14 +3361,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                       onClick={handleOpenInSystemApp}
                       className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-xs transition-colors cursor-pointer"
                     >
-                      <ExternalLink className="h-4 w-4" />
+                      <ExternalLink weight="duotone" className="h-4 w-4" />
                       {t("archive.openInSystem", "Open in System App")}
                     </button>
                     <button
                       onClick={handleDownload}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
-                      <Download className="h-4 w-4" />
+                      <Download weight="duotone" className="h-4 w-4" />
                       {t("archive.download")}
                     </button>
                   </div>
@@ -3311,7 +3389,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               !isTableView &&
               !isCode &&
               !isArchive &&
-              !isArchiveExplorer && (
+              !isArchiveExplorer &&
+              !isExtraPreviewView && (
               <div className="w-full h-full flex items-center justify-center p-6">
                 <div
                   className="flex flex-col items-center max-w-md w-full p-8 rounded-3xl text-center shadow-sm"
@@ -3321,7 +3400,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   }}
                 >
                   <div className="h-16 w-16 rounded-2xl bg-slate-100 dark:bg-[#161719] text-slate-500 dark:text-slate-400 flex items-center justify-center mb-4">
-                    <FallbackIcon className="h-8 w-8" strokeWidth={1.5} />
+                    <FallbackIcon weight="duotone" className="h-8 w-8" />
                   </div>
                   <h3 className="text-base font-bold mb-1 truncate max-w-full" style={{ color: colors.text }}>
                     {currentFile.name}
@@ -3337,19 +3416,31 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <p className="text-xs leading-relaxed mb-6" style={{ color: colors.muted }}>
                     {t("unsupported.description")}
                   </p>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    {typeof navigator !== "undefined" &&
+                      /mac/i.test(navigator.userAgent) &&
+                      typeof window !== "undefined" &&
+                      Boolean((window as any).__TAURI_INTERNALS__) && (
+                        <button
+                          onClick={handleQuickLook}
+                          className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-colors cursor-pointer"
+                        >
+                          <Eye weight="duotone" className="h-4 w-4" />
+                          {t("unsupported.quickLook", "Quick Look")}
+                        </button>
+                      )}
                     <button
                       onClick={handleOpenInSystemApp}
                       className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-xs transition-colors cursor-pointer"
                     >
-                      <ExternalLink className="h-4 w-4" />
+                      <ExternalLink weight="duotone" className="h-4 w-4" />
                       {t("unsupported.openInSystem", "Open in System App")}
                     </button>
                     <button
                       onClick={handleDownload}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/10 dark:hover:bg-white/15 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
-                      <Download className="h-4 w-4" />
+                      <Download weight="duotone" className="h-4 w-4" />
                       {t("unsupported.download")}
                     </button>
                   </div>

@@ -51,6 +51,8 @@ html.teledrive-privacy-shield *::after {
 }
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant data-open (&:where([data-open], [data-state="open"]));
+@custom-variant data-closed (&:where([data-closed], [data-state="closed"]));
 
 @utility no-scrollbar {
   scrollbar-width: none;
@@ -158,7 +160,9 @@ html.teledrive-privacy-shield *::after {
 
   --sidebar-width: 256px;
   --topbar-height: 64px;
-  --mobile-nav-height: 56px;
+  --mobile-nav-height: 60px;
+  --mobile-dock-offset: max(12px, var(--safe-area-bottom, 0px));
+  --mobile-dock-clearance: calc(var(--mobile-nav-height) + var(--mobile-dock-offset));
   --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
@@ -298,7 +302,7 @@ html.teledrive-privacy-shield *::after {
 @keyframes tabFadeThrough {
   from {
     opacity: 0;
-    transform: translate3d(0, 4px, 0);
+    transform: translate3d(0, 8px, 0);
   }
   to {
     opacity: 1;
@@ -307,7 +311,95 @@ html.teledrive-privacy-shield *::after {
 }
 
 .animate-tab-enter {
-  animation: tabFadeThrough 0.19s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: tabFadeThrough 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+@keyframes galleryGridSettle {
+  from {
+    opacity: 0.94;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-gallery-grid-settle {
+  animation: galleryGridSettle 0.22s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* Mobile left navigation drawer — Material 3 Emphasized Decelerate / Accelerate */
+@keyframes drawerSlideInLeft {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes drawerSlideOutLeft {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes drawerOverlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes drawerOverlayOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes drawerNavItemIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.teledrive-drawer-content[data-state="open"],
+.teledrive-drawer-content[data-open] {
+  animation: drawerSlideInLeft 320ms cubic-bezier(0.05, 0.7, 0.1, 1) both;
+}
+
+.teledrive-drawer-content[data-state="closed"],
+.teledrive-drawer-content[data-closed] {
+  animation: drawerSlideOutLeft 220ms cubic-bezier(0.3, 0, 0.8, 0.15) both;
+}
+
+[data-slot="sheet-overlay"][data-state="open"],
+[data-slot="sheet-overlay"][data-open] {
+  animation: drawerOverlayIn 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+[data-slot="sheet-overlay"][data-state="closed"],
+[data-slot="sheet-overlay"][data-closed] {
+  animation: drawerOverlayOut 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.teledrive-drawer-content[data-state="open"] .drawer-item-enter,
+.teledrive-drawer-content[data-open] .drawer-item-enter {
+  animation: drawerNavItemIn 260ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes bulkBarIn {
@@ -1011,7 +1103,13 @@ img, svg {
   .animate-slide-up-fade,
   .animate-tab-enter,
   .animate-bulk-bar-in,
-  .animate-fade-in {
+  .animate-fade-in,
+  .animate-gallery-grid-settle,
+  .drawer-item-enter,
+  .teledrive-drawer-content[data-state="open"],
+  .teledrive-drawer-content[data-state="closed"],
+  [data-slot="sheet-overlay"][data-state="open"],
+  [data-slot="sheet-overlay"][data-state="closed"] {
     animation: fadeOnly 120ms ease-out both !important;
   }
 }

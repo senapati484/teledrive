@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Lock,
-  Fingerprint,
-  ShieldAlert,
-  AlertTriangle,
+  CircleNotch as Loader2,
   Eye,
-  EyeOff,
-  Loader2,
-} from "lucide-react";
+  EyeSlash as EyeOff,
+  Fingerprint,
+  LockKey as Lock,
+  ShieldWarning as ShieldAlert,
+  Warning as AlertTriangle,
+} from "@phosphor-icons/react";
 import { useAppLockStore } from "@/stores/appLockStore";
 import { useAuthStore } from "@/stores/authStore";
 import { PinKeypad } from "./PinKeypad";
@@ -277,7 +277,7 @@ export function LockScreen() {
         </div>
 
         <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] text-xs font-medium text-slate-600 dark:text-slate-300">
-          <Lock className="h-3 w-3 text-[#0B57D0] dark:text-[#8ab4f8]" />
+          <Lock weight="duotone" className="h-3 w-3 text-[#0B57D0] dark:text-[#8ab4f8]" />
           <span>{t("security.lockScreen.lockedBadge", "Locked")}</span>
         </div>
       </div>
@@ -293,9 +293,9 @@ export function LockScreen() {
         <div className="relative mb-4 sm:mb-5 [@media(max-height:560px)]:mb-2">
           <div className="h-16 w-16 sm:h-20 sm:w-20 [@media(max-height:560px)]:h-12 [@media(max-height:560px)]:w-12 rounded-full bg-[#E8F0FE] dark:bg-[#0B57D0]/20 text-[#0B57D0] dark:text-[#8ab4f8] flex items-center justify-center shadow-inner">
             {mode === "device_biometric" ? (
-              <Fingerprint className="h-8 w-8 sm:h-10 sm:w-10 [@media(max-height:560px)]:h-6 [@media(max-height:560px)]:w-6 stroke-[1.6]" />
+              <Fingerprint weight="duotone" className="h-8 w-8 sm:h-10 sm:w-10 [@media(max-height:560px)]:h-6 [@media(max-height:560px)]:w-6" />
             ) : (
-              <Lock className="h-7 w-7 sm:h-9 sm:w-9 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5 stroke-[1.8]" />
+              <Lock weight="duotone" className="h-7 w-7 sm:h-9 sm:w-9 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5" />
             )}
           </div>
         </div>
@@ -317,7 +317,7 @@ export function LockScreen() {
             aria-live="assertive"
             className="w-full mb-6 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/50 flex items-center gap-2.5 text-rose-700 dark:text-rose-300 text-xs text-left"
           >
-            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <AlertTriangle weight="duotone" className="h-4 w-4 shrink-0" />
             <span>
               {t("security.lockScreen.cooldown", {
                 seconds: lockoutRemainingSec,
@@ -347,7 +347,7 @@ export function LockScreen() {
               onClick={() => void unlockWithBiometrics()}
               className="w-full h-12 rounded-full bg-[#0B57D0] hover:bg-[#0842a0] dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-medium text-sm flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-all active:scale-98 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/60 dark:focus-visible:ring-[#8ab4f8]/60 focus-visible:ring-offset-2"
             >
-              <Fingerprint className="h-5 w-5" />
+              <Fingerprint weight="duotone" className="h-5 w-5" />
               <span>{biometryLabel}</span>
             </Button>
             <p className="text-xs text-slate-400 dark:text-slate-500">
@@ -409,7 +409,7 @@ export function LockScreen() {
                 aria-label={showPassphrase ? t("security.lockScreen.hidePassphrase", "Hide passphrase") : t("security.lockScreen.showPassphrase", "Show passphrase")}
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 h-9 w-9 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50"
               >
-                {showPassphrase ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showPassphrase ? <EyeOff weight="duotone" className="h-4 w-4" /> : <Eye weight="duotone" className="h-4 w-4" />}
               </button>
             </div>
 
@@ -419,7 +419,7 @@ export function LockScreen() {
               className="w-full h-11 rounded-xl bg-[#0B57D0] hover:bg-[#0B57D0]/90 text-white font-medium text-sm flex items-center justify-center gap-2 cursor-pointer shadow-xs"
             >
               {isSubmitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <Loader2 weight="bold" className="h-4 w-4 animate-spin" />
               ) : (
                 <span>{t("security.lockScreen.unlockBtn", "Unlock")}</span>
               )}
@@ -445,7 +445,7 @@ export function LockScreen() {
           <DialogHeader>
             <div className="flex items-center gap-2.5 pr-8">
               <div className="h-9 w-9 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <ShieldAlert className="h-5 w-5" />
+                <ShieldAlert weight="duotone" className="h-5 w-5" />
               </div>
               <DialogTitle className="pr-0">
                 {t("security.lockScreen.forgotTitle", "Forgot Your Passcode?")}

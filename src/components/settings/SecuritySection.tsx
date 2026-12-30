@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Fingerprint,
-  KeyRound,
-  ChevronDown,
+  CaretDown as ChevronDown,
   Check,
+  Fingerprint,
   Info,
-} from "lucide-react";
+  Key as KeyRound,
+} from "@phosphor-icons/react";
 import { useAppLockStore } from "@/stores/appLockStore";
 import { ChangePasscodeDialog } from "./ChangePasscodeDialog";
 import { Button } from "@/components/ui/button";
@@ -155,11 +155,11 @@ export default function SecuritySection() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <div className="h-8 w-8 rounded-lg bg-[#0B57D0]/10 text-primary flex items-center justify-center">
-                    <Fingerprint className="h-5 w-5" />
+                    <Fingerprint weight="duotone" className="h-5 w-5" />
                   </div>
                   {mode === "device_biometric" && (
                     <div className="h-5 w-5 rounded-full bg-[#0B57D0] text-white flex items-center justify-center">
-                      <Check className="h-3.5 w-3.5" />
+                      <Check weight="bold" className="h-3.5 w-3.5" />
                     </div>
                   )}
                 </div>
@@ -200,11 +200,11 @@ export default function SecuritySection() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <div className="h-8 w-8 rounded-lg bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 flex items-center justify-center">
-                    <KeyRound className="h-4.5 w-4.5" />
+                    <KeyRound weight="duotone" className="h-4.5 w-4.5" />
                   </div>
                   {mode === "custom_passcode" && (
                     <div className="h-5 w-5 rounded-full bg-[#0B57D0] text-white flex items-center justify-center">
-                      <Check className="h-3.5 w-3.5" />
+                      <Check weight="bold" className="h-3.5 w-3.5" />
                     </div>
                   )}
                 </div>
@@ -263,7 +263,7 @@ export default function SecuritySection() {
                     className="h-10 sm:h-9 w-full sm:w-auto justify-between sm:justify-center gap-1.5 rounded-xl text-xs font-medium cursor-pointer shrink-0"
                   >
                     <span className="truncate">{currentCadenceLabel}</span>
-                    <ChevronDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
+                    <ChevronDown weight="bold" className="h-3.5 w-3.5 opacity-60 shrink-0" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64 rounded-xl">
@@ -278,7 +278,7 @@ export default function SecuritySection() {
                       className="text-xs cursor-pointer flex items-center justify-between"
                     >
                       <span>{opt.label}</span>
-                      {autoLockMinutes === opt.value && <Check className="h-3.5 w-3.5" />}
+                      {autoLockMinutes === opt.value && <Check weight="bold" className="h-3.5 w-3.5" />}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -352,7 +352,7 @@ export default function SecuritySection() {
 
           {/* Quick Lock shortcut banner */}
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-border/70 flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
-            <Info className="h-4 w-4 shrink-0 text-primary" />
+            <Info weight="duotone" className="h-4 w-4 shrink-0 text-primary" />
             <span>
               {t(
                 "security.shortcutHint",

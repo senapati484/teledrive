@@ -1,5 +1,11 @@
 import React from "react";
-import { Download, ExternalLink, Sparkles, X, ArrowUpCircle } from "lucide-react";
+import {
+  ArrowCircleUp as ArrowUpCircle,
+  ArrowSquareOut as ExternalLink,
+  DownloadSimple as Download,
+  Sparkle as Sparkles,
+  X,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -67,7 +73,7 @@ export function formatInline(text: string): React.ReactNode {
           title={href}
         >
           <span>{label}</span>
-          <ExternalLink className="h-2.5 w-2.5 inline ml-0.5 opacity-60" />
+          <ExternalLink weight="duotone" className="h-2.5 w-2.5 inline ml-0.5 opacity-60" />
         </a>
       );
     }
@@ -106,7 +112,7 @@ export function formatInline(text: string): React.ReactNode {
           className="text-[#0B57D0] dark:text-[#8ab4f8] underline underline-offset-2 hover:opacity-80 inline-flex items-center gap-0.5 cursor-pointer"
         >
           <span className="truncate max-w-[220px] inline-block align-bottom">{part}</span>
-          <ExternalLink className="h-2.5 w-2.5 inline ml-0.5 opacity-60" />
+          <ExternalLink weight="duotone" className="h-2.5 w-2.5 inline ml-0.5 opacity-60" />
         </a>
       );
     }
@@ -351,7 +357,7 @@ export function UpdateAvailableDialog({
                   />
                 </div>
                 <div className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full bg-[#0B57D0] dark:bg-blue-600 flex items-center justify-center ring-2 ring-white dark:ring-[#0c0d12] shadow-xs">
-                  <ArrowUpCircle className="h-3.5 w-3.5 text-white stroke-[2.2]" />
+                  <ArrowUpCircle weight="bold" className="h-3.5 w-3.5 text-white" />
                 </div>
               </div>
 
@@ -390,7 +396,7 @@ export function UpdateAvailableDialog({
                 aria-label="Close"
                 className="h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 -mr-1 -mt-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
-                <X className="h-4 w-4" />
+                <X weight="bold" className="h-4 w-4" />
               </button>
             </DialogClose>
           </div>
@@ -399,7 +405,7 @@ export function UpdateAvailableDialog({
         {/* ── Formatted Release Notes ── */}
         <div className="px-5 py-4 sm:px-6 sm:py-4.5 flex-1 overflow-hidden flex flex-col select-text">
           <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-2 flex items-center gap-1.5 shrink-0">
-            <Sparkles className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
+            <Sparkles weight="duotone" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#8ab4f8]" />
             <span>{t("about.updateDialog.releaseNotesTitle", "What's in this version")}</span>
           </div>
 
@@ -437,7 +443,7 @@ export function UpdateAvailableDialog({
             >
               <GithubIcon />
               <span>GitHub</span>
-              <ExternalLink className="h-3 w-3 opacity-50" />
+              <ExternalLink weight="duotone" className="h-3 w-3 opacity-50" />
             </Button>
 
             <Button
@@ -450,7 +456,7 @@ export function UpdateAvailableDialog({
             >
               <span className="h-2 w-2 rounded-full bg-[#EE5B2B] shrink-0" />
               <span>SourceForge</span>
-              <ExternalLink className="h-3 w-3 opacity-50" />
+              <ExternalLink weight="duotone" className="h-3 w-3 opacity-50" />
             </Button>
 
             <Button
@@ -458,7 +464,7 @@ export function UpdateAvailableDialog({
               onClick={handleDownload}
               className="h-9 px-4 rounded-lg text-xs sm:text-[13px] font-semibold gap-2 bg-[#0B57D0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs hover:shadow-sm transition-all active:scale-98 cursor-pointer border-0"
             >
-              <Download className="h-4 w-4" />
+              <Download weight="duotone" className="h-4 w-4" />
               <span>{t("about.updateDialog.downloadPlatform", { platform: updateInfo.platformName, defaultValue: `Download ${updateInfo.platformName}` })}</span>
             </Button>
           </div>

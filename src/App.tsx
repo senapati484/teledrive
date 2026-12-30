@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { useAuthStore } from "./stores/authStore";
 import { useFileStore } from "./stores/fileStore";
-import { Loader2 } from "lucide-react";
+import { CircleNotch as Loader2 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { restoreSession } from "./lib/telegram/restoreSession";
 import { bootstrapTeleDrive } from "./lib/telegram/bootstrap";
@@ -49,7 +49,7 @@ import { getStorageChannelId } from "./lib/telegram/channelManager";
 function LoadingFallback() {
   return (
     <div className="flex h-[100dvh] min-h-[100dvh] w-screen items-center justify-center bg-background select-none">
-      <Loader2 className="h-8 w-8 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
+      <Loader2 weight="bold" className="h-8 w-8 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
     </div>
   );
 }
@@ -74,7 +74,7 @@ function SplashLoader({
           className="h-16 w-16 object-contain shrink-0 drop-shadow-sm"
         />
         <div className="flex items-center gap-2.5 text-[#444746] dark:text-[#C4C7C5] font-medium bg-surface dark:bg-[#111214] border border-slate-200/80 dark:border-white/[0.04] px-5 py-2 rounded-full shadow-xs">
-          <Loader2 className="h-4 w-4 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
+          <Loader2 weight="bold" className="h-4 w-4 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
           <span className="text-xs">{status}</span>
         </div>
 
