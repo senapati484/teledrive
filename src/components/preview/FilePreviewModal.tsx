@@ -969,9 +969,38 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         if (isKnownBinaryNoPreview) {
           return;
         }
-        if (isUnrenderableImage) {
-          if (current) setImageError(true);
-          return;
+        if (isUnrenderableImage || (isHeicFile && isTauri)) {
+          if (isTauri) {
+            try {
+              const localPath =
+                file.offline && (await isCachedOffline(file.id))
+                  ? await getOfflineFilePath(file.id)
+                  : await streamToPreviewCache(file);
+              if (!current || abortController.signal.aborted) return;
+              if (localPath) {
+                cachedMediaPathRef.current = localPath;
+                const convertedPath = await invoke<string | null>(
+                  "convert_image_for_preview",
+                  { sourcePath: localPath, maxDimension: 2048 }
+                ).catch(() => null);
+                if (!current || abortController.signal.aborted) return;
+                if (convertedPath) {
+                  const assetUrl = convertFileSrc(convertedPath);
+                  setContentUrl((prev) => {
+                    revokeIfBlob(prev);
+                    return assetUrl;
+                  });
+                  return;
+                }
+              }
+            } catch (convErr) {
+              logger.warn("[FilePreviewModal] native image conversion failed:", convErr);
+            }
+          }
+          if (isUnrenderableImage) {
+            if (current) setImageError(true);
+            return;
+          }
         }
 
         // 2. On Tauri, serve cached/offline media via asset://, or stream unencrypted

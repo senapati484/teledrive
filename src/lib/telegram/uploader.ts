@@ -906,7 +906,10 @@ export async function uploadFileToTelegram(
         i === 0 && !isEncrypted
           ? thumbBytes ??
             (advanced?.thumbPromise
-              ? await advanced.thumbPromise.catch(() => null)
+              ? await Promise.race([
+                  advanced.thumbPromise.catch(() => null),
+                  new Promise<null>((r) => setTimeout(() => r(null), 5000)),
+                ])
               : null)
           : null;
       const thumbFile =

@@ -2483,6 +2483,113 @@ fn sanitize_preview_cache_filename(raw: &str) -> String {
 }
 
 #[tauri::command]
+async fn convert_image_for_preview(
+    app: AppHandle,
+    source_path: String,
+    max_dimension: Option<u32>,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use sha2::{Digest, Sha256};
+        let src = normalize_local_file_path(&source_path)?;
+        let meta = std::fs::metadata(&src)
+            .map_err(|e| format!("Source image unreadable {}: {e}", src.display()))?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Ok(None);
+        }
+        let max_dim = max_dimension.unwrap_or(2048).clamp(64, 4096);
+        let root = preview_cache_root(&app)?;
+        let mtime_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let mut hasher = Sha256::new();
+        hasher.update(src.to_string_lossy().as_bytes());
+        hasher.update(meta.len().to_le_bytes());
+        hasher.update(mtime_secs.to_le_bytes());
+        hasher.update(max_dim.to_le_bytes());
+        let digest = hasher.finalize();
+        let mut key = String::with_capacity(24);
+        for b in &digest[..12] {
+            use std::fmt::Write;
+            let _ = write!(&mut key, "{b:02x}");
+        }
+        let dest = root.join(format!("img_{key}_{max_dim}.jpg"));
+        if std::fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Ok(Some(dest.to_string_lossy().into_owned()));
+        }
+
+        let res = tauri::async_runtime::spawn_blocking(move || {
+            let tmp = temp_sibling(&dest, "jpg")?;
+            let dim_str = max_dim.to_string();
+            let sips_ok = std::process::Command::new("/usr/bin/sips")
+                .args([
+                    "-s",
+                    "format",
+                    "jpeg",
+                    "-s",
+                    "formatOptions",
+                    "86",
+                    "-Z",
+                    &dim_str,
+                ])
+                .arg(&src)
+                .arg("--out")
+                .arg(&tmp)
+                .output()
+                .is_ok_and(|out| {
+                    out.status.success()
+                        && std::fs::metadata(&tmp).is_ok_and(|m| m.is_file() && m.len() > 0)
+                });
+
+            if sips_ok {
+                std::fs::rename(&tmp, &dest)
+                    .map_err(|e| format!("Failed caching converted image: {e}"))?;
+                return Ok(Some(dest.to_string_lossy().into_owned()));
+            }
+            let _ = std::fs::remove_file(&tmp);
+
+            // Fallback to QuickLook (`qlmanage -t`) for camera RAW/PSD variants `sips` declines.
+            let ql_dir = temp_sibling(&dest, "qldir")?;
+            let _ = std::fs::create_dir_all(&ql_dir);
+            let ql_ok = std::process::Command::new("/usr/bin/qlmanage")
+                .args(["-t", "-s", &dim_str, "-o"])
+                .arg(&ql_dir)
+                .arg(&src)
+                .output()
+                .is_ok_and(|out| out.status.success());
+
+            if ql_ok {
+                if let Some(file_name) = src.file_name().and_then(|n| n.to_str()) {
+                    let ql_out = ql_dir.join(format!("{file_name}.png"));
+                    if std::fs::metadata(&ql_out).is_ok_and(|m| m.is_file() && m.len() > 0) {
+                        let png_dest = dest.with_extension("png");
+                        let _ = std::fs::rename(&ql_out, &png_dest);
+                        let _ = std::fs::remove_dir_all(&ql_dir);
+                        return Ok(Some(png_dest.to_string_lossy().into_owned()));
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&ql_dir);
+            Ok::<Option<String>, String>(None)
+        })
+        .await
+        .map_err(|e| format!("convert_image_for_preview join error: {e}"))??;
+
+        return Ok(res);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, source_path, max_dimension);
+        Ok(None)
+    }
+}
+
+#[tauri::command]
 fn get_preview_cache_path(app: AppHandle, file_name: String) -> Result<String, String> {
     let root = preview_cache_root(&app)?;
     let safe = sanitize_preview_cache_filename(&file_name);
@@ -2890,6 +2997,7 @@ pub fn run() {
             write_file_binary,
             write_file_chunk,
             write_file_chunk_raw,
+            convert_image_for_preview,
             get_preview_cache_path,
             check_preview_cache,
             cleanup_preview_cache,
