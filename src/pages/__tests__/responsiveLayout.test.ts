@@ -137,7 +137,10 @@ describe("Responsive UI & Display-Size Invariants", () => {
     expect(homePageSrc).not.toContain("bg-black/45");
     expect(fileBrowserSrc).toContain("FilePreviewWell");
     expect(homePageSrc).toContain("FilePreviewWell");
+    expect(homePageSrc).toContain("lg:grid-cols-[repeat(auto-fill,minmax(210px,1fr))]");
+    expect(homePageSrc).not.toContain("lg:grid-cols-3");
     expect(galleryPageSrc).toContain("VideoCornerBadge");
+    expect(galleryPageSrc).toContain("sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))]");
     expect(fileBrowserSrc).not.toContain("2xl:px-10");
     expect(fileBrowserSrc).not.toContain("-m-0.5");
     expect(fileBrowserSrc).toContain("overflow-y-auto overflow-x-hidden min-h-0");
