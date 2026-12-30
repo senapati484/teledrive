@@ -2187,6 +2187,32 @@ fn open_file_in_system_viewer(app: tauri::AppHandle, path: String) -> Result<(),
         .map_err(|e| format!("Failed to open file in system viewer: {e}"))
 }
 
+/// Opens a staged local file in macOS Quick Look (`qlmanage -p`) so proprietary
+/// OS formats (.pages, .key, .numbers, .psd, .raw, .usdz, .stl, etc.) can be
+/// previewed natively. Falls back to the default system viewer on other OSes.
+#[tauri::command]
+fn quick_look_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        if !std::path::Path::new(&path).exists() {
+            return Err("File not found on disk for Quick Look.".into());
+        }
+        std::process::Command::new("/usr/bin/qlmanage")
+            .arg("-p")
+            .arg(&path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to launch Quick Look: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        open_file_in_system_viewer(app, path)
+    }
+}
+
 /// Launches the native Telegram app via its registered deep-link handler.
 /// Uses tauri-plugin-opener (ShellExecute on Windows) instead of `cmd`.
 #[tauri::command]
@@ -2378,6 +2404,7 @@ pub fn run() {
             media_stream::push_media_stream_chunk,
             media_stream::push_media_stream_error,
             open_file_in_system_viewer,
+            quick_look_file,
             open_telegram_app,
             check_biometrics_available,
             authenticate_device_owner,

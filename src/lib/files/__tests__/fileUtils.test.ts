@@ -51,11 +51,11 @@ describe("preview classification helpers", () => {
     }
   });
 
-  it("flags installers, legacy OLE binaries, databases, and fonts in NON_PREVIEWABLE_BINARY_EXTS while excluding rich previewable docs", () => {
-    for (const ext of ["exe", "msi", "appimage", "doc", "xls", "ppt", "sqlite", "wasm", "woff2"]) {
+  it("flags installers, legacy OLE binaries, databases, and eot in NON_PREVIEWABLE_BINARY_EXTS while excluding rich previewable docs and fonts", () => {
+    for (const ext of ["exe", "msi", "appimage", "doc", "xls", "ppt", "sqlite", "wasm", "eot"]) {
       expect(NON_PREVIEWABLE_BINARY_EXTS.has(ext)).toBe(true);
     }
-    for (const ext of ["pdf", "txt", "json", "mp4", "mkv", "png", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub"]) {
+    for (const ext of ["pdf", "txt", "json", "mp4", "mkv", "png", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ttf", "otf", "woff", "woff2"]) {
       expect(NON_PREVIEWABLE_BINARY_EXTS.has(ext)).toBe(false);
     }
     expect(RICH_DOCUMENT_EXTS.has("docx")).toBe(true);

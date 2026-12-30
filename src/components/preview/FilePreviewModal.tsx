@@ -99,9 +99,26 @@ import {
   SPREADSHEET_WORKBOOK_EXTS,
   PRESENTATION_EXTS,
   INSPECTABLE_ARCHIVE_EXTS,
+  FONT_PREVIEW_EXTS,
+  EMAIL_PREVIEW_EXTS,
+  VCARD_PREVIEW_EXTS,
+  CALENDAR_PREVIEW_EXTS,
   decodeTextBuffer,
   getMediaMimeType,
 } from "@/lib/files/fileUtils";
+import {
+  getFontMimeType,
+  parseEmailPreview,
+  parseIcsPreview,
+  parseVCardPreview,
+  type ExtraPreviewData,
+} from "@/lib/files/extraPreviewExtractors";
+import {
+  CalendarPreviewView,
+  EmailPreviewView,
+  FontPreviewView,
+  VCardPreviewView,
+} from "./ExtraPreviewViews";
 import {
   extractDocumentPreview,
   extractPresentationSlides,
@@ -242,6 +259,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [presentationSlides, setPresentationSlides] = useState<ExtractedSlide[] | null>(null);
   const [archiveEntries, setArchiveEntries] = useState<ArchiveEntryInfo[] | null>(null);
+  const [extraPreview, setExtraPreview] = useState<ExtraPreviewData | null>(null);
 
   // ── Multi-format View Mode states ───────────────────────────────────────
   const [mdViewMode, setMdViewMode]     = useState<"preview" | "source">("preview");
@@ -850,6 +868,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       setActiveSheetIdx(0);
       setPresentationSlides(null);
       setArchiveEntries(null);
+      setExtraPreview(null);
       setMdViewMode("preview"); setHtmlViewMode("preview"); setCsvViewMode("table"); setSvgViewMode("image");
       setWrapLines(false); setCopiedCode(false);
       pdfBufferRef.current = null;
@@ -888,6 +907,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       const isRichDocument = RICH_DOCUMENT_EXTS.has(ext) && file.size <= 50 * 1024 * 1024;
       const isWorkbook = SPREADSHEET_WORKBOOK_EXTS.has(ext) && file.size <= 40 * 1024 * 1024;
       const isPresentation = PRESENTATION_EXTS.has(ext) && file.size <= 60 * 1024 * 1024;
+      const isFontFile = FONT_PREVIEW_EXTS.has(ext) && file.size <= 20 * 1024 * 1024;
+      const isEmailFile = EMAIL_PREVIEW_EXTS.has(ext) && file.size <= 25 * 1024 * 1024;
+      const isVCardFile = VCARD_PREVIEW_EXTS.has(ext) && file.size <= 10 * 1024 * 1024;
+      const isCalendarFile = CALENDAR_PREVIEW_EXTS.has(ext) && file.size <= 10 * 1024 * 1024;
+      const isExtraPreview = isFontFile || isEmailFile || isVCardFile || isCalendarFile;
       const isInspectableArchive =
         (INSPECTABLE_ARCHIVE_EXTS.has(ext) || lowerName.endsWith(".tar.gz")) &&
         file.size <= 80 * 1024 * 1024;
@@ -911,6 +935,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           !isRichDocument &&
           !isWorkbook &&
           !isPresentation &&
+          !isExtraPreview &&
           !isInspectableArchive);
       const isUnrenderableImage =
         isImageFile &&
@@ -1178,6 +1203,36 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           }
         }
 
+        if (isFontFile) {
+          if (current) {
+            setExtraPreview({
+              kind: "font",
+              fileName: file.name,
+              mimeType: getFontMimeType(file.name),
+              bytes: buffer,
+            });
+          }
+          return;
+        }
+
+        if (isEmailFile || isVCardFile || isCalendarFile) {
+          const decoded = decodeTextBuffer(buffer);
+          if (current && decoded.isText) {
+            if (isEmailFile) {
+              setExtraPreview(parseEmailPreview(decoded.text));
+              return;
+            }
+            if (isVCardFile) {
+              setExtraPreview(parseVCardPreview(decoded.text));
+              return;
+            }
+            if (isCalendarFile) {
+              setExtraPreview(parseIcsPreview(decoded.text));
+              return;
+            }
+          }
+        }
+
         if (isInspectableArchive) {
           try {
             const entries = inspectArchiveEntries(buffer, file.name);
@@ -1330,7 +1385,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
     }
   }, [currentFile]);
 
-  const handleOpenInSystemApp = useCallback(async () => {
+  const openStagedFile = useCallback(async (mode: "system" | "quicklook") => {
     if (!currentFile) return;
     if (isWebRuntime()) {
       handleDownload();
@@ -1398,13 +1453,17 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         targetPath = tempFilePath;
       }
 
-      try {
-        await openPath(targetPath);
-      } catch (openerErr) {
-        logger.warn("plugin-opener failed, invoking native open_file_in_system_viewer:", openerErr);
-        await invoke("open_file_in_system_viewer", { path: targetPath });
+      if (mode === "quicklook") {
+        await invoke("quick_look_file", { path: targetPath });
+      } else {
+        try {
+          await openPath(targetPath);
+        } catch (openerErr) {
+          logger.warn("plugin-opener failed, invoking native open_file_in_system_viewer:", openerErr);
+          await invoke("open_file_in_system_viewer", { path: targetPath });
+        }
+        toast.success(t("toast.openedInSystemViewer"));
       }
-      toast.success(t("toast.openedInSystemViewer"));
     } catch (err: any) {
       logger.error("Failed to open document in system app:", err);
       toast.error(t("toast.systemViewerFailed"));
@@ -1421,6 +1480,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       ).catch(() => {});
     }
   }, [currentFile, t]);
+
+  const handleOpenInSystemApp = useCallback(() => openStagedFile("system"), [openStagedFile]);
+  const handleQuickLook = useCallback(() => openStagedFile("quicklook"), [openStagedFile]);
 
   const handleMediaError = useCallback(async () => {
     if (!currentFile) {
@@ -1699,6 +1761,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const isRichDocView       = richDocHtml !== null && !isEditMode;
   const isPresentationView  = presentationSlides !== null && !isEditMode;
   const isArchiveExplorer   = archiveEntries !== null;
+  const isExtraPreviewView  = extraPreview !== null && !isEditMode;
   const isTableView         = isTableData && csvViewMode === "table" && !isEditMode && activeTableContent !== null;
   const isSvgImageView      = isSvg && svgViewMode === "image" && !isEditMode;
   const isCode              =
@@ -3240,6 +3303,20 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               />
             )}
 
+            {/* EXTRA BUILT-IN PREVIEWERS (Font, Email, vCard, Calendar) */}
+            {isExtraPreviewView && extraPreview?.kind === "font" && (
+              <FontPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "email" && (
+              <EmailPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "vcard" && (
+              <VCardPreviewView data={extraPreview} />
+            )}
+            {isExtraPreviewView && extraPreview?.kind === "calendar" && (
+              <CalendarPreviewView data={extraPreview} />
+            )}
+
             {/* INSPECTABLE ARCHIVE EXPLORER */}
             {isArchiveExplorer && (
               <ArchiveExplorer
@@ -3312,7 +3389,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               !isTableView &&
               !isCode &&
               !isArchive &&
-              !isArchiveExplorer && (
+              !isArchiveExplorer &&
+              !isExtraPreviewView && (
               <div className="w-full h-full flex items-center justify-center p-6">
                 <div
                   className="flex flex-col items-center max-w-md w-full p-8 rounded-3xl text-center shadow-sm"
@@ -3338,7 +3416,19 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   <p className="text-xs leading-relaxed mb-6" style={{ color: colors.muted }}>
                     {t("unsupported.description")}
                   </p>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    {typeof navigator !== "undefined" &&
+                      /mac/i.test(navigator.userAgent) &&
+                      typeof window !== "undefined" &&
+                      Boolean((window as any).__TAURI_INTERNALS__) && (
+                        <button
+                          onClick={handleQuickLook}
+                          className="flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs transition-colors cursor-pointer"
+                        >
+                          <Eye weight="duotone" className="h-4 w-4" />
+                          {t("unsupported.quickLook", "Quick Look")}
+                        </button>
+                      )}
                     <button
                       onClick={handleOpenInSystemApp}
                       className="flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white shadow-xs transition-colors cursor-pointer"
