@@ -25,9 +25,15 @@
     "network": "MTProxy、SOCKS5、ルーティング",
     "webdav": "ローカル WebDAV ドライブをマウント",
     "appearance": "テーマ、ダークモード、レイアウト",
-    "language": "11 の内蔵言語",
+    "language": "12 の内蔵言語",
     "storage": "キャッシュ、再計算、使用量",
     "about": "バージョン、更新、ライセンス"
+  },
+  "groups": {
+    "accountVault": "アカウントと保管庫",
+    "securityNetwork": "セキュリティと接続",
+    "preferences": "設定",
+    "info": "このアプリについて"
   },
   "language": {
     "title": "言語",

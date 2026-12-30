@@ -25,9 +25,15 @@
     "network": "MTProxy, SOCKS5, perutean",
     "webdav": "Pasang drive WebDAV lokal",
     "appearance": "Tema, mode gelap, tata letak",
-    "language": "11 bahasa bawaan aplikasi",
+    "language": "12 bahasa bawaan aplikasi",
     "storage": "Cache, hitung ulang, penggunaan",
     "about": "Versi, pembaruan, lisensi"
+  },
+  "groups": {
+    "accountVault": "Akun & Vault",
+    "securityNetwork": "Keamanan & Konektivitas",
+    "preferences": "Preferensi",
+    "info": "Tentang"
   },
   "language": {
     "title": "Bahasa",

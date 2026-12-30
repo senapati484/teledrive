@@ -25,9 +25,15 @@
     "network": "MTProxy, SOCKS5, roteamento",
     "webdav": "Montar unidade WebDAV local",
     "appearance": "Tema, modo escuro, layout",
-    "language": "11 idiomas integrados",
+    "language": "12 idiomas integrados",
     "storage": "Cache, recálculo, uso",
     "about": "Versão, atualizações, licença"
+  },
+  "groups": {
+    "accountVault": "Conta e cofre",
+    "securityNetwork": "Segurança e conectividade",
+    "preferences": "Preferências",
+    "info": "Sobre"
   },
   "language": {
     "title": "Idioma",

@@ -25,9 +25,15 @@
     "network": "MTProxy, SOCKS5, enrutamiento",
     "webdav": "Montar unidad WebDAV local",
     "appearance": "Tema, modo oscuro, diseño",
-    "language": "11 idiomas integrados",
+    "language": "12 idiomas integrados",
     "storage": "Caché, recálculo, uso",
     "about": "Versión, actualizaciones, licencia"
+  },
+  "groups": {
+    "accountVault": "Cuenta y bóveda",
+    "securityNetwork": "Seguridad y conectividad",
+    "preferences": "Preferencias",
+    "info": "Acerca de"
   },
   "language": {
     "title": "Idioma",

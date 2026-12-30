@@ -90,7 +90,7 @@ function SplashLoader({
           )}
         </div>
         {hasDeterminate && (
-          <span className="text-[10px] font-mono font-medium text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] font-mono font-medium text-muted-foreground">
             {Math.round(progress)}%
           </span>
         )}
@@ -113,7 +113,7 @@ function GuestRoute({ children }: { children: React.ReactNode }) {
   return !isAuthenticated || isAddAccount ? (
     <>{children}</>
   ) : (
-    <Navigate to="/drive/my-drive" replace />
+    <Navigate to="/drive/home" replace />
   );
 }
 

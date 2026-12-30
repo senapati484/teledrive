@@ -47,15 +47,15 @@ export function SegmentedStorageBar({
   }
 
   return (
-    <div className={cn("space-y-4", className)}>
+    <div className={cn("space-y-3.5", className)}>
       {/* Interactive multi-segment horizontal bar */}
       <div
         role="group"
         aria-label={t("home.storage.barLabel", "Storage breakdown by file type")}
-        className="flex w-full h-3 rounded-full overflow-hidden bg-[#edf2fc] dark:bg-[#161719] gap-[2px]"
+        className="flex w-full h-2 rounded-full overflow-hidden bg-muted gap-[2px]"
       >
         {activeSegments.length === 0 ? (
-          <div className="h-full w-full bg-[#e0e3e7] dark:bg-white/[0.08]" />
+          <div className="h-full w-full bg-border" />
         ) : (
           activeSegments.map((seg) => (
             <button
@@ -65,7 +65,7 @@ export function SegmentedStorageBar({
               aria-label={`${t(seg.labelKey, seg.fallbackLabel)} — ${formatFileSize(seg.bytes)} (${seg.percent}%)`}
               title={`${t(seg.labelKey, seg.fallbackLabel)}: ${formatFileSize(seg.bytes)} (${seg.percent}%)`}
               className={cn(
-                "h-full transition-all duration-300 hover:opacity-85 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa]",
+                "h-full transition-opacity duration-200 hover:opacity-80 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 seg.colorClass
               )}
               style={{ width: `${Math.max(seg.barWidthPercent, 3)}%` }}
@@ -75,23 +75,23 @@ export function SegmentedStorageBar({
       </div>
 
       {/* Category legend rows */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-0.5">
         {(activeSegments.length > 0 ? activeSegments : breakdown.segments.slice(0, 4)).map((seg) => (
           <button
             key={seg.key}
             type="button"
             onClick={() => navigate(seg.targetPath)}
-            className="flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-xl hover:bg-[#f0f4f9] dark:hover:bg-white/[0.04] transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/60 dark:focus-visible:ring-[#a8c7fa]/60"
+            className="flex items-center justify-between gap-2 py-1.5 px-2 -mx-2 rounded-lg hover:bg-muted transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className={cn("h-2.5 w-2.5 rounded-full shrink-0", seg.dotClass)} />
-              <span className="text-[13px] font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
+              <span className={cn("h-2 w-2 rounded-full shrink-0", seg.dotClass)} />
+              <span className="text-[13px] font-medium text-foreground truncate">
                 {t(seg.labelKey, seg.fallbackLabel)}
               </span>
             </div>
             <div className="flex items-center gap-3 shrink-0 tabular-nums text-xs">
-              <span className="text-[#444746] dark:text-[#8e918f]">{seg.percent}%</span>
-              <span className="font-medium text-[#1f1f1f] dark:text-[#e3e3e3] min-w-[58px] text-right">
+              <span className="text-muted-foreground">{seg.percent}%</span>
+              <span className="font-medium text-foreground min-w-[58px] text-right">
                 {formatFileSize(seg.bytes)}
               </span>
             </div>

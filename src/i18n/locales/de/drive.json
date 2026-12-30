@@ -17,7 +17,8 @@
     "home": "Start",
     "filesShort": "Dateien",
     "gallery": "Galerie",
-    "mobileNavLabel": "Hauptnavigation"
+    "mobileNavLabel": "Hauptnavigation",
+    "offlineShort": "Offline"
   },
   "home": {
     "title": "Start",
@@ -34,13 +35,14 @@
       "attentionTitle": "Sicherung benötigt Aufmerksamkeit",
       "attentionBody": "Einige Dateien konnten nicht hochgeladen werden. Prüfe deine Sicherungseinstellungen.",
       "readyTitle": "Gesichert",
-      "readyBody": "{{count}} Ordner direkt mit deinem privaten Kanal synchronisiert.",
       "setupTitle": "Ordner schützen",
       "setupBody": "Wähle Ordner aus, die sicher in deinem privaten Telegram-Kanal gespiegelt werden.",
       "manageCta": "Sicherung ansehen",
       "reviewCta": "Sicherung prüfen",
       "manageFoldersCta": "Ordner wählen",
-      "setupCta": "Ordner wählen"
+      "setupCta": "Ordner wählen",
+      "readyBody_one": "1 Ordner direkt mit deinem privaten Kanal synchronisiert.",
+      "readyBody_other": "{{count}} Ordner direkt mit deinem privaten Kanal synchronisiert."
     },
     "recent": {
       "title": "Zuletzt verwendet",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "Speicher",
       "barLabel": "Speicherbelegung nach Dateityp",
-      "fileCount": "{{count}} Dateien · Unbegrenzte Telegram-Cloud",
       "details": "Details",
       "videos": "Videos",
       "photos": "Fotos",
       "documents": "Dokumente",
       "audio": "Audio",
-      "other": "Sonstiges"
+      "other": "Sonstiges",
+      "fileCount_one": "1 Datei · Unbegrenzte Telegram-Cloud",
+      "fileCount_other": "{{count}} Dateien · Unbegrenzte Telegram-Cloud"
     },
     "folders": {
       "title": "Ordner",
-      "itemCount": "{{count}} Elemente"
-    }
+      "itemCount_one": "1 Element",
+      "itemCount_other": "{{count}} Elemente"
+    },
+    "offlineCount": "{{count}} offline"
   },
   "gallery": {
     "title": "Galerie",
     "filterLabel": "Galeriefilter",
-    "itemCount": "{{count}} Elemente",
-    "albumCount": "{{count}} Alben",
     "smartAlbum": "Smart",
     "backToAlbums": "Zurück zu Alben",
     "compactGrid": "Kompaktes Raster wählen",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "Videos",
       "screenshots": "Screenshots"
-    }
+    },
+    "itemCount_one": "1 Element",
+    "itemCount_other": "{{count}} Elemente",
+    "albumCount_one": "1 Album",
+    "albumCount_other": "{{count}} Alben"
   },
   "header": {
     "switchToLight": "Wechseln Sie zum Lichtthema",

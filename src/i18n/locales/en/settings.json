@@ -26,9 +26,15 @@
     "network": "MTProxy, SOCKS5, routing",
     "webdav": "Mount local WebDAV drive",
     "appearance": "Theme, dark mode, layout",
-    "language": "11 built-in app languages",
+    "language": "12 built-in app languages",
     "storage": "Cache, recalculation, usage",
     "about": "Version, updates, license"
+  },
+  "groups": {
+    "accountVault": "Account & Vault",
+    "securityNetwork": "Security & Connectivity",
+    "preferences": "Preferences",
+    "info": "About"
   },
   "language": {
     "title": "Language",

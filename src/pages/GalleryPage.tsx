@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   CheckCircle,
+  Folder,
   Grid2x2,
   Grid3x3,
   Images,
@@ -77,6 +78,9 @@ export default function GalleryPage() {
     [files, t]
   );
 
+  const smartAlbums = useMemo(() => albums.filter((a) => a.kind === "smart"), [albums]);
+  const folderAlbums = useMemo(() => albums.filter((a) => a.kind === "folder"), [albums]);
+
   const selectedAlbum: GalleryAlbum | undefined = useMemo(
     () => (selectedAlbumId ? albums.find((a) => a.id === selectedAlbumId) : undefined),
     [albums, selectedAlbumId]
@@ -126,10 +130,10 @@ export default function GalleryPage() {
     : "grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 sm:gap-2";
 
   return (
-    <div className="px-3 sm:px-6 lg:px-8 py-4 sm:py-6 max-w-6xl mx-auto space-y-5 select-none">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <div className="px-3 sm:px-6 py-4 sm:py-6 max-w-6xl mx-auto space-y-5 select-none">
+      {/* Unified Toolbar Header: Title left, inline underline switcher + density toggle right */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/70">
+        <div className="flex items-center gap-2.5 min-w-0 pb-1 sm:pb-3">
           {selectedAlbum && (
             <Button
               variant="ghost"
@@ -141,131 +145,218 @@ export default function GalleryPage() {
               <ArrowLeft className="h-5 w-5" />
             </Button>
           )}
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
+          <div className="flex items-baseline gap-2.5 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground truncate">
               {selectedAlbum ? selectedAlbum.title : t("gallery.title", "Gallery")}
             </h1>
-            <p className="text-xs text-[#444746] dark:text-[#8e918f] tabular-nums">
+            <span className="text-xs text-muted-foreground tabular-nums shrink-0">
               {selectedAlbum
-                ? t("gallery.itemCount", "{{count}} items", { count: selectedAlbum.count })
+                ? t("gallery.itemCount", {
+                    count: selectedAlbum.count,
+                    defaultValue: selectedAlbum.count === 1 ? "1 item" : "{{count}} items",
+                  })
                 : activeTab === "albums"
-                  ? t("gallery.albumCount", "{{count}} albums", { count: albums.length })
-                  : t("gallery.itemCount", "{{count}} items", { count: filteredMedia.length })}
-            </p>
+                  ? t("gallery.albumCount", {
+                      count: albums.length,
+                      defaultValue: albums.length === 1 ? "1 album" : "{{count}} albums",
+                    })
+                  : t("gallery.itemCount", {
+                      count: filteredMedia.length,
+                      defaultValue: filteredMedia.length === 1 ? "1 item" : "{{count}} items",
+                    })}
+            </span>
           </div>
         </div>
 
-        {(activeTab !== "albums" || selectedAlbum) && filteredMedia.length > 0 && (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setCompactGrid((c) => !c)}
-            aria-label={
-              compactGrid
-                ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
-                : t("gallery.compactGrid", "Switch to compact grid")
-            }
-            title={
-              compactGrid
-                ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
-                : t("gallery.compactGrid", "Switch to compact grid")
-            }
-            className="h-10 w-10 rounded-full text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-white/[0.06] cursor-pointer shrink-0"
+        <div className="flex items-center justify-between sm:justify-end gap-2">
+          {/* Underline tab bar — visually distinct from floating pill capsules */}
+          <div
+            role="tablist"
+            aria-label={t("gallery.filterLabel", "Gallery filter")}
+            className="flex items-center gap-1 overflow-x-auto no-scrollbar"
           >
-            {compactGrid ? <Grid2x2 className="h-4.5 w-4.5" /> : <Grid3x3 className="h-4.5 w-4.5" />}
-          </Button>
-        )}
-      </div>
-
-      {/* Segmented filter pills */}
-      <div
-        role="tablist"
-        aria-label={t("gallery.filterLabel", "Gallery filter")}
-        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-      >
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id && !selectedAlbum;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => changeTab(tab.id)}
-              className={cn(
-                "h-9 px-4 rounded-full text-[13px] font-medium whitespace-nowrap transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa]",
-                isActive
-                  ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-semibold"
-                  : "bg-[#f0f4f9] text-[#444746] dark:bg-[#141518] dark:text-[#c4c7c5] hover:bg-[#e1e7ef] dark:hover:bg-[#1c1e22]"
-              )}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Albums Grid */}
-      {activeTab === "albums" && !selectedAlbum ? (
-        albums.length === 0 ? (
-          <GalleryEmptyState onUpload={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))} onOpenFiles={() => navigate("/drive/my-drive")} />
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-            {albums.map((album) => {
-              const cover = getThumbSrc(album.coverFile);
+            {tabs.map((tab) => {
+              const isActive = activeTab === tab.id && !selectedAlbum;
               return (
                 <button
-                  key={album.id}
+                  key={tab.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedAlbumId(album.id);
-                    setRenderLimit(INITIAL_RENDER_LIMIT);
-                  }}
-                  className="group text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] rounded-2xl"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => changeTab(tab.id)}
+                  className={cn(
+                    "relative px-3 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-t-lg",
+                    isActive
+                      ? "text-primary font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
                 >
-                  <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-[#f0f4f9] dark:bg-[#111214] border border-[#e0e3e7]/80 dark:border-white/[0.07] group-hover:border-[#0b57d0]/40 dark:group-hover:border-[#a8c7fa]/40 transition-colors">
-                    {cover ? (
-                      <img
-                        src={cover}
-                        alt={album.title}
-                        loading="lazy"
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        onError={() => handleThumbError(album.coverFile, cover)}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <Images className="h-8 w-8 text-[#444746]/50 dark:text-[#8e918f]/50" />
-                      </div>
-                    )}
-                    {album.kind === "smart" && (
-                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium leading-tight">
-                        {t("gallery.smartAlbum", "Smart")}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-2 text-sm font-medium text-[#1f1f1f] dark:text-[#e3e3e3] truncate">
-                    {album.title}
-                  </p>
-                  <p className="text-xs text-[#444746] dark:text-[#8e918f] tabular-nums">
-                    {t("gallery.itemCount", "{{count}} items", { count: album.count })}
-                  </p>
+                  {tab.label}
+                  {isActive && (
+                    <span className="absolute left-2 right-2 bottom-0 h-0.5 rounded-full bg-primary" />
+                  )}
                 </button>
               );
             })}
           </div>
+
+          {(activeTab !== "albums" || selectedAlbum) && filteredMedia.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setCompactGrid((c) => !c)}
+              aria-label={
+                compactGrid
+                  ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
+                  : t("gallery.compactGrid", "Switch to compact grid")
+              }
+              title={
+                compactGrid
+                  ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
+                  : t("gallery.compactGrid", "Switch to compact grid")
+              }
+              className="h-9 w-9 mb-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer shrink-0"
+            >
+              {compactGrid ? <Grid2x2 className="h-4 w-4" /> : <Grid3x3 className="h-4 w-4" />}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Two-tier Editorial Albums View */}
+      {activeTab === "albums" && !selectedAlbum ? (
+        albums.length === 0 ? (
+          <GalleryEmptyState
+            onUpload={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))}
+            onOpenFiles={() => navigate("/drive/my-drive")}
+          />
+        ) : (
+          <div className="space-y-7">
+            {/* Smart Collections — compact horizontal editorial cards */}
+            {smartAlbums.length > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-xs font-semibold text-muted-foreground tracking-wide">
+                  {t("gallery.smartAlbum", "Smart")}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {smartAlbums.map((album) => {
+                    const cover = getThumbSrc(album.coverFile);
+                    return (
+                      <button
+                        key={album.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedAlbumId(album.id);
+                          setRenderLimit(INITIAL_RENDER_LIMIT);
+                        }}
+                        className="group flex items-center gap-3 p-2 pr-3.5 rounded-2xl bg-card border border-border/80 hover:border-primary/40 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <div className="h-14 w-14 rounded-xl overflow-hidden bg-muted shrink-0 flex items-center justify-center">
+                          {cover ? (
+                            <img
+                              src={cover}
+                              alt={album.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover"
+                              onError={() => handleThumbError(album.coverFile, cover)}
+                            />
+                          ) : (
+                            <Images className="h-5 w-5 text-muted-foreground" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {album.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground tabular-nums">
+                            {t("gallery.itemCount", {
+                              count: album.count,
+                              defaultValue: album.count === 1 ? "1 item" : "{{count}} items",
+                            })}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Folder Albums — crisp cover grid */}
+            {folderAlbums.length > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-xs font-semibold text-muted-foreground tracking-wide">
+                  {t("home.folders.title", "Folders")}
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+                  {folderAlbums.map((album) => {
+                    const cover = getThumbSrc(album.coverFile);
+                    return (
+                      <button
+                        key={album.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedAlbumId(album.id);
+                          setRenderLimit(INITIAL_RENDER_LIMIT);
+                        }}
+                        className="group text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-2xl"
+                      >
+                        <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-muted border border-border/80 group-hover:border-primary/40 transition-colors flex items-center justify-center">
+                          {cover ? (
+                            <img
+                              src={cover}
+                              alt={album.title}
+                              loading="lazy"
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                              onError={() => handleThumbError(album.coverFile, cover)}
+                            />
+                          ) : (
+                            <Folder className="h-8 w-8 text-muted-foreground/60" />
+                          )}
+                        </div>
+                        <div className="mt-2 flex items-center gap-1.5 min-w-0">
+                          <Folder className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                          <p className="text-sm font-medium text-foreground truncate">
+                            {album.title}
+                          </p>
+                        </div>
+                        <p className="text-xs text-muted-foreground tabular-nums">
+                          {t("gallery.itemCount", {
+                            count: album.count,
+                            defaultValue: album.count === 1 ? "1 item" : "{{count}} items",
+                          })}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+          </div>
         )
       ) : filteredMedia.length === 0 ? (
-        <GalleryEmptyState onUpload={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))} onOpenFiles={() => navigate("/drive/my-drive")} />
+        <GalleryEmptyState
+          onUpload={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))}
+          onOpenFiles={() => navigate("/drive/my-drive")}
+        />
       ) : (
         <div className="space-y-6">
           {dateGroups.map((group) => (
-            <section key={group.key} aria-labelledby={`gallery-group-${group.key}`} className="space-y-2">
-              <h2
-                id={`gallery-group-${group.key}`}
-                className="sticky top-0 z-10 py-1.5 -mx-1 px-1 text-[13px] font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] bg-surface"
-              >
-                {group.label}
-              </h2>
+            <section key={group.key} aria-labelledby={`gallery-group-${group.key}`} className="space-y-2.5">
+              {/* Editorial date rule header: label — hairline — count */}
+              <div className="sticky top-0 z-10 py-1.5 flex items-center gap-3 bg-surface">
+                <h2
+                  id={`gallery-group-${group.key}`}
+                  className="text-[13px] font-semibold text-foreground shrink-0"
+                >
+                  {group.label}
+                </h2>
+                <span className="h-px flex-1 bg-border/70" aria-hidden="true" />
+                <span className="text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
+                  {group.items.length}
+                </span>
+              </div>
+
               <div className={cn("grid", gridColsClass)}>
                 {group.items.map((item) => {
                   const thumb = getThumbSrc(item);
@@ -276,7 +367,7 @@ export default function GalleryPage() {
                       type="button"
                       onClick={() => openPreview(item)}
                       aria-label={item.name}
-                      className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-[#f0f4f9] dark:bg-[#111214] border border-transparent hover:border-[#0b57d0]/50 dark:hover:border-[#a8c7fa]/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] [content-visibility:auto]"
+                      className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-muted border border-transparent hover:border-primary/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto]"
                     >
                       {thumb ? (
                         <img
@@ -289,26 +380,36 @@ export default function GalleryPage() {
                       ) : (
                         <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center gap-1">
                           {isVideo ? (
-                            <Play className="h-6 w-6 text-[#7c3aed] dark:text-[#b69df8]" />
+                            <Play className="h-6 w-6 text-primary" />
                           ) : (
-                            <Images className="h-6 w-6 text-[#0b57d0]/60 dark:text-[#8ab4f8]/60" />
+                            <Images className="h-6 w-6 text-muted-foreground" />
                           )}
-                          <span className="text-[11px] text-[#444746] dark:text-[#8e918f] line-clamp-2 break-all leading-tight">
+                          <span className="text-[11px] text-muted-foreground line-clamp-2 break-all leading-tight">
                             {item.name}
                           </span>
                         </div>
                       )}
+
+                      {/* Bottom-left video pill (distinct placement & styling) */}
                       {isVideo && (
-                        <span className="absolute top-1.5 right-1.5 inline-flex items-center justify-center h-6 w-6 rounded-full bg-black/60 text-white">
-                          <Play className="h-3 w-3 fill-white ml-0.5" />
+                        <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-medium leading-none">
+                          <Play className="h-2.5 w-2.5 fill-white" />
+                          <span className="hidden sm:inline">{t("home.videoBadge", "Video")}</span>
                         </span>
                       )}
-                      {item.starred && !isVideo && (
+
+                      {item.starred && (
                         <Star className="absolute top-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs" />
                       )}
-                      {item.offline && (
-                        <CheckCircle className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 text-emerald-400 fill-black/40" />
+
+                      {item.offline && !isVideo && (
+                        <CheckCircle className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 text-emerald-400 fill-black/45" />
                       )}
+
+                      {/* Hover filename reveal on desktop pointer devices */}
+                      <span className="pointer-events-none hidden sm:block absolute inset-x-0 bottom-0 px-2 py-1.5 text-left text-[11px] text-white truncate bg-gradient-to-t from-black/75 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                        {item.name}
+                      </span>
                     </button>
                   );
                 })}
@@ -345,14 +446,14 @@ function GalleryEmptyState({
   const { t } = useTranslation("drive");
   return (
     <div className="py-16 px-4 text-center space-y-4">
-      <div className="mx-auto h-14 w-14 rounded-2xl bg-[#edf2fc] dark:bg-[#111214] border border-[#d2e3fc] dark:border-white/[0.08] flex items-center justify-center text-[#0b57d0] dark:text-[#a8c7fa]">
+      <div className="mx-auto h-14 w-14 rounded-2xl bg-secondary border border-border flex items-center justify-center text-primary">
         <Images className="h-7 w-7" />
       </div>
       <div className="space-y-1 max-w-sm mx-auto">
-        <h2 className="text-base font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]">
+        <h2 className="text-base font-semibold text-foreground">
           {t("gallery.emptyTitle", "Your gallery is empty")}
         </h2>
-        <p className="text-xs text-[#444746] dark:text-[#8e918f] leading-relaxed">
+        <p className="text-xs text-muted-foreground leading-relaxed">
           {t(
             "gallery.emptyBody",
             "Photos and videos uploaded anywhere in TeleDrive automatically appear here, organized by date and albums."
@@ -362,7 +463,7 @@ function GalleryEmptyState({
       <div className="flex items-center justify-center gap-2.5 pt-1">
         <Button
           onClick={onUpload}
-          className="rounded-full h-10 px-5 text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white dark:bg-[#a8c7fa] dark:text-[#003258] cursor-pointer"
+          className="rounded-full h-10 px-5 text-xs font-semibold cursor-pointer"
         >
           <Upload className="h-3.5 w-3.5 mr-1.5" />
           {t("gallery.uploadMedia", "Upload photos")}

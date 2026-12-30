@@ -25,9 +25,15 @@
     "network": "MTProxy、SOCKS5、路由",
     "webdav": "掛載本機 WebDAV 磁碟機",
     "appearance": "佈景主題、深色模式、版面配置",
-    "language": "11 種內建語言",
+    "language": "12 種內建語言",
     "storage": "快取、重新計算、使用量",
     "about": "版本、更新、授權"
+  },
+  "groups": {
+    "accountVault": "帳戶與保險庫",
+    "securityNetwork": "安全性與連線",
+    "preferences": "偏好設定",
+    "info": "關於"
   },
   "language": {
     "title": "語言",

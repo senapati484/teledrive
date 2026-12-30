@@ -26,9 +26,15 @@
     "network": "MTProxy, SOCKS5, রাউটিং",
     "webdav": "লোকাল WebDAV ড্রাইভ মাউন্ট করুন",
     "appearance": "থিম, ডার্ক মোড, লেআউট",
-    "language": "১১টি বিল্ট-ইন ভাষা",
+    "language": "১২টি বিল্ট-ইন ভাষা",
     "storage": "ক্যাশ, পুনরায় গণনা, ব্যবহার",
     "about": "সংস্করণ, আপডেট, লাইসেন্স"
+  },
+  "groups": {
+    "accountVault": "অ্যাকাউন্ট ও ভল্ট",
+    "securityNetwork": "নিরাপত্তা ও সংযোগ",
+    "preferences": "পছন্দসমূহ",
+    "info": "সম্পর্কে"
   },
   "language": {
     "title": "ভাষা",

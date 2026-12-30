@@ -392,12 +392,12 @@ const FolderGridCard = React.memo(function FolderGridCard({
         data-folder-id={folder.id}
         style={{ animationDelay: `${Math.min(index, 15) * 20}ms` }}
         className={cn(
-          "group relative flex flex-col justify-between gap-2 min-h-[84px] sm:min-h-[60px] sm:flex-row sm:items-center p-3 sm:px-3.5 sm:py-2.5 rounded-2xl sm:rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-slate-300/80 dark:hover:border-white/[0.08]",
+          "group relative flex flex-row items-center gap-1.5 sm:gap-2.5 min-h-[56px] sm:min-h-[58px] pl-2.5 pr-1 sm:px-3 py-2.5 rounded-xl transition-[background-color,border-color,box-shadow,opacity] duration-150 ease-out cursor-pointer select-none border border-transparent hover:border-border",
           isSelected
-            ? "bg-[#c2e7ff] text-[#001d35] dark:bg-[#004a77] dark:text-[#c2e7ff] font-medium shadow-xs border-transparent"
+            ? "bg-accent text-accent-foreground font-medium shadow-xs border-transparent"
             : isDragOver
-            ? "bg-[#c2e7ff]/60 dark:bg-[#004a77]/60 ring-2 ring-inset ring-[#0b57d0]"
-            : "bg-[#f0f4f9] dark:bg-[#111214] hover:bg-[#e1e7ef] dark:hover:bg-[#161719] text-[#1f1f1f] dark:text-[#e3e3e3]",
+            ? "bg-accent/70 ring-2 ring-inset ring-ring"
+            : "bg-muted hover:bg-[#e1e7ef] dark:hover:bg-[#1a1c20] text-foreground",
           isBeingDragged && "opacity-40"
         )}
       >
@@ -406,26 +406,26 @@ const FolderGridCard = React.memo(function FolderGridCard({
             <Plus className="h-3.5 w-3.5" />
           </span>
         )}
-        <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:text-left gap-1.5 sm:gap-3 min-w-0 flex-1 pointer-events-none">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 pointer-events-none">
           <FolderIcon
             size="sm"
             className={cn(
-              "h-7 w-7 sm:h-5 sm:w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
+              "h-5 w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
               isSelected
-                ? "text-[#001d35] dark:text-[#c2e7ff]"
-                : "text-[#0b57d0] dark:text-[#8ab4f8]"
+                ? "text-accent-foreground dark:text-accent-foreground"
+                : "text-primary dark:text-primary"
             )}
           />
-          <div className="min-w-0 w-full sm:w-auto sm:flex-1">
+          <div className="min-w-0 flex-1">
             <span className="block text-[13px] sm:text-sm font-medium truncate leading-tight">
               {folder.name}
             </span>
             <span
               className={cn(
-                "block text-[11px] tabular-nums leading-tight mt-0.5",
+                "block text-[11px] tabular-nums leading-tight mt-0.5 truncate",
                 isSelected
-                  ? "text-[#001d35]/75 dark:text-[#c2e7ff]/80"
-                  : "text-[#444746] dark:text-[#8e918f]"
+                  ? "text-accent-foreground/80"
+                  : "text-muted-foreground"
               )}
             >
               {itemCountLabel}
@@ -434,7 +434,7 @@ const FolderGridCard = React.memo(function FolderGridCard({
         </div>
         <div
           className={cn(
-            "shrink-0 transition-opacity absolute top-2 right-1.5 sm:static sm:ml-auto",
+            "shrink-0 transition-opacity ml-auto",
             isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
           )}
           data-no-drag
@@ -442,6 +442,7 @@ const FolderGridCard = React.memo(function FolderGridCard({
         >
           <FileActionsMenu
             file={folder}
+            triggerClassName="relative h-7 w-7 sm:h-8 sm:w-8 before:content-[''] before:absolute before:-inset-2 sm:before:hidden"
             onPreview={onPreview}
             onEdit={onEdit}
             onDownload={onDownload}
@@ -567,7 +568,7 @@ const FileGridCard = React.memo(function FileGridCard({
               />
               <div
                 className={cn(
-                  "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full bg-black/55 text-white",
+                  "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full bg-black/50 text-white",
                   isMobile ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                 )}
                 data-no-drag
@@ -575,7 +576,7 @@ const FileGridCard = React.memo(function FileGridCard({
               >
                 <FileActionsMenu
                   file={file}
-                  triggerClassName="relative h-8 w-8 sm:h-7 sm:w-7 text-white hover:bg-black/25 hover:text-white before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden"
+                  triggerClassName="relative h-7 w-7 text-white dark:text-white hover:bg-black/30 dark:hover:bg-black/30 hover:text-white before:content-[''] before:absolute before:-inset-2 sm:before:hidden"
                   onPreview={onPreview}
                   onEdit={onEdit}
                   onDownload={onDownload}
@@ -2393,7 +2394,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   ? t("browser.sections.foldersPartial", { shown: Math.min(folders.length, renderLimit), total: folders.length })
                   : t("browser.sections.folders")}
               </h2>
-              <div className="grid grid-cols-2 min-[390px]:grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-2 sm:gap-3">
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3">
                 {folders.slice(0, renderLimit).map((folder, index) => {
                   const isSelected = selectedIdsSet.has(folder.id);
                   const isBeingDragged = draggedId !== null && (draggedId === folder.id || (isSelected && selectedIdsSet.has(draggedId)));

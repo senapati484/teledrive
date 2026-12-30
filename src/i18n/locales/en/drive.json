@@ -17,7 +17,8 @@
     "trash": "Trash",
     "backups": "Backups",
     "settings": "Settings",
-    "mobileNavLabel": "Primary navigation"
+    "mobileNavLabel": "Primary navigation",
+    "offlineShort": "Offline"
   },
   "home": {
     "title": "Home",
@@ -34,13 +35,14 @@
       "attentionTitle": "Backup needs attention",
       "attentionBody": "Some files could not be uploaded. Review your backup settings.",
       "readyTitle": "Backed up",
-      "readyBody": "{{count}} folder(s) synced directly to your private channel.",
       "setupTitle": "Protect your folders",
       "setupBody": "Choose folders to keep safely mirrored in your private Telegram channel.",
       "manageCta": "View backup",
       "reviewCta": "Review backup",
       "manageFoldersCta": "Choose folders",
-      "setupCta": "Choose folders"
+      "setupCta": "Choose folders",
+      "readyBody_one": "1 folder synced directly to your private channel.",
+      "readyBody_other": "{{count}} folders synced directly to your private channel."
     },
     "recent": {
       "title": "Recent",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "Storage",
       "barLabel": "Storage breakdown by file type",
-      "fileCount": "{{count}} files · Unlimited Telegram Cloud",
       "details": "Details",
       "videos": "Videos",
       "photos": "Photos",
       "documents": "Documents",
       "audio": "Audio",
-      "other": "Other"
+      "other": "Other",
+      "fileCount_one": "1 file · Unlimited Telegram Cloud",
+      "fileCount_other": "{{count}} files · Unlimited Telegram Cloud"
     },
     "folders": {
       "title": "Folders",
-      "itemCount": "{{count}} items"
-    }
+      "itemCount_one": "1 item",
+      "itemCount_other": "{{count}} items"
+    },
+    "offlineCount": "{{count}} offline"
   },
   "gallery": {
     "title": "Gallery",
     "filterLabel": "Gallery filter",
-    "itemCount": "{{count}} items",
-    "albumCount": "{{count}} albums",
     "smartAlbum": "Smart",
     "backToAlbums": "Back to albums",
     "compactGrid": "Switch to compact grid",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "Videos",
       "screenshots": "Screenshots"
-    }
+    },
+    "itemCount_one": "1 item",
+    "itemCount_other": "{{count}} items",
+    "albumCount_one": "1 album",
+    "albumCount_other": "{{count}} albums"
   },
   "header": {
     "searchPlaceholder": "Search in Drive",

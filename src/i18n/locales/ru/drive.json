@@ -17,7 +17,8 @@
     "home": "Главная",
     "filesShort": "Файлы",
     "gallery": "Галерея",
-    "mobileNavLabel": "Основная навигация"
+    "mobileNavLabel": "Основная навигация",
+    "offlineShort": "Офлайн"
   },
   "home": {
     "title": "Главная",
@@ -34,13 +35,14 @@
       "attentionTitle": "Копирование требует внимания",
       "attentionBody": "Некоторые файлы не удалось загрузить. Проверьте настройки копирования.",
       "readyTitle": "Сохранено",
-      "readyBody": "{{count}} папок синхронизировано с вашим приватным каналом.",
       "setupTitle": "Защитите свои папки",
       "setupBody": "Выберите папки для безопасного копирования в приватный канал Telegram.",
       "manageCta": "Открыть копирование",
       "reviewCta": "Проверить",
       "manageFoldersCta": "Выбрать папки",
-      "setupCta": "Выбрать папки"
+      "setupCta": "Выбрать папки",
+      "readyBody_one": "1 папка синхронизирована с вашим приватным каналом.",
+      "readyBody_other": "{{count}} папок синхронизировано с вашим приватным каналом."
     },
     "recent": {
       "title": "Недавние",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "Хранилище",
       "barLabel": "Занятое место по типам файлов",
-      "fileCount": "{{count}} файлов · Безлимитное облако Telegram",
       "details": "Подробнее",
       "videos": "Видео",
       "photos": "Фото",
       "documents": "Документы",
       "audio": "Аудио",
-      "other": "Другое"
+      "other": "Другое",
+      "fileCount_one": "1 файл · Безлимитное облако Telegram",
+      "fileCount_other": "{{count}} файлов · Безлимитное облако Telegram"
     },
     "folders": {
       "title": "Папки",
-      "itemCount": "{{count}} элементов"
-    }
+      "itemCount_one": "1 элемент",
+      "itemCount_other": "{{count}} элементов"
+    },
+    "offlineCount": "Офлайн: {{count}}"
   },
   "gallery": {
     "title": "Галерея",
     "filterLabel": "Фильтр галереи",
-    "itemCount": "{{count}} элементов",
-    "albumCount": "{{count}} альбомов",
     "smartAlbum": "Умный",
     "backToAlbums": "Назад к альбомам",
     "compactGrid": "Компактная сетка",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "Видео",
       "screenshots": "Скриншоты"
-    }
+    },
+    "itemCount_one": "1 элемент",
+    "itemCount_other": "{{count}} элементов",
+    "albumCount_one": "1 альбом",
+    "albumCount_other": "{{count}} альбомов"
   },
   "header": {
     "switchToLight": "Переключить на светлую тему",

@@ -17,7 +17,8 @@
     "home": "होम",
     "filesShort": "फ़ाइलें",
     "gallery": "गैलरी",
-    "mobileNavLabel": "मुख्य नेविगेशन"
+    "mobileNavLabel": "मुख्य नेविगेशन",
+    "offlineShort": "ऑफ़लाइन"
   },
   "home": {
     "title": "होम",
@@ -34,13 +35,14 @@
       "attentionTitle": "बैकअप पर ध्यान देना ज़रूरी है",
       "attentionBody": "कुछ फ़ाइलें अपलोड नहीं हो सकीं। अपनी बैकअप सेटिंग्स जांचें।",
       "readyTitle": "बैकअप पूरा है",
-      "readyBody": "{{count}} फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक हैं।",
       "setupTitle": "अपने फ़ोल्डर सुरक्षित करें",
       "setupBody": "अपने निजी Telegram चैनल में सुरक्षित रखने के लिए फ़ोल्डर चुनें।",
       "manageCta": "बैकअप देखें",
       "reviewCta": "बैकअप जांचें",
       "manageFoldersCta": "फ़ोल्डर चुनें",
-      "setupCta": "फ़ोल्डर चुनें"
+      "setupCta": "फ़ोल्डर चुनें",
+      "readyBody_one": "1 फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक है।",
+      "readyBody_other": "{{count}} फ़ोल्डर सीधे आपके निजी चैनल के साथ सिंक हैं।"
     },
     "recent": {
       "title": "हाल ही में",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "स्टोरेज",
       "barLabel": "फ़ाइल प्रकार के अनुसार स्टोरेज विभाजन",
-      "fileCount": "{{count}} फ़ाइलें · असीमित Telegram क्लाउड",
       "details": "विवरण",
       "videos": "वीडियो",
       "photos": "फ़ोटो",
       "documents": "दस्तावेज़",
       "audio": "ऑडियो",
-      "other": "अन्य"
+      "other": "अन्य",
+      "fileCount_one": "1 फ़ाइल · असीमित Telegram क्लाउड",
+      "fileCount_other": "{{count}} फ़ाइलें · असीमित Telegram क्लाउड"
     },
     "folders": {
       "title": "फ़ोल्डर",
-      "itemCount": "{{count}} आइटम"
-    }
+      "itemCount_one": "1 आइटम",
+      "itemCount_other": "{{count}} आइटम"
+    },
+    "offlineCount": "{{count}} ऑफ़लाइन"
   },
   "gallery": {
     "title": "गैलरी",
     "filterLabel": "गैलरी फ़िल्टर",
-    "itemCount": "{{count}} आइटम",
-    "albumCount": "{{count}} एल्बम",
     "smartAlbum": "स्मार्ट",
     "backToAlbums": "एल्बम पर वापस जाएं",
     "compactGrid": "कॉम्पैक्ट ग्रिड पर जाएं",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "वीडियो",
       "screenshots": "स्क्रीनशॉट"
-    }
+    },
+    "itemCount_one": "1 आइटम",
+    "itemCount_other": "{{count}} आइटम",
+    "albumCount_one": "1 एल्बम",
+    "albumCount_other": "{{count}} एल्बम"
   },
   "header": {
     "switchToLight": "लाइट थीम पर स्विच करें",

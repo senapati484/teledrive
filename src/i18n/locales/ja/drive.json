@@ -17,7 +17,8 @@
     "home": "ホーム",
     "filesShort": "ファイル",
     "gallery": "ギャラリー",
-    "mobileNavLabel": "メインナビゲーション"
+    "mobileNavLabel": "メインナビゲーション",
+    "offlineShort": "オフライン"
   },
   "home": {
     "title": "ホーム",
@@ -34,13 +35,14 @@
       "attentionTitle": "バックアップの確認が必要です",
       "attentionBody": "一部のファイルをアップロードできませんでした。バックアップ設定を確認してください。",
       "readyTitle": "バックアップ済み",
-      "readyBody": "{{count}} 個のフォルダがプライベートチャンネルに同期されています。",
       "setupTitle": "フォルダを保護",
       "setupBody": "プライベート Telegram チャンネルに安全にミラーリングするフォルダを選択してください。",
       "manageCta": "バックアップを表示",
       "reviewCta": "バックアップを確認",
       "manageFoldersCta": "フォルダを選択",
-      "setupCta": "フォルダを選択"
+      "setupCta": "フォルダを選択",
+      "readyBody_one": "1 個のフォルダがプライベートチャンネルに同期されています。",
+      "readyBody_other": "{{count}} 個のフォルダがプライベートチャンネルに同期されています。"
     },
     "recent": {
       "title": "最近",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "ストレージ",
       "barLabel": "ファイル種類別のストレージ内訳",
-      "fileCount": "{{count}} 個のファイル · 無制限 Telegram クラウド",
       "details": "詳細",
       "videos": "動画",
       "photos": "写真",
       "documents": "ドキュメント",
       "audio": "オーディオ",
-      "other": "その他"
+      "other": "その他",
+      "fileCount_one": "1 個のファイル · 無制限 Telegram クラウド",
+      "fileCount_other": "{{count}} 個のファイル · 無制限 Telegram クラウド"
     },
     "folders": {
       "title": "フォルダ",
-      "itemCount": "{{count}} 個のアイテム"
-    }
+      "itemCount_one": "1 個のアイテム",
+      "itemCount_other": "{{count}} 個のアイテム"
+    },
+    "offlineCount": "オフライン {{count}} 件"
   },
   "gallery": {
     "title": "ギャラリー",
     "filterLabel": "ギャラリーフィルター",
-    "itemCount": "{{count}} 個のアイテム",
-    "albumCount": "{{count}} 個のアルバム",
     "smartAlbum": "スマート",
     "backToAlbums": "アルバムに戻る",
     "compactGrid": "コンパクトグリッドに切替",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "動画",
       "screenshots": "スクリーンショット"
-    }
+    },
+    "itemCount_one": "1 個のアイテム",
+    "itemCount_other": "{{count}} 個のアイテム",
+    "albumCount_one": "1 個のアルバム",
+    "albumCount_other": "{{count}} 個のアルバム"
   },
   "header": {
     "switchToLight": "ライトテーマに切り替える",

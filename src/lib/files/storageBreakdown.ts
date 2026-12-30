@@ -108,20 +108,20 @@ export function computeStorageBreakdown(files: TeleFile[]): StorageBreakdown {
     targetPath: string;
   }> = [
     {
-      key: "videos",
-      labelKey: "home.storage.videos",
-      fallbackLabel: "Videos",
-      colorClass: "bg-[#7c3aed] dark:bg-[#b69df8]",
-      dotClass: "bg-[#7c3aed] dark:bg-[#b69df8]",
-      targetPath: "/drive/gallery?tab=videos",
-    },
-    {
       key: "photos",
       labelKey: "home.storage.photos",
       fallbackLabel: "Photos",
-      colorClass: "bg-[#0b57d0] dark:bg-[#8ab4f8]",
-      dotClass: "bg-[#0b57d0] dark:bg-[#8ab4f8]",
+      colorClass: "bg-[#0b57d0] dark:bg-[#a8c7fa]",
+      dotClass: "bg-[#0b57d0] dark:bg-[#a8c7fa]",
       targetPath: "/drive/gallery?tab=photos",
+    },
+    {
+      key: "videos",
+      labelKey: "home.storage.videos",
+      fallbackLabel: "Videos",
+      colorClass: "bg-[#a142f4] dark:bg-[#d7aefb]",
+      dotClass: "bg-[#a142f4] dark:bg-[#d7aefb]",
+      targetPath: "/drive/gallery?tab=videos",
     },
     {
       key: "documents",
@@ -135,16 +135,16 @@ export function computeStorageBreakdown(files: TeleFile[]): StorageBreakdown {
       key: "audio",
       labelKey: "home.storage.audio",
       fallbackLabel: "Audio",
-      colorClass: "bg-[#d97706] dark:bg-[#fdd663]",
-      dotClass: "bg-[#d97706] dark:bg-[#fdd663]",
+      colorClass: "bg-[#f9ab00] dark:bg-[#fdd663]",
+      dotClass: "bg-[#f9ab00] dark:bg-[#fdd663]",
       targetPath: "/drive/my-drive",
     },
     {
       key: "other",
       labelKey: "home.storage.other",
       fallbackLabel: "Other",
-      colorClass: "bg-[#64748b] dark:bg-[#8e918f]",
-      dotClass: "bg-[#64748b] dark:bg-[#8e918f]",
+      colorClass: "bg-[#444746] dark:bg-[#8e918f]",
+      dotClass: "bg-[#444746] dark:bg-[#8e918f]",
       targetPath: "/drive/my-drive",
     },
   ];

@@ -17,7 +17,8 @@
     "home": "首頁",
     "filesShort": "檔案",
     "gallery": "相簿",
-    "mobileNavLabel": "主導覽"
+    "mobileNavLabel": "主導覽",
+    "offlineShort": "離線"
   },
   "home": {
     "title": "首頁",
@@ -34,13 +35,14 @@
       "attentionTitle": "備份需要處理",
       "attentionBody": "部分檔案無法上傳，請檢查您的備份設定。",
       "readyTitle": "已備份",
-      "readyBody": "{{count}} 個資料夾已直接同步到您的私密頻道。",
       "setupTitle": "保護您的資料夾",
       "setupBody": "選擇要安全鏡像至 Telegram 私密頻道的資料夾。",
       "manageCta": "檢視備份",
       "reviewCta": "檢查備份",
       "manageFoldersCta": "選擇資料夾",
-      "setupCta": "選擇資料夾"
+      "setupCta": "選擇資料夾",
+      "readyBody_one": "1 個資料夾已直接同步到您的私密頻道。",
+      "readyBody_other": "{{count}} 個資料夾已直接同步到您的私密頻道。"
     },
     "recent": {
       "title": "最近",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "儲存空間",
       "barLabel": "依檔案類型劃分的儲存空間",
-      "fileCount": "{{count}} 個檔案 · Telegram 無限雲端",
       "details": "詳細資訊",
       "videos": "影片",
       "photos": "相片",
       "documents": "文件",
       "audio": "音訊",
-      "other": "其他"
+      "other": "其他",
+      "fileCount_one": "1 個檔案 · Telegram 無限雲端",
+      "fileCount_other": "{{count}} 個檔案 · Telegram 無限雲端"
     },
     "folders": {
       "title": "資料夾",
-      "itemCount": "{{count}} 項"
-    }
+      "itemCount_one": "1 項",
+      "itemCount_other": "{{count}} 項"
+    },
+    "offlineCount": "{{count}} 項離線"
   },
   "gallery": {
     "title": "相簿",
     "filterLabel": "相簿篩選",
-    "itemCount": "{{count}} 項",
-    "albumCount": "{{count}} 本相簿",
     "smartAlbum": "智慧",
     "backToAlbums": "返回相簿",
     "compactGrid": "切換為緊湊網格",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "影片",
       "screenshots": "螢幕截圖"
-    }
+    },
+    "itemCount_one": "1 項",
+    "itemCount_other": "{{count}} 項",
+    "albumCount_one": "1 本相簿",
+    "albumCount_other": "{{count}} 本相簿"
   },
   "header": {
     "switchToLight": "切換到淺色主題",

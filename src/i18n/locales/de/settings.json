@@ -25,9 +25,15 @@
     "network": "MTProxy, SOCKS5, Routing",
     "webdav": "Lokales WebDAV-Laufwerk einbinden",
     "appearance": "Design, Dunkelmodus, Layout",
-    "language": "11 integrierte Sprachen",
+    "language": "12 integrierte Sprachen",
     "storage": "Cache, Neuberechnung, Nutzung",
     "about": "Version, Updates, Lizenz"
+  },
+  "groups": {
+    "accountVault": "Konto & Tresor",
+    "securityNetwork": "Sicherheit & Verbindung",
+    "preferences": "Einstellungen",
+    "info": "Über"
   },
   "language": {
     "title": "Sprache",

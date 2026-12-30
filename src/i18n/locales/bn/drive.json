@@ -17,7 +17,8 @@
     "home": "হোম",
     "filesShort": "ফাইল",
     "gallery": "গ্যালারি",
-    "mobileNavLabel": "প্রধান নেভিগেশন"
+    "mobileNavLabel": "প্রধান নেভিগেশন",
+    "offlineShort": "অফলাইন"
   },
   "home": {
     "title": "হোম",
@@ -34,13 +35,14 @@
       "attentionTitle": "ব্যাকআপে মনোযোগ প্রয়োজন",
       "attentionBody": "কিছু ফাইল আপলোড করা যায়নি। আপনার ব্যাকআপ সেটিংস দেখুন।",
       "readyTitle": "ব্যাকআপ সম্পন্ন",
-      "readyBody": "{{count}}টি ফোল্ডার সরাসরি আপনার প্রাইভেট চ্যানেলে সিঙ্ক করা আছে।",
       "setupTitle": "আপনার ফোল্ডার সুরক্ষিত রাখুন",
       "setupBody": "আপনার প্রাইভেট Telegram চ্যানেলে নিরাপদে সংরক্ষণের জন্য ফোল্ডার নির্বাচন করুন।",
       "manageCta": "ব্যাকআপ দেখুন",
       "reviewCta": "ব্যাকআপ যাচাই করুন",
       "manageFoldersCta": "ফোল্ডার নির্বাচন করুন",
-      "setupCta": "ফোল্ডার নির্বাচন করুন"
+      "setupCta": "ফোল্ডার নির্বাচন করুন",
+      "readyBody_one": "১টি ফোল্ডার সরাসরি আপনার প্রাইভেট চ্যানেলে সিঙ্ক করা আছে।",
+      "readyBody_other": "{{count}}টি ফোল্ডার সরাসরি আপনার প্রাইভেট চ্যানেলে সিঙ্ক করা আছে।"
     },
     "recent": {
       "title": "সাম্প্রতিক",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "স্টোরেজ",
       "barLabel": "ফাইলের ধরন অনুযায়ী স্টোরেজ বিভাজন",
-      "fileCount": "{{count}}টি ফাইল · আনলিমিটেড Telegram ক্লাউড",
       "details": "বিস্তারিত",
       "videos": "ভিডিও",
       "photos": "ছবি",
       "documents": "ডকুমেন্ট",
       "audio": "অডিও",
-      "other": "অন্যান্য"
+      "other": "অন্যান্য",
+      "fileCount_one": "১টি ফাইল · আনলিমিটেড Telegram ক্লাউড",
+      "fileCount_other": "{{count}}টি ফাইল · আনলিমিটেড Telegram ক্লাউড"
     },
     "folders": {
       "title": "ফোল্ডার",
-      "itemCount": "{{count}}টি আইটেম"
-    }
+      "itemCount_one": "১টি আইটেম",
+      "itemCount_other": "{{count}}টি আইটেম"
+    },
+    "offlineCount": "{{count}}টি অফলাইন"
   },
   "gallery": {
     "title": "গ্যালারি",
     "filterLabel": "গ্যালারি ফিল্টার",
-    "itemCount": "{{count}}টি আইটেম",
-    "albumCount": "{{count}}টি অ্যালবাম",
     "smartAlbum": "স্মার্ট",
     "backToAlbums": "অ্যালবামে ফিরুন",
     "compactGrid": "ছোট গ্রিডে যান",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "ভিডিও",
       "screenshots": "স্ক্রিনশট"
-    }
+    },
+    "itemCount_one": "১টি আইটেম",
+    "itemCount_other": "{{count}}টি আইটেম",
+    "albumCount_one": "১টি অ্যালবাম",
+    "albumCount_other": "{{count}}টি অ্যালবাম"
   },
   "header": {
     "searchPlaceholder": "ড্রাইভে খুঁজুন",

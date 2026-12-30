@@ -25,9 +25,15 @@
     "network": "MTProxy, SOCKS5, रूटिंग",
     "webdav": "लोकल WebDAV ड्राइव माउंट करें",
     "appearance": "थीम, डार्क मोड, लेआउट",
-    "language": "11 अंतर्निहित ऐप भाषाएं",
+    "language": "12 अंतर्निहित ऐप भाषाएं",
     "storage": "कैश, पुनर्गणना, उपयोग",
     "about": "संस्करण, अपडेट, लाइसेंस"
+  },
+  "groups": {
+    "accountVault": "खाता और वॉल्ट",
+    "securityNetwork": "सुरक्षा और कनेक्टिविटी",
+    "preferences": "प्राथमिकताएं",
+    "info": "परिचय"
   },
   "language": {
     "title": "भाषा",

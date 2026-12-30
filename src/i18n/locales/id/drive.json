@@ -17,7 +17,8 @@
     "home": "Beranda",
     "filesShort": "File",
     "gallery": "Galeri",
-    "mobileNavLabel": "Navigasi utama"
+    "mobileNavLabel": "Navigasi utama",
+    "offlineShort": "Offline"
   },
   "home": {
     "title": "Beranda",
@@ -34,13 +35,14 @@
       "attentionTitle": "Pencadangan perlu perhatian",
       "attentionBody": "Beberapa file gagal diunggah. Periksa pengaturan pencadangan Anda.",
       "readyTitle": "Tercadangkan",
-      "readyBody": "{{count}} folder disinkronkan langsung ke channel pribadi Anda.",
       "setupTitle": "Lindungi folder Anda",
       "setupBody": "Pilih folder untuk disimpan dengan aman di channel pribadi Telegram Anda.",
       "manageCta": "Lihat cadangan",
       "reviewCta": "Periksa cadangan",
       "manageFoldersCta": "Pilih folder",
-      "setupCta": "Pilih folder"
+      "setupCta": "Pilih folder",
+      "readyBody_one": "1 folder disinkronkan langsung ke channel pribadi Anda.",
+      "readyBody_other": "{{count}} folder disinkronkan langsung ke channel pribadi Anda."
     },
     "recent": {
       "title": "Terbaru",
@@ -50,24 +52,25 @@
     "storage": {
       "title": "Penyimpanan",
       "barLabel": "Pembagian penyimpanan menurut jenis file",
-      "fileCount": "{{count}} file · Cloud Telegram Tanpa Batas",
       "details": "Detail",
       "videos": "Video",
       "photos": "Foto",
       "documents": "Dokumen",
       "audio": "Audio",
-      "other": "Lainnya"
+      "other": "Lainnya",
+      "fileCount_one": "1 file · Cloud Telegram Tanpa Batas",
+      "fileCount_other": "{{count}} file · Cloud Telegram Tanpa Batas"
     },
     "folders": {
       "title": "Folder",
-      "itemCount": "{{count}} item"
-    }
+      "itemCount_one": "1 item",
+      "itemCount_other": "{{count}} item"
+    },
+    "offlineCount": "{{count}} offline"
   },
   "gallery": {
     "title": "Galeri",
     "filterLabel": "Filter galeri",
-    "itemCount": "{{count}} item",
-    "albumCount": "{{count}} album",
     "smartAlbum": "Pintar",
     "backToAlbums": "Kembali ke album",
     "compactGrid": "Beralih ke kisi ringkas",
@@ -91,7 +94,11 @@
     "albums": {
       "videos": "Video",
       "screenshots": "Tangkapan layar"
-    }
+    },
+    "itemCount_one": "1 item",
+    "itemCount_other": "{{count}} item",
+    "albumCount_one": "1 album",
+    "albumCount_other": "{{count}} album"
   },
   "header": {
     "switchToLight": "Beralih ke Tema Terang",
