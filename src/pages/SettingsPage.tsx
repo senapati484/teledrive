@@ -3,22 +3,22 @@ import { logger } from "@/lib/logger";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
-  ArrowLeft,
-  ChevronRight,
   Cloud,
+  DeviceMobile,
   Eye,
   Globe,
-  HardDrive,
+  HardDrives,
   Info,
-  Languages,
-  Lock,
-  LogOut,
-  Shield,
+  LockKey,
+  ShieldCheck,
+  SignOut,
   SlidersHorizontal,
-  Smartphone,
-  Users,
-} from "lucide-react";
+  Translate,
+  UsersThree,
+  type IconWeight,
+} from "@phosphor-icons/react";
 import { useViewportLayout } from "@/hooks/useIsMobile";
 import { isProxySupported } from "@/lib/telegram/proxy";
 import { isWebdavSupported } from "@/lib/webdav/settings";
@@ -63,7 +63,7 @@ interface SectionItem {
   id: SectionType;
   label: string;
   subtitle: string;
-  icon: typeof Smartphone;
+  icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
   component: React.ComponentType;
 }
 
@@ -117,21 +117,21 @@ export default function SettingsPage() {
           id: "account",
           label: t("nav.account"),
           subtitle: t("navSub.account", "Telegram session, sync, accounts"),
-          icon: Smartphone,
+          icon: DeviceMobile,
           component: TelegramAccountSection,
         },
         {
           id: "backup",
           label: t("nav.backup"),
           subtitle: t("navSub.backup", "Folders, schedule, rules"),
-          icon: Shield,
+          icon: ShieldCheck,
           component: BackupSection,
         },
         {
           id: "people",
           label: t("nav.people", "People (Local)"),
           subtitle: t("navSub.people", "On-device face grouping"),
-          icon: Users,
+          icon: UsersThree,
           component: PeopleSection,
         },
       ],
@@ -144,7 +144,7 @@ export default function SettingsPage() {
           id: "security",
           label: t("nav.security", "Security & App Lock"),
           subtitle: t("navSub.security", "App lock, biometrics, encryption"),
-          icon: Lock,
+          icon: LockKey,
           component: SecuritySection,
         },
         ...(isProxySupported()
@@ -193,14 +193,14 @@ export default function SettingsPage() {
           id: "language",
           label: t("nav.language"),
           subtitle: t("navSub.language", "12 built-in app languages"),
-          icon: Languages,
+          icon: Translate,
           component: LanguageSection,
         },
         {
           id: "storage",
           label: t("nav.storage"),
           subtitle: t("navSub.storage", "Cache, recalculation, usage"),
-          icon: HardDrive,
+          icon: HardDrives,
           component: StorageSection,
         },
       ],
@@ -361,7 +361,10 @@ export default function SettingsPage() {
                                     : "bg-muted text-muted-foreground md:group-hover:text-foreground"
                                 }`}
                               >
-                                <Icon className="h-4.5 w-4.5 shrink-0" />
+                                <Icon
+                                  weight={isSelected && !isMobile ? "fill" : "duotone"}
+                                  className="h-4.5 w-4.5 shrink-0"
+                                />
                               </span>
                               <div className="min-w-0">
                                 <span className="block truncate leading-tight">{sec.label}</span>
@@ -387,7 +390,7 @@ export default function SettingsPage() {
                 onClick={() => setLogoutDialogOpen(true)}
                 className={`flex-1 flex items-center gap-3 px-3.5 ${rowHeightClass} rounded-2xl md:rounded-full text-[13.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/25 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
               >
-                <LogOut className="h-4.5 w-4.5 shrink-0" />
+                <SignOut weight="duotone" className="h-4.5 w-4.5 shrink-0" />
                 <span>{t("logout.button")}</span>
               </button>
               <span className="hidden md:inline-block pr-2.5 text-[11px] font-mono text-muted-foreground/75 tabular-nums shrink-0">
@@ -419,7 +422,7 @@ export default function SettingsPage() {
         <DialogContent className="max-w-sm" showCloseButton={!isLoggingOut}>
           <DialogHeader className="items-center text-center">
             <div className="flex items-center justify-center w-11 h-11 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/60 dark:border-rose-500/20 text-rose-600 dark:text-rose-400 mb-1">
-              <LogOut className="h-5 w-5" />
+              <SignOut weight="duotone" className="h-5 w-5" />
             </div>
             <DialogTitle className="pr-0 text-center">{t("logout.title")}</DialogTitle>
             <DialogDescription className="text-center">{t("logout.description")}</DialogDescription>

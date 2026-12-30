@@ -2,21 +2,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
-  Archive,
   ChevronRight,
-  Clock,
-  CloudCheck,
-  CloudUpload,
-  HardDrive,
-  Images,
   Loader2,
   Pin,
-  Send,
-  ShieldAlert,
-  Star,
-  Trash2,
   Upload,
 } from "lucide-react";
+import {
+  Archive,
+  Clock,
+  CloudArrowUp,
+  CloudCheck,
+  HardDrives,
+  Images,
+  PaperPlaneTilt,
+  ShieldWarning,
+  Star,
+  Trash,
+} from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -220,15 +222,15 @@ export default function HomePage() {
   };
 
   const quickChips = [
-    { label: t("nav.myDrive", "My Drive"), icon: HardDrive, path: "/drive/my-drive", count: null },
+    { label: t("nav.myDrive", "My Drive"), icon: HardDrives, path: "/drive/my-drive", count: null },
     { label: t("nav.gallery", "Gallery"), icon: Images, path: "/drive/gallery", count: null },
     { label: t("nav.starred", "Starred"), icon: Star, path: "/drive/starred", count: starredCount },
     { label: t("nav.recent", "Recent"), icon: Clock, path: "/drive/recent", count: null },
     ...(hasFromTelegram
-      ? [{ label: "From Telegram", icon: Send, path: "/drive/folder/From%20Telegram", count: null }]
+      ? [{ label: "From Telegram", icon: PaperPlaneTilt, path: "/drive/folder/From%20Telegram", count: null }]
       : []),
     { label: t("nav.archived", "Archived"), icon: Archive, path: "/drive/archived", count: null },
-    { label: t("nav.trash", "Trash"), icon: Trash2, path: "/drive/trash", count: trashCount },
+    { label: t("nav.trash", "Trash"), icon: Trash, path: "/drive/trash", count: trashCount },
   ];
 
   const greetingName = displayName?.trim().split(/\s+/)[0];
@@ -255,7 +257,7 @@ export default function HomePage() {
             onClick={() => navigate("/drive/my-drive")}
             className="rounded-full h-9 px-4 text-xs font-medium cursor-pointer"
           >
-            <HardDrive className="h-3.5 w-3.5 mr-1.5" />
+            <HardDrives weight="duotone" className="h-4 w-4 mr-1.5" />
             {t("home.openFiles", "Open files")}
           </Button>
           <Button
@@ -284,7 +286,7 @@ export default function HomePage() {
                   onClick={() => navigate(chip.path)}
                   className="inline-flex items-center gap-2 h-9 px-3.5 rounded-full bg-muted/80 hover:bg-accent/55 border border-border/70 text-[13px] font-medium text-foreground transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                  <Icon weight="duotone" className="h-4 w-4 text-muted-foreground" />
                   <span>{chip.label}</span>
                   {typeof chip.count === "number" && chip.count > 0 && (
                     <span className="text-[11px] text-muted-foreground tabular-nums">
@@ -457,11 +459,11 @@ export default function HomePage() {
                 {backupActive ? (
                   <Loader2 className="h-5 w-5 animate-spin" />
                 ) : backupFailed ? (
-                  <ShieldAlert className="h-5 w-5" />
+                  <ShieldWarning weight="duotone" className="h-5 w-5" />
                 ) : hasBackupFolders ? (
-                  <CloudCheck className="h-5 w-5" />
+                  <CloudCheck weight="duotone" className="h-5 w-5" />
                 ) : (
-                  <CloudUpload className="h-5 w-5" />
+                  <CloudArrowUp weight="duotone" className="h-5 w-5" />
                 )}
               </div>
               <div className="min-w-0 space-y-0.5 flex-1">

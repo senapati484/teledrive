@@ -1,7 +1,7 @@
 import React from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
-import { Cloud, Settings } from "lucide-react";
+import { Cloud, GearSix, type IconWeight } from "@phosphor-icons/react";
 import { NewActionButton } from "./NewActionButton";
 import { SegmentedStorageBar } from "./SegmentedStorageBar";
 import type { StorageBreakdown } from "@/lib/files/storageBreakdown";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 interface DriveSidebarProps {
   navItems: Array<{
     label: string;
-    icon: React.ComponentType<{ className?: string }>;
+    icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
     path: string;
     badge: number | null;
     dropTarget: string | null;
@@ -97,6 +97,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
               )}
             >
               <Icon
+                weight={isActive ? "fill" : "regular"}
                 className={cn(
                   "h-5 w-5 sm:h-4.5 sm:w-4.5 shrink-0",
                   isActive
@@ -127,7 +128,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
                   : "text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#161719]"
               )}
             >
-              <Settings className="h-5 w-5 shrink-0 text-[#444746] dark:text-[#c4c7c5]" />
+              <GearSix weight={location.pathname === "/settings" ? "fill" : "regular"} className="h-5 w-5 shrink-0 text-[#444746] dark:text-[#c4c7c5]" />
               <span className="flex-1 truncate">{t("nav.settings") ?? "Settings"}</span>
             </Link>
           </div>
@@ -137,7 +138,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
       {/* Storage panel: Google Drive Cloud Storage meter */}
       <div className="px-4 pb-[max(var(--safe-area-bottom,0px),20px)] pt-3.5 space-y-2.5 select-none border-t border-slate-200/50 dark:border-white/[0.06]">
         <div className="flex items-center gap-2 text-xs font-semibold text-[#444746] dark:text-[#c4c7c5]">
-          <Cloud className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa]" />
+          <Cloud weight="duotone" className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa]" />
           <span>{t("sidebar.storage")}</span>
         </div>
 

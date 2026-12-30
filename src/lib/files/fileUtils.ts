@@ -161,6 +161,12 @@ export function getFileIconType(fileName: string, mime: string): FileIconType {
     ARCHIVE_EXTS.has(ext)
   ) return "archive";
 
+  // Word / rich text documents before `xml` check (`.docx` MIME contains "openxmlformats")
+  if (
+    m.includes("wordprocessingml") || m.includes("msword") ||
+    ["doc", "docx", "rtf", "odt", "pages"].includes(ext)
+  ) return "document";
+
   // Code files — large set handled by CODE_EXTS
   if (
     m.includes("javascript") || m.includes("typescript") || m.includes("json") ||

@@ -1,17 +1,17 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import {
-  FolderOpen,
-  Folder,
-  Star,
-  FileCheck,
-  Trash2,
   Archive,
-  Shield,
-  Upload,
-  FolderUp,
+  ClockCounterClockwise,
+  Folder,
+  FolderOpen,
   FolderPlus,
-} from "lucide-react";
+  FolderSimplePlus,
+  ShieldCheck,
+  Star,
+  Trash,
+  UploadSimple,
+} from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 
 export interface EmptyStateProps {
@@ -44,11 +44,11 @@ export const EmptyState = React.memo(function EmptyState({
   } else if (mode === "recent") {
     title = t("browser.emptyState.recent.title");
     subtitle = t("browser.emptyState.recent.subtitle");
-    Icon = FileCheck;
+    Icon = ClockCounterClockwise;
   } else if (mode === "trash") {
     title = t("browser.emptyState.trash.title");
     subtitle = t("browser.emptyState.trash.subtitle");
-    Icon = Trash2;
+    Icon = Trash;
   } else if (mode === "archived") {
     title = t("browser.emptyState.archived.title");
     subtitle = t("browser.emptyState.archived.subtitle");
@@ -60,7 +60,7 @@ export const EmptyState = React.memo(function EmptyState({
   } else if (mode === "backups") {
     title = t("browser.emptyState.backups.title");
     subtitle = t("browser.emptyState.backups.subtitle");
-    Icon = Shield;
+    Icon = ShieldCheck;
   } else if (folderPath !== "/") {
     title = t("browser.emptyState.folder.title");
     subtitle = t("browser.emptyState.folder.subtitle");
@@ -70,7 +70,7 @@ export const EmptyState = React.memo(function EmptyState({
   return (
     <div className="flex-1 flex flex-col items-center justify-center py-16 px-4 text-center max-w-md mx-auto select-none animate-slide-up-fade">
       <div className="mb-4 h-14 w-14 rounded-2xl bg-secondary border border-border/80 flex items-center justify-center text-primary">
-        <Icon className="h-7 w-7 stroke-[1.5]" />
+        <Icon weight="duotone" className="h-7 w-7" />
       </div>
 
       <h2 className="text-base font-semibold text-foreground mb-1 tracking-tight">
@@ -86,9 +86,9 @@ export const EmptyState = React.memo(function EmptyState({
           {onUploadFiles && (
             <Button
               onClick={onUploadFiles}
-              className="w-full sm:w-auto rounded-full font-semibold px-5 h-10 text-xs shadow-xs cursor-pointer transition-all"
+              className="w-full sm:w-auto rounded-full font-semibold px-5 h-10 text-xs shadow-xs cursor-pointer transition-colors"
             >
-              <Upload className="mr-1.5 h-3.5 w-3.5" />
+              <UploadSimple weight="bold" className="mr-1.5 h-3.5 w-3.5" />
               {t("browser.emptyState.uploadFiles")}
             </Button>
           )}
@@ -98,9 +98,9 @@ export const EmptyState = React.memo(function EmptyState({
                 <Button
                   variant="outline"
                   onClick={onUploadFolder}
-                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-all whitespace-nowrap"
+                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <FolderUp className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                  <FolderPlus weight="duotone" className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                   {t("browser.emptyState.uploadFolder", "Upload Folder")}
                 </Button>
               )}
@@ -108,9 +108,9 @@ export const EmptyState = React.memo(function EmptyState({
                 <Button
                   variant="outline"
                   onClick={onCreateFolder}
-                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-all whitespace-nowrap"
+                  className="flex-1 sm:flex-initial rounded-full font-medium px-4 h-10 text-xs border-border bg-card text-foreground hover:bg-muted cursor-pointer transition-colors whitespace-nowrap"
                 >
-                  <FolderPlus className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                  <FolderSimplePlus weight="duotone" className="mr-1.5 h-3.5 w-3.5 shrink-0" />
                   {t("browser.emptyState.newFolder")}
                 </Button>
               )}
