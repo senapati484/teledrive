@@ -321,11 +321,20 @@
       "ownerBadge": "Pemilik",
       "adminBadge": "Admin",
       "switchedToast": "Channel diganti dan file disinkronkan.",
-      "switchFailed": "Tidak dapat mengganti channel."
+      "switchFailed": "Tidak dapat mengganti channel.",
+      "retry": "Coba lagi",
+      "loadFailed": "Tidak dapat memuat channel Telegram Anda. Tempel ID atau tautan di atas.",
+      "emptyList": "Tidak ada channel admin yang memenuhi syarat. Tempel tautan, @username, atau ID -100 di atas."
     },
     "sync": {
       "importTelegramTitle": "Tampilkan file yang diunggah via Telegram",
-      "importTelegramDescription": "Otomatis mengimpor file, video, dan foto yang dikirim langsung ke saluran penyimpanan Anda dari Telegram ke folder From Telegram."
+      "importTelegramDescription": "Otomatis mengimpor file, video, dan foto yang dikirim langsung ke saluran penyimpanan Anda dari Telegram ke folder From Telegram.",
+      "justNow": "baru saja",
+      "minutesAgo": "{{count}} mnt lalu",
+      "lastSynced": "Terakhir diperiksa {{time}}",
+      "manualHint": "Polling otomatis dijeda. Gunakan Sinkronkan sekarang untuk mengambil perubahan.",
+      "importEnabledToast": "Impor otomatis Telegram aktif — memeriksa file baru.",
+      "importPausedToast": "Impor otomatis dari Telegram dijeda."
     }
   },
   "about": {

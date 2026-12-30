@@ -8,12 +8,15 @@ interface SegmentedStorageBarProps {
   breakdown: StorageBreakdown;
   /** "full" shows interactive clickable segments + legend; "compact" renders a thin sidebar bar. */
   variant?: "full" | "compact";
+  /** "rail" collapses to 1 column at lg+ (Home sidebar rail); "wide" stays 2 columns on sm+. */
+  legendLayout?: "rail" | "wide";
   className?: string;
 }
 
 export function SegmentedStorageBar({
   breakdown,
   variant = "full",
+  legendLayout = "rail",
   className,
 }: SegmentedStorageBarProps) {
   const navigate = useNavigate();
@@ -75,7 +78,12 @@ export function SegmentedStorageBar({
       </div>
 
       {/* Category legend rows */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-x-6 gap-y-0.5">
+      <div
+        className={cn(
+          "grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-0.5",
+          legendLayout === "rail" && "lg:grid-cols-1"
+        )}
+      >
         {(activeSegments.length > 0 ? activeSegments : breakdown.segments.slice(0, 4)).map((seg) => (
           <button
             key={seg.key}

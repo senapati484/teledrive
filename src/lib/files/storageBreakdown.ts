@@ -76,7 +76,7 @@ export function computeStorageBreakdown(files: TeleFile[]): StorageBreakdown {
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     if (file.trashed || isFolderFile(file)) continue;
-    const size = Math.max(0, Number(file.size) || 0);
+    const size = Math.max(0, Number(file.enc?.plainSize ?? file.size) || 0);
     totalBytes += size;
     totalFiles += 1;
 

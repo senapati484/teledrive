@@ -321,11 +321,20 @@
       "ownerBadge": "मालिक",
       "adminBadge": "एडमिन",
       "switchedToast": "स्टोरेज चैनल बदला गया और फ़ाइलें सिंक हो गईं।",
-      "switchFailed": "स्टोरेज चैनल नहीं बदला जा सका।"
+      "switchFailed": "स्टोरेज चैनल नहीं बदला जा सका।",
+      "retry": "पुनः प्रयास करें",
+      "loadFailed": "आपके Telegram चैनल लोड नहीं हो सके। ऊपर आईडी या लिंक पेस्ट करें।",
+      "emptyList": "कोई उपयुक्त एडमिन चैनल नहीं मिला। ऊपर लिंक, @username या -100 आईडी पेस्ट करें।"
     },
     "sync": {
       "importTelegramTitle": "Telegram से अपलोड की गई फ़ाइलें दिखाएं",
-      "importTelegramDescription": "Telegram से सीधे आपके स्टोरेज चैनल में भेजी गई फ़ाइलों, वीडियो और फ़ोटो को अपने-आप From Telegram फ़ोल्डर में इम्पोर्ट करें।"
+      "importTelegramDescription": "Telegram से सीधे आपके स्टोरेज चैनल में भेजी गई फ़ाइलों, वीडियो और फ़ोटो को अपने-आप From Telegram फ़ोल्डर में इम्पोर्ट करें।",
+      "justNow": "अभी-अभी",
+      "minutesAgo": "{{count}} मि. पहले",
+      "lastSynced": "अंतिम जांच: {{time}}",
+      "manualHint": "स्वचालित जांच रुकी हुई है। अन्य डिवाइस के बदलाव लाने के लिए अभी सिंक करें।",
+      "importEnabledToast": "स्वचालित Telegram आयात चालू — नई फ़ाइलें देखी जा रही हैं।",
+      "importPausedToast": "Telegram से स्वचालित आयात रोका गया।"
     }
   },
   "about": {

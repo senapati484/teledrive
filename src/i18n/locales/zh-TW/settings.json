@@ -285,11 +285,20 @@
       "ownerBadge": "擁有者",
       "adminBadge": "管理員",
       "switchedToast": "已切換儲存頻道並同步檔案。",
-      "switchFailed": "無法切換儲存頻道。"
+      "switchFailed": "無法切換儲存頻道。",
+      "retry": "重試",
+      "loadFailed": "無法載入您的 Telegram 頻道。請在上方貼上 ID 或連結。",
+      "emptyList": "找不到符合條件的管理頻道。請在上方貼上頻道連結、@username 或 -100 ID。"
     },
     "sync": {
       "importTelegramTitle": "顯示透過 Telegram 上傳的檔案",
-      "importTelegramDescription": "自動將從 Telegram 直接傳送到儲存頻道的檔案、影片與相片匯入到 From Telegram 資料夾。"
+      "importTelegramDescription": "自動將從 Telegram 直接傳送到儲存頻道的檔案、影片與相片匯入到 From Telegram 資料夾。",
+      "justNow": "剛剛",
+      "minutesAgo": "{{count}} 分鐘前",
+      "lastSynced": "上次檢查：{{time}}",
+      "manualHint": "自動輪詢已暫停，請使用「立即同步」取得其他裝置的變更。",
+      "importEnabledToast": "已啟用 Telegram 自動匯入 — 正在檢查新檔案。",
+      "importPausedToast": "已暫停從 Telegram 自動匯入。"
     }
   },
   "about": {

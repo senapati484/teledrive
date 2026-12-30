@@ -285,11 +285,20 @@
       "ownerBadge": "创建者",
       "adminBadge": "管理员",
       "switchedToast": "已切换存储频道并同步文件。",
-      "switchFailed": "无法切换存储频道。"
+      "switchFailed": "无法切换存储频道。",
+      "retry": "重试",
+      "loadFailed": "无法加载您的 Telegram 频道。请在上方粘贴 ID 或链接。",
+      "emptyList": "未找到符合条件的管理频道。请在上方粘贴频道链接、@username 或 -100 ID。"
     },
     "sync": {
       "importTelegramTitle": "显示通过 Telegram 上传的文件",
-      "importTelegramDescription": "自动将从 Telegram 直接发送到存储频道的文件、视频和照片导入到 From Telegram 文件夹。"
+      "importTelegramDescription": "自动将从 Telegram 直接发送到存储频道的文件、视频和照片导入到 From Telegram 文件夹。",
+      "justNow": "刚刚",
+      "minutesAgo": "{{count}} 分钟前",
+      "lastSynced": "上次检查：{{time}}",
+      "manualHint": "自动轮询已暂停，请点击“立即同步”拉取其他设备的更改。",
+      "importEnabledToast": "已启用 Telegram 自动导入 — 正在检查新文件。",
+      "importPausedToast": "已暂停从 Telegram 自动导入。"
     }
   },
   "about": {

@@ -285,11 +285,20 @@
       "ownerBadge": "オーナー",
       "adminBadge": "管理者",
       "switchedToast": "ストレージチャンネルを切り替え、ファイルを同期しました。",
-      "switchFailed": "ストレージチャンネルを切り替えられませんでした。"
+      "switchFailed": "ストレージチャンネルを切り替えられませんでした。",
+      "retry": "再試行",
+      "loadFailed": "Telegram チャンネルを読み込めませんでした。上で ID またはリンクを貼り付けてください。",
+      "emptyList": "対象の管理チャンネルが見つかりません。上でリンク、@username、または -100 ID を貼り付けてください。"
     },
     "sync": {
       "importTelegramTitle": "Telegram 経由でアップロードされたファイルを表示",
-      "importTelegramDescription": "Telegram からストレージチャンネルへ直接送信されたファイル・動画・写真を自動で From Telegram フォルダに取り込みます。"
+      "importTelegramDescription": "Telegram からストレージチャンネルへ直接送信されたファイル・動画・写真を自動で From Telegram フォルダに取り込みます。",
+      "justNow": "たった今",
+      "minutesAgo": "{{count}}分前",
+      "lastSynced": "最終確認: {{time}}",
+      "manualHint": "自動同期は一時停止中です。「今すぐ同期」で他の端末の変更を取得できます。",
+      "importEnabledToast": "Telegram からの自動インポートを有効にしました。確認中…",
+      "importPausedToast": "Telegram からの自動インポートを一時停止しました。"
     }
   },
   "about": {
