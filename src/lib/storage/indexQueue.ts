@@ -743,6 +743,15 @@ class ChannelQueue {
               this.updateStoreState();
               continue;
             }
+            const errMsg = err instanceof Error ? err.message : String(err ?? "");
+            if (
+              errMsg.includes("Could not find a matching Constructor ID") ||
+              errMsg.includes("1979759059")
+            ) {
+              void import("../telegram/client")
+                .then((m) => m.reassertGramJsLayer?.())
+                .catch(() => {});
+            }
             this.retryingEntry = entry;
             this.scheduleRetry(err);
             return;

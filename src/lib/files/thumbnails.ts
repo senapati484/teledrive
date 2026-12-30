@@ -1,5 +1,12 @@
 import { loadPdfJs } from "./pdfjsLoader";
-import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import { logger } from "../logger";
+import {
+  getActiveNativeCredentials,
+  getClient,
+  isTlLayerMismatchError,
+  reassertGramJsLayer,
+} from "../telegram/client";
+import { useFileStore } from "../../stores/fileStore";
 import {
   fetchThumbnailsNative,
   getMtprotoBackendMode,
@@ -26,12 +33,38 @@ export const NATIVE_QUICKLOOK_THUMB_MAX_BYTES = 25 * 1024 * 1024;
 export const UPLOAD_THUMB_MAX_BYTES = 40 * 1024 * 1024;
 
 const THUMB_BATCH_SIZE = 20;
-const LEGACY_THUMB_CONCURRENCY =
-  typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-    ? 2
-    : 3;
+// Keep full-file fallback downloads strictly sequential (1 at a time) so background
+// thumbnails use minimal RAM and never starve index saves or user uploads.
+const LEGACY_THUMB_CONCURRENCY = 1;
 const TRANSIENT_RETRY_BACKOFF_MS = 15_000;
 const UNSUPPORTED_RETRY_BACKOFF_MS = 5 * 60_000;
+const THUMB_ERROR_LOG_INTERVAL_MS = 10_000;
+let lastThumbErrorLogAt = 0;
+
+function warnThumbOnce(label: string, err: unknown): void {
+  const now = Date.now();
+  if (now - lastThumbErrorLogAt < THUMB_ERROR_LOG_INTERVAL_MS) return;
+  lastThumbErrorLogAt = now;
+  logger.warn(`[thumbnails] ${label}:`, err);
+}
+
+/** Yields briefly while the index queue is saving or an upload is actively transferring. */
+async function yieldIfMtprotoBusy(isCancelled: () => boolean): Promise<boolean> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (isCancelled()) return false;
+    try {
+      const state = useFileStore.getState?.();
+      const indexSaving = state?.indexQueueState === "saving";
+      const uploading = Boolean(state?.uploadQueue?.some((u) => u.status === "uploading"));
+      if (!indexSaving && !uploading) return true;
+    } catch {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return !isCancelled();
+}
 
 const NATIVE_QUICKLOOK_THUMB_EXTS = new Set([
   "docx",
@@ -757,18 +790,40 @@ function drainLegacyQueue(): void {
 async function resolveFromLocalDiskCache(file: TeleFile): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   try {
+    const destThumbName = thumbnailCacheFilename(file.channelId, file.messageId);
     const thumbPath = await invoke<string | null>("check_preview_cache", {
-      fileName: thumbnailCacheFilename(file.channelId, file.messageId),
+      fileName: destThumbName,
     });
     if (thumbPath) {
       return convertFileSrc(thumbPath);
     }
 
-    // Do NOT return full-resolution preview files (up to 15 MB / ~96 MB RGBA)
-    // directly into tiny grid tiles. If a full preview is cached locally, leave
-    // it for the thumbnail pipeline to generate/store a compact 320px thumb_*.jpg.
-  } catch {
-    // Ignore local cache lookup errors cleanly
+    // Reuse an already-downloaded full preview or offline copy locally (0 network bytes).
+    if (isMacTauriRuntime() && isNativeMacThumbCandidate(file)) {
+      const safeName = file.name.replace(/[/\\?%*:|"<>]/g, "_").trim() || "file.bin";
+      let localSourcePath = await invoke<string | null>("check_preview_cache", {
+        fileName: `${file.id}_${safeName}`,
+      }).catch(() => null);
+      if (!localSourcePath && file.offline) {
+        const offlineMod = await import("../storage/offlineStorage").catch(() => null);
+        if (offlineMod && (await offlineMod.isCachedOffline(file.id).catch(() => false))) {
+          localSourcePath = await offlineMod.getOfflineFilePath(file.id).catch(() => null);
+        }
+      }
+      if (localSourcePath) {
+        const convertedPath = await invoke<string | null>("convert_image_for_preview", {
+          sourcePath: localSourcePath,
+          maxDimension: THUMB_MAX_DIMENSION,
+          destFileName: destThumbName,
+          deleteSource: false,
+        }).catch(() => null);
+        if (convertedPath) {
+          return convertFileSrc(convertedPath);
+        }
+      }
+    }
+  } catch (err) {
+    warnThumbOnce("local cache lookup failed", err);
   }
   return null;
 }
@@ -919,9 +974,15 @@ export function requestFileThumbnails(
             messages = await client.getMessages(peer, {
               ids: slice.map((f) => f.messageId),
             });
-          } catch {
+          } catch (err) {
+            if (isTlLayerMismatchError(err)) {
+              void reassertGramJsLayer();
+            }
+            warnThumbOnce("getMessages batch failed", err);
             for (const f of slice) {
-              inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
+              const fk = thumbCacheKey(f.channelId, f.messageId);
+              markThumbRetryBackoff(fk, TRANSIENT_RETRY_BACKOFF_MS);
+              inflightThumbKeys.delete(fk);
             }
             continue;
           }
@@ -1008,6 +1069,11 @@ export function requestFileThumbnails(
                     inflightThumbKeys.delete(key);
                     return;
                   }
+                  const canProceed = await yieldIfMtprotoBusy(() => cancelled);
+                  if (!canProceed) {
+                    inflightThumbKeys.delete(key);
+                    return;
+                  }
                   activeThumbKeys.add(key);
                   try {
                     const raw = await client.downloadMedia(msg, {});
@@ -1084,7 +1150,11 @@ export function requestFileThumbnails(
                       }
                     }
                     markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
-                  } catch {
+                  } catch (err) {
+                    if (isTlLayerMismatchError(err)) {
+                      void reassertGramJsLayer();
+                    }
+                    warnThumbOnce(`legacy thumb failed for ${file.name}`, err);
                     markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
                   } finally {
                     activeThumbKeys.delete(key);

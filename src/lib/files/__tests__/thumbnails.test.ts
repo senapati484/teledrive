@@ -8,6 +8,7 @@ const {
   getInputEntityMock,
   getMessagesMock,
   downloadMediaMock,
+  reassertGramJsLayerMock,
 } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
   convertFileSrcMock: vi.fn((p: string) => `asset://localhost${p}`),
@@ -16,6 +17,7 @@ const {
   getInputEntityMock: vi.fn(),
   getMessagesMock: vi.fn(),
   downloadMediaMock: vi.fn(),
+  reassertGramJsLayerMock: vi.fn(async () => true),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -30,6 +32,11 @@ vi.mock("../../storage/downloadStreamWriter", () => ({
 
 vi.mock("../../telegram/client", () => ({
   getActiveNativeCredentials: () => null,
+  isTlLayerMismatchError: (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err ?? "");
+    return msg.includes("Could not find a matching Constructor ID") || msg.includes("1979759059");
+  },
+  reassertGramJsLayer: reassertGramJsLayerMock,
   getClient: () => ({
     connected: true,
     connect: vi.fn(),
@@ -69,6 +76,7 @@ beforeEach(() => {
   getInputEntityMock.mockReset();
   getMessagesMock.mockReset();
   downloadMediaMock.mockReset();
+  reassertGramJsLayerMock.mockReset().mockResolvedValue(true);
   delete (globalThis as any).window;
   vi.unstubAllGlobals();
 });
@@ -411,6 +419,89 @@ describe("thumbnail eligibility and caching", () => {
     // Must remain undefined (not cached null) so retry after backoff succeeds.
     expect(getCachedThumbnailUrl({ channelId: "-100", messageId: 601 })).toBeUndefined();
     expect(onResolved).not.toHaveBeenCalled();
+  });
+
+  it("reuses already-cached full preview files locally without hitting Telegram", async () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 Macintosh" });
+    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
+    invokeMock.mockImplementation(async (cmd: string, args: any) => {
+      if (cmd === "cleanup_preview_cache") return undefined;
+      if (cmd === "check_preview_cache") {
+        if (args.fileName === "thumb_-100_701.jpg") return null;
+        if (args.fileName === "heic-701_IMG_0208.HEIC") {
+          return "/app/cache/heic-701_IMG_0208.HEIC";
+        }
+      }
+      if (cmd === "convert_image_for_preview") {
+        expect(args.sourcePath).toBe("/app/cache/heic-701_IMG_0208.HEIC");
+        expect(args.destFileName).toBe("thumb_-100_701.jpg");
+        expect(args.deleteSource).toBe(false);
+        return "/app/cache/thumb_-100_701.jpg";
+      }
+      return null;
+    });
+
+    const onResolved = vi.fn();
+    requestFileThumbnails(
+      [
+        {
+          id: "heic-701",
+          name: "IMG_0208.HEIC",
+          mime: "image/heic",
+          size: 2_590_000,
+          channelId: "-100",
+          messageId: 701,
+          folderPath: "/Photos",
+          uploadedAt: Date.now(),
+          trashed: false,
+          starred: false,
+        } as any,
+      ],
+      onResolved
+    );
+
+    await vi.waitFor(() => {
+      expect(onResolved).toHaveBeenCalledWith(
+        "heic-701",
+        "asset://localhost/app/cache/thumb_-100_701.jpg"
+      );
+    });
+    expect(getInputEntityMock).not.toHaveBeenCalled();
+    expect(getMessagesMock).not.toHaveBeenCalled();
+    expect(downloadMediaMock).not.toHaveBeenCalled();
+  });
+
+  it("re-asserts GramJS TL layer and avoids null-poisoning when getMessages hits Layer 233 mismatch", async () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mozilla/5.0 Macintosh" });
+    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+
+    invokeMock.mockResolvedValue(null);
+    getInputEntityMock.mockResolvedValue({ channelId: "100", accessHash: "1" });
+    getMessagesMock.mockRejectedValueOnce(
+      new Error("Could not find a matching Constructor ID for the TLObject ... ID 1979759059")
+    );
+
+    requestFileThumbnails(
+      [
+        {
+          id: "heic-801",
+          name: "IMG_0161.HEIC",
+          mime: "image/heic",
+          size: 1_150_000,
+          channelId: "-100",
+          messageId: 801,
+          folderPath: "/Photos",
+          uploadedAt: Date.now(),
+          trashed: false,
+          starred: false,
+        } as any,
+      ],
+      vi.fn()
+    );
+
+    await vi.waitFor(() => expect(reassertGramJsLayerMock).toHaveBeenCalledTimes(1));
+    expect(getCachedThumbnailUrl({ channelId: "-100", messageId: 801 })).toBeUndefined();
   });
 });
 

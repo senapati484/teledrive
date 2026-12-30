@@ -13,6 +13,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 import {
   downloadPrefixNative,
   getMtprotoBackendMode,
+  HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH,
   isNativeMtprotoAvailable,
   setMtprotoBackendMode,
 } from "../nativeBackend";
@@ -27,6 +28,23 @@ describe("nativeBackend", () => {
     expect(getMtprotoBackendMode()).toBe("gramjs");
     setMtprotoBackendMode("rust"); // no-op without localStorage
     expect(getMtprotoBackendMode()).toBe("gramjs");
+  });
+
+  it("blocks unsafe hybrid rust mode while GramJS shares the auth_key", () => {
+    const store = new Map<string, string>([["teledrive_mtproto_backend", "rust"]]);
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+
+    expect(HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH).toBe(true);
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+    expect(store.has("teledrive_mtproto_backend")).toBe(false);
+
+    setMtprotoBackendMode("rust");
+    expect(store.has("teledrive_mtproto_backend")).toBe(false);
+    vi.unstubAllGlobals();
   });
 
   it("probes availability safely outside Tauri and converts binary responses", async () => {

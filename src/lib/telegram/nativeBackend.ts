@@ -13,9 +13,25 @@ export type MtprotoBackendMode = "gramjs" | "rust";
 
 const BACKEND_STORAGE_KEY = "teledrive_mtproto_backend";
 
+/**
+ * Guardrail for Phase 2 M4: GramJS (`telegram@2.26.22`) speaks Telegram TL
+ * Layer 198 while `grammers-tl-types@0.12.0` speaks Layer 233 (`message#7600b9d3`
+ * / Constructor ID 1979759059). Telegram binds the negotiated TL Layer per
+ * `auth_key`, so running both engines concurrently on the same session upgrades
+ * the `auth_key` to Layer 233 and breaks GramJS RPCs that return a `Message`
+ * (index saves, `getMessages` thumbnails). Re-enable only once GramJS is removed in M4.
+ */
+export const HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH = true;
+
 export function getMtprotoBackendMode(): MtprotoBackendMode {
   if (typeof localStorage === "undefined") return "gramjs";
   try {
+    if (HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH) {
+      if (localStorage.getItem(BACKEND_STORAGE_KEY) === "rust") {
+        localStorage.removeItem(BACKEND_STORAGE_KEY);
+      }
+      return "gramjs";
+    }
     return localStorage.getItem(BACKEND_STORAGE_KEY) === "rust" ? "rust" : "gramjs";
   } catch {
     return "gramjs";
@@ -25,6 +41,10 @@ export function getMtprotoBackendMode(): MtprotoBackendMode {
 export function setMtprotoBackendMode(mode: MtprotoBackendMode): void {
   if (typeof localStorage === "undefined") return;
   try {
+    if (HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && mode === "rust") {
+      localStorage.removeItem(BACKEND_STORAGE_KEY);
+      return;
+    }
     localStorage.setItem(BACKEND_STORAGE_KEY, mode);
   } catch {
     /* ignore quota / privacy errors */

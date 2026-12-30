@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { getActiveNativeCredentials } from "@/lib/telegram/client";
 import {
   getMtprotoBackendMode,
+  HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH,
   isNativeMtprotoAvailable,
   runNativeSmokeTest,
   setMtprotoBackendMode,
@@ -60,6 +61,15 @@ export default function NetworkSection() {
   }, []);
 
   const handleToggleNativeBackend = () => {
+    if (HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH) {
+      toast.info(
+        t(
+          "network.nativeEngine.layerPausedToast",
+          "Hybrid Rust mode is paused to avoid Telegram TL Layer 233 vs 198 conflicts with GramJS."
+        )
+      );
+      return;
+    }
     const next: MtprotoBackendMode = backendMode === "rust" ? "gramjs" : "rust";
     setMtprotoBackendMode(next);
     setBackendMode(next);
@@ -178,19 +188,30 @@ export default function NetworkSection() {
                   {t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
                 </h3>
                 <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground">
-                  {nativeAvailable ? "Available" : nativeAvailable === false ? "Flag Required" : "Checking"}
+                  {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH
+                    ? "Paused · Layer 233 vs 198"
+                    : nativeAvailable
+                      ? "Available"
+                      : nativeAvailable === false
+                        ? "Flag Required"
+                        : "Checking"}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                {nativeAvailable
+                {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH
                   ? t(
-                      "network.nativeEngine.description",
-                      "Streams local-path uploads directly through native Rust (grammers-client) with zero JS chunk IPC."
+                      "network.nativeEngine.layerPausedDesc",
+                      "Paused while GramJS (Layer 198) shares the active session auth key: connecting grammers (Layer 233) on the same key causes Telegram constructor mismatch errors on index saves and thumbnails until Phase 2 M4 removes GramJS."
                     )
-                  : t(
-                      "network.nativeEngine.unavailable",
-                      "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
-                    )}
+                  : nativeAvailable
+                    ? t(
+                        "network.nativeEngine.description",
+                        "Streams local-path uploads directly through native Rust (grammers-client) with zero JS chunk IPC."
+                      )
+                    : t(
+                        "network.nativeEngine.unavailable",
+                        "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
+                      )}
               </p>
             </div>
           </div>
@@ -198,13 +219,13 @@ export default function NetworkSection() {
           <button
             type="button"
             role="switch"
-            aria-checked={backendMode === "rust" && Boolean(nativeAvailable)}
+            aria-checked={!HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && Boolean(nativeAvailable)}
             aria-label={t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
-            disabled={!nativeAvailable}
+            disabled={!nativeAvailable || HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH}
             onClick={handleToggleNativeBackend}
             className={cn(
               "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed",
-              backendMode === "rust" && nativeAvailable
+              !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && nativeAvailable
                 ? "bg-primary"
                 : "bg-slate-300 dark:bg-white/20"
             )}
@@ -212,13 +233,15 @@ export default function NetworkSection() {
             <span
               className={cn(
                 "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200",
-                backendMode === "rust" && nativeAvailable ? "translate-x-5 dark:bg-[#003258]" : "translate-x-0"
+                !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && nativeAvailable
+                  ? "translate-x-5 dark:bg-[#003258]"
+                  : "translate-x-0"
               )}
             />
           </button>
         </div>
 
-        {nativeAvailable && (
+        {nativeAvailable && !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && (
           <div className="flex items-center justify-end">
             <Button
               type="button"
