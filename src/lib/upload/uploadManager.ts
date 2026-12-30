@@ -819,7 +819,7 @@ export async function processQueue(): Promise<void> {
                     uploadedBytes: uploaded,
                     speed,
                     eta,
-                    error: undefined,
+                    ...(pct < 95 ? { error: undefined } : {}),
                   });
                 }
               },
@@ -850,6 +850,7 @@ export async function processQueue(): Promise<void> {
                 workerConnections: preset.workerConnections,
                 signal: control.controller.signal,
                 abortReason: () => control.reason,
+                floodWaitAbortSeconds: 60,
                 thumbPromise,
               }
             );
