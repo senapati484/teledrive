@@ -122,7 +122,7 @@ export default function HomePage() {
     });
 
     return {
-      recentFiles: visibleFiles.slice(0, 16),
+      recentFiles: visibleFiles.slice(0, 20),
       topFolders: rootFolders.slice(0, 6),
       starredCount: starred,
       offlineCount: offline,
@@ -139,19 +139,35 @@ export default function HomePage() {
     const syncCount = () => {
       const style = window.getComputedStyle(el);
       if (style.display === "grid") {
-        const cols = style.gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+        const rawCols = style.gridTemplateColumns.trim();
+        const parsedCols =
+          rawCols && rawCols !== "none" && !rawCols.includes("repeat(")
+            ? rawCols.split(/\s+/).filter(Boolean).length
+            : 0;
+        const gap = Number.parseFloat(style.columnGap) || 14;
+        const fallbackCols =
+          el.clientWidth > 0
+            ? Math.max(1, Math.floor((el.clientWidth + gap) / (210 + gap)))
+            : 0;
+        const cols = parsedCols > 0 ? parsedCols : fallbackCols;
         if (cols > 0) {
-          setRecentMaxItems(Math.min(16, cols * 2));
+          setRecentMaxItems(Math.min(20, cols * 2));
           return;
         }
       }
       setRecentMaxItems(8);
     };
     syncCount();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(syncCount);
-    observer.observe(el);
-    return () => observer.disconnect();
+    const rafId = window.requestAnimationFrame(syncCount);
+    window.addEventListener("resize", syncCount);
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncCount) : null;
+    observer?.observe(el);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", syncCount);
+      observer?.disconnect();
+    };
   }, [recentFiles.length]);
 
   const { getThumbSrc, handleThumbError } = useFileThumbnails(recentFiles);
