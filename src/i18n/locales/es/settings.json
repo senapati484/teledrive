@@ -16,6 +16,19 @@
     "network": "Red y Proxy",
     "webdav": "Unidad de red"
   },
+  "navSub": {
+    "account": "Sesión de Telegram, sincronización, cuentas",
+    "backup": "Carpetas, programación, reglas",
+    "people": "Agrupación local de rostros",
+    "security": "Bloqueo, biometría, cifrado",
+    "general": "Notificaciones, transferencias, inicio",
+    "network": "MTProxy, SOCKS5, enrutamiento",
+    "webdav": "Montar unidad WebDAV local",
+    "appearance": "Tema, modo oscuro, diseño",
+    "language": "11 idiomas integrados",
+    "storage": "Caché, recálculo, uso",
+    "about": "Versión, actualizaciones, licencia"
+  },
   "language": {
     "title": "Idioma",
     "description": "Elige el idioma utilizado en la interfaz, los menús y las notificaciones de TeleDrive.",

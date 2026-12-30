@@ -13,7 +13,85 @@
     "archived": "Архив",
     "trash": "Корзина",
     "backups": "Резервные копии",
-    "settings": "Настройки"
+    "settings": "Настройки",
+    "home": "Главная",
+    "filesShort": "Файлы",
+    "gallery": "Галерея",
+    "mobileNavLabel": "Основная навигация"
+  },
+  "home": {
+    "title": "Главная",
+    "greetingNamed": "Привет, {{name}}",
+    "subtitle": "Всё в вашем диске Telegram — с одного взгляда.",
+    "openFiles": "Открыть файлы",
+    "seeAll": "Показать все",
+    "videoBadge": "Видео",
+    "backup": {
+      "sectionLabel": "Статус резервного копирования",
+      "runningTitle": "Резервное копирование в Telegram",
+      "runningBody": "Загружено {{uploaded}} из {{total}} файлов",
+      "scanningBody": "Проверка папок резервного копирования на изменения.",
+      "attentionTitle": "Копирование требует внимания",
+      "attentionBody": "Некоторые файлы не удалось загрузить. Проверьте настройки копирования.",
+      "readyTitle": "Сохранено",
+      "readyBody": "{{count}} папок синхронизировано с вашим приватным каналом.",
+      "setupTitle": "Защитите свои папки",
+      "setupBody": "Выберите папки для безопасного копирования в приватный канал Telegram.",
+      "manageCta": "Открыть копирование",
+      "reviewCta": "Проверить",
+      "manageFoldersCta": "Выбрать папки",
+      "setupCta": "Выбрать папки"
+    },
+    "recent": {
+      "title": "Недавние",
+      "emptyTitle": "Недавних файлов пока нет",
+      "emptyBody": "Загрузите фото, видео или документы, чтобы они сразу появились здесь."
+    },
+    "storage": {
+      "title": "Хранилище",
+      "barLabel": "Занятое место по типам файлов",
+      "fileCount": "{{count}} файлов · Безлимитное облако Telegram",
+      "details": "Подробнее",
+      "videos": "Видео",
+      "photos": "Фото",
+      "documents": "Документы",
+      "audio": "Аудио",
+      "other": "Другое"
+    },
+    "folders": {
+      "title": "Папки",
+      "itemCount": "{{count}} элементов"
+    }
+  },
+  "gallery": {
+    "title": "Галерея",
+    "filterLabel": "Фильтр галереи",
+    "itemCount": "{{count}} элементов",
+    "albumCount": "{{count}} альбомов",
+    "smartAlbum": "Умный",
+    "backToAlbums": "Назад к альбомам",
+    "compactGrid": "Компактная сетка",
+    "comfortableGrid": "Крупные миниатюры",
+    "loadMore": "Показать ещё (осталось {{remaining}})",
+    "emptyTitle": "Галерея пуста",
+    "emptyBody": "Фото и видео, загруженные в TeleDrive, автоматически появляются здесь по датам и альбомам.",
+    "uploadMedia": "Загрузить фото",
+    "tabs": {
+      "all": "Все",
+      "photos": "Фото",
+      "videos": "Видео",
+      "albums": "Альбомы"
+    },
+    "dates": {
+      "today": "Сегодня",
+      "yesterday": "Вчера",
+      "thisWeek": "На этой неделе",
+      "earlier": "Ранее"
+    },
+    "albums": {
+      "videos": "Видео",
+      "screenshots": "Скриншоты"
+    }
   },
   "header": {
     "switchToLight": "Переключить на светлую тему",

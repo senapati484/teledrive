@@ -317,7 +317,7 @@ const EMPTY_FILES: readonly TeleFile[] = Object.freeze([]) as readonly TeleFile[
 interface FolderGridCardProps {
   folder: TeleFile;
   index: number;
-  itemCount: number;
+  itemCountLabel: string;
   isSelected: boolean;
   isBeingDragged: boolean;
   isDragOver: boolean;
@@ -344,7 +344,7 @@ interface FolderGridCardProps {
 const FolderGridCard = React.memo(function FolderGridCard({
   folder,
   index,
-  itemCount,
+  itemCountLabel,
   isSelected,
   isBeingDragged,
   isDragOver,
@@ -428,7 +428,7 @@ const FolderGridCard = React.memo(function FolderGridCard({
                   : "text-[#444746] dark:text-[#8e918f]"
               )}
             >
-              {itemCount === 1 ? "1 item" : `${itemCount} items`}
+              {itemCountLabel}
             </span>
           </div>
         </div>
@@ -2403,7 +2403,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       key={folder.id}
                       folder={folder}
                       index={index}
-                      itemCount={folderItemCount}
+                      itemCountLabel={t("browser.dragPreview.items", { count: folderItemCount })}
                       isSelected={isSelected}
                       isBeingDragged={isBeingDragged}
                       isDragOver={dragOverId === folder.id}

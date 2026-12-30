@@ -13,7 +13,85 @@
     "archived": "Archivados",
     "trash": "Papelera",
     "backups": "Copias de seguridad",
-    "settings": "Ajustes"
+    "settings": "Ajustes",
+    "home": "Inicio",
+    "filesShort": "Archivos",
+    "gallery": "Galería",
+    "mobileNavLabel": "Navegación principal"
+  },
+  "home": {
+    "title": "Inicio",
+    "greetingNamed": "Hola, {{name}}",
+    "subtitle": "Todo en tu unidad de Telegram, de un vistazo.",
+    "openFiles": "Abrir archivos",
+    "seeAll": "Ver todo",
+    "videoBadge": "Vídeo",
+    "backup": {
+      "sectionLabel": "Estado de la copia de seguridad",
+      "runningTitle": "Guardando copia en Telegram",
+      "runningBody": "{{uploaded}} de {{total}} archivos subidos",
+      "scanningBody": "Comprobando cambios en tus carpetas de copia.",
+      "attentionTitle": "La copia requiere atención",
+      "attentionBody": "Algunos archivos no se pudieron subir. Revisa tus ajustes de copia.",
+      "readyTitle": "Respaldado",
+      "readyBody": "{{count}} carpeta(s) sincronizada(s) con tu canal privado.",
+      "setupTitle": "Protege tus carpetas",
+      "setupBody": "Elige carpetas para mantenerlas seguras en tu canal privado de Telegram.",
+      "manageCta": "Ver copia",
+      "reviewCta": "Revisar copia",
+      "manageFoldersCta": "Elegir carpetas",
+      "setupCta": "Elegir carpetas"
+    },
+    "recent": {
+      "title": "Recientes",
+      "emptyTitle": "Aún no hay archivos recientes",
+      "emptyBody": "Sube fotos, vídeos o documentos para verlos aquí al instante."
+    },
+    "storage": {
+      "title": "Almacenamiento",
+      "barLabel": "Uso de almacenamiento por tipo de archivo",
+      "fileCount": "{{count}} archivos · Nube ilimitada de Telegram",
+      "details": "Detalles",
+      "videos": "Vídeos",
+      "photos": "Fotos",
+      "documents": "Documentos",
+      "audio": "Audio",
+      "other": "Otros"
+    },
+    "folders": {
+      "title": "Carpetas",
+      "itemCount": "{{count}} elementos"
+    }
+  },
+  "gallery": {
+    "title": "Galería",
+    "filterLabel": "Filtro de galería",
+    "itemCount": "{{count}} elementos",
+    "albumCount": "{{count}} álbumes",
+    "smartAlbum": "Inteligente",
+    "backToAlbums": "Volver a álbumes",
+    "compactGrid": "Cambiar a cuadrícula compacta",
+    "comfortableGrid": "Cambiar a miniaturas más grandes",
+    "loadMore": "Cargar más ({{remaining}} restantes)",
+    "emptyTitle": "Tu galería está vacía",
+    "emptyBody": "Las fotos y vídeos subidos en TeleDrive aparecen aquí automáticamente organizados por fecha y álbumes.",
+    "uploadMedia": "Subir fotos",
+    "tabs": {
+      "all": "Todo",
+      "photos": "Fotos",
+      "videos": "Vídeos",
+      "albums": "Álbumes"
+    },
+    "dates": {
+      "today": "Hoy",
+      "yesterday": "Ayer",
+      "thisWeek": "Esta semana",
+      "earlier": "Anteriores"
+    },
+    "albums": {
+      "videos": "Vídeos",
+      "screenshots": "Capturas de pantalla"
+    }
   },
   "header": {
     "switchToLight": "Cambiar a tema claro",

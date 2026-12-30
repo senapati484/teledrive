@@ -13,7 +13,85 @@
     "archived": "アーカイブ済み",
     "trash": "ごみ",
     "backups": "バックアップ",
-    "settings": "設定"
+    "settings": "設定",
+    "home": "ホーム",
+    "filesShort": "ファイル",
+    "gallery": "ギャラリー",
+    "mobileNavLabel": "メインナビゲーション"
+  },
+  "home": {
+    "title": "ホーム",
+    "greetingNamed": "こんにちは、{{name}}さん",
+    "subtitle": "Telegram ドライブの内容を一目で確認できます。",
+    "openFiles": "ファイルを開く",
+    "seeAll": "すべて表示",
+    "videoBadge": "動画",
+    "backup": {
+      "sectionLabel": "バックアップ状態",
+      "runningTitle": "Telegram へバックアップ中",
+      "runningBody": "{{total}} 件中 {{uploaded}} 件をアップロード済み",
+      "scanningBody": "バックアップフォルダの変更を確認しています。",
+      "attentionTitle": "バックアップの確認が必要です",
+      "attentionBody": "一部のファイルをアップロードできませんでした。バックアップ設定を確認してください。",
+      "readyTitle": "バックアップ済み",
+      "readyBody": "{{count}} 個のフォルダがプライベートチャンネルに同期されています。",
+      "setupTitle": "フォルダを保護",
+      "setupBody": "プライベート Telegram チャンネルに安全にミラーリングするフォルダを選択してください。",
+      "manageCta": "バックアップを表示",
+      "reviewCta": "バックアップを確認",
+      "manageFoldersCta": "フォルダを選択",
+      "setupCta": "フォルダを選択"
+    },
+    "recent": {
+      "title": "最近",
+      "emptyTitle": "最近のファイルはまだありません",
+      "emptyBody": "写真、動画、ドキュメントをアップロードするとすぐに表示されます。"
+    },
+    "storage": {
+      "title": "ストレージ",
+      "barLabel": "ファイル種類別のストレージ内訳",
+      "fileCount": "{{count}} 個のファイル · 無制限 Telegram クラウド",
+      "details": "詳細",
+      "videos": "動画",
+      "photos": "写真",
+      "documents": "ドキュメント",
+      "audio": "オーディオ",
+      "other": "その他"
+    },
+    "folders": {
+      "title": "フォルダ",
+      "itemCount": "{{count}} 個のアイテム"
+    }
+  },
+  "gallery": {
+    "title": "ギャラリー",
+    "filterLabel": "ギャラリーフィルター",
+    "itemCount": "{{count}} 個のアイテム",
+    "albumCount": "{{count}} 個のアルバム",
+    "smartAlbum": "スマート",
+    "backToAlbums": "アルバムに戻る",
+    "compactGrid": "コンパクトグリッドに切替",
+    "comfortableGrid": "大きめのサムネイルに切替",
+    "loadMore": "さらに読み込む（残り {{remaining}} 件）",
+    "emptyTitle": "ギャラリーは空です",
+    "emptyBody": "TeleDrive にアップロードした写真や動画は、日付とアルバムごとに自動的に表示されます。",
+    "uploadMedia": "写真をアップロード",
+    "tabs": {
+      "all": "すべて",
+      "photos": "写真",
+      "videos": "動画",
+      "albums": "アルバム"
+    },
+    "dates": {
+      "today": "今日",
+      "yesterday": "昨日",
+      "thisWeek": "今週",
+      "earlier": "それ以前"
+    },
+    "albums": {
+      "videos": "動画",
+      "screenshots": "スクリーンショット"
+    }
   },
   "header": {
     "switchToLight": "ライトテーマに切り替える",

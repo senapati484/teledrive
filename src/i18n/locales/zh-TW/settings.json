@@ -16,6 +16,19 @@
     "network": "網路與代理",
     "webdav": "網路磁碟機"
   },
+  "navSub": {
+    "account": "Telegram 工作階段、同步、帳戶",
+    "backup": "資料夾、排程、規則",
+    "people": "本機人臉分組",
+    "security": "應用程式鎖、生物辨識、加密",
+    "general": "通知、傳輸、啟動",
+    "network": "MTProxy、SOCKS5、路由",
+    "webdav": "掛載本機 WebDAV 磁碟機",
+    "appearance": "佈景主題、深色模式、版面配置",
+    "language": "11 種內建語言",
+    "storage": "快取、重新計算、使用量",
+    "about": "版本、更新、授權"
+  },
   "language": {
     "title": "語言",
     "description": "選擇在 TeleDrive 介面中使用的語言。",

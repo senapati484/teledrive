@@ -16,6 +16,19 @@
     "network": "网络与代理",
     "webdav": "网络驱动器"
   },
+  "navSub": {
+    "account": "Telegram 会话、同步、账户",
+    "backup": "文件夹、计划、规则",
+    "people": "本地人脸分组",
+    "security": "应用锁、生物识别、加密",
+    "general": "通知、传输、启动",
+    "network": "MTProxy、SOCKS5、路由",
+    "webdav": "挂载本地 WebDAV 驱动器",
+    "appearance": "主题、深色模式、布局",
+    "language": "11 种内置语言",
+    "storage": "缓存、重新计算、用量",
+    "about": "版本、更新、许可证"
+  },
   "language": {
     "title": "语言",
     "description": "选择在 TeleDrive 界面中使用的语言。",

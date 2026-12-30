@@ -13,7 +13,85 @@
     "archived": "已存檔",
     "trash": "垃圾桶",
     "backups": "備份",
-    "settings": "設定"
+    "settings": "設定",
+    "home": "首頁",
+    "filesShort": "檔案",
+    "gallery": "相簿",
+    "mobileNavLabel": "主導覽"
+  },
+  "home": {
+    "title": "首頁",
+    "greetingNamed": "嗨，{{name}}",
+    "subtitle": "Telegram 雲端硬碟一覽無遺。",
+    "openFiles": "開啟檔案",
+    "seeAll": "查看全部",
+    "videoBadge": "影片",
+    "backup": {
+      "sectionLabel": "備份狀態",
+      "runningTitle": "正在備份至 Telegram",
+      "runningBody": "已上傳 {{uploaded}} / {{total}} 個檔案",
+      "scanningBody": "正在檢查備份資料夾的變更。",
+      "attentionTitle": "備份需要處理",
+      "attentionBody": "部分檔案無法上傳，請檢查您的備份設定。",
+      "readyTitle": "已備份",
+      "readyBody": "{{count}} 個資料夾已直接同步到您的私密頻道。",
+      "setupTitle": "保護您的資料夾",
+      "setupBody": "選擇要安全鏡像至 Telegram 私密頻道的資料夾。",
+      "manageCta": "檢視備份",
+      "reviewCta": "檢查備份",
+      "manageFoldersCta": "選擇資料夾",
+      "setupCta": "選擇資料夾"
+    },
+    "recent": {
+      "title": "最近",
+      "emptyTitle": "尚無最近檔案",
+      "emptyBody": "上傳相片、影片或文件後，會立即顯示在這裡。"
+    },
+    "storage": {
+      "title": "儲存空間",
+      "barLabel": "依檔案類型劃分的儲存空間",
+      "fileCount": "{{count}} 個檔案 · Telegram 無限雲端",
+      "details": "詳細資訊",
+      "videos": "影片",
+      "photos": "相片",
+      "documents": "文件",
+      "audio": "音訊",
+      "other": "其他"
+    },
+    "folders": {
+      "title": "資料夾",
+      "itemCount": "{{count}} 項"
+    }
+  },
+  "gallery": {
+    "title": "相簿",
+    "filterLabel": "相簿篩選",
+    "itemCount": "{{count}} 項",
+    "albumCount": "{{count}} 本相簿",
+    "smartAlbum": "智慧",
+    "backToAlbums": "返回相簿",
+    "compactGrid": "切換為緊湊網格",
+    "comfortableGrid": "切換為較大縮圖",
+    "loadMore": "載入更多（剩餘 {{remaining}} 項）",
+    "emptyTitle": "您的相簿是空的",
+    "emptyBody": "在 TeleDrive 任何位置上傳的相片與影片都會自動依日期與相簿整理於此。",
+    "uploadMedia": "上傳相片",
+    "tabs": {
+      "all": "全部",
+      "photos": "相片",
+      "videos": "影片",
+      "albums": "相簿"
+    },
+    "dates": {
+      "today": "今天",
+      "yesterday": "昨天",
+      "thisWeek": "本週",
+      "earlier": "更早"
+    },
+    "albums": {
+      "videos": "影片",
+      "screenshots": "螢幕截圖"
+    }
   },
   "header": {
     "switchToLight": "切換到淺色主題",

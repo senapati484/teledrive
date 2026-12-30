@@ -16,6 +16,19 @@
     "network": "Jaringan & Proxy",
     "webdav": "Drive Jaringan"
   },
+  "navSub": {
+    "account": "Sesi Telegram, sinkronisasi, akun",
+    "backup": "Folder, jadwal, aturan",
+    "people": "Pengelompokan wajah di perangkat",
+    "security": "Kunci aplikasi, biometrik, enkripsi",
+    "general": "Notifikasi, transfer, startup",
+    "network": "MTProxy, SOCKS5, perutean",
+    "webdav": "Pasang drive WebDAV lokal",
+    "appearance": "Tema, mode gelap, tata letak",
+    "language": "11 bahasa bawaan aplikasi",
+    "storage": "Cache, hitung ulang, penggunaan",
+    "about": "Versi, pembaruan, lisensi"
+  },
   "language": {
     "title": "Bahasa",
     "description": "Pilih bahasa yang digunakan di seluruh antarmuka, menu, dan notifikasi TeleDrive.",
