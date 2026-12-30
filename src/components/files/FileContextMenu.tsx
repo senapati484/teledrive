@@ -7,21 +7,21 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import {
-  Eye,
-  Download,
-  Edit2,
-  Pencil,
-  FolderInput,
-  Star,
-  Trash2,
-  RotateCcw,
   Archive,
-  ArchiveRestore,
-  CheckCircle,
+  ArrowBendUpRight,
+  ArrowCounterClockwise,
+  ArrowSquareOut,
+  BoxArrowUp,
   Check,
-  ExternalLink,
+  CheckCircle,
+  DownloadSimple,
+  Eye,
   Info,
-} from "lucide-react";
+  NotePencil,
+  PencilSimple,
+  Star,
+  Trash,
+} from "@phosphor-icons/react";
 import { TeleFile } from "@/lib/types";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import { useTranslation } from "react-i18next";
@@ -73,7 +73,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onPreview(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Eye className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <Eye weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.preview")}</span>
           </ContextMenuItem>
         )}
@@ -82,7 +82,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onOpenInSystemApp(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <ExternalLink className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <ArrowSquareOut weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.openInSystemApp")}</span>
           </ContextMenuItem>
         )}
@@ -91,7 +91,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onEdit(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Pencil className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <NotePencil weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.edit")}</span>
           </ContextMenuItem>
         )}
@@ -100,7 +100,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onDownload(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Download className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <DownloadSimple weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{isDirectory ? t("menu.downloadAsZip", "Download as ZIP") : t("menu.download")}</span>
           </ContextMenuItem>
         )}
@@ -110,10 +110,13 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             className="flex items-center justify-between px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
             <div className="flex items-center gap-2.5">
-              <CheckCircle className={`h-4 w-4 shrink-0 ${file.offline ? "text-emerald-500 fill-emerald-500/20" : "text-[#444746] dark:text-[#c4c7c5]"}`} strokeWidth={1.75} />
+              <CheckCircle
+                weight={file.offline ? "fill" : "duotone"}
+                className={`h-4 w-4 shrink-0 ${file.offline ? "text-emerald-500" : "text-muted-foreground"}`}
+              />
               <span>{t("menu.availableOffline")}</span>
             </div>
-            {file.offline && <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
+            {file.offline && <Check weight="bold" className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
           </ContextMenuItem>
         )}
 
@@ -122,7 +125,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onRename(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Edit2 className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <PencilSimple weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.rename")}</span>
           </ContextMenuItem>
         )}
@@ -132,7 +135,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onMoveTo(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <FolderInput className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <ArrowBendUpRight weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.moveTo")}</span>
           </ContextMenuItem>
         )}
@@ -142,7 +145,10 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onStarToggle(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Star className={`h-4 w-4 shrink-0 ${file.starred ? "fill-amber-400 text-amber-400" : "text-[#444746] dark:text-[#c4c7c5]"}`} strokeWidth={1.75} />
+            <Star
+              weight={file.starred ? "fill" : "duotone"}
+              className={`h-4 w-4 shrink-0 ${file.starred ? "text-amber-400" : "text-muted-foreground"}`}
+            />
             <span>{file.starred ? t("menu.removeStar") : t("menu.addStar")}</span>
           </ContextMenuItem>
         )}
@@ -152,7 +158,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onGetInfo(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <Info className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+            <Info weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
             <span>{t("menu.getInfo", "Get Info")}</span>
           </ContextMenuItem>
         )}
@@ -165,7 +171,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
               onClick={() => onArchive(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <Archive className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <Archive weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.archive")}</span>
             </ContextMenuItem>
           </>
@@ -175,7 +181,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
             onClick={() => onUnarchive(file)}
             className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
           >
-            <ArchiveRestore className="h-4 w-4 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" strokeWidth={1.75} />
+            <BoxArrowUp weight="duotone" className="h-4 w-4 text-primary shrink-0" />
             <span>{t("menu.unarchive")}</span>
           </ContextMenuItem>
         )}
@@ -188,7 +194,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
               onClick={() => onTrash(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <RotateCcw className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <ArrowCounterClockwise weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.restore")}</span>
             </ContextMenuItem>
             {onDeletePermanently && (
@@ -198,7 +204,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
                   onClick={() => onDeletePermanently(file)}
                   className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20"
                 >
-                  <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <Trash weight="duotone" className="h-4 w-4 shrink-0" />
                   <span>{t("menu.deletePermanently")}</span>
                 </ContextMenuItem>
               </>
@@ -211,7 +217,7 @@ export const FileContextMenu = React.memo(function FileContextMenu({
               onClick={() => onTrash(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20"
             >
-              <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <Trash weight="duotone" className="h-4 w-4 shrink-0" />
               <span>{t("menu.moveToTrash")}</span>
             </ContextMenuItem>
           </>

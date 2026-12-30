@@ -3,8 +3,9 @@ import { logger } from "@/lib/logger";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
+  ArrowLeft,
+  CaretRight,
   Cloud,
   DeviceMobile,
   Eye,
@@ -294,7 +295,7 @@ export default function SettingsPage() {
           aria-label={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
           title={isMobile && mobileShowContent ? t("page.title") : t("page.backToDrive")}
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft weight="bold" className="h-5 w-5" />
         </Button>
         <div className="flex items-center gap-2.5">
           <img src="/teledrive.png" alt="TeleDrive" className="h-7 w-7 object-contain shrink-0" />
@@ -373,7 +374,7 @@ export default function SettingsPage() {
                                 </span>
                               </div>
                             </div>
-                            <ChevronRight className="h-4 w-4 text-muted-foreground/70 shrink-0 md:hidden" />
+                            <CaretRight weight="bold" className="h-4 w-4 text-muted-foreground/70 shrink-0 md:hidden" />
                           </button>
                         );
                       })}
