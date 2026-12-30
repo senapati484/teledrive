@@ -42,6 +42,8 @@ struct StreamEntry {
     token: String,
     total_size: u64,
     mime: String,
+    #[cfg(feature = "native-mtproto")]
+    native: Option<Arc<crate::mtproto::download::NativeStreamSource>>,
 }
 
 enum StreamChunk {
@@ -381,6 +383,11 @@ async fn handle_connection(
         return Ok(());
     }
 
+    #[cfg(feature = "native-mtproto")]
+    if let Some(native_source) = stream.native.clone() {
+        return serve_native_stream_range(&mut socket, native_source, start, end).await;
+    }
+
     let request_id = random_hex(12)?;
     let (tx, mut rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (cancel_tx, cancel_rx) = watch::channel(false);
@@ -496,6 +503,136 @@ pub async fn register_media_stream(
                 token: token.clone(),
                 total_size,
                 mime: safe_mime,
+                #[cfg(feature = "native-mtproto")]
+                native: None,
+            },
+        );
+    }
+
+    let url = format!("http://127.0.0.1:{}/stream/{token}/{safe_name}", registry.port);
+    Ok(RegisteredMediaStream { stream_id, url })
+}
+
+#[cfg(feature = "native-mtproto")]
+async fn serve_native_stream_range(
+    socket: &mut TcpStream,
+    source: Arc<crate::mtproto::download::NativeStreamSource>,
+    start: u64,
+    end: u64,
+) -> Result<(), String> {
+    let (tx, mut rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+
+    let producer = tokio::spawn(async move {
+        let segments = match source.segments().await {
+            Ok(s) => s,
+            Err(_) => {
+                let _ = tx.send(StreamChunk::Error).await;
+                return;
+            }
+        };
+        let tx_sink = tx.clone();
+        let cancel_sink = cancel_rx.clone();
+        let res = crate::mtproto::download::stream_plaintext_range(
+            &source.runtime,
+            segments,
+            source.spec.plain_size,
+            source.key.as_ref(),
+            start,
+            end,
+            Some(&cancel_rx),
+            |chunk| {
+                let tx_inner = tx_sink.clone();
+                let mut cancel_inner = cancel_sink.clone();
+                async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancel_inner.changed() => Err("cancelled".to_string()),
+                        res = tx_inner.send(StreamChunk::Data(chunk)) => {
+                            res.map_err(|_| "closed".to_string())
+                        }
+                    }
+                }
+            },
+        )
+        .await;
+        drop(cancel_sink);
+        if res.is_ok() {
+            let _ = tx.send(StreamChunk::Done).await;
+        } else {
+            let _ = tx.send(StreamChunk::Error).await;
+        }
+    });
+
+    let mut peek_buf = [0u8; 1];
+    let mut last_activity = tokio::time::Instant::now();
+    loop {
+        let next_chunk = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                if last_activity.elapsed() >= CHUNK_IDLE_TIMEOUT {
+                    break;
+                }
+                if let Ok(peek_res) =
+                    tokio::time::timeout(Duration::from_millis(1), socket.peek(&mut peek_buf)).await
+                {
+                    if !matches!(peek_res, Ok(n) if n > 0) {
+                        break;
+                    }
+                }
+                continue;
+            }
+        };
+        last_activity = tokio::time::Instant::now();
+        let Some(chunk) = next_chunk else {
+            break;
+        };
+        match chunk {
+            StreamChunk::Data(bytes) => {
+                if !bytes.is_empty() {
+                    let write_res = tokio::time::timeout(
+                        SOCKET_WRITE_TIMEOUT,
+                        socket.write_all(&bytes),
+                    )
+                    .await;
+                    if !matches!(write_res, Ok(Ok(()))) {
+                        break;
+                    }
+                }
+            }
+            StreamChunk::Done | StreamChunk::Error => break,
+        }
+    }
+    let _ = cancel_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.flush()).await;
+    drop(rx);
+    producer.abort();
+    Ok(())
+}
+
+#[cfg(feature = "native-mtproto")]
+pub async fn register_native_media_stream(
+    app: &AppHandle,
+    total_size: u64,
+    mime: String,
+    file_name: String,
+    source: Arc<crate::mtproto::download::NativeStreamSource>,
+) -> Result<RegisteredMediaStream, String> {
+    let registry = ensure_server(app).await?;
+    let stream_id = random_hex(12)?;
+    let token = random_hex(32)?;
+    let safe_name = sanitize_url_filename(&file_name);
+    let safe_mime = sanitize_mime(&mime);
+
+    {
+        let mut streams = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        streams.insert(
+            stream_id.clone(),
+            StreamEntry {
+                token: token.clone(),
+                total_size,
+                mime: safe_mime,
+                native: Some(source),
             },
         );
     }

@@ -1,0 +1,867 @@
+//! Native zero-JS MTProto read path (Phase 2 M1).
+//!
+//! Streams single- or multi-segment plain and `TDE1`-encrypted Telegram files
+//! directly into disk files (`.part` atomic rename), prefix buffers, thumbnail
+//! batches, `zip_writer::ZipSession` archives, and `media_stream.rs` loopback
+//! HTTP `206` sockets without passing file chunks across WebView IPC.
+
+use std::collections::HashMap;
+use std::fs::{self, OpenOptions};
+use std::future::Future;
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use grammers_mtsender::InvocationError;
+use grammers_tl_types as tl;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{watch, Semaphore};
+
+use crate::mtproto::runtime::MtprotoRuntime;
+use crate::mtproto::tde1::{self, Tde1StreamDecryptor};
+use crate::zip_writer::ZipSession;
+use crate::{normalize_local_file_path, temp_sibling};
+
+const MIN_ALIGN_BYTES: u64 = 4 * 1024;
+const MAX_UPLOAD_CHUNK_BYTES: u64 = 512 * 1024;
+const MAX_PREFIX_BYTES: usize = 8 * 1024 * 1024;
+const DISK_BUF_BYTES: usize = 256 * 1024;
+const THUMB_CONCURRENCY: usize = 4;
+const FILE_MIGRATE_CODE: i32 = 303;
+const GET_MESSAGES_BATCH: usize = 100;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelRef {
+    pub channel_id: i64,
+    pub access_hash: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeFileSpec {
+    pub channel: ChannelRef,
+    /// Ordered Telegram message IDs forming the file (1 for normal files, N for multi-segment).
+    pub message_ids: Vec<i32>,
+    /// Expected plaintext total byte length (for encrypted files this is the unencrypted size).
+    pub plain_size: u64,
+    /// Optional base64-encoded 32-byte AES-256-GCM key for `TDE1` encrypted files.
+    pub e2ee_key_b64: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ZipEntrySpec {
+    pub entry_name: String,
+    pub mtime_unix: Option<i64>,
+    pub file: NativeFileSpec,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailBatchItem {
+    pub message_id: i32,
+    pub bytes: Option<Vec<u8>>,
+}
+
+#[derive(Clone)]
+pub struct NativeStreamSource {
+    pub runtime: Arc<MtprotoRuntime>,
+    pub spec: NativeFileSpec,
+    pub key: Option<[u8; 32]>,
+    resolved: Arc<tokio::sync::OnceCell<Vec<ResolvedSegment>>>,
+}
+
+impl NativeStreamSource {
+    pub fn new(runtime: Arc<MtprotoRuntime>, spec: NativeFileSpec) -> Result<Self, String> {
+        let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
+        Ok(Self {
+            runtime,
+            spec,
+            key,
+            resolved: Arc::new(tokio::sync::OnceCell::new()),
+        })
+    }
+
+    pub async fn segments(&self) -> Result<&[ResolvedSegment], String> {
+        self.resolved
+            .get_or_try_init(|| {
+                let rt = Arc::clone(&self.runtime);
+                let ch = self.spec.channel.clone();
+                let ids = self.spec.message_ids.clone();
+                async move { resolve_segment_locations(&rt, &ch, &ids).await }
+            })
+            .await
+            .map(|v| v.as_slice())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedSegment {
+    pub message_id: i32,
+    pub location: tl::enums::InputFileLocation,
+    pub dc_id: i32,
+    pub wire_size: u64,
+    pub thumb_location: Option<tl::enums::InputFileLocation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SegmentSlice {
+    pub segment_index: usize,
+    pub local_start: u64,
+    pub local_end: u64, // inclusive
+}
+
+/// Decodes an optional base64-encoded 32-byte AES-256-GCM key.
+pub fn decode_optional_key(key_b64: Option<&str>) -> Result<Option<[u8; 32]>, String> {
+    let Some(raw) = key_b64.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = crate::decode_base64(raw)?;
+    if bytes.len() != 32 {
+        return Err(format!(
+            "Invalid TDE1 key length: expected 32 bytes, got {}.",
+            bytes.len()
+        ));
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&bytes);
+    Ok(Some(key))
+}
+
+/// Maps a global wire byte range `[start, end]` (inclusive) across ordered segments.
+pub(crate) fn slice_segments_for_range(
+    segment_sizes: &[u64],
+    start: u64,
+    end: u64,
+) -> Vec<SegmentSlice> {
+    if segment_sizes.is_empty() || end < start {
+        return Vec::new();
+    }
+    let mut slices = Vec::new();
+    let mut cursor = 0u64;
+    for (idx, &size) in segment_sizes.iter().enumerate() {
+        if size == 0 {
+            continue;
+        }
+        let seg_end = cursor.saturating_add(size - 1);
+        if seg_end >= start && cursor <= end {
+            let local_start = start.saturating_sub(cursor);
+            let local_end = end.min(seg_end) - cursor;
+            slices.push(SegmentSlice {
+                segment_index: idx,
+                local_start,
+                local_end,
+            });
+        }
+        cursor = cursor.saturating_add(size);
+        if cursor > end {
+            break;
+        }
+    }
+    slices
+}
+
+/// Chooses a valid 4 KiB-aligned `upload.GetFile` chunk limit (up to 512 KiB).
+pub(crate) fn aligned_chunk_limit(bytes_needed: u64) -> i32 {
+    if bytes_needed <= 16 * 1024 {
+        16 * 1024
+    } else if bytes_needed <= 64 * 1024 {
+        64 * 1024
+    } else if bytes_needed <= 128 * 1024 {
+        128 * 1024
+    } else if bytes_needed <= 256 * 1024 {
+        256 * 1024
+    } else {
+        MAX_UPLOAD_CHUNK_BYTES as i32
+    }
+}
+
+/// Selects the smallest non-empty photo thumbnail code (`m`, `s`, `x`, ...).
+pub(crate) fn select_best_thumb_size(sizes: &[tl::enums::PhotoSize]) -> Option<String> {
+    let mut best: Option<(i32, String)> = None;
+    for s in sizes {
+        match s {
+            tl::enums::PhotoSize::Size(ps) if ps.size > 0 => {
+                let area = ps.w.saturating_mul(ps.h);
+                if area >= 60 * 60
+                    && best
+                        .as_ref()
+                        .is_none_or(|(best_area, _)| area < *best_area)
+                {
+                    best = Some((area, ps.r#type.clone()));
+                }
+            }
+            tl::enums::PhotoSize::Progressive(pp) => {
+                let area = pp.w.saturating_mul(pp.h);
+                if area >= 60 * 60
+                    && best
+                        .as_ref()
+                        .is_none_or(|(best_area, _)| area < *best_area)
+                {
+                    best = Some((area, pp.r#type.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    best.map(|(_, t)| t)
+}
+
+fn extract_segment_from_message(msg: &tl::enums::Message) -> Option<ResolvedSegment> {
+    let tl::enums::Message::Message(m) = msg else {
+        return None;
+    };
+    let media = m.media.as_ref()?;
+    match media {
+        tl::enums::MessageMedia::Document(doc_media) => {
+            let tl::enums::Document::Document(doc) = doc_media.document.as_ref()? else {
+                return None;
+            };
+            let location = tl::enums::InputFileLocation::InputDocumentFileLocation(
+                tl::types::InputDocumentFileLocation {
+                    id: doc.id,
+                    access_hash: doc.access_hash,
+                    file_reference: doc.file_reference.clone(),
+                    thumb_size: String::new(),
+                },
+            );
+            let thumb_location = doc
+                .thumbs
+                .as_deref()
+                .and_then(select_best_thumb_size)
+                .map(|thumb_size| {
+                    tl::enums::InputFileLocation::InputDocumentFileLocation(
+                        tl::types::InputDocumentFileLocation {
+                            id: doc.id,
+                            access_hash: doc.access_hash,
+                            file_reference: doc.file_reference.clone(),
+                            thumb_size,
+                        },
+                    )
+                });
+            Some(ResolvedSegment {
+                message_id: m.id,
+                location,
+                dc_id: doc.dc_id,
+                wire_size: doc.size.max(0) as u64,
+                thumb_location,
+            })
+        }
+        tl::enums::MessageMedia::Photo(photo_media) => {
+            let tl::enums::Photo::Photo(photo) = photo_media.photo.as_ref()? else {
+                return None;
+            };
+            let full_size_type = photo
+                .sizes
+                .iter()
+                .filter_map(|s| match s {
+                    tl::enums::PhotoSize::Size(ps) => {
+                        Some((ps.w.saturating_mul(ps.h), ps.size.max(0) as u64, ps.r#type.clone()))
+                    }
+                    tl::enums::PhotoSize::Progressive(pp) => {
+                        let max_sz = pp.sizes.iter().copied().max().unwrap_or(0).max(0) as u64;
+                        Some((pp.w.saturating_mul(pp.h), max_sz, pp.r#type.clone()))
+                    }
+                    _ => None,
+                })
+                .max_by_key(|(area, _, _)| *area)?;
+            let location = tl::enums::InputFileLocation::InputPhotoFileLocation(
+                tl::types::InputPhotoFileLocation {
+                    id: photo.id,
+                    access_hash: photo.access_hash,
+                    file_reference: photo.file_reference.clone(),
+                    thumb_size: full_size_type.2,
+                },
+            );
+            let thumb_location = select_best_thumb_size(&photo.sizes).map(|thumb_size| {
+                tl::enums::InputFileLocation::InputPhotoFileLocation(
+                    tl::types::InputPhotoFileLocation {
+                        id: photo.id,
+                        access_hash: photo.access_hash,
+                        file_reference: photo.file_reference.clone(),
+                        thumb_size,
+                    },
+                )
+            });
+            Some(ResolvedSegment {
+                message_id: m.id,
+                location,
+                dc_id: photo.dc_id,
+                wire_size: full_size_type.1,
+                thumb_location,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Fetches Telegram document/photo locations for ordered message IDs in batches of 100.
+pub async fn resolve_segment_locations(
+    runtime: &MtprotoRuntime,
+    channel: &ChannelRef,
+    message_ids: &[i32],
+) -> Result<Vec<ResolvedSegment>, String> {
+    if message_ids.is_empty() {
+        return Err("No message IDs provided for Telegram file.".to_string());
+    }
+    let input_channel = tl::enums::InputChannel::Channel(tl::types::InputChannel {
+        channel_id: channel.channel_id,
+        access_hash: channel.access_hash,
+    });
+    let mut found: HashMap<i32, ResolvedSegment> = HashMap::with_capacity(message_ids.len());
+    for batch in message_ids.chunks(GET_MESSAGES_BATCH) {
+        let req = tl::functions::channels::GetMessages {
+            channel: input_channel.clone(),
+            id: batch
+                .iter()
+                .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
+                .collect(),
+        };
+        let resp = runtime
+            .client
+            .invoke(&req)
+            .await
+            .map_err(|e| format!("channels.GetMessages failed: {e}"))?;
+        let messages = match resp {
+            tl::enums::messages::Messages::ChannelMessages(cm) => cm.messages,
+            tl::enums::messages::Messages::Messages(mm) => mm.messages,
+            tl::enums::messages::Messages::Slice(ms) => ms.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        for msg in &messages {
+            if let Some(seg) = extract_segment_from_message(msg) {
+                found.insert(seg.message_id, seg);
+            }
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(message_ids.len());
+    for &id in message_ids {
+        let seg = found
+            .remove(&id)
+            .ok_or_else(|| format!("Telegram message {id} missing downloadable media."))?;
+        ordered.push(seg);
+    }
+    Ok(ordered)
+}
+
+/// Streams wire bytes `[range_start, range_end]` (inclusive) from a single Telegram
+/// location using 4 KiB-aligned `precise: true` `upload.GetFile` calls.
+/// Surfaces `FLOOD_WAIT` immediately (zero silent sleep) and handles `FILE_MIGRATE_X`
+/// and one-shot DC auth export.
+pub async fn fetch_location_range<F, Fut>(
+    runtime: &MtprotoRuntime,
+    location: &tl::enums::InputFileLocation,
+    initial_dc: i32,
+    range_start: u64,
+    range_end: u64,
+    cancel_rx: Option<&watch::Receiver<bool>>,
+    mut sink: F,
+) -> Result<(), String>
+where
+    F: FnMut(Vec<u8>) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    if range_end < range_start {
+        return Ok(());
+    }
+    let mut dc = initial_dc;
+    let mut auth_exported = false;
+    let mut current_pos = range_start;
+
+    while current_pos <= range_end {
+        if cancel_rx.is_some_and(|rx| *rx.borrow()) {
+            return Err("Transfer cancelled.".to_string());
+        }
+        let aligned_offset = (current_pos / MIN_ALIGN_BYTES) * MIN_ALIGN_BYTES;
+        let skip = (current_pos - aligned_offset) as usize;
+        let remaining = range_end - current_pos + 1;
+        let limit = aligned_chunk_limit(remaining + (skip as u64));
+
+        let req = tl::functions::upload::GetFile {
+            precise: true,
+            cdn_supported: false,
+            location: location.clone(),
+            offset: aligned_offset as i64,
+            limit,
+        };
+
+        let bytes = match runtime.client.invoke_in_dc(dc, &req).await {
+            Ok(tl::enums::upload::File::File(f)) => f.bytes,
+            Ok(tl::enums::upload::File::CdnRedirect(_)) => {
+                return Err("Unexpected Telegram CDN redirect (cdn_supported = false).".to_string());
+            }
+            Err(InvocationError::Rpc(err)) if err.code == FILE_MIGRATE_CODE => {
+                dc = err.value.unwrap_or(dc as u32) as i32;
+                continue;
+            }
+            Err(InvocationError::Rpc(err))
+                if err.name == "AUTH_KEY_UNREGISTERED" && !auth_exported =>
+            {
+                runtime.ensure_auth_for_dc(dc).await?;
+                auth_exported = true;
+                continue;
+            }
+            Err(e) => return Err(format!("upload.GetFile failed: {e}")),
+        };
+
+        if bytes.len() <= skip {
+            return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
+        }
+        let bytes_len = bytes.len();
+        let take = (remaining as usize).min(bytes_len - skip);
+        let chunk = if skip == 0 && take == bytes_len {
+            bytes
+        } else {
+            bytes[skip..skip + take].to_vec()
+        };
+        sink(chunk).await?;
+        current_pos = current_pos.saturating_add(take as u64);
+
+        if bytes_len < (limit as usize) && current_pos <= range_end {
+            return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Streams wire bytes `[wire_start, wire_end]` (inclusive) across ordered segments.
+async fn fetch_multi_segment_wire_range<F, Fut>(
+    runtime: &MtprotoRuntime,
+    segments: &[ResolvedSegment],
+    wire_start: u64,
+    wire_end: u64,
+    cancel_rx: Option<&watch::Receiver<bool>>,
+    mut sink: F,
+) -> Result<(), String>
+where
+    F: FnMut(Vec<u8>) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    let sizes: Vec<u64> = segments.iter().map(|s| s.wire_size).collect();
+    let slices = slice_segments_for_range(&sizes, wire_start, wire_end);
+    if slices.is_empty() {
+        return Err("Requested range lies outside Telegram segment sizes.".to_string());
+    }
+    for sl in slices {
+        let seg = &segments[sl.segment_index];
+        fetch_location_range(
+            runtime,
+            &seg.location,
+            seg.dc_id,
+            sl.local_start,
+            sl.local_end,
+            cancel_rx,
+            &mut sink,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Streams plaintext bytes `[range_start, range_end]` (inclusive) for either a
+/// plain or `TDE1` AES-256-GCM encrypted single- or multi-segment Telegram file.
+pub async fn stream_plaintext_range<F, Fut>(
+    runtime: &MtprotoRuntime,
+    segments: &[ResolvedSegment],
+    plain_total_size: u64,
+    e2ee_key: Option<&[u8; 32]>,
+    range_start: u64,
+    range_end: u64,
+    cancel_rx: Option<&watch::Receiver<bool>>,
+    mut sink: F,
+) -> Result<(), String>
+where
+    F: FnMut(Vec<u8>) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    if plain_total_size == 0 || range_end < range_start {
+        return Ok(());
+    }
+    let clamped_end = range_end.min(plain_total_size - 1);
+
+    let Some(key) = e2ee_key else {
+        return fetch_multi_segment_wire_range(
+            runtime,
+            segments,
+            range_start,
+            clamped_end,
+            cancel_rx,
+            sink,
+        )
+        .await;
+    };
+
+    // 1. Read 32-byte TDE1 header from wire offset 0.
+    let mut header = Vec::with_capacity(tde1::E2EE_HEADER_BYTES);
+    fetch_multi_segment_wire_range(
+        runtime,
+        segments,
+        0,
+        (tde1::E2EE_HEADER_BYTES as u64) - 1,
+        cancel_rx,
+        |chunk| {
+            header.extend_from_slice(&chunk);
+            async { Ok(()) }
+        },
+    )
+    .await?;
+
+    // 2. Compute exact encrypted wire byte span covering requested plaintext range.
+    let plan = tde1::compute_seek_plan(&header, plain_total_size, range_start, clamped_end)?;
+    let mut decryptor = Tde1StreamDecryptor::new(key)?;
+    decryptor.init_seek_state(plan.file_salt, plan.block_size, plan.start_block);
+
+    let mut skip_remaining = plan.first_block_skip_bytes;
+    let mut bytes_remaining = plan.plain_length_needed;
+
+    fetch_multi_segment_wire_range(
+        runtime,
+        segments,
+        plan.wire_start_offset,
+        plan.wire_end_offset,
+        cancel_rx,
+        |wire_chunk| {
+            let next_plain = decryptor.push_chunk(&wire_chunk).map(|plain_chunk| {
+                if plain_chunk.is_empty() || bytes_remaining == 0 {
+                    return None;
+                }
+                if skip_remaining >= plain_chunk.len() {
+                    skip_remaining -= plain_chunk.len();
+                    return None;
+                }
+                let start_off = skip_remaining;
+                skip_remaining = 0;
+                let avail = plain_chunk.len() - start_off;
+                let take = (bytes_remaining as usize).min(avail);
+                bytes_remaining -= take as u64;
+                if start_off == 0 && take == plain_chunk.len() {
+                    Some(plain_chunk)
+                } else {
+                    Some(plain_chunk[start_off..start_off + take].to_vec())
+                }
+            });
+            let fut = match next_plain {
+                Ok(Some(bytes)) => Ok(Some(sink(bytes))),
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
+            async move {
+                match fut {
+                    Ok(Some(f)) => f.await,
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                }
+            }
+        },
+    )
+    .await?;
+
+    decryptor.finish()?;
+    if bytes_remaining != 0 {
+        return Err("Encrypted range ended prematurely before requested byte count.".to_string());
+    }
+    Ok(())
+}
+
+/// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
+pub async fn download_to_path(
+    runtime: &MtprotoRuntime,
+    spec: &NativeFileSpec,
+    dest_path: &str,
+) -> Result<u64, String> {
+    let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
+    let segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
+    let final_path = normalize_local_file_path(dest_path)?;
+    if let Some(parent) = final_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent directory: {e}"))?;
+    }
+    let part_path: PathBuf = temp_sibling(&final_path, "part")?;
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&part_path)
+        .map_err(|e| format!("Failed to create download temp file: {e}"))?;
+    let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
+    let mut written = 0u64;
+
+    let res = if spec.plain_size > 0 {
+        stream_plaintext_range(
+            runtime,
+            &segments,
+            spec.plain_size,
+            key.as_ref(),
+            0,
+            spec.plain_size - 1,
+            None,
+            |chunk| {
+                let res = writer
+                    .write_all(&chunk)
+                    .map_err(|e| format!("Disk write failed: {e}"));
+                if res.is_ok() {
+                    written = written.saturating_add(chunk.len() as u64);
+                }
+                async move { res }
+            },
+        )
+        .await
+    } else {
+        Ok(())
+    };
+
+    if let Err(err) = res.and_then(|_| {
+        writer
+            .flush()
+            .map_err(|e| format!("Disk flush failed: {e}"))
+    }) {
+        drop(writer);
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
+    }
+
+    drop(writer);
+    fs::rename(&part_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&part_path);
+        format!("Failed to finalize downloaded file: {e}")
+    })?;
+    Ok(written)
+}
+
+/// Fetches up to `max_bytes` (capped at 8 MiB) from offset 0 straight into memory.
+pub async fn download_prefix(
+    runtime: &MtprotoRuntime,
+    spec: &NativeFileSpec,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
+    let cap = max_bytes.min(MAX_PREFIX_BYTES) as u64;
+    let take = spec.plain_size.min(cap);
+    if take == 0 {
+        return Ok(Vec::new());
+    }
+    let segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
+    let mut out = Vec::with_capacity(take as usize);
+    stream_plaintext_range(
+        runtime,
+        &segments,
+        spec.plain_size,
+        key.as_ref(),
+        0,
+        take - 1,
+        None,
+        |chunk| {
+            out.extend_from_slice(&chunk);
+            async { Ok(()) }
+        },
+    )
+    .await?;
+    Ok(out)
+}
+
+/// Fetches a bounded batch of Telegram document/photo thumbnails (max concurrency 4).
+pub async fn fetch_thumbnail_batch(
+    runtime: Arc<MtprotoRuntime>,
+    channel: ChannelRef,
+    message_ids: Vec<i32>,
+) -> Result<Vec<ThumbnailBatchItem>, String> {
+    if message_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let resolved = resolve_segment_locations(&runtime, &channel, &message_ids).await?;
+    let sem = Arc::new(Semaphore::new(THUMB_CONCURRENCY));
+    let mut handles = Vec::with_capacity(resolved.len());
+    for seg in resolved {
+        let rt = Arc::clone(&runtime);
+        let sem_clone = Arc::clone(&sem);
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire_owned().await.ok();
+            let Some(thumb_loc) = seg.thumb_location else {
+                return ThumbnailBatchItem {
+                    message_id: seg.message_id,
+                    bytes: None,
+                };
+            };
+            let mut buf = Vec::new();
+            let res = fetch_location_range(
+                &rt,
+                &thumb_loc,
+                seg.dc_id,
+                0,
+                (128 * 1024) - 1,
+                None,
+                |chunk| {
+                    buf.extend_from_slice(&chunk);
+                    async { Ok(()) }
+                },
+            )
+            .await;
+            ThumbnailBatchItem {
+                message_id: seg.message_id,
+                bytes: if res.is_ok() || !buf.is_empty() {
+                    Some(buf)
+                } else {
+                    None
+                },
+            }
+        }));
+    }
+    let mut items = Vec::with_capacity(handles.len());
+    for h in handles {
+        items.push(
+            h.await
+                .map_err(|e| format!("Thumbnail task join error: {e}"))?,
+        );
+    }
+    Ok(items)
+}
+
+/// Streams multiple Telegram files straight into a local STORE-mode ZIP32/ZIP64
+/// archive via `zip_writer::ZipSession` with zero JS chunk IPC traffic.
+pub async fn zip_download_entries(
+    runtime: &MtprotoRuntime,
+    dest_zip_path: &str,
+    entries: &[ZipEntrySpec],
+) -> Result<u64, String> {
+    let dest = normalize_local_file_path(dest_zip_path)?;
+    let mut zip = ZipSession::open(dest)?;
+    let mut total_bytes = 0u64;
+
+    for entry in entries {
+        let key = match decode_optional_key(entry.file.e2ee_key_b64.as_deref()) {
+            Ok(k) => k,
+            Err(e) => {
+                zip.abort();
+                return Err(e);
+            }
+        };
+        let segments = match resolve_segment_locations(
+            runtime,
+            &entry.file.channel,
+            &entry.file.message_ids,
+        )
+        .await
+        {
+            Ok(s) => s,
+            Err(e) => {
+                zip.abort();
+                return Err(e);
+            }
+        };
+        if let Err(e) = zip.begin_entry(
+            &entry.entry_name,
+            entry.mtime_unix,
+            Some(entry.file.plain_size),
+        ) {
+            zip.abort();
+            return Err(e);
+        }
+        if entry.file.plain_size > 0 {
+            let res = stream_plaintext_range(
+                runtime,
+                &segments,
+                entry.file.plain_size,
+                key.as_ref(),
+                0,
+                entry.file.plain_size - 1,
+                None,
+                |chunk| {
+                    let res = zip.write_chunk(&chunk);
+                    if res.is_ok() {
+                        total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+                    }
+                    async move { res }
+                },
+            )
+            .await;
+            if let Err(e) = res {
+                zip.abort();
+                return Err(e);
+            }
+        }
+        if let Err(e) = zip.end_entry() {
+            zip.abort();
+            return Err(e);
+        }
+    }
+
+    zip.finish()?;
+    Ok(total_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slices_multi_segment_wire_ranges_accurately() {
+        // 3 segments of sizes 100, 200, 150 -> global [0..449]
+        let sizes = [100u64, 200, 150];
+        let s = slice_segments_for_range(&sizes, 80, 320);
+        assert_eq!(
+            s,
+            vec![
+                SegmentSlice {
+                    segment_index: 0,
+                    local_start: 80,
+                    local_end: 99,
+                },
+                SegmentSlice {
+                    segment_index: 1,
+                    local_start: 0,
+                    local_end: 199,
+                },
+                SegmentSlice {
+                    segment_index: 2,
+                    local_start: 0,
+                    local_end: 20,
+                },
+            ]
+        );
+        assert!(slice_segments_for_range(&sizes, 500, 600).is_empty());
+        assert!(slice_segments_for_range(&[], 0, 10).is_empty());
+    }
+
+    #[test]
+    fn picks_aligned_chunk_limits_and_best_thumbnail() {
+        assert_eq!(aligned_chunk_limit(100), 16 * 1024);
+        assert_eq!(aligned_chunk_limit(40 * 1024), 64 * 1024);
+        assert_eq!(aligned_chunk_limit(100 * 1024), 128 * 1024);
+        assert_eq!(aligned_chunk_limit(200 * 1024), 256 * 1024);
+        assert_eq!(aligned_chunk_limit(5 * 1024 * 1024), 512 * 1024);
+
+        let sizes = vec![
+            tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+                r#type: "s".to_string(),
+                w: 90,
+                h: 90,
+                size: 1200,
+            }),
+            tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+                r#type: "m".to_string(),
+                w: 320,
+                h: 320,
+                size: 8000,
+            }),
+            tl::enums::PhotoSize::Size(tl::types::PhotoSize {
+                r#type: "i".to_string(),
+                w: 40,
+                h: 40,
+                size: 400,
+            }),
+        ];
+        assert_eq!(select_best_thumb_size(&sizes).as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn decodes_optional_tde1_key_strictly() {
+        assert_eq!(decode_optional_key(None).unwrap(), None);
+        assert_eq!(decode_optional_key(Some("   ")).unwrap(), None);
+        // 32 zero bytes base64
+        let zero_b64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        assert_eq!(decode_optional_key(Some(zero_b64)).unwrap(), Some([0u8; 32]));
+        assert!(decode_optional_key(Some("AAAA")).is_err());
+    }
+}

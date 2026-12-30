@@ -1,5 +1,8 @@
+pub mod download;
 pub mod proxy_bridge;
+pub mod runtime;
 pub mod session;
+pub mod tde1;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -142,4 +145,69 @@ pub async fn mtproto_m0_smoke_test(
     proxy_settings: ProxySettings,
 ) -> Result<MtprotoSmokeResult, String> {
     run_smoke_test(api_id, &session_string, proxy_settings).await
+}
+
+#[tauri::command]
+pub async fn mtproto_download_to_path(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    spec: download::NativeFileSpec,
+    dest_path: String,
+) -> Result<u64, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    download::download_to_path(&rt, &spec, &dest_path).await
+}
+
+#[tauri::command]
+pub async fn mtproto_download_prefix(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    spec: download::NativeFileSpec,
+    max_bytes: usize,
+) -> Result<tauri::ipc::Response, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    let bytes = download::download_prefix(&rt, &spec, max_bytes).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn mtproto_fetch_thumbnails(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_ids: Vec<i32>,
+) -> Result<Vec<download::ThumbnailBatchItem>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    download::fetch_thumbnail_batch(rt, channel, message_ids).await
+}
+
+#[tauri::command]
+pub async fn mtproto_zip_download(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    dest_zip_path: String,
+    entries: Vec<download::ZipEntrySpec>,
+) -> Result<u64, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    download::zip_download_entries(&rt, &dest_zip_path, &entries).await
+}
+
+#[tauri::command]
+pub async fn mtproto_register_native_stream(
+    app: tauri::AppHandle,
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    spec: download::NativeFileSpec,
+    mime: String,
+    file_name: String,
+) -> Result<crate::media_stream::RegisteredMediaStream, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    let total_size = spec.plain_size;
+    let source = Arc::new(download::NativeStreamSource::new(rt, spec)?);
+    crate::media_stream::register_native_media_stream(&app, total_size, mime, file_name, source).await
 }

@@ -2856,6 +2856,16 @@ pub fn run() {
             search::search_index_query,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_m0_smoke_test,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_download_to_path,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_download_prefix,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_fetch_thumbnails,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_zip_download,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_register_native_stream,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2937,6 +2947,8 @@ pub fn run() {
                     clear_open_file_handles();
                     zip_writer::abort_all();
                     search::clear();
+                    #[cfg(feature = "native-mtproto")]
+                    mtproto::runtime::shutdown_shared_sync();
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main_window(_app_handle),

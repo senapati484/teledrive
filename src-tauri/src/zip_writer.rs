@@ -103,7 +103,7 @@ struct ActiveEntry {
     zip64_descriptor: bool,
 }
 
-struct ZipSession {
+pub(crate) struct ZipSession {
     final_path: PathBuf,
     temp_path: PathBuf,
     writer: BufWriter<File>,
@@ -114,7 +114,7 @@ struct ZipSession {
 }
 
 impl ZipSession {
-    fn open(final_path: PathBuf) -> Result<Self, String> {
+    pub(crate) fn open(final_path: PathBuf) -> Result<Self, String> {
         if let Some(parent) = final_path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
@@ -145,7 +145,7 @@ impl ZipSession {
         Ok(())
     }
 
-    fn begin_entry(
+    pub(crate) fn begin_entry(
         &mut self,
         name: &str,
         mtime_unix: Option<i64>,
@@ -201,7 +201,7 @@ impl ZipSession {
         Ok(())
     }
 
-    fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), String> {
+    pub(crate) fn write_chunk(&mut self, bytes: &[u8]) -> Result<(), String> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -213,7 +213,7 @@ impl ZipSession {
         self.write_all(bytes)
     }
 
-    fn end_entry(&mut self) -> Result<(), String> {
+    pub(crate) fn end_entry(&mut self) -> Result<(), String> {
         let Some(entry) = self.current.take() else {
             return Err("No active ZIP entry to end".to_string());
         };
@@ -248,7 +248,7 @@ impl ZipSession {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<(), String> {
+    pub(crate) fn finish(mut self) -> Result<(), String> {
         if self.current.is_some() {
             return Err("Cannot finish ZIP with an open entry".to_string());
         }
@@ -393,7 +393,7 @@ impl ZipSession {
         Ok(())
     }
 
-    fn abort(self) {
+    pub(crate) fn abort(self) {
         let temp = self.temp_path;
         drop(self.writer);
         let _ = fs::remove_file(&temp);
