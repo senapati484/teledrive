@@ -35,7 +35,6 @@ pub struct Tde1SeekPlan {
     pub plain_length_needed: u64,
 }
 
-#[allow(dead_code)] // Reused in Phase 2 M2 native upload pool
 pub fn encrypted_size_for_plain_size(plain_size: u64, block_size: u32) -> u64 {
     if plain_size == 0 {
         return E2EE_HEADER_BYTES as u64;
@@ -125,7 +124,6 @@ pub fn compute_seek_plan(
     })
 }
 
-#[allow(dead_code)] // Reused in Phase 2 M2 native upload pool
 pub struct Tde1StreamEncryptor {
     cipher: Aes256Gcm,
     pub header: [u8; E2EE_HEADER_BYTES],
@@ -134,7 +132,6 @@ pub struct Tde1StreamEncryptor {
     block_index: u32,
 }
 
-#[allow(dead_code)] // Reused in Phase 2 M2 native upload pool
 impl Tde1StreamEncryptor {
     pub fn new(key: &[u8; 32], block_size: u32, file_salt: [u8; 16]) -> Result<Self, String> {
         if block_size == 0 || block_size > E2EE_MAX_BLOCK_SIZE {

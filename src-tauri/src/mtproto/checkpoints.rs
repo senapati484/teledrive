@@ -1,0 +1,217 @@
+//! Atomic upload checkpoint persistence matching `src/lib/upload/uploadCheckpoints.ts`
+//! (`teledrive_upload_checkpoints_v1` JSON schema, 24h TTL, max 100 entries, `0600` perms).
+
+use std::collections::{BTreeSet, HashMap};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+pub const CHECKPOINT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+pub const MAX_CHECKPOINTS: usize = 100;
+pub const CHECKPOINTS_FILE_NAME: &str = "upload_checkpoints_v1.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeleFileSegmentRecord {
+    pub message_id: i32,
+    pub size: u64,
+    pub index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadCheckpoint {
+    pub key: String,
+    pub segment_index: u32,
+    pub file_id_str: String,
+    pub total_parts: i32,
+    /// Strictly contiguous prefix `[0 .. completed_parts - 1]` acknowledged by Telegram.
+    pub completed_parts: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_salt_b64: Option<String>,
+    pub completed_segments: Vec<TeleFileSegmentRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_plain_segment_bytes: Option<u64>,
+    pub encrypted: bool,
+    pub updated_at: u64,
+}
+
+pub fn build_checkpoint_key(
+    channel_id: &str,
+    folder_path: &str,
+    name: &str,
+    size: u64,
+    source_key: Option<&str>,
+) -> String {
+    let src = source_key.unwrap_or("");
+    format!("{channel_id}|{folder_path}|{name}|{size}|{src}")
+}
+
+/// Returns the strictly contiguous prefix count `[0..n)` present in `acked_parts`.
+pub fn contiguous_prefix_from_acked(acked_parts: &BTreeSet<i32>) -> i32 {
+    let mut expected = 0i32;
+    for &part in acked_parts {
+        if part == expected {
+            expected += 1;
+        } else if part > expected {
+            break;
+        }
+    }
+    expected
+}
+
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub struct CheckpointStore {
+    path: PathBuf,
+}
+
+impl CheckpointStore {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    #[cfg(test)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read_all(&self) -> HashMap<String, UploadCheckpoint> {
+        let Ok(bytes) = std::fs::read(&self.path) else {
+            return HashMap::new();
+        };
+        serde_json::from_slice(&bytes).unwrap_or_default()
+    }
+
+    fn write_all(&self, map: HashMap<String, UploadCheckpoint>, now_ms: u64) -> Result<(), String> {
+        let mut fresh: Vec<(String, UploadCheckpoint)> = map
+            .into_iter()
+            .filter(|(_, v)| now_ms.saturating_sub(v.updated_at) < CHECKPOINT_TTL_MS)
+            .collect();
+        fresh.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at));
+        fresh.truncate(MAX_CHECKPOINTS);
+        let trimmed: HashMap<String, UploadCheckpoint> = fresh.into_iter().collect();
+        let bytes = serde_json::to_vec(&trimmed)
+            .map_err(|e| format!("Failed to serialize upload checkpoints: {e}"))?;
+        crate::atomic_write_with_perms(&self.path, &bytes, true)
+    }
+
+    pub fn load(&self, key: &str, now_ms: u64) -> Option<UploadCheckpoint> {
+        let map = self.read_all();
+        let cp = map.get(key)?.clone();
+        if now_ms.saturating_sub(cp.updated_at) >= CHECKPOINT_TTL_MS {
+            let _ = self.clear(key);
+            return None;
+        }
+        Some(cp)
+    }
+
+    pub fn save(&self, mut cp: UploadCheckpoint, now_ms: u64) -> Result<(), String> {
+        let mut map = self.read_all();
+        cp.updated_at = now_ms;
+        map.insert(cp.key.clone(), cp);
+        self.write_all(map, now_ms)
+    }
+
+    pub fn clear(&self, key: &str) -> Result<(), String> {
+        let mut map = self.read_all();
+        if map.remove(key).is_none() {
+            return Ok(());
+        }
+        self.write_all(map, now_unix_ms())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(tag: &str) -> CheckpointStore {
+        let path = std::env::temp_dir().join(format!(
+            "teledrive-cp-{tag}-{}-{}.json",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        CheckpointStore::new(path)
+    }
+
+    #[test]
+    fn roundtrips_camel_case_schema_and_prunes_ttl_and_cap() {
+        let store = temp_store("roundtrip");
+        let now = 1_700_000_000_000u64;
+        let key = build_checkpoint_key("-100123", "/docs", "a.bin", 1024, Some("src1"));
+        assert_eq!(key, "-100123|/docs|a.bin|1024|src1");
+
+        let cp = UploadCheckpoint {
+            key: key.clone(),
+            segment_index: 1,
+            file_id_str: "99887766".to_string(),
+            total_parts: 10,
+            completed_parts: 4,
+            file_salt_b64: Some("AAAA".to_string()),
+            completed_segments: vec![TeleFileSegmentRecord {
+                message_id: 55,
+                size: 512,
+                index: 0,
+            }],
+            max_plain_segment_bytes: Some(1_900 * 1024 * 1024),
+            encrypted: true,
+            updated_at: now,
+        };
+        store.save(cp.clone(), now).unwrap();
+
+        let raw = std::fs::read_to_string(store.path()).unwrap();
+        assert!(raw.contains("\"completedParts\":4"));
+        assert!(raw.contains("\"fileIdStr\":\"99887766\""));
+        assert!(raw.contains("\"segmentIndex\":1"));
+
+        assert_eq!(store.load(&key, now + 1000).unwrap(), cp);
+        assert!(store.load(&key, now + CHECKPOINT_TTL_MS + 1).is_none());
+
+        // Cap enforcement at MAX_CHECKPOINTS = 100
+        for i in 0..110u64 {
+            let k = format!("k{i}");
+            store
+                .save(
+                    UploadCheckpoint {
+                        key: k,
+                        segment_index: 0,
+                        file_id_str: i.to_string(),
+                        total_parts: 1,
+                        completed_parts: 0,
+                        file_salt_b64: None,
+                        completed_segments: Vec::new(),
+                        max_plain_segment_bytes: None,
+                        encrypted: false,
+                        updated_at: now + i,
+                    },
+                    now + i,
+                )
+                .unwrap();
+        }
+        let all = store.read_all();
+        assert_eq!(all.len(), MAX_CHECKPOINTS);
+        assert!(all.contains_key("k109"));
+        assert!(!all.contains_key("k0"));
+
+        let _ = std::fs::remove_file(store.path());
+    }
+
+    #[test]
+    fn computes_strict_contiguous_prefix_from_out_of_order_acks() {
+        let mut set = BTreeSet::new();
+        assert_eq!(contiguous_prefix_from_acked(&set), 0);
+        set.extend([0, 1, 3, 4]);
+        assert_eq!(contiguous_prefix_from_acked(&set), 2);
+        set.insert(2);
+        assert_eq!(contiguous_prefix_from_acked(&set), 5);
+    }
+}
