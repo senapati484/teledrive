@@ -1,18 +1,33 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
+  Check,
   CheckCircle,
   FolderSimple,
+  GridFour,
   GridNine,
   Images,
+  Rectangle,
   SquaresFour,
   Star,
   UploadSimple,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { VideoCornerBadge, VideoPlaceholderIcon } from "@/components/files/FilePreviewWell";
+import {
+  GALLERY_COLUMNS_OPTIONS,
+  usePinchGridZoom,
+  type GalleryColumns,
+} from "@/hooks/usePinchGridZoom";
 import { useFileStore } from "@/stores/fileStore";
 import { useFileThumbnails } from "@/hooks/useFileThumbnails";
 import {
@@ -31,6 +46,27 @@ type GalleryTab = "all" | "photos" | "videos" | "albums";
 
 const INITIAL_RENDER_LIMIT = 240;
 
+const COLUMN_GRID_CLASSES: Record<GalleryColumns, string> = {
+  1: "grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3",
+  2: "grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2",
+  3: "grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-1.5 sm:gap-2",
+  4: "grid-cols-4 sm:grid-cols-[repeat(auto-fill,minmax(116px,1fr))] gap-1",
+};
+
+const COLUMN_TILE_RADIUS: Record<GalleryColumns, string> = {
+  1: "rounded-2xl",
+  2: "rounded-xl",
+  3: "rounded-lg sm:rounded-xl",
+  4: "rounded-md sm:rounded-lg",
+};
+
+const COLUMN_ICON: Record<GalleryColumns, typeof Rectangle> = {
+  1: Rectangle,
+  2: SquaresFour,
+  3: GridFour,
+  4: GridNine,
+};
+
 export default function GalleryPage() {
   const { t, i18n } = useTranslation("drive");
   const navigate = useNavigate();
@@ -47,8 +83,11 @@ export default function GalleryPage() {
 
   const [activeTab, setActiveTab] = useState<GalleryTab>(initialTab);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
-  const [compactGrid, setCompactGrid] = useState(false);
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
+  const gridRegionRef = useRef<HTMLDivElement | null>(null);
+  const { columns, setColumns, previewScale, indicatorVisible, isSettling } =
+    usePinchGridZoom(gridRegionRef);
+  const ActiveDensityIcon = COLUMN_ICON[columns];
 
   const changeTab = (next: GalleryTab) => {
     setActiveTab(next);
@@ -125,9 +164,8 @@ export default function GalleryPage() {
     { id: "albums", label: t("gallery.tabs.albums", "Albums") },
   ];
 
-  const gridColsClass = compactGrid
-    ? "grid-cols-4 sm:grid-cols-[repeat(auto-fill,minmax(116px,1fr))] gap-1"
-    : "grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-1.5 sm:gap-2";
+  const gridColsClass = COLUMN_GRID_CLASSES[columns];
+  const tileRadiusClass = COLUMN_TILE_RADIUS[columns];
 
   return (
     <div className="px-4 pt-4 pb-6 sm:px-6 sm:py-6 space-y-5 select-none">
@@ -201,24 +239,62 @@ export default function GalleryPage() {
           </div>
 
           {(activeTab !== "albums" || selectedAlbum) && filteredMedia.length > 0 && (
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setCompactGrid((c) => !c)}
-              aria-label={
-                compactGrid
-                  ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
-                  : t("gallery.compactGrid", "Switch to compact grid")
-              }
-              title={
-                compactGrid
-                  ? t("gallery.comfortableGrid", "Switch to larger thumbnails")
-                  : t("gallery.compactGrid", "Switch to compact grid")
-              }
-              className="h-9 w-9 mb-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer shrink-0"
-            >
-              {compactGrid ? <SquaresFour weight="duotone" className="h-4 w-4" /> : <GridNine weight="duotone" className="h-4 w-4" />}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("gallery.gridDensity", "Grid layout ({{count}} columns)", {
+                    count: columns,
+                  })}
+                  title={t("gallery.gridDensity", "Grid layout ({{count}} columns)", {
+                    count: columns,
+                  })}
+                  className="h-9 w-9 mb-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer shrink-0"
+                >
+                  <ActiveDensityIcon weight="duotone" className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-44 rounded-2xl p-1.5 bg-popover border border-border/80 shadow-xl z-50"
+              >
+                {GALLERY_COLUMNS_OPTIONS.map((opt) => {
+                  const OptionIcon = COLUMN_ICON[opt];
+                  const isActive = columns === opt;
+                  return (
+                    <DropdownMenuItem
+                      key={opt}
+                      onSelect={() => setColumns(opt, { showIndicator: true })}
+                      className={cn(
+                        "flex items-center justify-between gap-2 px-3 py-2 min-h-[38px] text-xs font-medium rounded-xl cursor-pointer",
+                        isActive
+                          ? "bg-accent text-accent-foreground font-semibold"
+                          : "text-foreground hover:bg-muted"
+                      )}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <OptionIcon
+                          weight={isActive ? "fill" : "duotone"}
+                          className="h-4 w-4 shrink-0"
+                        />
+                        <span>
+                          {t("gallery.columnOption", {
+                            count: opt,
+                            defaultValue: opt === 1 ? "1 column" : "{{count}} columns",
+                          })}
+                        </span>
+                      </span>
+                      {isActive && <Check weight="bold" className="h-3.5 w-3.5 shrink-0" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+                <DropdownMenuSeparator className="-mx-1.5 my-1 bg-border/70" />
+                <p className="px-3 py-1 text-[11px] text-muted-foreground leading-snug select-none">
+                  {t("gallery.pinchHint", "Pinch gallery to zoom")}
+                </p>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       </div>
@@ -340,7 +416,31 @@ export default function GalleryPage() {
           onOpenFiles={() => navigate("/drive/my-drive")}
         />
       ) : (
-        <div className="space-y-6">
+        <>
+          {/* Transient pinch / density indicator pill (outside scaled container so fixed stays centered) */}
+          {indicatorVisible && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-none fixed top-[calc(var(--safe-area-top,0px)+4.75rem)] md:top-[calc(var(--topbar-height)+var(--safe-area-top,0px)+1rem)] left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-card/95 border border-border/80 shadow-lg text-xs font-semibold text-foreground tabular-nums animate-fade-in"
+            >
+              {t("gallery.columnOption", {
+                count: columns,
+                defaultValue: columns === 1 ? "1 column" : "{{count}} columns",
+              })}
+            </div>
+          )}
+
+          <div
+            ref={gridRegionRef}
+            className="relative space-y-6 origin-center"
+            style={
+              previewScale !== 1
+                ? { transform: `scale(${previewScale})`, willChange: "transform" }
+                : undefined
+            }
+          >
+
           {dateGroups.map((group) => (
             <section key={group.key} aria-labelledby={`gallery-group-${group.key}`} className="space-y-2.5">
               {/* Editorial date rule header: label — hairline — count */}
@@ -357,17 +457,27 @@ export default function GalleryPage() {
                 </span>
               </div>
 
-              <div className={cn("grid", gridColsClass)}>
+              <div
+                className={cn(
+                  "grid",
+                  gridColsClass,
+                  isSettling && "animate-gallery-grid-settle"
+                )}
+              >
                 {group.items.map((item) => {
                   const thumb = getThumbSrc(item);
                   const isVideo = isGalleryVideo(item);
                   return (
                     <button
                       key={item.id}
+                      data-gallery-item={item.id}
                       type="button"
                       onClick={() => openPreview(item)}
                       aria-label={item.name}
-                      className="group relative aspect-square rounded-lg sm:rounded-xl overflow-hidden bg-muted border border-transparent hover:border-primary/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto]"
+                      className={cn(
+                        "group relative aspect-square overflow-hidden bg-muted border border-transparent hover:border-primary/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto]",
+                        tileRadiusClass
+                      )}
                     >
                       {thumb ? (
                         <img
@@ -378,7 +488,7 @@ export default function GalleryPage() {
                           onError={() => handleThumbError(item, thumb)}
                         />
                       ) : (
-                        <div className="w-full h-full relative flex items-center justify-center bg-muted/75 border border-border/45 rounded-lg sm:rounded-xl p-2">
+                        <div className={cn("w-full h-full relative flex items-center justify-center bg-muted/75 border border-border/45 p-2", tileRadiusClass)}>
                           {isVideo ? (
                             <VideoPlaceholderIcon className="h-10 w-10 sm:h-11 sm:w-11" />
                           ) : (
@@ -432,7 +542,8 @@ export default function GalleryPage() {
               </Button>
             </div>
           )}
-        </div>
+          </div>
+        </>
       )}
     </div>
   );
