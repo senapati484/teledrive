@@ -24,6 +24,7 @@ import {
   E2EE_FRAME_OVERHEAD,
   E2EE_HEADER_BYTES,
   EncryptionError,
+  parseE2eeHeader,
   requireEncryptionKey,
   StreamDecryptor,
   useEncryptionStore,
@@ -754,6 +755,11 @@ export async function streamFileToLocalPath(
     if (received <= 0) {
       throw new Error(i18n.t("messages:download.errors.mediaFailed"));
     }
+    if (effectiveSize > 0 && !options?.enc && received !== effectiveSize) {
+      throw new Error(
+        `Incomplete download: expected ${effectiveSize} bytes, received ${received}.`
+      );
+    }
 
     await flushBatch();
     await finalizeDownloadFile(targetPath);
@@ -877,7 +883,11 @@ export async function streamTeleFileRangeToLocalPath(
     return concatChunks(parts, received);
   };
 
+  let cachedE2eeHeader: Uint8Array | null = null;
+
   const streamSegmentRange = async (
+    segmentIndex: number,
+    priorBlockOffset: number,
     segment: { messageId: number; media: any; size: number },
     localStart: number,
     localEnd: number,
@@ -905,25 +915,66 @@ export async function streamTeleFileRangeToLocalPath(
       return;
     }
 
-    const header = await readWirePrefix(segment, E2EE_HEADER_BYTES);
-    const plan = computeE2eeSeekPlan(
-      header,
-      currentSegmentPlainSize,
-      localStart,
-      localEnd
-    );
+    if (!cachedE2eeHeader) {
+      cachedE2eeHeader = await readWirePrefix(segments[0], E2EE_HEADER_BYTES);
+    }
+    let startBlock: number;
+    let wireStartOffset: number;
+    let wireEndOffset: number;
+    let firstBlockSkipBytes: number;
+    let plainLengthNeeded: number;
+    let fileSalt: Uint8Array;
+    let blockSize: number;
+
+    if (segmentIndex === 0) {
+      const plan = computeE2eeSeekPlan(
+        cachedE2eeHeader,
+        currentSegmentPlainSize,
+        localStart,
+        localEnd
+      );
+      fileSalt = plan.fileSalt;
+      blockSize = plan.blockSize;
+      startBlock = plan.startBlock;
+      wireStartOffset = plan.wireStartOffset;
+      wireEndOffset = plan.wireEndOffset;
+      firstBlockSkipBytes = plan.firstBlockSkipBytes;
+      plainLengthNeeded = plan.plainLengthNeeded;
+    } else {
+      // Continuation segments carry NO TDE1 header (only segment 0 does).
+      const parsedHeader = parseE2eeHeader(cachedE2eeHeader);
+      fileSalt = parsedHeader.fileSalt;
+      blockSize = parsedHeader.blockSize;
+      const clampedStart = Math.max(0, Math.min(currentSegmentPlainSize - 1, localStart));
+      const clampedEnd = Math.max(clampedStart, Math.min(currentSegmentPlainSize - 1, localEnd));
+      const frameStride = blockSize + E2EE_FRAME_OVERHEAD;
+      startBlock = Math.floor(clampedStart / blockSize);
+      const endBlock = Math.floor(clampedEnd / blockSize);
+      const endBlockPlainLen = Math.min(
+        blockSize,
+        currentSegmentPlainSize - endBlock * blockSize
+      );
+      wireStartOffset = startBlock * frameStride;
+      wireEndOffset = Math.min(
+        segment.size - 1,
+        endBlock * frameStride + endBlockPlainLen + E2EE_FRAME_OVERHEAD - 1
+      );
+      firstBlockSkipBytes = clampedStart - startBlock * blockSize;
+      plainLengthNeeded = clampedEnd - clampedStart + 1;
+    }
+
     const decryptor = new StreamDecryptor(encryptionKey as CryptoKey);
-    decryptor.initSeekState(plan.fileSalt, plan.blockSize, plan.startBlock);
-    let skip = plan.firstBlockSkipBytes;
-    let remaining = Math.min(limit, plan.plainLengthNeeded);
+    decryptor.initSeekState(fileSalt, blockSize, priorBlockOffset + startBlock);
+    let skip = firstBlockSkipBytes;
+    let remaining = Math.min(limit, plainLengthNeeded);
     for await (const wireChunk of iteratePipelinedDownloadParts({
       client,
       media: segment.media,
       peer,
       messageId: segment.messageId,
       fileSize: segment.size,
-      startOffset: plan.wireStartOffset,
-      endOffset: plan.wireEndOffset,
+      startOffset: wireStartOffset,
+      endOffset: wireEndOffset,
       requestSize: DOWNLOAD_CHUNK_SIZE,
       concurrency: DEFAULT_DOWNLOAD_CONCURRENCY,
       signal,
@@ -951,9 +1002,10 @@ export async function streamTeleFileRangeToLocalPath(
     let assigned = 0;
     for (let index = 0; index < segments.length - 1; index++) {
       const wire = segments[index].size;
+      const headerBytes = index === 0 ? E2EE_HEADER_BYTES : 0;
       const candidate = [SAFE_FREE_SEGMENT_BYTES, SAFE_PREMIUM_SEGMENT_BYTES].find(
         (plain) =>
-          E2EE_HEADER_BYTES +
+          headerBytes +
             plain +
             Math.ceil(plain / E2EE_BLOCK_SIZE) * E2EE_FRAME_OVERHEAD ===
           wire
@@ -976,13 +1028,21 @@ export async function streamTeleFileRangeToLocalPath(
         currentSegmentPlainSize = plainSizes[index];
         const segStart = base;
         const segEnd = base + plainSizes[index] - 1;
+        const priorBlockOffset = Math.ceil(segStart / E2EE_BLOCK_SIZE);
         base += plainSizes[index];
         if (segEnd < start || segStart > end) continue;
         const localStart = Math.max(0, start - segStart);
         const localEnd = Math.min(plainSizes[index] - 1, end - segStart);
         const limit = needed - produced;
         const before = written + pendingBytes;
-        await streamSegmentRange(segments[index], localStart, localEnd, limit);
+        await streamSegmentRange(
+          index,
+          priorBlockOffset,
+          segments[index],
+          localStart,
+          localEnd,
+          limit
+        );
         produced += written + pendingBytes - before;
       }
     } else {
@@ -1162,6 +1222,11 @@ export async function downloadFileToBuffer(
     }
     if (received <= 0) {
       throw new Error(i18n.t("messages:download.errors.mediaFailed"));
+    }
+    if (totalSize > 0 && !options?.enc && received !== totalSize) {
+      throw new Error(
+        `Incomplete download: expected ${totalSize} bytes, received ${received}.`
+      );
     }
     onProgress?.(100);
     return concatChunks(chunks, received);

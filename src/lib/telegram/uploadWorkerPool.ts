@@ -104,6 +104,7 @@ let spawnPromise: Promise<void> | null = null;
 let roundRobinCursor = 0;
 let primaryInFlight = 0;
 let primaryCooldownUntilMs = 0;
+let poolGeneration = 0;
 
 let senderFactoryOverride: UploadWorkerSenderFactory | null = null;
 let idleDisconnectMsOverride: number | null = null;
@@ -162,6 +163,7 @@ function pruneBrokenWorkers(): void {
  */
 export function teardownUploadWorkerPool(): void {
   clearIdleTimer();
+  poolGeneration++;
   const toClose = extraWorkers;
   extraWorkers = [];
   primaryInFlight = 0;
@@ -218,10 +220,20 @@ async function ensureWorkerConnections(targetTotal: number): Promise<void> {
   }
 
   const missing = desiredExtras - extraWorkers.length;
+  const gen = poolGeneration;
   spawnPromise = (async () => {
     const results = await Promise.allSettled(
       Array.from({ length: missing }, () => factory())
     );
+    if (gen !== poolGeneration) {
+      // Pool was torn down (logout / account switch) while handshakes were in flight.
+      for (const res of results) {
+        if (res.status === "fulfilled" && res.value && typeof res.value.disconnect === "function") {
+          void res.value.disconnect().catch(() => {});
+        }
+      }
+      return;
+    }
     for (const res of results) {
       if (res.status === "fulfilled" && res.value) {
         extraWorkers.push({
@@ -239,8 +251,13 @@ async function ensureWorkerConnections(targetTotal: number): Promise<void> {
         `[uploadWorkerPool] Active MTProto upload connections: ${extraWorkers.length + 1}/${clampedTarget}`
       );
     }
+    if (activeUsers === 0) {
+      scheduleIdleDisconnect();
+    }
   })().finally(() => {
-    spawnPromise = null;
+    if (gen === poolGeneration) {
+      spawnPromise = null;
+    }
   });
 
   await spawnPromise;
@@ -340,7 +357,7 @@ export async function acquireUploadWorkerPool(
       allowExtras && typeof primaryClient?.invokeWithSender === "function";
     let selection = selectSlotWithCooldown(Date.now(), canUseExtras);
 
-    if (selection.waitMs > 0) {
+    while (selection.waitMs > 0) {
       if (
         options?.maxCooldownWaitMs !== undefined &&
         selection.waitMs > options.maxCooldownWaitMs

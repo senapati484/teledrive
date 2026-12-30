@@ -483,7 +483,12 @@ export async function uploadFileToTelegram(
 
   let activeCheckpoint: UploadCheckpoint | null =
     checkpointKey ? loadUploadCheckpoint(checkpointKey) : null;
-  if (activeCheckpoint && activeCheckpoint.encrypted !== isEncrypted) {
+  if (
+    activeCheckpoint &&
+    (activeCheckpoint.encrypted !== isEncrypted ||
+      (activeCheckpoint.maxPlainSegmentBytes !== undefined &&
+        activeCheckpoint.maxPlainSegmentBytes !== maxPlainSegmentBytes))
+  ) {
     clearUploadCheckpoint(checkpointKey!);
     activeCheckpoint = null;
   }
@@ -496,6 +501,12 @@ export async function uploadFileToTelegram(
     } catch {
       presetFileSalt = undefined;
     }
+  }
+  // Never resume an encrypted checkpoint without its exact original file salt
+  // — mixing two salts produces an undecryptable ciphertext.
+  if (isEncrypted && activeCheckpoint && !presetFileSalt) {
+    clearUploadCheckpoint(checkpointKey!);
+    activeCheckpoint = null;
   }
 
   const encryptor = advanced?.encryptionKey
@@ -518,37 +529,6 @@ export async function uploadFileToTelegram(
       ? `${fileName}.part${String(i + 1).padStart(3, "0")}`
       : fileName;
 
-    if (
-      activeCheckpoint &&
-      i < priorCompletedCount &&
-      activeCheckpoint.completedSegments[i]?.messageId > 0
-    ) {
-      if (hasher) {
-        for (let off = 0; off < seg.size; off += CHUNK_SIZE) {
-          const end = Math.min(off + CHUNK_SIZE, seg.size);
-          const buf = await readUploadChunk(
-            filePathOrFile,
-            isPathInput,
-            seg.offset + off,
-            seg.offset + end
-          );
-          try {
-            hasher.update(buf);
-          } catch {
-            hasher = null;
-            break;
-          }
-        }
-      }
-      if (encryptor) {
-        encryptor.advanceBlockIndex(Math.ceil(seg.size / E2EE_BLOCK_SIZE));
-      }
-      uploadedSegments.push(activeCheckpoint.completedSegments[i]);
-      completedPlainPriorSegs += seg.size;
-      onProgress?.(completedPlainPriorSegs, fileSize);
-      continue;
-    }
-
     const segWireSize = encryptor
       ? (i === 0 ? E2EE_HEADER_BYTES : 0) +
         seg.size +
@@ -556,6 +536,43 @@ export async function uploadFileToTelegram(
       : seg.size;
     const segTotalParts = Math.ceil(segWireSize / CHUNK_SIZE);
     const isBigSeg = segWireSize > 10 * 1024 * 1024;
+
+    if (
+      activeCheckpoint &&
+      i < priorCompletedCount &&
+      activeCheckpoint.completedSegments[i]?.messageId > 0
+    ) {
+      if (activeCheckpoint.completedSegments[i].size !== segWireSize) {
+        // Segment plan shifted (e.g. Premium status changed); restart cleanly.
+        clearUploadCheckpoint(checkpointKey!);
+        activeCheckpoint = null;
+      } else {
+        if (hasher) {
+          for (let off = 0; off < seg.size; off += CHUNK_SIZE) {
+            const end = Math.min(off + CHUNK_SIZE, seg.size);
+            const buf = await readUploadChunk(
+              filePathOrFile,
+              isPathInput,
+              seg.offset + off,
+              seg.offset + end
+            );
+            try {
+              hasher.update(buf);
+            } catch {
+              hasher = null;
+              break;
+            }
+          }
+        }
+        if (encryptor) {
+          encryptor.advanceBlockIndex(Math.ceil(seg.size / E2EE_BLOCK_SIZE));
+        }
+        uploadedSegments.push(activeCheckpoint.completedSegments[i]);
+        completedPlainPriorSegs += seg.size;
+        onProgress?.(completedPlainPriorSegs, fileSize);
+        continue;
+      }
+    }
 
     const uploadThisSegment = async (
       allowResumeCheckpoint: boolean,
@@ -594,6 +611,7 @@ export async function uploadFileToTelegram(
           completedParts: contiguousAcked,
           fileSaltB64: encryptor?.fileSaltB64,
           completedSegments: [...uploadedSegments],
+          maxPlainSegmentBytes,
           encrypted: isEncrypted,
           updatedAt: Date.now(),
         });
@@ -729,7 +747,7 @@ export async function uploadFileToTelegram(
         })()
           .catch((err) => {
             if (!abortedError) abortedError = err;
-            if (err?.code === "FLOOD_WAIT_ABORT" && !partAbortController.signal.aborted) {
+            if (!partAbortController.signal.aborted) {
               partAbortController.abort(err);
             }
           })
@@ -851,6 +869,9 @@ export async function uploadFileToTelegram(
           throw abortedError;
         }
       } finally {
+        if (!partAbortController.signal.aborted) {
+          partAbortController.abort(abortedError ?? new UploadPausedError());
+        }
         signal?.removeEventListener("abort", onAbortListener);
         signal?.removeEventListener("abort", forwardCallerAbort);
       }
@@ -933,6 +954,14 @@ export async function uploadFileToTelegram(
 
     let segResult: { sentMsg: any; wireSize: number };
     const segStartBlockIndex = Math.ceil(seg.offset / E2EE_BLOCK_SIZE);
+    const segStartHasher = (() => {
+      if (!hasher || typeof hasher.clone !== "function") return null;
+      try {
+        return hasher.clone();
+      } catch {
+        return null;
+      }
+    })();
     try {
       encryptor?.setBlockIndex(segStartBlockIndex);
       segResult = await uploadThisSegment(true, false);
@@ -943,8 +972,17 @@ export async function uploadFileToTelegram(
       if (checkpointKey && activeCheckpoint && isStaleResumeError(err)) {
         clearUploadCheckpoint(checkpointKey);
         activeCheckpoint = null;
-        encryptor?.setBlockIndex(segStartBlockIndex);
-        segResult = await uploadThisSegment(false, true);
+        // Restore exact pre-segment SHA-256 state so stale retry hashes all parts cleanly.
+        if (segStartHasher && typeof segStartHasher.clone === "function") {
+          hasher = segStartHasher.clone();
+          encryptor?.setBlockIndex(segStartBlockIndex);
+          segResult = await uploadThisSegment(false, false);
+        } else {
+          // Cannot rewind partial hasher safely; drop hash instead of saving a corrupt prefix hash.
+          hasher = null;
+          encryptor?.setBlockIndex(segStartBlockIndex);
+          segResult = await uploadThisSegment(false, true);
+        }
       } else {
         throw err;
       }
@@ -967,6 +1005,7 @@ export async function uploadFileToTelegram(
         completedParts: 0,
         fileSaltB64: encryptor?.fileSaltB64,
         completedSegments: [...uploadedSegments],
+        maxPlainSegmentBytes,
         encrypted: isEncrypted,
         updatedAt: Date.now(),
       });

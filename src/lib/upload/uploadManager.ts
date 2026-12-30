@@ -478,7 +478,9 @@ export async function processQueue(): Promise<void> {
     const { uploadQueue, updateQueueItem, bootstrapComplete } =
       useFileStore.getState();
 
-    const pendingItems = uploadQueue.filter((item) => item.status === "pending");
+    const pendingItems = uploadQueue.filter(
+      (item) => item.status === "pending" && !activeUploadControllers.has(item.id)
+    );
     const uploadingItems = uploadQueue.filter((item) => item.status === "uploading");
 
     // Never start uploads onto an unknown index. Items stay `pending`; the
@@ -587,6 +589,7 @@ export async function processQueue(): Promise<void> {
       if (!control) continue;
       // Run the upload task
       void (async () => {
+        const iosLazyId = isIosLazyUploadSource(item.file) ? item.file.iosLazyId : null;
         const throwIfControlAborted = () => {
           if (control.reason === "cancelled") {
             throw new UploadCancelledError();
@@ -600,7 +603,6 @@ export async function processQueue(): Promise<void> {
           let fileSource: string | File | AndroidLazyUploadSource;
           let resolvedName = item.name;
           let resolvedSize = item.size;
-          const iosLazyId = isIosLazyUploadSource(item.file) ? item.file.iosLazyId : null;
 
           if (iosLazyId) {
             const prepared = await prepareIosLazyPhoto(iosLazyId);
@@ -694,6 +696,7 @@ export async function processQueue(): Promise<void> {
           let clonedZeroByte = false;
 
           if (preHash) {
+            throwIfControlAborted();
             const match = findUploadDuplicateMatch(
               useFileStore.getState().files,
               destinationFolder,
@@ -704,6 +707,7 @@ export async function processQueue(): Promise<void> {
             );
 
             if (match?.kind === "exact_in_folder") {
+              throwIfControlAborted();
               if (isAndroidLazyUploadSource(fileSource)) {
                 releaseAndroidLazyFile(fileSource.androidLazyId);
               }
@@ -721,6 +725,7 @@ export async function processQueue(): Promise<void> {
             }
 
             if (match?.kind === "cloneable") {
+              throwIfControlAborted();
               try {
                 const cloned = await cloneTelegramFileMessages(
                   activeChannelId,
@@ -963,23 +968,33 @@ export async function processQueue(): Promise<void> {
             return;
           }
           if (err instanceof UploadCancelledError || control.reason === "cancelled") {
-            if (control.checkpointKey) {
-              clearUploadCheckpoint(control.checkpointKey);
+            const key = control.checkpointKey ?? item.checkpointKey;
+            if (key) {
+              clearUploadCheckpoint(key);
+            }
+            if (iosLazyId) {
+              releaseIosLazyPhoto(iosLazyId);
+            }
+            if (isAndroidLazyUploadSource(item.file)) {
+              releaseAndroidLazyFile(item.file.androidLazyId);
             }
             useFileStore.getState().removeFromQueue(item.id);
             return;
           }
+          const errMessage = err?.message ?? String(err ?? "");
           logger.error(`Upload error for ${item.name}:`, err);
           await invoke("log_vault_state", {
-            state: `UPLOAD_ERR: ${item.name} size=${item.size} err=${err?.message || JSON.stringify(err)}\nStack: ${err?.stack || "no_stack"}`
+            state: `UPLOAD_ERR: ${item.name} size=${item.size} err=${errMessage || JSON.stringify(err)}\nStack: ${err?.stack || "no_stack"}`
           }).catch(() => {});
           updateQueueItem(item.id, {
             status: "error",
-            error: err.message || i18n.t("messages:upload.failedFallback"),
+            error: errMessage || i18n.t("messages:upload.failedFallback"),
           });
-          toast.error(i18n.t("messages:upload.failed", { name: item.name, message: err.message || i18n.t("messages:common.unknownError") }));
+          toast.error(i18n.t("messages:upload.failed", { name: item.name, message: errMessage || i18n.t("messages:common.unknownError") }));
         } finally {
-          activeUploadControllers.delete(item.id);
+          if (activeUploadControllers.get(item.id) === control) {
+            activeUploadControllers.delete(item.id);
+          }
           // Re-trigger processQueue to pull the next pending items
           void processQueue();
         }
@@ -1056,11 +1071,12 @@ export function cancelUploadItem(itemId: string): boolean {
   if (!item) return false;
 
   const control = activeUploadControllers.get(itemId);
+  const checkpointKey = control?.checkpointKey ?? item.checkpointKey;
+  if (checkpointKey) {
+    clearUploadCheckpoint(checkpointKey);
+  }
   if (control) {
     control.reason = "cancelled";
-    if (control.checkpointKey) {
-      clearUploadCheckpoint(control.checkpointKey);
-    }
     control.controller.abort(new UploadCancelledError());
     activeUploadControllers.delete(itemId);
   }

@@ -1,4 +1,4 @@
-import { gunzipSync, strFromU8, unzipSync } from "fflate";
+import { Gunzip, strFromU8, unzipSync } from "fflate";
 import { getFileExtension } from "./fileUtils";
 
 export interface ExtractedDocumentPreview {
@@ -427,7 +427,9 @@ function rtfToHtml(raw: string): string {
           top.uc = Math.max(0, param);
         } else if (word === "u" && param !== undefined) {
           const codePoint = param < 0 ? param + 65536 : param;
-          if (!top.skip) out += String.fromCodePoint(codePoint);
+          if (!top.skip && codePoint >= 0 && codePoint <= 0x10ffff) {
+            out += String.fromCodePoint(codePoint);
+          }
           // Skip `uc` replacement characters following `\uN`
           let rem = top.uc;
           while (rem > 0 && i < raw.length && raw[i] !== "\\" && raw[i] !== "{" && raw[i] !== "}") {
@@ -699,10 +701,36 @@ export function extractPresentationSlides(
   });
 }
 
-function parseOctal(bytes: Uint8Array): number {
+function parseOctal(bytes: Uint8Array): number | null {
   const s = strFromU8(bytes).replace(/\0.*$/, "").trim();
   if (!s) return 0;
-  return parseInt(s, 8) || 0;
+  if (!/^[0-7]+$/.test(s)) return null;
+  const parsed = parseInt(s, 8);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function safeGunzip(bytes: Uint8Array, maxOutputBytes = MAX_EXTRACTED_TOTAL_BYTES): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const gunzip = new Gunzip((chunk) => {
+    total += chunk.length;
+    if (total > maxOutputBytes) {
+      throw new Error(
+        `Archive exceeds maximum decompressed size (${Math.round(maxOutputBytes / (1024 * 1024))} MB).`
+      );
+    }
+    const copy = new Uint8Array(chunk.length);
+    copy.set(chunk);
+    chunks.push(copy);
+  });
+  gunzip.push(bytes, true);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, pos);
+    pos += chunk.length;
+  }
+  return out;
 }
 
 function parseTarBuffer(tarBytes: Uint8Array): ArchiveEntryInfo[] {
@@ -724,6 +752,9 @@ function parseTarBuffer(tarBytes: Uint8Array): ArchiveEntryInfo[] {
     const prefix = strFromU8(header.subarray(345, 500)).replace(/\0.*$/, "");
     const fullPath = prefix ? `${prefix}/${rawName}` : rawName;
     const size = parseOctal(header.subarray(124, 136));
+    if (size === null || size < 0) {
+      throw new Error("Invalid TAR header: corrupt entry size.");
+    }
     const typeFlag = String.fromCharCode(header[156] || 48);
     const isDir = typeFlag === "5" || fullPath.endsWith("/");
     const dataStart = offset + 512;
@@ -740,7 +771,11 @@ function parseTarBuffer(tarBytes: Uint8Array): ArchiveEntryInfo[] {
       });
     }
 
-    offset = dataStart + Math.ceil(size / 512) * 512;
+    const nextOffset = dataStart + Math.ceil(size / 512) * 512;
+    if (nextOffset <= offset) {
+      throw new Error("Invalid TAR header: entry offset did not advance.");
+    }
+    offset = nextOffset;
   }
 
   return entries;
@@ -754,7 +789,7 @@ export function inspectArchiveEntries(
   const ext = getFileExtension(fileName);
 
   if (lower.endsWith(".tar.gz") || ext === "tgz") {
-    const tarBytes = gunzipSync(bytes);
+    const tarBytes = safeGunzip(bytes);
     return parseTarBuffer(tarBytes).sort((a, b) => a.path.localeCompare(b.path));
   }
   if (ext === "tar") {
@@ -767,7 +802,7 @@ export function inspectArchiveEntries(
         path: plainName,
         size: bytes.length,
         isDir: false,
-        extract: () => gunzipSync(bytes),
+        extract: () => safeGunzip(bytes),
       },
     ];
   }

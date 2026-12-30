@@ -8,6 +8,7 @@ import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "@/lib/secure/vaul
 import { enqueueSave } from "@/lib/storage/indexQueue";
 import { reconstructMissingFolders } from "@/lib/storage/metadataStore";
 import { streamFileToLocalPath } from "@/lib/telegram/downloader";
+import { canonicalChannelId } from "@/lib/telegram/peerId";
 import { isHashedUploadResult, uploadFileToTelegram } from "@/lib/telegram/uploader";
 import { getMimeFromExtension } from "@/lib/upload/uploadManager";
 import type { TeleFile } from "@/lib/types";
@@ -43,6 +44,8 @@ interface RustDirEntry {
 
 interface RustWalkOutput {
   entries: RustDirEntry[];
+  roots?: { path: string; status: string }[];
+  errors?: { path: string; code: string }[];
   complete: boolean;
   cancelled: boolean;
 }
@@ -108,9 +111,10 @@ async function resolveChannelId(): Promise<string | null> {
   const phone = useAuthStore.getState().phoneNumber;
   if (phone) {
     const perAccount = await getSecret(channelIdKey(phone));
-    if (perAccount) return perAccount;
+    if (perAccount) return canonicalChannelId(perAccount);
   }
-  return getSecret(VAULT_KEY_CHANNEL_ID);
+  const legacy = await getSecret(VAULT_KEY_CHANNEL_ID);
+  return legacy ? canonicalChannelId(legacy) : null;
 }
 
 function newFileId(): string {
@@ -138,8 +142,21 @@ function isReadyToSync(): boolean {
 async function walkLocalSyncRoot(rootPath: string): Promise<LocalSyncFile[]> {
   const output = await invoke<RustWalkOutput>("read_dir_recursive", {
     path: rootPath,
-    runId: null,
+    runId: `sync-walk-${Date.now()}`,
   });
+  const badRoot = (output.roots ?? []).some(
+    (r) => r.status !== "ok" && r.status !== "empty"
+  );
+  if (
+    !output.complete ||
+    output.cancelled ||
+    badRoot ||
+    (output.errors?.length ?? 0) > 0
+  ) {
+    throw new Error(
+      "Sync folder scan was incomplete or unreadable; skipping sync pass to protect your files."
+    );
+  }
   const files: LocalSyncFile[] = [];
   for (const entry of output.entries ?? []) {
     if (entry.is_dir) continue;
@@ -226,11 +243,12 @@ async function executeSyncPass(): Promise<void> {
       const encState = useEncryptionStore.getState();
       const shouldEncrypt =
         encState.configured && encState.encryptNewUploads && Boolean(encState.masterKey);
-      let workingFiles = [...useFileStore.getState().files];
       let dirtyIndex = false;
 
       for (const upload of plan.uploads) {
         if (!loadSyncFolderConfig().enabled || !isReadyToSync()) break;
+        const activeNow = await resolveChannelId();
+        if (activeNow !== channelId) break;
         store.setState({ currentFile: upload.fileName });
         try {
           const result = await uploadFileToTelegram(
@@ -247,9 +265,12 @@ async function executeSyncPass(): Promise<void> {
               allowMultiSegment: true,
               encryptionKey: shouldEncrypt ? encState.masterKey : null,
               encryptionSaltB64: shouldEncrypt ? encState.config?.saltB64 ?? null : null,
-              floodWaitAbortSeconds: 15,
+              floodWaitAbortSeconds: 30,
             }
           );
+
+          // Re-verify active account/channel after async upload before mutating store.
+          if ((await resolveChannelId()) !== channelId || !isReadyToSync()) break;
 
           const message = isHashedUploadResult(result) ? result.message : result;
           const hash = (isHashedUploadResult(result) ? result.hash : undefined) ?? undefined;
@@ -257,8 +278,12 @@ async function executeSyncPass(): Promise<void> {
           const enc = isHashedUploadResult(result) ? result.enc : undefined;
           const now = Date.now();
 
+          const currentFiles = [...useFileStore.getState().files];
+          const existing = upload.replacesRemoteId
+            ? currentFiles.find((f) => f.id === upload.replacesRemoteId)
+            : undefined;
           const newEntry: TeleFile = {
-            id: upload.replacesRemoteId ?? newFileId(),
+            id: existing?.id ?? upload.replacesRemoteId ?? newFileId(),
             name: upload.fileName,
             size: upload.localFile.size,
             mime: getMimeFromExtension(upload.fileName),
@@ -266,26 +291,18 @@ async function executeSyncPass(): Promise<void> {
             messageId: message.id,
             channelId,
             uploadedAt: now,
+            starred: existing?.starred ?? false,
+            trashed: false,
             ...(hash ? { hash } : {}),
             ...(segments ? { segments } : {}),
             ...(enc ? { enc } : {}),
           };
 
-          if (upload.replacesRemoteId) {
-            const idx = workingFiles.findIndex((f) => f.id === upload.replacesRemoteId);
-            if (idx >= 0) {
-              const existing = workingFiles[idx];
-              workingFiles[idx] = {
-                ...existing,
-                ...newEntry,
-                starred: existing.starred,
-              };
-            } else {
-              workingFiles.push(newEntry);
-            }
-          } else {
-            workingFiles.push(newEntry);
-          }
+          const mergedFiles = existing
+            ? currentFiles.map((f) => (f.id === existing.id ? newEntry : f))
+            : [...currentFiles, newEntry];
+          const { healedFiles } = reconstructMissingFolders(mergedFiles, channelId);
+          useFileStore.getState().setFiles(healedFiles);
 
           manifest[upload.relPath] = {
             relPath: upload.relPath,
@@ -306,10 +323,8 @@ async function executeSyncPass(): Promise<void> {
         }
       }
 
-      if (dirtyIndex) {
-        const { healedFiles } = reconstructMissingFolders(workingFiles, channelId);
-        useFileStore.getState().setFiles(healedFiles);
-        await enqueueSave(channelId, healedFiles);
+      if (dirtyIndex && isReadyToSync() && (await resolveChannelId()) === channelId) {
+        await enqueueSave(channelId, useFileStore.getState().files);
       }
     }
 
@@ -347,7 +362,16 @@ async function executeSyncPass(): Promise<void> {
           echoRegistry.markWritten(download.targetRelPath, download.remoteFile.size);
           await commitSyncTempFile(canonicalRoot, tempRel, download.targetRelPath);
 
-          if (download.reason !== "conflict-remote-copy") {
+          if (download.reason === "conflict-remote-copy") {
+            const prior = manifest[download.relPath];
+            if (prior) {
+              manifest[download.relPath] = {
+                ...prior,
+                conflictDownloadedMsgId: download.remoteFile.messageId,
+              };
+              saveSyncManifest(channelId, canonicalRoot, manifest);
+            }
+          } else {
             const now = Date.now();
             manifest[download.relPath] = {
               relPath: download.relPath,

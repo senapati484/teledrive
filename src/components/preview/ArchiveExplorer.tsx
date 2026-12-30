@@ -142,7 +142,11 @@ export function ArchiveExplorer({
       setInnerPreview({ kind: "image", name: baseName, url });
       return;
     }
-    if (VIDEO_EXTS.has(ext)) {
+    const isTsSource = ext === "ts" && (() => {
+      const sample = copy.subarray(0, Math.min(copy.length, 4096));
+      return !sample.includes(0);
+    })();
+    if (VIDEO_EXTS.has(ext) && !isTsSource) {
       const mime = getMediaMimeType(baseName, "", "video");
       const url = URL.createObjectURL(new Blob([copy.buffer], { type: mime }));
       setInnerPreview({ kind: "video", name: baseName, url, mime });

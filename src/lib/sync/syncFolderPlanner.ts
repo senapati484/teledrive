@@ -23,6 +23,8 @@ export interface SyncManifestEntry {
   hash?: string;
   remoteId: string;
   remoteMessageId: number;
+  /** Tracks a conflict copy already downloaded for a given remote messageId to avoid infinite re-download loops. */
+  conflictDownloadedMsgId?: number;
   syncedAt: number;
 }
 
@@ -179,6 +181,7 @@ export function buildSyncPlan(params: {
 
   const localMap = new Map<string, LocalSyncFile>();
   for (const file of localFiles) {
+    if (file.size <= 0) continue; // Telegram MTProto cannot store 0-byte files.
     const rel = file.relPath.replace(/\\/g, "/").replace(/^\/+/, "");
     if (!rel || isIgnoredSyncEntry(rel)) continue;
     localMap.set(rel, { ...file, relPath: rel });
@@ -248,7 +251,10 @@ export function buildSyncPlan(params: {
           localFile: local,
           remoteFile: remote,
         });
-        if (direction === "two-way") {
+        if (
+          direction === "two-way" &&
+          prior.conflictDownloadedMsgId !== remote.messageId
+        ) {
           plan.downloads.push({
             relPath,
             targetRelPath: conflictRelPath,
@@ -286,10 +292,10 @@ export function buildSyncPlan(params: {
     // Local only
     if (local && !remote) {
       if (prior) {
-        if (syncDeletes && direction === "two-way") {
+        if (syncDeletes && direction === "two-way" && !hasLocalChanged(local, prior)) {
           plan.trashLocal.push({ relPath, localFile: local });
         } else {
-          // Never auto-delete local copy unless opt-in trash sync is enabled.
+          // Never auto-trash a locally modified file or when opt-in trash sync is off.
           plan.skippedDeletes += 1;
         }
         continue;
@@ -308,10 +314,10 @@ export function buildSyncPlan(params: {
     // Remote only
     if (!local && remote) {
       if (prior) {
-        if (syncDeletes) {
+        if (syncDeletes && !hasRemoteChanged(remote, prior)) {
           plan.trashRemote.push({ relPath, remoteFile: remote });
         } else {
-          // Never auto-delete remote copy unless opt-in trash sync is enabled.
+          // Never auto-trash a remotely edited file or when opt-in trash sync is off.
           plan.skippedDeletes += 1;
         }
         continue;
