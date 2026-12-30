@@ -1013,6 +1013,17 @@ fn remove_sync_temp_file(root: String, temp_rel: String) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+fn trash_sync_file(root: String, rel_path: String, bucket: String) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::trash_file(root, rel_path, bucket);
+    #[cfg(not(desktop))]
+    {
+        let _ = (root, rel_path, bucket);
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
 static SCHEDULED_BACKUP_HANDLE: OnceLock<AsyncMutex<Option<JoinHandle<()>>>> = OnceLock::new();
 
 fn handle_slot() -> &'static AsyncMutex<Option<JoinHandle<()>>> {
@@ -2506,6 +2517,7 @@ pub fn run() {
             ensure_sync_subdir,
             commit_sync_temp_file,
             remove_sync_temp_file,
+            trash_sync_file,
             delete_backed_up_files,
             start_backup_scheduler,
             stop_backup_scheduler,

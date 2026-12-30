@@ -19,9 +19,12 @@ import {
   isSyncFolderSupported,
   loadSyncFolderConfig,
   removeSyncTempFile,
+  trashSyncFile,
 } from "./syncFolder";
 import {
   buildSyncPlan,
+  remoteFilesByRelPath,
+  shouldHashLocalFile,
   splitRelativePath,
   type LocalSyncFile,
   type SyncManifest,
@@ -52,6 +55,7 @@ export interface SyncFolderRuntimeState {
   lastError: string | null;
   uploadedCount: number;
   downloadedCount: number;
+  trashedCount: number;
   conflictCount: number;
   skippedDeletes: number;
   setState: (partial: Partial<Omit<SyncFolderRuntimeState, "setState">>) => void;
@@ -65,6 +69,7 @@ export const useSyncFolderStore = create<SyncFolderRuntimeState>((set) => ({
   lastError: null,
   uploadedCount: 0,
   downloadedCount: 0,
+  trashedCount: 0,
   conflictCount: 0,
   skippedDeletes: 0,
   setState: (partial) => set(partial),
@@ -161,6 +166,7 @@ async function executeSyncPass(): Promise<void> {
 
   let uploaded = 0;
   let downloaded = 0;
+  let trashed = 0;
   let conflicts = 0;
   let skippedDeletes = 0;
   let firstError: string | null = null;
@@ -172,11 +178,26 @@ async function executeSyncPass(): Promise<void> {
     const manifest = loadSyncManifest(channelId, canonicalRoot);
     echoRegistry.prune();
 
+    // Compute SHA-256 only for same-size candidates (drifted mtime or unmanifested remote hash).
+    const remoteMap = remoteFilesByRelPath(remoteFiles);
+    for (const file of localFiles) {
+      const prior = manifest[file.relPath];
+      const remote = remoteMap.get(file.relPath);
+      if (shouldHashLocalFile(file, prior, remote)) {
+        try {
+          file.hash = await invoke<string>("hash_file", { path: file.absPath });
+        } catch (err) {
+          logger.debug(`[sync-folder] Could not hash ${file.relPath}:`, err);
+        }
+      }
+    }
+
     const plan = buildSyncPlan({
       localFiles,
       remoteFiles,
       manifest,
       direction: config.direction,
+      syncDeletes: Boolean(config.syncDeletes),
       echoRegistry,
     });
 
@@ -349,11 +370,45 @@ async function executeSyncPass(): Promise<void> {
       }
     }
 
+    // 4. Opt-in recoverable deletions (TeleDrive Trash / `.teledrive-trash/<date>`).
+    if (plan.trashRemote.length > 0 && loadSyncFolderConfig().syncDeletes) {
+      const idsToTrash = new Set(plan.trashRemote.map((t) => t.remoteFile.id));
+      const updatedFiles = useFileStore.getState().files.map((f) =>
+        idsToTrash.has(f.id) ? { ...f, trashed: true } : f
+      );
+      useFileStore.getState().setFiles(updatedFiles);
+      await enqueueSave(channelId, updatedFiles);
+      for (const item of plan.trashRemote) {
+        delete manifest[item.relPath];
+        trashed += 1;
+      }
+      saveSyncManifest(channelId, canonicalRoot, manifest);
+    }
+
+    if (plan.trashLocal.length > 0 && loadSyncFolderConfig().syncDeletes) {
+      const nowDate = new Date();
+      const bucket = `${nowDate.getUTCFullYear()}-${String(nowDate.getUTCMonth() + 1).padStart(2, "0")}-${String(nowDate.getUTCDate()).padStart(2, "0")}`;
+      for (const item of plan.trashLocal) {
+        try {
+          echoRegistry.markWritten(item.relPath, item.localFile.size);
+          await trashSyncFile(canonicalRoot, item.relPath, bucket);
+          delete manifest[item.relPath];
+          trashed += 1;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.warn(`[sync-folder] Could not move ${item.relPath} to local trash: ${msg}`);
+          firstError ??= `Trash failed (${item.relPath}): ${msg}`;
+        }
+      }
+      saveSyncManifest(channelId, canonicalRoot, manifest);
+    }
+
     store.setState({
       lastSyncAt: Date.now(),
       lastError: firstError,
       uploadedCount: store.uploadedCount + uploaded,
       downloadedCount: store.downloadedCount + downloaded,
+      trashedCount: store.trashedCount + trashed,
       conflictCount: conflicts,
       skippedDeletes,
     });

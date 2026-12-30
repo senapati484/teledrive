@@ -30,6 +30,14 @@ enum Signal {
 static SYNC_WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
 
 fn is_ignored_os_entry(path: &Path) -> bool {
+    for component in path.components() {
+        if let Some(seg) = component.as_os_str().to_str() {
+            let lower = seg.to_ascii_lowercase();
+            if lower == ".teledrive-trash" || lower == ".teledrive-cache" || lower == ".git" {
+                return true;
+            }
+        }
+    }
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
@@ -252,6 +260,59 @@ pub(super) fn remove_temp_file(root: String, temp_rel: String) -> Result<(), Str
     }
 }
 
+/// Moves a file strictly inside `root` into `<root>/.teledrive-trash/<bucket>/<rel_path>`
+/// so opt-in remote-delete propagation is always recoverable and never destroys
+/// local bytes permanently.
+pub(super) fn trash_file(root: String, rel_path: String, bucket: String) -> Result<String, String> {
+    let src = resolve_inside_root(&root, &rel_path)?;
+    if !src.exists() {
+        return Ok(String::new());
+    }
+    let safe_bucket: String = bucket
+        .chars()
+        .take(32)
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let bucket_name = if safe_bucket.is_empty() {
+        "removed"
+    } else {
+        &safe_bucket
+    };
+    let rel = validate_relative_path(&rel_path)?;
+    let root_path = validate_sync_folder_path(&root)?;
+    let mut dest = root_path
+        .join(".teledrive-trash")
+        .join(bucket_name)
+        .join(&rel);
+
+    if dest.exists() {
+        let stem = dest
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("file")
+            .to_string();
+        let ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| format!(".{e}"))
+            .unwrap_or_default();
+        let parent = dest.parent().map(Path::to_path_buf).unwrap_or_else(|| root_path.clone());
+        let mut counter = 2usize;
+        while dest.exists() && counter < 10_000 {
+            dest = parent.join(format!("{stem} ({counter}){ext}"));
+            counter += 1;
+        }
+    }
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create local trash folder: {e}"))?;
+    }
+    std::fs::rename(&src, &dest)
+        .map_err(|e| format!("Could not move file to local trash: {e}"))?;
+    Ok(dest.to_string_lossy().into_owned())
+}
+
 pub(super) fn status() -> SyncFolderStatus {
     if let Ok(active) = SYNC_WATCH.lock() {
         if let Some((path, _)) = active.as_ref() {
@@ -290,6 +351,9 @@ mod tests {
         assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/Thumbs.db")));
         assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/video.mp4.part")));
         assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/doc.teledrive-tmp")));
+        assert!(is_ignored_os_entry(Path::new(
+            "/tmp/TeleDrive/.teledrive-trash/2026-12-30/report.pdf"
+        )));
         assert!(!is_ignored_os_entry(Path::new("/tmp/TeleDrive/report.pdf")));
     }
 
@@ -313,5 +377,37 @@ mod tests {
         )
         .is_err());
         assert!(remove_temp_file("/tmp/TeleDrive".into(), "report.pdf".into()).is_err());
+    }
+
+    #[test]
+    fn trash_file_moves_to_recoverable_trash_and_deduplicates() {
+        let base = std::env::temp_dir().join(format!(
+            "teledrive_sync_trash_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("docs")).unwrap();
+        let src = base.join("docs/notes.txt");
+        std::fs::write(&src, b"v1").unwrap();
+
+        let root_str = base.to_string_lossy().into_owned();
+        let dest1 = trash_file(root_str.clone(), "docs/notes.txt".into(), "2026-12-30".into()).unwrap();
+        assert!(!src.exists());
+        assert!(Path::new(&dest1).exists());
+        assert!(dest1.contains(".teledrive-trash"));
+
+        std::fs::write(&src, b"v2").unwrap();
+        let dest2 = trash_file(root_str, "docs/notes.txt".into(), "2026-12-30".into()).unwrap();
+        assert_ne!(dest1, dest2);
+        assert!(Path::new(&dest2).exists());
+        assert_eq!(std::fs::read(&dest1).unwrap(), b"v1");
+        assert_eq!(std::fs::read(&dest2).unwrap(), b"v2");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn trash_file_rejects_traversal() {
+        assert!(trash_file("/tmp/TeleDrive".into(), "../secret.txt".into(), "2026-12-30".into()).is_err());
     }
 }

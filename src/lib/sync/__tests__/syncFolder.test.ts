@@ -51,6 +51,7 @@ describe("isIgnoredSyncEntry", () => {
     expect(isIgnoredSyncEntry("movie.mp4.part")).toBe(true);
     expect(isIgnoredSyncEntry("archive.zip.crdownload")).toBe(true);
     expect(isIgnoredSyncEntry("file.teledrive-tmp")).toBe(true);
+    expect(isIgnoredSyncEntry(".teledrive-trash/2026-12-30/report.pdf")).toBe(true);
     expect(isIgnoredSyncEntry(".git/config")).toBe(true);
   });
 

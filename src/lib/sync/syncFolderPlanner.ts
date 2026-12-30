@@ -51,12 +51,44 @@ export interface PlannedConflict {
   remoteFile: TeleFile;
 }
 
+export interface PlannedTrashRemote {
+  relPath: string;
+  remoteFile: TeleFile;
+}
+
+export interface PlannedTrashLocal {
+  relPath: string;
+  localFile: LocalSyncFile;
+}
+
 export interface SyncPlan {
   uploads: PlannedUpload[];
   downloads: PlannedDownload[];
   adopted: { relPath: string; localFile: LocalSyncFile; remoteFile: TeleFile }[];
   conflicts: PlannedConflict[];
+  trashRemote: PlannedTrashRemote[];
+  trashLocal: PlannedTrashLocal[];
   skippedDeletes: number;
+}
+
+/**
+ * Returns true when a local file shares the same byte size as its manifest
+ * entry (with drifted mtime) or an unmanifested remote file carrying a hash,
+ * so SHA-256 verification resolves same-size edits and avoids false uploads.
+ */
+export function shouldHashLocalFile(
+  local: LocalSyncFile,
+  prior: SyncManifestEntry | undefined,
+  remote: TeleFile | undefined
+): boolean {
+  if (local.hash) return false;
+  if (prior && local.size === prior.size && Boolean(prior.hash)) {
+    return Math.abs(local.mtimeMs - prior.mtimeMs) > 1000;
+  }
+  if (!prior && remote && local.size === remote.size && Boolean(remote.hash)) {
+    return true;
+  }
+  return false;
 }
 
 export function splitRelativePath(relPath: string): { folderPath: string; fileName: string } {
@@ -136,10 +168,12 @@ export function buildSyncPlan(params: {
   remoteFiles: TeleFile[];
   manifest: SyncManifest;
   direction: SyncFolderDirection;
+  syncDeletes?: boolean;
   echoRegistry?: EchoSuppressionRegistry;
   now?: Date;
 }): SyncPlan {
   const { localFiles, remoteFiles, manifest, direction, echoRegistry } = params;
+  const syncDeletes = Boolean(params.syncDeletes);
   const now = params.now ?? new Date();
   const nowMs = now.getTime();
 
@@ -162,6 +196,8 @@ export function buildSyncPlan(params: {
     downloads: [],
     adopted: [],
     conflicts: [],
+    trashRemote: [],
+    trashLocal: [],
     skippedDeletes: 0,
   };
 
@@ -250,8 +286,12 @@ export function buildSyncPlan(params: {
     // Local only
     if (local && !remote) {
       if (prior) {
-        // Remote entry disappeared since last sync; never auto-delete local copy.
-        plan.skippedDeletes += 1;
+        if (syncDeletes && direction === "two-way") {
+          plan.trashLocal.push({ relPath, localFile: local });
+        } else {
+          // Never auto-delete local copy unless opt-in trash sync is enabled.
+          plan.skippedDeletes += 1;
+        }
         continue;
       }
       const { folderPath, fileName } = splitRelativePath(relPath);
@@ -268,8 +308,12 @@ export function buildSyncPlan(params: {
     // Remote only
     if (!local && remote) {
       if (prior) {
-        // Local file disappeared since last sync; never auto-delete remote copy.
-        plan.skippedDeletes += 1;
+        if (syncDeletes) {
+          plan.trashRemote.push({ relPath, remoteFile: remote });
+        } else {
+          // Never auto-delete remote copy unless opt-in trash sync is enabled.
+          plan.skippedDeletes += 1;
+        }
         continue;
       }
       if (direction === "two-way") {
