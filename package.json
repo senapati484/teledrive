@@ -51,6 +51,7 @@
     "@codemirror/view": "^6.44.5",
     "@fontsource-variable/geist": "^5.3.1",
     "@noble/hashes": "^2.5.1",
+    "@phosphor-icons/react": "^2.1.10",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.9.0",

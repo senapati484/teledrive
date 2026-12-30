@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { HardDrive, Home, Images, Settings } from "lucide-react";
+import { GearSix, HardDrives, House, Images } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 
 /**
  * Shared 4-destination mobile bottom navigation bar (Home · Files · Gallery · Settings).
- * Follows Material 3 active pill indicator and honors device safe-area insets.
+ * Follows Material 3 / SF Symbols weight switching (`regular` inactive, `fill` active)
+ * and honors device safe-area insets.
  */
 export function MobileBottomNav() {
   const location = useLocation();
@@ -14,10 +15,10 @@ export function MobileBottomNav() {
 
   const tabs = useMemo(
     () => [
-      { label: t("nav.home", "Home"), icon: Home, path: "/drive/home" },
-      { label: t("nav.filesShort", "Files"), icon: HardDrive, path: "/drive/my-drive" },
+      { label: t("nav.home", "Home"), icon: House, path: "/drive/home" },
+      { label: t("nav.filesShort", "Files"), icon: HardDrives, path: "/drive/my-drive" },
       { label: t("nav.gallery", "Gallery"), icon: Images, path: "/drive/gallery" },
-      { label: t("nav.settings", "Settings"), icon: Settings, path: "/settings" },
+      { label: t("nav.settings", "Settings"), icon: GearSix, path: "/settings" },
     ],
     [t]
   );
@@ -60,7 +61,10 @@ export function MobileBottomNav() {
                   isActive ? "scale-x-100 opacity-100" : "scale-x-60 opacity-0"
                 )}
               />
-              <Icon className="relative h-4.5 w-4.5 sm:h-5 sm:w-5" />
+              <Icon
+                weight={isActive ? "fill" : "regular"}
+                className="relative h-5 w-5"
+              />
             </div>
             <span className="text-[11px] font-medium tracking-tight truncate max-w-[84px] text-center">
               {item.label}

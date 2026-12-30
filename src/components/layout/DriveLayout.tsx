@@ -3,26 +3,29 @@ import { logger } from "@/lib/logger";
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Home,
-  Images,
-  HardDrive,
-  Clock,
-  Star,
-  Trash2,
-  Settings,
-  Lock,
-  Menu,
-  Loader2,
-  Archive,
   AlertTriangle,
-  RefreshCw,
-  Cloud,
-  Shield,
-  Sun,
-  Moon,
   ChevronLeft,
+  Cloud,
   FolderUp,
+  Loader2,
+  Menu,
+  RefreshCw,
 } from "lucide-react";
+import {
+  Archive,
+  Clock,
+  GearSix,
+  HardDrives,
+  House,
+  Images,
+  LockKey,
+  Moon,
+  ShieldCheck,
+  Star,
+  Sun,
+  Trash,
+  type IconWeight,
+} from "@phosphor-icons/react";
 import { DriveSidebar } from "./DriveSidebar";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { computeStorageBreakdown } from "@/lib/files/storageBreakdown";
@@ -172,7 +175,7 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
       ) : indexQueueState === "syncing-remote" ? (
         <Cloud className="h-3.5 w-3.5 shrink-0" />
       ) : indexQueueState === "backup-running" ? (
-        <Shield className="h-3.5 w-3.5 shrink-0" />
+        <ShieldCheck weight="duotone" className="h-3.5 w-3.5 shrink-0" />
       ) : (
         <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0b57d0] shrink-0" />
       )}
@@ -807,18 +810,18 @@ export default function DriveLayout() {
   const navItems = useMemo(() => {
     const items: Array<{
       label: string;
-      icon: typeof HardDrive;
+      icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
       path: string;
       badge: number | null;
       dropTarget: string | null;
     }> = [
-      { label: t("nav.home", "Home"),      icon: Home,      path: "/drive/home",      badge: null, dropTarget: null },
-      { label: t("nav.myDrive"),           icon: HardDrive, path: "/drive/my-drive",  badge: totalCount, dropTarget: "nav:/drive/my-drive" },
-      { label: t("nav.gallery", "Gallery"), icon: Images,   path: "/drive/gallery",   badge: null, dropTarget: null },
-      { label: t("nav.recent"),            icon: Clock,     path: "/drive/recent",    badge: null, dropTarget: null },
-      { label: t("nav.starred"),           icon: Star,      path: "/drive/starred",   badge: starredCount, dropTarget: "nav:/drive/starred" },
-      { label: t("nav.archived"),          icon: Archive,   path: "/drive/archived",  badge: archivedCount, dropTarget: "nav:/drive/archived" },
-      { label: t("nav.trash"),             icon: Trash2,    path: "/drive/trash",     badge: trashCount, dropTarget: "nav:/drive/trash" },
+      { label: t("nav.home", "Home"),      icon: House,      path: "/drive/home",      badge: null, dropTarget: null },
+      { label: t("nav.myDrive"),           icon: HardDrives, path: "/drive/my-drive",  badge: totalCount, dropTarget: "nav:/drive/my-drive" },
+      { label: t("nav.gallery", "Gallery"), icon: Images,    path: "/drive/gallery",   badge: null, dropTarget: null },
+      { label: t("nav.recent"),            icon: Clock,      path: "/drive/recent",    badge: null, dropTarget: null },
+      { label: t("nav.starred"),           icon: Star,       path: "/drive/starred",   badge: starredCount, dropTarget: "nav:/drive/starred" },
+      { label: t("nav.archived"),          icon: Archive,    path: "/drive/archived",  badge: archivedCount, dropTarget: "nav:/drive/archived" },
+      { label: t("nav.trash"),             icon: Trash,      path: "/drive/trash",     badge: trashCount, dropTarget: "nav:/drive/trash" },
     ];
     // Device-backup entry is Pro-only — fully hidden for FREE users
     // (per the project decision: Pro features are not visible in the
@@ -830,7 +833,7 @@ export default function DriveLayout() {
     // backups are read-only, so internal drag-to-sidebar moves don't
     // apply. The mobile bottom nav (lines below) reuses this array.
     if (isPro) {
-      items.push({ label: t("nav.backups"), icon: Shield, path: "/drive/backups", badge: backupCount, dropTarget: null });
+      items.push({ label: t("nav.backups"), icon: ShieldCheck, path: "/drive/backups", badge: backupCount, dropTarget: null });
     }
     return items;
   }, [archivedCount, starredCount, totalCount, trashCount, backupCount, isPro, t]);
@@ -1021,7 +1024,7 @@ export default function DriveLayout() {
                   title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                   aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                 >
-                  {theme === "dark" ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
+                  {theme === "dark" ? <Sun weight="duotone" className="h-5 w-5" /> : <Moon weight="duotone" className="h-5 w-5" />}
                 </button>
 
                 {/* User avatar */}
@@ -1073,7 +1076,7 @@ export default function DriveLayout() {
               title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
               aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
             >
-              {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {theme === "dark" ? <Sun weight="duotone" className="h-5 w-5" /> : <Moon weight="duotone" className="h-5 w-5" />}
             </Button>
 
             {appLockEnabled && (
@@ -1085,7 +1088,7 @@ export default function DriveLayout() {
                 title={`${t("header.lock", "Lock TeleDrive")} (${modKey}+L)`}
                 aria-label={`${t("header.lock", "Lock TeleDrive")} (${modKey}+L)`}
               >
-                <Lock className="h-5 w-5" />
+                <LockKey weight="duotone" className="h-5 w-5" />
               </Button>
             )}
 
@@ -1097,7 +1100,7 @@ export default function DriveLayout() {
               title={t("header.settings")}
               aria-label={t("header.settings")}
             >
-              <Settings className="h-5 w-5" />
+              <GearSix weight="duotone" className="h-5 w-5" />
             </Button>
 
             <button

@@ -1,4 +1,3 @@
-import { FolderOpen } from "lucide-react";
 import { FolderIcon } from "@/components/files/FolderIcon";
 import { cn } from "@/lib/utils";
 
@@ -27,24 +26,18 @@ export function FolderCardContent({
 }: FolderCardContentProps) {
   return (
     <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 pointer-events-none">
-      {itemCount > 0 ? (
-        <FolderIcon
-          size="sm"
-          className={cn(
-            "h-5 w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
-            isSelected
-              ? "text-accent-foreground dark:text-accent-foreground"
-              : "text-primary dark:text-primary"
-          )}
-        />
-      ) : (
-        <FolderOpen
-          className={cn(
-            "h-5 w-5 shrink-0 transition-transform duration-200 group-hover:scale-105",
-            isSelected ? "text-accent-foreground" : "text-muted-foreground"
-          )}
-        />
-      )}
+      <FolderIcon
+        size="sm"
+        empty={itemCount === 0}
+        className={cn(
+          "h-5.5 w-5.5 shrink-0 transition-transform duration-200 group-hover:scale-105",
+          isSelected
+            ? "text-accent-foreground dark:text-accent-foreground"
+            : itemCount > 0
+              ? "text-primary dark:text-primary"
+              : "text-muted-foreground"
+        )}
+      />
       <div className="min-w-0 flex-1">
         <span className="block text-[13px] sm:text-sm font-medium truncate leading-tight">
           {name}
