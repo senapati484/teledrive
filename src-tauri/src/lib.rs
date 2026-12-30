@@ -14,6 +14,7 @@ mod ios_lazy_picker;
 mod media_stream;
 mod proxy;
 pub mod webdav;
+mod zip_writer;
 
 const MAX_VAULT_LOG_BYTES: u64 = 1024 * 1024;
 const VAULT_LOG_TAIL_BYTES: u64 = 64 * 1024;
@@ -2842,6 +2843,12 @@ pub fn run() {
             get_app_data_dir,
             read_file_chunk,
             read_file_prefix,
+            zip_writer::zip_writer_open,
+            zip_writer::zip_writer_begin_entry,
+            zip_writer::zip_writer_write_chunk,
+            zip_writer::zip_writer_end_entry,
+            zip_writer::zip_writer_finish,
+            zip_writer::zip_writer_abort,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2919,6 +2926,7 @@ pub fn run() {
                     backup_watch::stop_all();
                     sync_folder::stop_watch();
                     clear_open_file_handles();
+                    zip_writer::abort_all();
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main_window(_app_handle),

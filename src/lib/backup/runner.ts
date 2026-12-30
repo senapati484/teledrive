@@ -653,6 +653,23 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       !movedDestinations.has(file.absPath) &&
       matchesBackupFileFilter(file.relPath, rules.fileFilter),
   );
+  // Pre-index non-trashed channel files by byte size once so adoptExistingUpload
+  // runs in O(1) lookup instead of scanning the full catalog on every new file.
+  const filesBySize = new Map<number, TeleFile[]>();
+  for (const existing of useFileStore.getState().files) {
+    if (
+      existing.channelId !== channelId ||
+      existing.trashed ||
+      typeof existing.messageId !== "number" ||
+      existing.messageId <= 0
+    ) {
+      continue;
+    }
+    const bucket = filesBySize.get(existing.size);
+    if (bucket) bucket.push(existing);
+    else filesBySize.set(existing.size, [existing]);
+  }
+
   const totalToUpload = uploadFiles.length;
   for (let i = 0; indexReady && !indexPaused && i < totalToUpload; i++) {
     if (opts.signal?.aborted) {
@@ -717,6 +734,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         target.fileName,
         file,
         hashSizeCap,
+        filesBySize,
       );
       if (adopted) {
         try {
@@ -842,6 +860,9 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       );
       useFileStore.getState().setFiles(healedFiles);
       queueBackupIndexSave(channelId, healedFiles);
+      const uploadedBucket = filesBySize.get(newTeleFile.size);
+      if (uploadedBucket) uploadedBucket.push(newTeleFile);
+      else filesBySize.set(newTeleFile.size, [newTeleFile]);
 
       filesUploaded++;
       floodPauses = 0;
@@ -1117,16 +1138,25 @@ export async function adoptExistingUpload(
   fileName: string,
   file: { absPath: string; size: number; mtimeMs: number },
   hashSizeCap: number,
+  filesBySize?: Map<number, TeleFile[]>,
 ): Promise<ManifestEntryV2 | null> {
-  const allChannelFiles = useFileStore
-    .getState()
-    .files.filter(
-      (f) =>
-        f.channelId === channelId &&
-        !f.trashed &&
-        typeof f.messageId === "number" &&
-        f.messageId > 0,
-    );
+  const allChannelFiles = filesBySize
+    ? (filesBySize.get(file.size) ?? []).filter(
+        (f) =>
+          f.channelId === channelId &&
+          !f.trashed &&
+          typeof f.messageId === "number" &&
+          f.messageId > 0,
+      )
+    : useFileStore
+        .getState()
+        .files.filter(
+          (f) =>
+            f.channelId === channelId &&
+            !f.trashed &&
+            typeof f.messageId === "number" &&
+            f.messageId > 0,
+        );
 
   const exactCandidates = allChannelFiles
     .filter(
