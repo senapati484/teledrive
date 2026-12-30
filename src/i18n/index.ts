@@ -4,20 +4,53 @@ import { initReactI18next } from "react-i18next";
 
 /**
  * Translation resources live in `locales/<language>/<namespace>.json`.
- * Every JSON file is picked up automatically, so adding a new language is
- * just a matter of creating a new folder with the same namespace files.
+ * Only English (`en`) is eagerly bundled as the synchronous fallback so
+ * startup does not parse and retain ~1 MB of unused locale JSON in RAM.
+ * Other languages load lazily on demand via `import.meta.glob`.
  */
-const modules = import.meta.glob<{ default: Record<string, unknown> }>("./locales/*/*.json", {
+const enModules = import.meta.glob<{ default: Record<string, unknown> }>("./locales/en/*.json", {
   eager: true,
 });
 
-const resources: Record<string, Record<string, Record<string, unknown>>> = {};
-for (const [path, mod] of Object.entries(modules)) {
-  const match = path.match(/\.\/locales\/([^/]+)\/([^/]+)\.json$/);
+const lazyLocaleModules = import.meta.glob<{ default: Record<string, unknown> }>([
+  "./locales/*/*.json",
+  "!./locales/en/*.json",
+]);
+
+const enResources: Record<string, Record<string, unknown>> = {};
+for (const [path, mod] of Object.entries(enModules)) {
+  const match = path.match(/\.\/locales\/en\/([^/]+)\.json$/);
   if (!match) continue;
-  const [, lng, ns] = match;
-  (resources[lng] ??= {})[ns] = mod.default;
+  enResources[match[1]] = mod.default;
 }
+
+const resources: Record<string, Record<string, Record<string, unknown>>> = {
+  en: enResources,
+};
+
+const lazyLocaleBackend = {
+  type: "backend" as const,
+  init() {},
+  read(
+    language: string,
+    namespace: string,
+    callback: (error: Error | null, data?: Record<string, unknown> | false) => void
+  ) {
+    if (language === "en") {
+      callback(null, enResources[namespace] ?? false);
+      return;
+    }
+    const key = `./locales/${language}/${namespace}.json`;
+    const loader = lazyLocaleModules[key];
+    if (!loader) {
+      callback(null, false);
+      return;
+    }
+    loader()
+      .then((mod) => callback(null, mod.default))
+      .catch((err) => callback(err instanceof Error ? err : new Error(String(err)), false));
+  },
+};
 
 export const SUPPORTED_LANGUAGES = [
   { code: "en", label: "English" },
@@ -39,10 +72,12 @@ export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]["code"];
 export const LANGUAGE_STORAGE_KEY = "teledrive-language";
 
 void i18n
+  .use(lazyLocaleBackend)
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
     resources,
+    partialBundledLanguages: true,
     fallbackLng: "en",
     supportedLngs: SUPPORTED_LANGUAGES.map((l) => l.code),
     // "pt" / "pt-PT" system locales fall back to pt-BR before English.

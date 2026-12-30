@@ -25,6 +25,7 @@ import {
   memo,
 } from "react";
 import { logger } from "@/lib/logger";
+import { loadPdfJs } from "@/lib/files/pdfjsLoader";
 import { useTranslation } from "react-i18next";
 import {
   ArrowClockwise as RotateCw,
@@ -82,6 +83,8 @@ const PageCanvas = memo(function PageCanvas({
   const isVisibleRef = useRef(false);
   const pendingRender = useRef(false);
 
+  const MAX_CANVAS_PIXELS = 16 * 1024 * 1024; // ~64 MB RGBA cap per page
+
   // Trigger render
   const doRender = useCallback(async () => {
     if (!canvasRef.current || !pdfDoc) return;
@@ -91,9 +94,11 @@ const PageCanvas = memo(function PageCanvas({
       renderTaskRef.current = null;
     }
 
+    let page: any = null;
     try {
-      const page = await pdfDoc.getPage(pageNum);
-      const dpr = window.devicePixelRatio || 1;
+      page = await pdfDoc.getPage(pageNum);
+      if (!isVisibleRef.current) return;
+      const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewport = page.getViewport({ scale, rotation });
 
       const canvas = canvasRef.current;
@@ -101,8 +106,14 @@ const PageCanvas = memo(function PageCanvas({
       const ctx = canvas.getContext("2d", { alpha: false });
       if (!ctx) return;
 
-      canvas.width = Math.floor(viewport.width * dpr);
-      canvas.height = Math.floor(viewport.height * dpr);
+      const rawPixels = viewport.width * baseDpr * viewport.height * baseDpr;
+      const dpr =
+        rawPixels > MAX_CANVAS_PIXELS
+          ? baseDpr * Math.sqrt(MAX_CANVAS_PIXELS / rawPixels)
+          : baseDpr;
+
+      canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+      canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
       canvas.style.width = `${Math.floor(viewport.width)}px`;
       canvas.style.height = `${Math.floor(viewport.height)}px`;
 
@@ -117,6 +128,12 @@ const PageCanvas = memo(function PageCanvas({
     } catch (err: any) {
       if (err?.name !== "RenderingCancelledException") {
         logger.warn(`[PdfViewer] Page ${pageNum} render error:`, err?.message ?? err);
+      }
+    } finally {
+      try {
+        page?.cleanup?.();
+      } catch {
+        /* ignore */
       }
     }
   }, [pdfDoc, pageNum, scale, rotation]);
@@ -135,10 +152,15 @@ const PageCanvas = memo(function PageCanvas({
         } else {
           isVisibleRef.current = false;
           pendingRender.current = false;
-          // Cancel render of off-screen pages to save GPU
+          // Cancel render and release backing store of off-screen pages to save GPU/RAM
           if (renderTaskRef.current) {
             try { renderTaskRef.current.cancel(); } catch { /* ignore */ }
             renderTaskRef.current = null;
+          }
+          const canvas = canvasRef.current;
+          if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
           }
         }
       },
@@ -160,8 +182,15 @@ const PageCanvas = memo(function PageCanvas({
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      isVisibleRef.current = false;
       if (renderTaskRef.current) {
         try { renderTaskRef.current.cancel(); } catch { /* ignore */ }
+        renderTaskRef.current = null;
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     };
   }, []);
@@ -208,6 +237,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
   // ── Load PDF ─────────────────────────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
+    let activeLoadTask: any = null;
 
     // Destroy old doc
     if (pdfDocRef.current) {
@@ -231,16 +261,12 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
     const load = async () => {
       setLoading(true);
       try {
-        const pdfjs = (window as any).pdfjsLib;
+        const pdfjs = await loadPdfJs();
+        if (cancelled) return;
         if (!pdfjs) {
           throw new Error(
             "PDF engine is not available. Please reload the application."
           );
-        }
-
-        // Configure worker
-        if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-          pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.js";
         }
 
         let loadTask: any;
@@ -254,7 +280,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             isEvalSupported: false,
           });
         } else {
-          // Copy buffer to avoid detached ArrayBuffer issues after component re-renders
+          // Copy buffer so PDF.js worker transfer cannot detach caller's Uint8Array
           const src = data!;
           const buf = src.buffer.slice(
             src.byteOffset,
@@ -263,16 +289,16 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
 
           loadTask = pdfjs.getDocument({
             data: new Uint8Array(buf),
-            // Disable range requests (we already have the full buffer)
             disableRange: true,
             disableStream: true,
             disableAutoFetch: true,
-            // Suppress cmap warnings — most modern PDFs don't need them
             isEvalSupported: false,
           });
         }
+        activeLoadTask = loadTask;
 
         const doc = await loadTask.promise;
+        activeLoadTask = null;
         if (cancelled) {
           doc.destroy();
           return;
@@ -285,6 +311,10 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
         const numPages = doc.numPages;
 
         for (let i = 1; i <= numPages; i++) {
+          if (cancelled) {
+            doc.destroy();
+            return;
+          }
           try {
             const page = await doc.getPage(i);
             const vp = page.getViewport({ scale: 1, rotation: 0 });
@@ -328,6 +358,10 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
 
     return () => {
       cancelled = true;
+      if (activeLoadTask) {
+        try { activeLoadTask.destroy?.(); } catch { /* ignore */ }
+        activeLoadTask = null;
+      }
     };
   }, [data, url]);
 
@@ -347,34 +381,40 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
     const container = scrollContainerRef.current;
     if (!container || pages.length === 0) return;
 
+    let rafId: number | null = null;
     const onScroll = () => {
-      const containerTop = container.scrollTop;
-      const containerCenter = containerTop + container.clientHeight / 2;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const containerTop = container.scrollTop;
+        const containerCenter = containerTop + container.clientHeight / 2;
 
-      let bestPage = 1;
-      let bestDist = Infinity;
+        let bestPage = 1;
+        let bestDist = Infinity;
 
-      for (let i = 0; i < pageRefs.current.length; i++) {
-        const el = pageRefs.current[i];
-        if (!el) continue;
-        const elTop = el.offsetTop;
-        const elHeight = el.offsetHeight;
-        const elCenter = elTop + elHeight / 2;
-        const dist = Math.abs(elCenter - containerCenter);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestPage = i + 1;
+        for (let i = 0; i < pageRefs.current.length; i++) {
+          const el = pageRefs.current[i];
+          if (!el) continue;
+          const elCenter = el.offsetTop + el.offsetHeight / 2;
+          const dist = Math.abs(elCenter - containerCenter);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestPage = i + 1;
+          }
         }
-      }
 
-      setCurrentPage((prev) => {
-        if (prev !== bestPage) setPageInputValue(String(bestPage));
-        return bestPage;
+        setCurrentPage((prev) => {
+          if (prev !== bestPage) setPageInputValue(String(bestPage));
+          return bestPage;
+        });
       });
     };
 
     container.addEventListener("scroll", onScroll, { passive: true });
-    return () => container.removeEventListener("scroll", onScroll);
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [pages]);
 
   // ── Zoom ─────────────────────────────────────────────────────────────────
@@ -510,31 +550,69 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
   }, [pageInputValue, totalPages, currentPage, scrollToPage]);
 
   // ── Print ─────────────────────────────────────────────────────────────────
+  const printCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      printCleanupRef.current?.();
+      printCleanupRef.current = null;
+    };
+  }, []);
+
   const handlePrint = useCallback(() => {
     if (!data && !url) return;
+    printCleanupRef.current?.();
+    printCleanupRef.current = null;
     try {
       let createdBlobUrl = false;
       const printUrl = data
         ? (() => {
             createdBlobUrl = true;
-            return URL.createObjectURL(new Blob([new Uint8Array(data)], { type: "application/pdf" }));
+            return URL.createObjectURL(new Blob([data as BlobPart], { type: "application/pdf" }));
           })()
         : url!;
       const iframe = document.createElement("iframe");
       iframe.style.display = "none";
       iframe.src = printUrl;
-      document.body.appendChild(iframe);
+      let openedExternally = false;
+      let cleaned = false;
+      let timer: number | null = null;
+
+      const cleanup = (forceRevoke = false) => {
+        if (cleaned) return;
+        cleaned = true;
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        iframe.onload = null;
+        iframe.onerror = null;
+        iframe.remove();
+        if (createdBlobUrl && (forceRevoke || !openedExternally)) {
+          URL.revokeObjectURL(printUrl);
+        }
+        if (printCleanupRef.current === cleanup) {
+          printCleanupRef.current = null;
+        }
+      };
+
+      printCleanupRef.current = cleanup;
+      timer = window.setTimeout(() => cleanup(false), 30_000);
+      iframe.onerror = () => cleanup(false);
       iframe.onload = () => {
         try {
           iframe.contentWindow?.print();
         } catch {
+          openedExternally = true;
           window.open(printUrl, "_blank");
         }
-        setTimeout(() => {
-          document.body.removeChild(iframe);
-          if (createdBlobUrl) URL.revokeObjectURL(printUrl);
-        }, 2000);
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(
+          () => cleanup(openedExternally),
+          openedExternally ? 60_000 : 2_000
+        );
       };
+      document.body.appendChild(iframe);
     } catch (e) {
       logger.warn("[PdfViewer] Print failed:", e);
     }

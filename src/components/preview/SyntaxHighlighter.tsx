@@ -28,6 +28,15 @@ function getHljs(): typeof hljs {
 
 // Max lines to highlight; beyond this, show plain text with a notice
 const MAX_HIGHLIGHT_LINES = 3000;
+const MAX_GUTTER_LINES = 10000;
+
+function countLines(text: string): number {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
 
 // ─── Component ─────────────────────────────────────────────────────────────
 
@@ -50,9 +59,17 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
   const isDark = useDarkMode();
   const langInfo = useMemo(() => detectLang(fileName), [fileName]);
 
-  const lineCount = useMemo(() => code.split(/\r?\n/).length, [code]);
+  const lineCount = useMemo(() => countLines(code), [code]);
   const isTooLarge = lineCount > MAX_HIGHLIGHT_LINES;
   const lineHeightPx = Math.round(fontSize * 1.62);
+  const gutterTextContent = useMemo(() => {
+    if (lineCount > MAX_GUTTER_LINES) return "";
+    let out = "";
+    for (let i = 1; i <= lineCount; i++) {
+      out += i === lineCount ? String(i) : `${i}\n`;
+    }
+    return out;
+  }, [lineCount]);
 
   // Clean up any legacy dynamic style elements if present in DOM
   useEffect(() => {
@@ -109,30 +126,34 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
       aria-label={t("syntaxHighlighter.ariaLabel")}
     >
       {/* ── Sticky line-number gutter ─────────────────────────────────── */}
-      <div
-        aria-hidden="true"
-        className="sticky left-0 z-10 shrink-0 select-none text-right"
-        style={{
-          boxSizing: "border-box",
-          minWidth: "3.5rem",
-          paddingTop: "1rem",
-          paddingBottom: "1rem",
-          paddingRight: "1rem",
-          paddingLeft: "0.75rem",
-          background: gutterBg,
-          color: gutterText,
-          borderRight: `1px solid ${gutterBdr}`,
-          whiteSpace: "pre",
-          lineHeight: `${lineHeightPx}px`,
-          fontSize: `${Math.max(fontSize - 1, 11)}px`,
-          fontFamily: "inherit",
-          userSelect: "none",
-          pointerEvents: "none",
-          transition: "background 0.2s, color 0.2s",
-        }}
-      >
-        {Array.from({ length: lineCount }, (_, i) => i + 1).join("\n")}
-      </div>
+      {lineCount <= MAX_GUTTER_LINES ? (
+        <div
+          aria-hidden="true"
+          className="sticky left-0 z-10 shrink-0 select-none text-right"
+          style={{
+            boxSizing: "border-box",
+            minWidth: "3.5rem",
+            paddingTop: "1rem",
+            paddingBottom: "1rem",
+            paddingRight: "1rem",
+            paddingLeft: "0.75rem",
+            background: gutterBg,
+            color: gutterText,
+            borderRight: `1px solid ${gutterBdr}`,
+            whiteSpace: "pre",
+            lineHeight: `${lineHeightPx}px`,
+            fontSize: `${Math.max(fontSize - 1, 11)}px`,
+            fontFamily: "inherit",
+            userSelect: "none",
+            pointerEvents: "none",
+            transition: "background 0.2s, color 0.2s",
+          }}
+        >
+          {gutterTextContent}
+        </div>
+      ) : (
+        <div aria-hidden="true" />
+      )}
 
       {/* ── Code block ───────────────────────────────────────────────── */}
       <pre

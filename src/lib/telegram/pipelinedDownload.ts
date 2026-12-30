@@ -43,10 +43,6 @@ function toNum(val: any): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function sleep(ms: number): Promise<void> {
-  return ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
-}
-
 function normalizeRequestSize(size?: number): number {
   let req = size ?? DEFAULT_DOWNLOAD_CHUNK_SIZE;
   req -= req % MIN_ALIGN;
@@ -188,14 +184,29 @@ export async function* iteratePipelinedDownloadParts(
     return true;
   };
 
+  // Local AbortController linked to caller's signal so early break/error cancels
+  // sibling in-flight workers and abortable retry sleeps immediately.
+  const localAbort = new AbortController();
+  const localSignal = localAbort.signal;
+  const onParentAbort = () => localAbort.abort();
+  if (signal) {
+    if (signal.aborted) localAbort.abort();
+    else signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+
+  const MAX_DC_MIGRATIONS = 6;
+  const MAX_FLOOD_RETRIES = 6;
+
   const fetchPartWithRetries = async (partIdx: number): Promise<Uint8Array> => {
     const offset = partIdx * requestSize;
     let timedOutOnce = false;
     let refreshedRef = false;
     let disconnectRetries = 0;
+    let migrateRetries = 0;
+    let floodRetries = 0;
 
     for (;;) {
-      if (signal?.aborted) {
+      if (localSignal.aborted) {
         throw new DOMException("Download aborted", "AbortError");
       }
       if (waitWhilePaused && !(await waitWhilePaused())) {
@@ -220,23 +231,25 @@ export async function* iteratePipelinedDownloadParts(
           ? rawBytes
           : new Uint8Array(rawBytes ?? []);
       } catch (err: any) {
-        if (signal?.aborted) {
+        if (localSignal.aborted) {
           throw new DOMException("Download aborted", "AbortError");
         }
         if (err instanceof errors.FileMigrateError || typeof err?.newDc === "number") {
           const newDc = Number(err.newDc);
-          if (Number.isFinite(newDc) && newDc > 0) {
+          if (Number.isFinite(newDc) && newDc > 0 && migrateRetries < MAX_DC_MIGRATIONS) {
+            migrateRetries++;
             activeDcId = newDc;
             continue;
           }
         }
         const floodSecs = parseFloodWaitSeconds(err);
-        if (floodSecs !== null) {
+        if (floodSecs !== null && floodRetries < MAX_FLOOD_RETRIES) {
+          floodRetries++;
           activeConcurrency = 1;
           recordPrimaryFloodWait(floodSecs);
           const waitMs = Math.min(floodSecs, FLOOD_WAIT_CAP_SECONDS) * 1000;
           try {
-            await sleepWithSignal(waitMs, signal);
+            await sleepWithSignal(waitMs, localSignal);
           } catch {
             throw new DOMException("Download aborted", "AbortError");
           }
@@ -248,7 +261,11 @@ export async function* iteratePipelinedDownloadParts(
         }
         if (err?.errorMessage === "TIMEOUT" && !timedOutOnce) {
           timedOutOnce = true;
-          await sleep(500);
+          try {
+            await sleepWithSignal(500, localSignal);
+          } catch {
+            throw new DOMException("Download aborted", "AbortError");
+          }
           continue;
         }
         if (
@@ -264,7 +281,11 @@ export async function* iteratePipelinedDownloadParts(
           } catch {
             // ignore reconnection failure during retry
           }
-          await sleep(1000 * disconnectRetries);
+          try {
+            await sleepWithSignal(1000 * disconnectRetries, localSignal);
+          } catch {
+            throw new DOMException("Download aborted", "AbortError");
+          }
           continue;
         }
         throw err;
@@ -278,13 +299,13 @@ export async function* iteratePipelinedDownloadParts(
   let stopScheduling = false;
 
   const scheduleWindow = () => {
-    if (stopScheduling || reachedEof || signal?.aborted) return;
+    if (stopScheduling || reachedEof || localSignal.aborted) return;
     while (
       inFlight.size < activeConcurrency &&
       nextToSchedule <= lastPart &&
       !stopScheduling &&
       !reachedEof &&
-      !signal?.aborted
+      !localSignal.aborted
     ) {
       const idx = nextToSchedule++;
       inFlight.set(idx, fetchPartWithRetries(idx));
@@ -293,7 +314,7 @@ export async function* iteratePipelinedDownloadParts(
 
   try {
     for (let cursor = firstPart; cursor <= lastPart; cursor++) {
-      if (signal?.aborted) {
+      if (localSignal.aborted) {
         throw new DOMException("Download aborted", "AbortError");
       }
       if (waitWhilePaused && !(await waitWhilePaused())) {
@@ -330,6 +351,8 @@ export async function* iteratePipelinedDownloadParts(
     }
   } finally {
     stopScheduling = true;
+    localAbort.abort();
+    signal?.removeEventListener("abort", onParentAbort);
     for (const pending of inFlight.values()) {
       void pending.catch(() => {});
     }

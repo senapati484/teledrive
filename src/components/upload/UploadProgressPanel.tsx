@@ -95,7 +95,6 @@ function CircularProgress({ value }: { value: number }) {
 
 export function UploadProgressPanel() {
   const uploadQueue = useFileStore((state) => state.uploadQueue);
-  const clearQueue = useFileStore((state) => state.clearQueue);
   const removeFromQueue = useFileStore((state) => state.removeFromQueue);
   const downloads = useTransferStore((state) => state.downloads);
   const removeDownload = useTransferStore((state) => state.removeDownload);
@@ -126,12 +125,24 @@ export function UploadProgressPanel() {
     });
   }, [isAndroid]);
 
+  const uploadQueueSignature = useMemo(
+    () => uploadQueue.map((item) => `${item.id}:${item.status}`).join("|"),
+    [uploadQueue]
+  );
+  const downloadsSignature = useMemo(
+    () => downloads.map((item) => `${item.id}:${item.status}`).join("|"),
+    [downloads]
+  );
+
   useEffect(() => {
     refreshJournal();
     if (uploadQueue.length > 0 || downloads.length > 0) {
       setIsVisible(true);
     }
-  }, [uploadQueue, downloads, refreshJournal]);
+    // Intentionally depend on ID+status signatures instead of full arrays so
+    // 120ms progress ticks never re-parse localStorage checkpoints.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadQueueSignature, downloadsSignature, refreshJournal]);
 
   const stats = useMemo(() => {
     let uploadingCount = 0;
@@ -293,8 +304,14 @@ export function UploadProgressPanel() {
   } = stats;
 
   const handleClose = () => {
-    const hasActive = activeCount > 0 || hasActiveDownloads || uploadPausedCount > 0;
-    clearQueue();
+    const hasActive =
+      activeCount > 0 ||
+      uploadPendingCount > 0 ||
+      hasActiveDownloads ||
+      uploadPausedCount > 0;
+    // Clear only finished items so active/paused uploads never lose their UI,
+    // abort controllers, or Android/iOS lazy file handles.
+    useFileStore.getState().clearFinishedUploads();
     clearFinishedDownloads();
     setShowHistory(false);
     if (!hasActive) setIsVisible(false);

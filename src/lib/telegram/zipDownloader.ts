@@ -250,6 +250,8 @@ export async function downloadSelectionAsZip(
     },
     cancel: () => {
       state = "cancelling";
+      zipAbortController.abort();
+      browserChunks = [];
       unregisterExternalTransferControl(jobId);
       useTransferStore.getState().updateDownload(jobId, {
         status: "cancelled",
@@ -259,11 +261,14 @@ export async function downloadSelectionAsZip(
     },
   });
 
+  const BROWSER_ZIP_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
+  const zipAbortController = new AbortController();
   const batchThreshold = getWriteBatchBytes();
   let pendingOut: Uint8Array[] = [];
   let pendingOutBytes = 0;
   let writtenBytes = 0;
   let browserChunks: BlobPart[] = [];
+  let browserChunksBytes = 0;
   let writeChain = Promise.resolve();
   let streamWriteError: Error | null = null;
 
@@ -273,6 +278,15 @@ export async function downloadSelectionAsZip(
         pendingOut.push(chunk);
         pendingOutBytes += chunk.length;
       } else {
+        browserChunksBytes += chunk.length;
+        if (browserChunksBytes > BROWSER_ZIP_RAM_LIMIT) {
+          streamWriteError = new Error(
+            "Archive exceeds browser memory limit (1.5 GB). Use the desktop app for larger exports."
+          );
+          zipAbortController.abort();
+          browserChunks = [];
+          return;
+        }
         const copy = new Uint8Array(chunk.length);
         copy.set(chunk);
         browserChunks.push(copy.buffer);
@@ -341,6 +355,7 @@ export async function downloadSelectionAsZip(
         segments,
         enc: file.enc,
         encryptionKey: file.enc?.v === 1 ? (keyBySalt.get(file.enc.s) ?? null) : null,
+        signal: zipAbortController.signal,
       })) {
         while ((state as string) === "paused") {
           await sleep(PAUSE_POLL_MS);
@@ -423,7 +438,7 @@ export async function downloadSelectionAsZip(
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setTimeout(() => URL.revokeObjectURL(url), 5_000);
     }
 
     unregisterExternalTransferControl(jobId);

@@ -697,10 +697,8 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
             file.absPath,
             touched,
           );
-          manifest = {
-            ...manifest,
-            entries: { ...manifest.entries, [file.absPath]: touched },
-          };
+          // Mutate local manifest map in place (safe under backupMutex) to avoid O(N^2) object spreads.
+          manifest.entries[file.absPath] = touched;
           filesSkipped++;
           continue;
         }
@@ -728,10 +726,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
             file.absPath,
             adopted,
           );
-          manifest = {
-            ...manifest,
-            entries: { ...manifest.entries, [file.absPath]: adopted },
-          };
+          manifest.entries[file.absPath] = adopted;
           filesSkipped++;
           continue;
         } catch (err) {
@@ -813,11 +808,8 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         file.absPath,
         entry,
       );
-      manifest = {
-        ...manifest,
-        lastAttemptAt: Date.now(),
-        entries: { ...manifest.entries, [file.absPath]: entry },
-      };
+      manifest.lastAttemptAt = Date.now();
+      manifest.entries[file.absPath] = entry;
 
       const newTeleFile: TeleFile = {
         id: `backup_${messageId}`,

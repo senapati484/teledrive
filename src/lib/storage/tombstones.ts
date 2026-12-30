@@ -23,13 +23,32 @@ const MAX_PER_CHANNEL = 5000;
 
 type TombstoneMap = Record<string, number[]>;
 
+let cachedMap: TombstoneMap | null = null;
+let storageListenerAttached = false;
+
+function ensureStorageListener(): void {
+  if (storageListenerAttached || typeof window === "undefined") return;
+  storageListenerAttached = true;
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORAGE_KEY || e.key === null) {
+      cachedMap = null;
+    }
+  });
+}
+
 function readAll(): TombstoneMap {
   if (typeof localStorage === "undefined") return {};
+  ensureStorageListener();
+  if (cachedMap !== null) return cachedMap;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      cachedMap = {};
+      return cachedMap;
+    }
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? (parsed as TombstoneMap) : {};
+    cachedMap = parsed && typeof parsed === "object" ? (parsed as TombstoneMap) : {};
+    return cachedMap;
   } catch (err) {
     logger.warn("[tombstones] Failed to read deletion tombstones:", err);
     return {};
@@ -37,6 +56,7 @@ function readAll(): TombstoneMap {
 }
 
 function writeAll(map: TombstoneMap): void {
+  cachedMap = map;
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(map));

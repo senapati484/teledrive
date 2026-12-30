@@ -4,6 +4,7 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=LocalAuthentication");
         cc::Build::new()
             .file("src/biometrics_macos.m")
+            .flag("-fobjc-arc")
             .flag("-Wno-unused-parameter")
             .compile("teledrive_biometrics_macos");
     } else if target_os == "ios" {

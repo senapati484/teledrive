@@ -33,11 +33,10 @@ function buildTrigrams(text: string): Set<string> {
  * Uses Dice coefficient so partial word matches and single-character typos
  * score cleanly without flooding results with noise.
  */
-function trigramSimilarity(query: string, candidate: string): number {
-  if (query.length < 3 || candidate.length < 3) return 0;
-  const qSet = buildTrigrams(query);
+function trigramSimilarityWithSet(qSet: Set<string>, candidate: string): number {
+  if (qSet.size === 0 || candidate.length < 3) return 0;
   const cSet = buildTrigrams(candidate);
-  if (qSet.size === 0 || cSet.size === 0) return 0;
+  if (cSet.size === 0) return 0;
 
   let overlap = 0;
   for (const tri of qSet) {
@@ -45,20 +44,18 @@ function trigramSimilarity(query: string, candidate: string): number {
   }
   if (overlap < 2) return 0;
 
-  // Check both full-candidate Dice and best token Dice so a short typo
-  // inside a long filename (e.g. "documnt" vs "final_document_v2.pdf")
-  // still scores well.
-  const fullDice = (2 * overlap) / (qSet.size + cSet.size);
-  return fullDice;
+  return (2 * overlap) / (qSet.size + cSet.size);
 }
 
 function bestTokenTrigramScore(query: string, name: string): number {
   if (query.length < 3) return 0;
+  const qSet = buildTrigrams(query);
+  if (qSet.size === 0) return 0;
   // Split filename on common delimiters (spaces, dots, dashes, underscores)
   const tokens = name.split(/[\s._\-/]+/).filter((t) => t.length >= 3);
-  let best = trigramSimilarity(query, name);
+  let best = trigramSimilarityWithSet(qSet, name);
   for (const token of tokens) {
-    const sim = trigramSimilarity(query, token);
+    const sim = trigramSimilarityWithSet(qSet, token);
     if (sim > best) best = sim;
   }
   // Threshold prevents noisy false positives while catching real typos

@@ -387,6 +387,8 @@ export async function uploadFileToTelegram(
       ? Math.max(1, Math.min(4, Math.round(advanced.workerConnections)))
       : 1;
   let workerPool: UploadWorkerPoolHandle | null = null;
+  const signal = advanced?.signal;
+  let onRaceAbort: (() => void) | null = null;
   try {
     if (targetWorkerConnections > 1) {
       workerPool = await acquireUploadWorkerPool(targetWorkerConnections, {
@@ -450,7 +452,6 @@ export async function uploadFileToTelegram(
   }
 
   const checkpointKey = advanced?.checkpointKey;
-  const signal = advanced?.signal;
   const makeAbortError = () =>
     advanced?.abortReason?.() === "cancelled"
       ? new UploadCancelledError()
@@ -468,9 +469,8 @@ export async function uploadFileToTelegram(
           reject(makeAbortError());
           return;
         }
-        signal.addEventListener("abort", () => reject(makeAbortError()), {
-          once: true,
-        });
+        onRaceAbort = () => reject(makeAbortError());
+        signal.addEventListener("abort", onRaceAbort, { once: true });
       })
     : null;
   // Prevent unhandled rejection warnings when uploads complete normally without aborting.
@@ -664,17 +664,20 @@ export async function uploadFileToTelegram(
         task = (async () => {
           await withTelegramRetry(
             async () => {
+              const wireBuffer = Buffer.isBuffer(wireBytes)
+                ? wireBytes
+                : Buffer.from(wireBytes.buffer, wireBytes.byteOffset, wireBytes.byteLength);
               const req = isBigSeg
                 ? new Api.upload.SaveBigFilePart({
                     fileId: segFileId,
                     filePart: partIndex,
                     fileTotalParts: segTotalParts,
-                    bytes: Buffer.from(wireBytes),
+                    bytes: wireBuffer,
                   })
                 : new Api.upload.SaveFilePart({
                     fileId: segFileId,
                     filePart: partIndex,
-                    bytes: Buffer.from(wireBytes),
+                    bytes: wireBuffer,
                   });
               if (workerPool) {
                 // Cooldown sleep runs inside invokePart BEFORE timeoutMs starts,
@@ -1045,6 +1048,10 @@ export async function uploadFileToTelegram(
       ...(encMeta ? { enc: encMeta } : {}),
     } satisfies HashedUploadResult;
   } finally {
+    if (signal && onRaceAbort) {
+      signal.removeEventListener("abort", onRaceAbort);
+      onRaceAbort = null;
+    }
     workerPool?.release();
     await releaseWakeLock();
   }

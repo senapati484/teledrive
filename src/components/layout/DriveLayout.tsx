@@ -1,6 +1,6 @@
 import { Outlet, Link, useNavigate, useLocation } from "react-router-dom";
 import { logger } from "@/lib/logger";
-import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
+import React, { lazy, Suspense, useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Archive,
@@ -58,7 +58,11 @@ import { UploadProgressPanel } from "@/components/upload/UploadProgressPanel";
 import { BackupProgressOverlay } from "@/components/backup/BackupProgressOverlay";
 import { downloadFileFromTelegram } from "@/lib/telegram/downloader";
 import { downloadSelectionAsZip } from "@/lib/telegram/zipDownloader";
-import { FilePreviewModal } from "@/components/preview/FilePreviewModal";
+const FilePreviewModal = lazy(() =>
+  import("@/components/preview/FilePreviewModal").then((m) => ({
+    default: m.FilePreviewModal,
+  }))
+);
 import RecoveryDialog from "@/components/settings/RecoveryDialog";
 import { TeleFile } from "@/lib/types";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -1192,18 +1196,22 @@ export default function DriveLayout() {
 
       {/* Bottom Dock (Mobile): Split floating 4-tab pill + paired circular `+` trigger */}
       {isMobile && <MobileBottomNav action={<NewActionButton isFab />} />}
-      <FilePreviewModal
-        file={previewFile}
-        initialEditMode={previewInitialEditMode}
-        onFileUpdate={(updated) => setPreviewFile(updated)}
-        onClose={() => {
-          setPreviewFile(null);
-          setPreviewInitialEditMode(false);
-          if (window.history.state?.modal === "preview") {
-            window.history.back();
-          }
-        }}
-      />
+      {previewFile && (
+        <Suspense fallback={null}>
+          <FilePreviewModal
+            file={previewFile}
+            initialEditMode={previewInitialEditMode}
+            onFileUpdate={(updated) => setPreviewFile(updated)}
+            onClose={() => {
+              setPreviewFile(null);
+              setPreviewInitialEditMode(false);
+              if (window.history.state?.modal === "preview") {
+                window.history.back();
+              }
+            }}
+          />
+        </Suspense>
+      )}
       <UploadProgressPanel />
       <BackupProgressOverlay />
 

@@ -299,6 +299,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const pdfBufferRef                            = useRef<Uint8Array | null>(null);
   const fileBufferRef                           = useRef<Uint8Array | null>(null);
   const cachedMediaPathRef                      = useRef<string | null>(null);
+  const lastSavedRef                            = useRef<{ id: string; messageId: number } | null>(null);
   const mediaStreamDisposeRef                   = useRef<(() => Promise<void>) | null>(null);
   const mediaBlobRetryRef                       = useRef(0);
   const imageBlobRetryRef                       = useRef(false);
@@ -776,14 +777,23 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
   // ── Update lastOpenedAt ──────────────────────────────────────────────────
   useEffect(() => {
-    if (file) {
+    if (file?.id) {
       const store = useFileStore.getState();
       store.setFiles(updateFileLocal(store.files, file.id, { lastOpenedAt: Date.now() }));
     }
-  }, [file]);
+  }, [file?.id]);
 
   // ── Load file on change ──────────────────────────────────────────────────
   useEffect(() => {
+    if (
+      file &&
+      lastSavedRef.current &&
+      lastSavedRef.current.id === file.id &&
+      lastSavedRef.current.messageId === file.messageId
+    ) {
+      lastSavedRef.current = null;
+      return;
+    }
     const revokeIfBlob = (url: string | null) => {
       if (url && url.startsWith("blob:")) {
         URL.revokeObjectURL(url);
@@ -1058,20 +1068,27 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         // 3. Large raster images (> 15 MB) stream directly to disk cache on Tauri
         //    instead of allocating multi-hundred-MB buffers in JS RAM.
         const LARGE_IMAGE_THRESHOLD_BYTES = 15 * 1024 * 1024;
-        if (isImageFile && !isHeicFile && isTauri && file.size > LARGE_IMAGE_THRESHOLD_BYTES) {
-          const localPath = await streamToPreviewCache(file);
-          if (!current || abortController.signal.aborted) return;
-          cachedMediaPathRef.current = localPath;
-          const assetUrl = convertFileSrc(localPath);
-          setContentUrl((prev) => {
-            revokeIfBlob(prev);
-            return assetUrl;
-          });
-          return;
+        const WEB_MAX_IMAGE_BYTES = 40 * 1024 * 1024;
+        if (isImageFile && !isHeicFile && file.size > LARGE_IMAGE_THRESHOLD_BYTES) {
+          if (isTauri) {
+            const localPath = await streamToPreviewCache(file);
+            if (!current || abortController.signal.aborted) return;
+            cachedMediaPathRef.current = localPath;
+            const assetUrl = convertFileSrc(localPath);
+            setContentUrl((prev) => {
+              revokeIfBlob(prev);
+              return assetUrl;
+            });
+            return;
+          }
+          if (file.size > WEB_MAX_IMAGE_BYTES) {
+            if (current) setImageError(true);
+            return;
+          }
         }
 
-        // Guard giant HEIC files (> 60 MB) so in-JS heic2any conversion doesn't freeze WebView.
-        const MAX_HEIC_CONVERT_BYTES = 60 * 1024 * 1024;
+        // Guard giant HEIC files (> 32 MB) so in-JS heic2any conversion doesn't freeze WebView.
+        const MAX_HEIC_CONVERT_BYTES = 32 * 1024 * 1024;
         if (isHeicFile && file.size > MAX_HEIC_CONVERT_BYTES) {
           if (current) setImageError(true);
           return;
@@ -1079,15 +1096,20 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
         // 4. Huge PDFs (> 80 MB) stream to disk cache on Tauri and range-load in PdfViewer.
         const LARGE_PDF_THRESHOLD_BYTES = 80 * 1024 * 1024;
-        if (isPdfFile && isTauri && file.size > LARGE_PDF_THRESHOLD_BYTES) {
-          const localPath = await streamToPreviewCache(file);
-          if (!current || abortController.signal.aborted) return;
-          cachedMediaPathRef.current = localPath;
-          setPdfUrl(convertFileSrc(localPath));
+        if (isPdfFile && file.size > LARGE_PDF_THRESHOLD_BYTES) {
+          if (isTauri) {
+            const localPath = await streamToPreviewCache(file);
+            if (!current || abortController.signal.aborted) return;
+            cachedMediaPathRef.current = localPath;
+            setPdfUrl(convertFileSrc(localPath));
+            return;
+          }
+          if (current) setError(t("errors.fileTooLarge", "This PDF is too large to preview in the browser. Download it instead."));
           return;
         }
 
         const MAX_TEXT_PREVIEW_BYTES = 3 * 1024 * 1024;
+        const MAX_OFFLINE_RAM_READ_BYTES = 80 * 1024 * 1024;
         let buffer: Uint8Array;
         let prefixTruncated = false;
 
@@ -1100,7 +1122,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           !isInspectableArchive &&
           !isExplicitTextOrCode;
 
-        if (!file.offline && isExplicitTextOrCode && !isSvgFile && !initialEditMode && file.size > MAX_TEXT_PREVIEW_BYTES) {
+        if (!file.offline && isExplicitTextOrCode && !isSvgFile && file.size > MAX_TEXT_PREVIEW_BYTES) {
           // 5a. Oversized text/code/CSV/log files: fetch ONLY the 3 MiB prefix.
           const res = await downloadFilePrefixToBuffer(
             file.channelId,
@@ -1140,6 +1162,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           buffer = textPrefix.data;
           prefixTruncated = textPrefix.truncated;
         } else if (file.offline) {
+          if (file.size > MAX_OFFLINE_RAM_READ_BYTES && (isUnknownType || isExplicitTextOrCode || isInspectableArchive || isRichDocument || isWorkbook || isPresentation)) {
+            if (current) {
+              setProgress(100);
+              setError(t("errors.fileTooLarge", "This file is too large to load in preview. Open it in your system viewer or download it."));
+            }
+            return;
+          }
           setProgress(50);
           try {
             buffer = await readOfflineCache(file.id);
@@ -1164,14 +1193,15 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         }
         if (!current || abortController.signal.aborted) return;
 
-        if (!prefixTruncated) {
-          fileBufferRef.current = buffer;
-        }
-
         if (isPdfFile) {
+          fileBufferRef.current = null;
           pdfBufferRef.current = buffer;
           setPdfData(buffer);
           return;
+        }
+
+        if (!prefixTruncated) {
+          fileBufferRef.current = buffer;
         }
 
         if (isRichDocument) {
@@ -1510,7 +1540,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       try {
         const { readFile } = await import("@tauri-apps/plugin-fs");
         const bytes = await readFile(localPath);
-        if (currentFileIdRef.current !== targetId) return;
+        if (cachedMediaPathRef.current !== localPath || currentFileIdRef.current !== targetId) return;
         const ext = currentFile.name.split(".").pop()?.toLowerCase() ?? "";
         const mimeLower = (currentFile.mime || "").toLowerCase();
         const kind = isVideoMimeOrExt(ext, mimeLower) ? "video" : "audio";
@@ -1526,9 +1556,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 ? "audio/mpeg"
                 : "audio/mp4";
         if (attempt === 0 || fallbackMime !== primaryMime) {
-          const copy = new Uint8Array(bytes.length);
-          copy.set(bytes);
-          const blob = new Blob([copy.buffer], { type: fallbackMime });
+          const blob = new Blob([bytes as BlobPart], { type: fallbackMime });
           setContentUrl((prev) => {
             if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
             return URL.createObjectURL(blob);
@@ -1644,6 +1672,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       }
 
       // 5) Refresh current active file reference, buffer, parent layout, and view state
+      lastSavedRef.current = { id: updated.id, messageId: updated.messageId };
       setActiveFile(updated);
       onFileUpdate?.(updated);
       fileBufferRef.current = bytes;
@@ -2597,10 +2626,8 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                                   currentFile.mime && currentFile.mime.startsWith("image/")
                                     ? currentFile.mime
                                     : `image/${imgExt === "jpg" ? "jpeg" : imgExt || "png"}`;
-                                const copy = new Uint8Array(bytes.length);
-                                copy.set(bytes);
                                 const blobUrl = URL.createObjectURL(
-                                  new Blob([copy.buffer], { type: fallbackMime })
+                                  new Blob([bytes as BlobPart], { type: fallbackMime })
                                 );
                                 setContentUrl((prev) => {
                                   if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);

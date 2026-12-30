@@ -253,6 +253,16 @@ void teledrive_ios_prepare_photo(
             return;
         }
 
+        // Guard against post-release race: do not recreate temp dir or orphan file if released in flight.
+        BOOL stillActive = NO;
+        @synchronized(mgr.providers) {
+            stillActive = (mgr.providers[handleId] != nil);
+        }
+        if (!stillActive) {
+            callback(NULL, 0, NULL, NULL, "Photo handle was released", ctx);
+            return;
+        }
+
         NSFileManager *localFm = [[NSFileManager alloc] init];
         NSError *mkdirErr = nil;
         [localFm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&mkdirErr];

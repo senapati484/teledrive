@@ -76,11 +76,13 @@ function getTouchDistance(t1: Touch, t2: Touch): number {
  * column density switching (`1 ↔ 2 ↔ 3 ↔ 4`) on the Gallery grid, with focal
  * scroll anchoring, subtle live rubber-band scale feedback, and localStorage persistence.
  */
-export function usePinchGridZoom(containerRef: React.RefObject<HTMLElement | null>) {
+export function usePinchGridZoom(
+  containerRef: React.RefObject<HTMLElement | null>,
+  isActive = true
+) {
   const [columns, setColumnsState] = useState<GalleryColumns>(() =>
     typeof window !== "undefined" ? readPersistedColumns() : DEFAULT_GALLERY_COLUMNS
   );
-  const [previewScale, setPreviewScale] = useState(1);
   const [indicatorVisible, setIndicatorVisible] = useState(false);
   const [isSettling, setIsSettling] = useState(false);
 
@@ -187,16 +189,23 @@ export function usePinchGridZoom(containerRef: React.RefObject<HTMLElement | nul
   );
 
   useEffect(() => {
+    if (!isActive) return;
     const el = containerRef.current;
     if (!el) return;
 
     let pinchActive = false;
     let initialDist = 0;
 
+    const resetTransform = () => {
+      el.style.transform = "";
+      el.style.willChange = "";
+    };
+
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
         pinchActive = true;
         initialDist = getTouchDistance(e.touches[0], e.touches[1]);
+        el.style.willChange = "transform";
       }
     };
 
@@ -213,20 +222,20 @@ export function usePinchGridZoom(containerRef: React.RefObject<HTMLElement | nul
       if (step !== null) {
         setColumns(step, { anchorY: midpointY, showIndicator: true, haptic: true });
         initialDist = dist;
-        setPreviewScale(1);
+        el.style.transform = "";
         return;
       }
 
-      // Soft rubber-band scale while dragging toward the next snap threshold
+      // Soft rubber-band scale mutated directly on DOM to avoid 60fps grid re-renders
       const clampedScale = Math.max(0.9, Math.min(1.12, 1 + (ratio - 1) * 0.35));
-      setPreviewScale(clampedScale);
+      el.style.transform = `scale(${clampedScale})`;
     };
 
     const endPinch = () => {
       if (!pinchActive) return;
       pinchActive = false;
       initialDist = 0;
-      setPreviewScale(1);
+      resetTransform();
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -266,16 +275,16 @@ export function usePinchGridZoom(containerRef: React.RefObject<HTMLElement | nul
       el.removeEventListener("touchend", endPinch);
       el.removeEventListener("touchcancel", endPinch);
       el.removeEventListener("wheel", onWheel);
+      resetTransform();
       if (indicatorTimerRef.current !== null) window.clearTimeout(indicatorTimerRef.current);
       if (settleTimerRef.current !== null) window.clearTimeout(settleTimerRef.current);
       if (wheelResetTimerRef.current !== null) window.clearTimeout(wheelResetTimerRef.current);
     };
-  }, [containerRef, setColumns]);
+  }, [containerRef, setColumns, isActive]);
 
   return {
     columns,
     setColumns,
-    previewScale,
     indicatorVisible,
     isSettling,
   };

@@ -46,6 +46,18 @@ function readAllCheckpoints(): Record<string, UploadCheckpoint> {
   }
 }
 
+export function getLiveCheckpointKeys(): Set<string> {
+  const map = readAllCheckpoints();
+  const now = Date.now();
+  const keys = new Set<string>();
+  for (const [key, entry] of Object.entries(map)) {
+    if (entry && now - entry.updatedAt < CHECKPOINT_TTL_MS) {
+      keys.add(key);
+    }
+  }
+  return keys;
+}
+
 function writeAllCheckpoints(map: Record<string, UploadCheckpoint>): void {
   const now = Date.now();
   const freshEntries = Object.entries(map)

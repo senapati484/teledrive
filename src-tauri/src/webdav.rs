@@ -1040,12 +1040,18 @@ fn handle_connection(
                         .map(|value| value.to_ascii_lowercase().contains("chunked"))
                         .unwrap_or(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    // Cap drained bytes so oversized or slow-drip 429 PUTs never pin a worker thread.
+                    const MAX_DRAIN_BYTES_ON_429: u64 = 512 * 1024;
                     let mut sink = std::io::sink();
                     let mut discarded = 0u64;
                     let _ = if chunked {
-                        copy_chunked_body(&mut reader, &mut sink, &mut discarded, u64::MAX)
+                        copy_chunked_body(&mut reader, &mut sink, &mut discarded, MAX_DRAIN_BYTES_ON_429)
                     } else if let Some(len) = content_length {
-                        copy_exact_body(&mut reader, &mut sink, len, &mut discarded, u64::MAX)
+                        if len <= MAX_DRAIN_BYTES_ON_429 {
+                            copy_exact_body(&mut reader, &mut sink, len, &mut discarded, MAX_DRAIN_BYTES_ON_429)
+                        } else {
+                            Ok(())
+                        }
                     } else {
                         Ok(())
                     };
@@ -1333,6 +1339,7 @@ fn read_chunked_body(
     out: &mut Vec<u8>,
     received: &mut u64,
 ) -> Result<(), u16> {
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let size = read_chunk_size(reader)?;
         if size == 0 {
@@ -1344,7 +1351,6 @@ fn read_chunked_body(
             return Err(413);
         }
         let mut remaining = size;
-        let mut buffer = vec![0u8; 64 * 1024];
         while remaining > 0 {
             let want = remaining.min(buffer.len() as u64) as usize;
             let read = reader.read(&mut buffer[..want]).map_err(|_| 400u16)?;
@@ -1365,6 +1371,7 @@ fn copy_chunked_body<W: Write>(
     received: &mut u64,
     max_bytes: u64,
 ) -> Result<(), u16> {
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let size = read_chunk_size(reader)?;
         if size == 0 {
@@ -1375,7 +1382,6 @@ fn copy_chunked_body<W: Write>(
             return Err(413);
         }
         let mut remaining = size;
-        let mut buffer = vec![0u8; 64 * 1024];
         while remaining > 0 {
             let want = remaining.min(buffer.len() as u64) as usize;
             let read = reader.read(&mut buffer[..want]).map_err(|_| 400u16)?;
