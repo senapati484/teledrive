@@ -15,11 +15,9 @@ import { logger } from "@/lib/logger";
  */
 
 /**
- * Cap on a single FLOOD_WAIT backoff. Telegram can demand 300s+; we
- * refuse to block the UI for that long. With the cap, a retry cycle
- * stays under FLOOD_WAIT_CAP_SECONDS × maxAttempts (worst case 30s × 5
- * stays within reasonable bounds, while respecting Telegram's cooldown
- * timers so retries do not fail prematurely before the limit expires.
+ * Cap on a single FLOOD_WAIT backoff (300s = 5 min). Telegram flood waits for
+ * uploads or index saves commonly range from 10s to 180s; capping lower causes
+ * premature retries that violate Telegram's cooldown and burn retry attempts.
  */
 export const FLOOD_WAIT_CAP_SECONDS = 300;
 
@@ -118,6 +116,9 @@ const HARD_PATTERNS: RegExp[] = [
 ];
 
 export function isHardError(err: any): boolean {
+  if (err?.code === "FLOOD_WAIT_ABORT" || err?.name === "FloodWaitAbortError") {
+    return true;
+  }
   const msg: string =
     typeof err === "string"
       ? err
@@ -178,6 +179,31 @@ export type TelegramRetryEvent = {
   /** The error that just failed. */
   error: any;
 };
+
+/**
+ * Abortable sleep shared by retry loops and the MTProto worker pool cooldown gate.
+ */
+export function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error("Upload aborted")
+    );
+  }
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        signal?.reason instanceof Error ? signal.reason : new Error("Upload aborted")
+      );
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
 
 /**
  * Run `fn` with Telegram-aware retry semantics.
@@ -246,21 +272,7 @@ export async function withTelegramRetry<T>(
         }
       }
       throwIfAborted();
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        }, delay);
-        const onAbort = () => {
-          clearTimeout(timer);
-          reject(
-            signal?.reason instanceof Error
-              ? signal.reason
-              : new Error("Upload aborted")
-          );
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-      });
+      await sleepWithSignal(delay, signal);
     }
   }
   // Unreachable but keeps the TS compiler happy.

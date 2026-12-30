@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isHardError } from "../../telegram/rateLimit";
+import { FloodWaitAbortError } from "../../telegram/uploader";
 import type { TeleFile } from "../../types";
 import { createWebdavHandler, type WebdavHandlerDeps } from "../handler";
 import { LockManager } from "../locks";
@@ -720,14 +722,12 @@ describe("WebDAV handler", () => {
     }
   });
 
-  it("aborts a long FLOOD_WAIT with 503 + Retry-After", async () => {
+  it("aborts a long FLOOD_WAIT with 503 + Retry-After using real FloodWaitAbortError", async () => {
+    const realError = new FloodWaitAbortError(137);
+    expect(isHardError(realError)).toBe(true);
     const { deps, state } = makeDeps(baseFiles());
     deps.uploadFile = async () => {
-      throw Object.assign(new Error("Telegram FLOOD_WAIT_137"), {
-        name: "FloodWaitAbortError",
-        code: "FLOOD_WAIT_ABORT",
-        floodWaitSeconds: 137,
-      });
+      throw realError;
     };
     const handler = createWebdavHandler(deps);
     const response = await handler.handle(

@@ -224,4 +224,67 @@ describe("uploadWorkerPool (#4b)", () => {
     expect(pool.healthyConnectionCount()).toBe(2);
     pool.release();
   });
+
+  it("waits out cooldown when all connections are rate-limited instead of hammering", async () => {
+    vi.useFakeTimers();
+    const client = {
+      invoke: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("FLOOD_WAIT_10"))
+        .mockResolvedValueOnce("recovered"),
+    };
+
+    const pool = await acquireUploadWorkerPool(1);
+    await expect(pool.invokePart(client, { filePart: 0 })).rejects.toThrow("FLOOD_WAIT_10");
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+
+    let resolved = false;
+    const second = pool.invokePart(client, { filePart: 1 }).then((v) => {
+      resolved = true;
+      return v;
+    });
+
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(resolved).toBe(false);
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await second).toBe("recovered");
+    expect(client.invoke).toHaveBeenCalledTimes(2);
+    pool.release();
+  });
+
+  it("fails fast with FLOOD_WAIT_ABORT when cooldown exceeds maxCooldownWaitMs", async () => {
+    const client = {
+      invoke: vi.fn().mockRejectedValueOnce(new Error("FLOOD_WAIT_60")),
+    };
+
+    const pool = await acquireUploadWorkerPool(1);
+    await expect(pool.invokePart(client, { filePart: 0 })).rejects.toThrow("FLOOD_WAIT_60");
+
+    await expect(
+      pool.invokePart(client, { filePart: 1 }, { maxCooldownWaitMs: 5_000 })
+    ).rejects.toMatchObject({
+      name: "FloodWaitAbortError",
+      code: "FLOOD_WAIT_ABORT",
+    });
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+    pool.release();
+  });
+
+  it("aborts cooldown wait immediately when signal fires", async () => {
+    vi.useFakeTimers();
+    const client = {
+      invoke: vi.fn().mockRejectedValueOnce(new Error("FLOOD_WAIT_60")),
+    };
+    const pool = await acquireUploadWorkerPool(1);
+    await expect(pool.invokePart(client, { filePart: 0 })).rejects.toThrow("FLOOD_WAIT_60");
+
+    const controller = new AbortController();
+    const pending = pool.invokePart(client, { filePart: 1 }, { signal: controller.signal });
+    controller.abort(new Error("cancelled"));
+    await expect(pending).rejects.toThrow("cancelled");
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+    pool.release();
+  });
 });

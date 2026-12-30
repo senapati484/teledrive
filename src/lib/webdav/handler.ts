@@ -33,7 +33,7 @@ import type { WebdavBridgeRequest, WebdavBridgeResponse } from "./types";
 
 const MAX_PROPFIND_ENTRIES = 10_000;
 const MAX_COPY_FILES = 500;
-export const DEFAULT_METADATA_COMMIT_DEADLINE_MS = 12_000;
+export const DEFAULT_METADATA_COMMIT_DEADLINE_MS = 25_000;
 /** Cap for PUT Retry-After; a real flood value is too long for a mount client. */
 export const MAX_PUT_RETRY_AFTER_SECONDS = 10;
 const COMMIT_DEADLINE = Symbol("webdav-commit-deadline");

@@ -112,6 +112,9 @@ async function connectWithRoute(
   const clientParams: Record<string, any> = {
     connectionRetries: useNativeTcp || fastAttempt ? 2 : 5,
     retryDelay: useNativeTcp || fastAttempt ? 500 : 1000,
+    // Disable GramJS's silent 60s FLOOD_WAIT sleep so every rate limit surfaces
+    // immediately to TeleDrive's cooldown gate, WebDAV abort handling, and UI.
+    floodSleepThreshold: 0,
     useWSS: !useNativeTcp,
     deviceModel,
     systemVersion: "1.0.0",
