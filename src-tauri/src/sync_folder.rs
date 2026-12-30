@@ -1,0 +1,212 @@
+use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::Serialize;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::{mpsc, Mutex},
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Coalesces bursts of filesystem events (e.g. bulk folder drops) into a
+/// single IPC batch for the UI/sync engine.
+const BATCH_WINDOW: Duration = Duration::from_millis(500);
+/// Caps batching latency during sustained writes so the UI stays responsive.
+const MAX_BATCH_AGE: Duration = Duration::from_secs(5);
+const EVENT_NAME: &str = "teledrive://sync-folder-change";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncFolderStatus {
+    pub watching: bool,
+    pub path: Option<String>,
+}
+
+enum Signal {
+    Paths(Vec<String>),
+    Rescan,
+}
+
+static SYNC_WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
+
+fn is_ignored_os_entry(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    if lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini" {
+        return true;
+    }
+    if name.starts_with("._") {
+        return true;
+    }
+    for suffix in [".tmp", ".part", ".crdownload", ".teledrive-tmp"] {
+        if lower.ends_with(suffix) {
+            return true;
+        }
+    }
+    false
+}
+
+fn validate_sync_folder_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Sync folder path cannot be empty.".into());
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err("Sync folder path must be an absolute path.".into());
+    }
+    // Reject filesystem roots like `/` or `C:\` to prevent watching the entire disk.
+    if path.parent().is_none() {
+        return Err("Cannot use a filesystem root as the TeleDrive sync folder.".into());
+    }
+    Ok(path)
+}
+
+/// Returns the default `~/TeleDrive` path without creating it yet.
+pub(super) fn default_folder(app: &AppHandle) -> Result<String, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|e| format!("Could not resolve home directory: {e}"))?;
+    Ok(home.join("TeleDrive").to_string_lossy().into_owned())
+}
+
+/// Creates the sync folder (if missing) and returns its canonicalized path.
+pub(super) fn ensure_folder(path: String) -> Result<String, String> {
+    let validated = validate_sync_folder_path(&path)?;
+    std::fs::create_dir_all(&validated)
+        .map_err(|e| format!("Could not create sync folder: {e}"))?;
+    let canonical = std::fs::canonicalize(&validated).unwrap_or(validated);
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+/// Ensures the folder exists and opens it in Finder / File Explorer / Files.
+pub(super) fn reveal_in_os(app: AppHandle, path: String) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let canonical = ensure_folder(path)?;
+    app.opener()
+        .open_path(&canonical, None::<&str>)
+        .map_err(|e| format!("Failed to open sync folder: {e}"))?;
+    Ok(canonical)
+}
+
+/// Starts monitoring a single dedicated TeleDrive sync folder.
+/// Uses its own static slot so it never interferes with Device Backup watching.
+pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStatus, String> {
+    let canonical = ensure_folder(path)?;
+    let mut active = SYNC_WATCH.lock().map_err(|err| err.to_string())?;
+    let app_data = app.path().app_data_dir().ok();
+    let (tx, rx) = mpsc::channel::<Signal>();
+
+    let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+        let event = match result {
+            Ok(event) if !event.need_rescan() && event.kind.is_access() => return,
+            Ok(event) if !event.need_rescan() => event,
+            _ => {
+                let _ = tx.send(Signal::Rescan);
+                return;
+            }
+        };
+        let paths: Vec<String> = event
+            .paths
+            .into_iter()
+            .filter(|p| !app_data.as_ref().is_some_and(|dir| p.starts_with(dir)))
+            .filter(|p| !is_ignored_os_entry(p))
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        if !paths.is_empty() {
+            let _ = tx.send(Signal::Paths(paths));
+        }
+    })
+    .map_err(|err| err.to_string())?;
+
+    watcher
+        .watch(Path::new(&canonical), RecursiveMode::Recursive)
+        .map_err(|err| format!("Could not monitor sync folder: {err}"))?;
+
+    // Worker thread exits cleanly when `watcher` is dropped on stop/restart.
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            let mut batch = BTreeSet::new();
+            let mut rescan = false;
+            let mut push = |signal: Signal| match signal {
+                Signal::Paths(paths) => batch.extend(paths),
+                Signal::Rescan => rescan = true,
+            };
+            push(first);
+            let opened = Instant::now();
+            while opened.elapsed() < MAX_BATCH_AGE {
+                match rx.recv_timeout(BATCH_WINDOW) {
+                    Ok(next) => push(next),
+                    Err(_) => break,
+                }
+            }
+            let payload: Vec<String> = if rescan {
+                Vec::new()
+            } else {
+                batch.into_iter().collect()
+            };
+            let _ = app.emit(EVENT_NAME, payload);
+        }
+    });
+
+    *active = Some((canonical.clone(), watcher));
+    Ok(SyncFolderStatus {
+        watching: true,
+        path: Some(canonical),
+    })
+}
+
+pub(super) fn stop_watch() -> SyncFolderStatus {
+    if let Ok(mut active) = SYNC_WATCH.lock() {
+        active.take();
+    }
+    SyncFolderStatus {
+        watching: false,
+        path: None,
+    }
+}
+
+pub(super) fn status() -> SyncFolderStatus {
+    if let Ok(active) = SYNC_WATCH.lock() {
+        if let Some((path, _)) = active.as_ref() {
+            return SyncFolderStatus {
+                watching: true,
+                path: Some(path.clone()),
+            };
+        }
+    }
+    SyncFolderStatus {
+        watching: false,
+        path: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_relative_and_root_paths() {
+        assert!(validate_sync_folder_path("").is_err());
+        assert!(validate_sync_folder_path("   ").is_err());
+        assert!(validate_sync_folder_path("TeleDrive").is_err());
+        assert!(validate_sync_folder_path("./TeleDrive").is_err());
+        #[cfg(unix)]
+        assert!(validate_sync_folder_path("/").is_err());
+        #[cfg(windows)]
+        assert!(validate_sync_folder_path("C:\\").is_err());
+    }
+
+    #[test]
+    fn ignores_os_junk_and_partial_downloads() {
+        assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/.DS_Store")));
+        assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/._photo.jpg")));
+        assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/Thumbs.db")));
+        assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/video.mp4.part")));
+        assert!(is_ignored_os_entry(Path::new("/tmp/TeleDrive/doc.teledrive-tmp")));
+        assert!(!is_ignored_os_entry(Path::new("/tmp/TeleDrive/report.pdf")));
+    }
+}

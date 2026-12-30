@@ -23,6 +23,7 @@ import {
   setWebdavSettings,
   type WebdavSettingsStatus,
 } from "@/lib/webdav/settings";
+import SyncFolderCard from "./SyncFolderCard";
 
 type MountGuideTab = "macos" | "windows" | "linux" | "vlc";
 
@@ -190,6 +191,9 @@ export default function WebdavSection() {
           )}
         </p>
       </div>
+
+      {/* Local Sync Folder (Zero-Driver Native FS Foundation) */}
+      <SyncFolderCard />
 
       {/* Main Server Card */}
       <div className="p-4 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-5">

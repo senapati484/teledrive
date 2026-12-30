@@ -895,6 +895,87 @@ fn stop_backup_watch(id: String) {
     let _ = id;
 }
 
+// ============================================================================
+// Dedicated Local Sync Folder (`~/TeleDrive`) foundation for desktop OSes.
+// Uses its own `notify` watcher slot so Device Backup watching is unaffected.
+// ============================================================================
+
+#[cfg(desktop)]
+mod sync_folder;
+
+#[tauri::command]
+fn get_default_sync_folder(app: AppHandle) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::default_folder(&app);
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn ensure_sync_folder(path: String) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::ensure_folder(path);
+    #[cfg(not(desktop))]
+    {
+        let _ = path;
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn reveal_folder_in_os(app: AppHandle, path: String) -> Result<String, String> {
+    #[cfg(desktop)]
+    return sync_folder::reveal_in_os(app, path);
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, path);
+        Err("Opening folders in the system file manager is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn start_sync_folder_watch(app: AppHandle, path: String) -> Result<serde_json::Value, String> {
+    #[cfg(desktop)]
+    {
+        let status = sync_folder::start_watch(app, path)?;
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, path);
+        Err("Local sync folder is only available on desktop".into())
+    }
+}
+
+#[tauri::command]
+fn stop_sync_folder_watch() -> Result<serde_json::Value, String> {
+    #[cfg(desktop)]
+    {
+        let status = sync_folder::stop_watch();
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        Ok(serde_json::json!({ "watching": false, "path": null }))
+    }
+}
+
+#[tauri::command]
+fn get_sync_folder_status() -> Result<serde_json::Value, String> {
+    #[cfg(desktop)]
+    {
+        let status = sync_folder::status();
+        serde_json::to_value(status).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        Ok(serde_json::json!({ "watching": false, "path": null }))
+    }
+}
+
 static SCHEDULED_BACKUP_HANDLE: OnceLock<AsyncMutex<Option<JoinHandle<()>>>> = OnceLock::new();
 
 fn handle_slot() -> &'static AsyncMutex<Option<JoinHandle<()>>> {
@@ -2379,6 +2460,12 @@ pub fn run() {
             quarantine_backup_manifest,
             start_backup_watch,
             stop_backup_watch,
+            get_default_sync_folder,
+            ensure_sync_folder,
+            reveal_folder_in_os,
+            start_sync_folder_watch,
+            stop_sync_folder_watch,
+            get_sync_folder_status,
             delete_backed_up_files,
             start_backup_scheduler,
             stop_backup_scheduler,
