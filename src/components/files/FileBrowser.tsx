@@ -223,7 +223,7 @@ export function compareNames(a: string, b: string): number {
 function getFileType(file: TeleFile, t: TFunction<"files">): string {
   const isDir = isDirectory(file);
   if (isDir) return t("browser.fileType.folder");
-  
+
   const ext = file.name.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "pdf": return t("browser.fileType.pdf");
@@ -378,8 +378,8 @@ const FolderGridCard = React.memo(function FolderGridCard({
           isSelected
             ? "bg-accent text-accent-foreground font-medium shadow-xs border-transparent"
             : isDragOver
-            ? "bg-accent/70 ring-2 ring-inset ring-ring"
-            : "bg-muted hover:bg-[#e1e7ef] dark:hover:bg-[#1a1c20] text-foreground",
+              ? "bg-accent/70 ring-2 ring-inset ring-ring"
+              : "bg-muted hover:bg-[#e1e7ef] dark:hover:bg-[#1a1c20] text-foreground",
           isBeingDragged && "opacity-40"
         )}
       >
@@ -583,7 +583,7 @@ const FileGridCard = React.memo(function FileGridCard({
             className={cn(
               "absolute top-1.5 right-1.5 z-10 transition-opacity rounded-full",
               thumbSrc
-                ? "bg-black/45 hover:bg-black/65 text-white ring-1 ring-white/20"
+                ? "bg-black/45 hover:bg-black/65 text-white"
                 : "bg-card/90 hover:bg-muted border border-border/60 text-muted-foreground",
               isMobile ? "opacity-100" : "opacity-85 group-hover:opacity-100 focus-within:opacity-100"
             )}
@@ -624,8 +624,8 @@ const FileGridCard = React.memo(function FileGridCard({
             </span>
           )}
 
-          {thumbSrc && isVideo && (
-            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/65 ring-1 ring-white/20 text-white text-[11px] font-medium leading-none pointer-events-none">
+          {isVideo && (
+            <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium leading-none pointer-events-none">
               <Play className="h-2.5 w-2.5 fill-white" />
             </span>
           )}
@@ -1094,11 +1094,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   }, [dedupedActiveFiles]);
 
   // Compute ONLY the slice that the current `mode` actually needs.
-// Previously this allocated four filtered arrays eagerly (starred/recent/
-// archived/trash) on every render, costing 3×O(N) wasted work when only
-// one of them was being read by `displayFiles`. Now we compute exactly
-// one slice — and we only pay for folderEntriesIndex.get(folderPath) when
-// the user is on a drive/folder view.
+  // Previously this allocated four filtered arrays eagerly (starred/recent/
+  // archived/trash) on every render, costing 3×O(N) wasted work when only
+  // one of them was being read by `displayFiles`. Now we compute exactly
+  // one slice — and we only pay for folderEntriesIndex.get(folderPath) when
+  // the user is on a drive/folder view.
   const indexedFiles = useMemo(() => {
     switch (mode) {
       case "drive":
@@ -1594,8 +1594,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           fullPath === BACKUP_ROOT
             ? ""
             : fullPath.startsWith(BACKUP_ROOT_PREFIX)
-            ? fullPath.substring(BACKUP_ROOT_PREFIX.length)
-            : fullPath.replace(/^\/+/, "");
+              ? fullPath.substring(BACKUP_ROOT_PREFIX.length)
+              : fullPath.replace(/^\/+/, "");
         navigate(buildBackupsFolderRoute(relative));
       } else {
         navigate(buildDriveFolderRoute(fullPath));
@@ -1691,7 +1691,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         openRenameDialog(file);
       }
     };
-    
+
     const handleDeleteSelected = () => {
       if (selectedIds.length > 0) {
         setBulkDeleteDialogOpen(true);
@@ -1795,7 +1795,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     if (indexLoadState === "incomplete") {
       const reason =
         indexLoadError &&
-        ["not_found", "partial_manifest", "timeout", "network"].includes(indexLoadError)
+          ["not_found", "partial_manifest", "timeout", "network"].includes(indexLoadError)
           ? i18n.t(`messages:indexLoad.reason.${indexLoadError}`)
           : null;
       return (
@@ -2040,138 +2040,138 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         {/* Category Filter Chips: full-width swipeable row on phones with subtle edge fade, wrapped cleanly on tablet/desktop */}
         <div className="relative w-full md:w-auto md:flex-1 min-w-0">
           <div className="flex flex-nowrap md:flex-wrap items-center gap-1.5 sm:gap-2 overflow-x-auto md:overflow-x-visible no-scrollbar scroll-smooth py-0.5 pr-4 md:pr-0">
-          {[
-            { value: "All", labelKey: "browser.filters.all" },
-            { value: "Documents", labelKey: "browser.filters.documents" },
-            { value: "Images", labelKey: "browser.filters.images" },
-            { value: "Videos", labelKey: "browser.filters.videos" },
-            { value: "Audio", labelKey: "browser.filters.audio" },
-          ].map(({ value: filter, labelKey }) => {
-            const isActive = filterType === filter;
-            return (
-              <button
-                key={filter}
-                type="button"
-                onClick={() => setFilterType(filter)}
-                className={cn(
-                  "h-9 md:h-auto px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                  isActive
-                    ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
-                    : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
-                )}
-              >
-                {isActive && <Check className="h-3.5 w-3.5 text-[#001d35] dark:text-[#c2e7ff]" />}
-                {t(labelKey)}
-              </button>
-            );
-          })}
-
-          {/* Date Range Filter */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={t("browser.filters.dateLabel", "Filter by date")}
-                className={cn(
-                  "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                  dateRangeFilter !== "all"
-                    ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
-                    : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
-                )}
-              >
-                <Calendar className="h-3.5 w-3.5" />
-                <span>
-                  {dateRangeFilter === "all"
-                    ? t("browser.filters.dateAny", "Any time")
-                    : dateRangeFilter === "7d"
-                    ? t("browser.filters.date7d", "Last 7 days")
-                    : dateRangeFilter === "30d"
-                    ? t("browser.filters.date30d", "Last 30 days")
-                    : t("browser.filters.date1y", "Last year")}
-                </span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-40 rounded-xl p-1">
-              {(
-                [
-                  { value: "all", label: t("browser.filters.dateAny", "Any time") },
-                  { value: "7d", label: t("browser.filters.date7d", "Last 7 days") },
-                  { value: "30d", label: t("browser.filters.date30d", "Last 30 days") },
-                  { value: "1y", label: t("browser.filters.date1y", "Last year") },
-                ] as const
-              ).map((opt) => (
-                <DropdownMenuItem
-                  key={opt.value}
-                  onClick={() => setDateRangeFilter(opt.value)}
-                  className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
+            {[
+              { value: "All", labelKey: "browser.filters.all" },
+              { value: "Documents", labelKey: "browser.filters.documents" },
+              { value: "Images", labelKey: "browser.filters.images" },
+              { value: "Videos", labelKey: "browser.filters.videos" },
+              { value: "Audio", labelKey: "browser.filters.audio" },
+            ].map(({ value: filter, labelKey }) => {
+              const isActive = filterType === filter;
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => setFilterType(filter)}
+                  className={cn(
+                    "h-9 md:h-auto px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    isActive
+                      ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
+                      : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
+                  )}
                 >
-                  <span>{opt.label}</span>
-                  {dateRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  {isActive && <Check className="h-3.5 w-3.5 text-[#001d35] dark:text-[#c2e7ff]" />}
+                  {t(labelKey)}
+                </button>
+              );
+            })}
 
-          {/* Size Range Filter */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            {/* Date Range Filter */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("browser.filters.dateLabel", "Filter by date")}
+                  className={cn(
+                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    dateRangeFilter !== "all"
+                      ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
+                      : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
+                  )}
+                >
+                  <Calendar className="h-3.5 w-3.5" />
+                  <span>
+                    {dateRangeFilter === "all"
+                      ? t("browser.filters.dateAny", "Any time")
+                      : dateRangeFilter === "7d"
+                        ? t("browser.filters.date7d", "Last 7 days")
+                        : dateRangeFilter === "30d"
+                          ? t("browser.filters.date30d", "Last 30 days")
+                          : t("browser.filters.date1y", "Last year")}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-40 rounded-xl p-1">
+                {(
+                  [
+                    { value: "all", label: t("browser.filters.dateAny", "Any time") },
+                    { value: "7d", label: t("browser.filters.date7d", "Last 7 days") },
+                    { value: "30d", label: t("browser.filters.date30d", "Last 30 days") },
+                    { value: "1y", label: t("browser.filters.date1y", "Last year") },
+                  ] as const
+                ).map((opt) => (
+                  <DropdownMenuItem
+                    key={opt.value}
+                    onClick={() => setDateRangeFilter(opt.value)}
+                    className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
+                  >
+                    <span>{opt.label}</span>
+                    {dateRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Size Range Filter */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={t("browser.filters.sizeLabel", "Filter by size")}
+                  className={cn(
+                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    sizeRangeFilter !== "all"
+                      ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
+                      : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
+                  )}
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  <span>
+                    {sizeRangeFilter === "all"
+                      ? t("browser.filters.sizeAny", "Any size")
+                      : sizeRangeFilter === "small"
+                        ? t("browser.filters.sizeSmall", "< 1 MB")
+                        : sizeRangeFilter === "medium"
+                          ? t("browser.filters.sizeMedium", "1 – 100 MB")
+                          : t("browser.filters.sizeLarge", "> 100 MB")}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-40 rounded-xl p-1">
+                {(
+                  [
+                    { value: "all", label: t("browser.filters.sizeAny", "Any size") },
+                    { value: "small", label: t("browser.filters.sizeSmall", "< 1 MB") },
+                    { value: "medium", label: t("browser.filters.sizeMedium", "1 – 100 MB") },
+                    { value: "large", label: t("browser.filters.sizeLarge", "> 100 MB") },
+                  ] as const
+                ).map((opt) => (
+                  <DropdownMenuItem
+                    key={opt.value}
+                    onClick={() => setSizeRangeFilter(opt.value)}
+                    className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
+                  >
+                    <span>{opt.label}</span>
+                    {sizeRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {(dateRangeFilter !== "all" || sizeRangeFilter !== "all") && (
               <button
                 type="button"
-                aria-label={t("browser.filters.sizeLabel", "Filter by size")}
-                className={cn(
-                  "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                  sizeRangeFilter !== "all"
-                    ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
-                    : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
-                )}
+                onClick={() => {
+                  setDateRangeFilter("all");
+                  setSizeRangeFilter("all");
+                }}
+                aria-label={t("browser.filters.clear", "Clear filters")}
+                className="h-9 md:h-auto px-2 py-1.5 text-xs font-medium rounded-lg text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer whitespace-nowrap inline-flex items-center gap-1 shrink-0"
               >
-                <HardDrive className="h-3.5 w-3.5" />
-                <span>
-                  {sizeRangeFilter === "all"
-                    ? t("browser.filters.sizeAny", "Any size")
-                    : sizeRangeFilter === "small"
-                    ? t("browser.filters.sizeSmall", "< 1 MB")
-                    : sizeRangeFilter === "medium"
-                    ? t("browser.filters.sizeMedium", "1 – 100 MB")
-                    : t("browser.filters.sizeLarge", "> 100 MB")}
-                </span>
+                <X className="h-3.5 w-3.5" />
+                <span>{t("browser.filters.clear", "Clear")}</span>
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-40 rounded-xl p-1">
-              {(
-                [
-                  { value: "all", label: t("browser.filters.sizeAny", "Any size") },
-                  { value: "small", label: t("browser.filters.sizeSmall", "< 1 MB") },
-                  { value: "medium", label: t("browser.filters.sizeMedium", "1 – 100 MB") },
-                  { value: "large", label: t("browser.filters.sizeLarge", "> 100 MB") },
-                ] as const
-              ).map((opt) => (
-                <DropdownMenuItem
-                  key={opt.value}
-                  onClick={() => setSizeRangeFilter(opt.value)}
-                  className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
-                >
-                  <span>{opt.label}</span>
-                  {sizeRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {(dateRangeFilter !== "all" || sizeRangeFilter !== "all") && (
-            <button
-              type="button"
-              onClick={() => {
-                setDateRangeFilter("all");
-                setSizeRangeFilter("all");
-              }}
-              aria-label={t("browser.filters.clear", "Clear filters")}
-              className="h-9 md:h-auto px-2 py-1.5 text-xs font-medium rounded-lg text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer whitespace-nowrap inline-flex items-center gap-1 shrink-0"
-            >
-              <X className="h-3.5 w-3.5" />
-              <span>{t("browser.filters.clear", "Clear")}</span>
-            </button>
-          )}
+            )}
           </div>
           <div
             aria-hidden="true"
@@ -2634,7 +2634,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             <span className="hidden min-[440px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
           </div>
           <div className="h-4 w-px bg-slate-300/80 dark:bg-white/[0.06] shrink-0" />
-          
+
           <div className="flex items-center gap-0.5 sm:gap-1.5">
             {mode === "trash" ? (
               <>
@@ -2690,7 +2690,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 </button>
               </>
             )}
-            
+
             <button
               type="button"
               onClick={clearSelection}
