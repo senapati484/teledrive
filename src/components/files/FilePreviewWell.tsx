@@ -1,4 +1,4 @@
-import { CheckCircle, Play, Star } from "lucide-react";
+import { CheckCircle, Play, Star } from "@phosphor-icons/react";
 import { FileIcon } from "@/components/files/FileIcon";
 import { FileActionsMenu } from "@/components/files/FileActionsMenu";
 import { cn } from "@/lib/utils";
@@ -16,7 +16,7 @@ export function VideoPlaceholderIcon({ className }: { className?: string }) {
         className
       )}
     >
-      <Play className="h-5 w-5 text-primary fill-primary/20 ml-0.5" />
+      <Play weight="fill" className="h-5 w-5 text-primary ml-0.5" />
     </div>
   );
 }
@@ -34,7 +34,7 @@ export function VideoCornerBadge({ className }: { className?: string }) {
         className
       )}
     >
-      <Play className="h-2.5 w-2.5 fill-white" />
+      <Play weight="fill" className="h-2.5 w-2.5 text-white" />
     </span>
   );
 }
@@ -149,7 +149,7 @@ export function FileCardFooter({
         </p>
         <div className="flex items-center gap-0.5 shrink-0">
           {file.starred && (
-            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0 pointer-events-none" />
+            <Star weight="fill" className="h-3.5 w-3.5 text-amber-400 shrink-0 pointer-events-none" />
           )}
           <div
             className={cn(
@@ -185,7 +185,7 @@ export function FileCardFooter({
         <span className="inline-flex items-center gap-1 min-w-0">
           <span className="truncate">{formattedSize}</span>
           {file.offline && (
-            <CheckCircle className="h-3 w-3 text-emerald-500 shrink-0" />
+            <CheckCircle weight="fill" className="h-3 w-3 text-emerald-500 shrink-0" />
           )}
         </span>
         <span className="truncate shrink-0">{formattedDate}</span>

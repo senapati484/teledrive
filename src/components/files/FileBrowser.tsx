@@ -3,32 +3,33 @@ import { logger } from "@/lib/logger";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  Grid,
-  List,
-  ChevronRight,
-  Home,
-  Star,
-  Trash2,
-  X,
-  Folder,
-  FolderInput,
-  FolderPlus,
-  FolderTree,
-  RotateCcw,
-  ArrowUpDown,
-  Eye,
-  Download,
-  Edit2,
-  CheckCircle,
+  ArrowBendUpRight,
+  ArrowCounterClockwise,
+  ArrowsClockwise,
+  ArrowsDownUp,
+  CalendarBlank,
+  CaretRight,
   Check,
+  CheckCircle,
+  DotsThree,
+  DownloadSimple,
+  Eye,
+  FolderSimple,
+  FolderSimplePlus,
+  HardDrives,
+  House,
+  NotePencil,
+  PencilSimple,
   Plus,
-  MoreHorizontal,
-  Shield,
-  AlertTriangle,
-  RefreshCw,
-  Calendar,
-  HardDrive,
-} from "lucide-react";
+  Rows,
+  ShieldCheck,
+  SquaresFour,
+  Star,
+  Trash,
+  TreeStructure,
+  Warning,
+  X,
+} from "@phosphor-icons/react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -387,7 +388,7 @@ const FolderGridCard = React.memo(function FolderGridCard({
       >
         {isDragOver && isDraggingActive && (
           <span className="absolute -right-2 -top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md ring-2 ring-card pointer-events-none animate-folder-drop-badge">
-            <Plus className="h-3.5 w-3.5" />
+            <Plus weight="bold" className="h-3.5 w-3.5" />
           </span>
         )}
         <FolderCardContent
@@ -678,10 +679,10 @@ const FileListRow = React.memo(function FileListRow({
                   {file.name}
                 </span>
                 {file.starred && (
-                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400 shrink-0 ml-0.5" />
+                  <Star weight="fill" className="h-3.5 w-3.5 text-amber-400 shrink-0 ml-0.5" />
                 )}
                 {file.offline && (
-                  <CheckCircle className="h-3.5 w-3.5 text-emerald-500 fill-emerald-500/20 shrink-0 ml-0.5" />
+                  <CheckCircle weight="fill" className="h-3.5 w-3.5 text-emerald-500 shrink-0 ml-0.5" />
                 )}
               </div>
               <div className="sm:hidden text-[11px] text-[#444746] dark:text-[#8e918f] font-normal flex items-center gap-1.5 mt-0.5">
@@ -1704,7 +1705,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       return (
         <div className="flex flex-col items-center justify-center py-20 px-6 text-center gap-3">
           <div className="h-12 w-12 rounded-full bg-amber-50 dark:bg-amber-950/40 flex items-center justify-center">
-            <AlertTriangle className="h-6 w-6 text-amber-700 dark:text-amber-300" />
+            <Warning weight="duotone" className="h-6 w-6 text-amber-700 dark:text-amber-300" />
           </div>
           <h2 className="text-lg font-semibold text-[#1f1f1f] dark:text-[#e3e3e3]">
             {i18n.t("messages:indexLoad.bannerTitle")}
@@ -1723,7 +1724,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             }}
             className="mt-2"
           >
-            <RefreshCw className={cn("h-4 w-4 mr-2", retryingIndex && "animate-spin")} />
+            <ArrowsClockwise weight="bold" className={cn("h-4 w-4 mr-2", retryingIndex && "animate-spin")} />
             {retryingIndex
               ? i18n.t("messages:indexLoad.retrying")
               : i18n.t("messages:indexLoad.retry")}
@@ -1775,7 +1776,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       dragOverId === "crumb_home" && "bg-accent text-accent-foreground"
                     )}
                   >
-                    <Home className="h-3.5 w-3.5 shrink-0" />
+                    <House weight="duotone" className="h-3.5 w-3.5 shrink-0" />
                     <span>{t("browser.header.myDrive")}</span>
                   </Link>
                 ) : (
@@ -1787,14 +1788,14 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       isDraggingActive && "pointer-events-none-children",
                     )}
                   >
-                    <Shield className="h-3.5 w-3.5 shrink-0" />
+                    <ShieldCheck weight="duotone" className="h-3.5 w-3.5 shrink-0" />
                     <span>{t("browser.header.backups")}</span>
                   </Link>
                 )}
 
                 {breadcrumbs.map((crumb, idx) => (
                   <div key={crumb.link} className="flex items-center gap-1 shrink-0">
-                    <ChevronRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <CaretRight weight="bold" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                     {idx === breadcrumbs.length - 1 ? (
                       <span className="font-semibold text-foreground px-2 py-0.5 rounded-md bg-muted">
                         {crumb.name}
@@ -1830,7 +1831,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 onClick={() => setCreateDialogOpen(true)}
                 className="h-8.5 rounded-full text-xs border-border bg-card hover:bg-muted text-foreground font-medium cursor-pointer mr-1"
               >
-                <FolderPlus className="mr-1.5 h-3.5 w-3.5 text-primary" />
+                <FolderSimplePlus weight="duotone" className="mr-1.5 h-3.5 w-3.5 text-primary" />
                 {t("browser.emptyState.newFolder")}
               </Button>
             )}
@@ -1843,7 +1844,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   onClick={() => setEmptyTrashDialogOpen(true)}
                   className="h-8.5 rounded-full text-xs border-red-300 text-red-600 dark:border-red-900/60 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20 font-medium cursor-pointer mr-1"
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  <Trash weight="duotone" className="mr-1.5 h-3.5 w-3.5" />
                   {t("browser.emptyTrashButton")}
                 </Button>
                 <div
@@ -1864,7 +1865,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
                     )}
                   >
-                    <FolderTree className="h-4 w-4" />
+                    <TreeStructure weight="duotone" className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
@@ -1882,7 +1883,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
                     )}
                   >
-                    <List className="h-4 w-4" />
+                    <Rows weight="duotone" className="h-4 w-4" />
                   </button>
                   <button
                     type="button"
@@ -1900,7 +1901,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                         : "bg-transparent text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#1f2124]"
                     )}
                   >
-                    <Grid className="h-4 w-4" />
+                    <SquaresFour weight="duotone" className="h-4 w-4" />
                   </button>
                 </div>
               </>
@@ -1916,9 +1917,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 aria-label={viewMode === "grid" ? t("browser.switchToListView") : t("browser.switchToGridView")}
               >
                 {viewMode === "grid" ? (
-                  <List className="h-4.5 w-4.5" />
+                  <Rows weight="duotone" className="h-4.5 w-4.5" />
                 ) : (
-                  <Grid className="h-4.5 w-4.5" />
+                  <SquaresFour weight="duotone" className="h-4.5 w-4.5" />
                 )}
               </Button>
             )}
@@ -1929,7 +1930,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       {/* Read-only banner for Backups — Quiet Vault neutral callout with clickable Settings link */}
       {mode === "backups" && (
         <div className="flex items-start gap-3 px-4 py-3 rounded-2xl border border-border/80 bg-muted/60 text-xs text-foreground shrink-0">
-          <Shield className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
+          <ShieldCheck weight="duotone" className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
           <div className="flex-1 min-w-0 leading-relaxed">
             <p className="font-semibold text-foreground">{t("browser.backupsBanner.title")}</p>
             <p className="mt-0.5 text-muted-foreground">
@@ -1975,7 +1976,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
                   )}
                 >
-                  {isActive && <Check className="h-3.5 w-3.5 text-[#001d35] dark:text-[#c2e7ff]" />}
+                  {isActive && <Check weight="bold" className="h-3.5 w-3.5 text-[#001d35] dark:text-[#c2e7ff]" />}
                   {t(labelKey)}
                 </button>
               );
@@ -1994,7 +1995,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
                   )}
                 >
-                  <Calendar className="h-3.5 w-3.5" />
+                  <CalendarBlank weight="duotone" className="h-3.5 w-3.5" />
                   <span>
                     {dateRangeFilter === "all"
                       ? t("browser.filters.dateAny", "Any time")
@@ -2021,7 +2022,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
                   >
                     <span>{opt.label}</span>
-                    {dateRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
+                    {dateRangeFilter === opt.value && <Check weight="bold" className="h-3.5 w-3.5" />}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -2040,7 +2041,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
                   )}
                 >
-                  <HardDrive className="h-3.5 w-3.5" />
+                  <HardDrives weight="duotone" className="h-3.5 w-3.5" />
                   <span>
                     {sizeRangeFilter === "all"
                       ? t("browser.filters.sizeAny", "Any size")
@@ -2067,7 +2068,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     className="text-xs rounded-lg cursor-pointer flex items-center justify-between"
                   >
                     <span>{opt.label}</span>
-                    {sizeRangeFilter === opt.value && <Check className="h-3.5 w-3.5" />}
+                    {sizeRangeFilter === opt.value && <Check weight="bold" className="h-3.5 w-3.5" />}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -2083,7 +2084,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 aria-label={t("browser.filters.clear", "Clear filters")}
                 className="h-9 md:h-auto px-2 py-1.5 text-xs font-medium rounded-lg text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] cursor-pointer whitespace-nowrap inline-flex items-center gap-1 shrink-0"
               >
-                <X className="h-3.5 w-3.5" />
+                <X weight="bold" className="h-3.5 w-3.5" />
                 <span>{t("browser.filters.clear", "Clear")}</span>
               </button>
             )}
@@ -2103,7 +2104,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 size="sm"
                 className="h-9 md:h-8 rounded-lg text-xs font-medium text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] border border-slate-300/70 dark:border-white/[0.04] px-2.5 sm:px-3 flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[60vw]"
               >
-                <ArrowUpDown className="h-3.5 w-3.5 shrink-0" />
+                <ArrowsDownUp weight="bold" className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden sm:inline">{t("browser.sort.label", { sort: sortLabel })}</span>
                 <span className="sm:hidden font-medium truncate">{sortLabel}</span>
               </Button>
@@ -2129,7 +2130,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   )}
                 >
                   <span>{t(opt.labelKey)}</span>
-                  {activeSortBy === opt.value && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  {activeSortBy === opt.value && <Check weight="bold" className="h-3.5 w-3.5 shrink-0" />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -2146,7 +2147,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 title={t("browser.emptyTrashButton")}
                 aria-label={t("browser.emptyTrashButton")}
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash weight="duotone" className="h-4 w-4" />
               </Button>
             )}
 
@@ -2160,7 +2161,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 title={t("browser.emptyState.newFolder")}
                 aria-label={t("browser.emptyState.newFolder")}
               >
-                <FolderPlus className="h-4 w-4" />
+                <FolderSimplePlus weight="duotone" className="h-4 w-4" />
               </Button>
             )}
 
@@ -2180,7 +2181,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 title={t("browser.switchToTreeView", "Switch to tree view")}
                 aria-label={t("browser.switchToTreeView", "Switch to tree view")}
               >
-                <FolderTree className="h-4 w-4" />
+                <TreeStructure weight="duotone" className="h-4 w-4" />
               </Button>
             )}
             {isMobile && (
@@ -2215,11 +2216,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 }
               >
                 {mode === "trash" && trashViewMode === "tree" ? (
-                  viewMode === "grid" ? <Grid className="h-4 w-4" /> : <List className="h-4 w-4" />
+                  viewMode === "grid" ? <SquaresFour weight="duotone" className="h-4 w-4" /> : <Rows weight="duotone" className="h-4 w-4" />
                 ) : viewMode === "grid" ? (
-                  <List className="h-4 w-4" />
+                  <Rows weight="duotone" className="h-4 w-4" />
                 ) : (
-                  <Grid className="h-4 w-4" />
+                  <SquaresFour weight="duotone" className="h-4 w-4" />
                 )}
               </Button>
             )}
@@ -2502,12 +2503,12 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
           {internalDrag.previewVariant === "folder-grid" ? (
             <div className="h-full rounded-xl border border-brand-200/90 bg-white dark:border-white/[0.06] dark:bg-[#141518] px-3.5 pr-3.5 flex items-center justify-between gap-3 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
               <div className="flex items-center gap-3 min-w-0 flex-1">
-                <Folder className="h-5 w-5 text-brand-500 fill-brand-500/10 shrink-0 stroke-[1.5]" />
+                <FolderSimple weight="duotone" className="h-5 w-5 text-primary shrink-0" />
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
                   {internalDrag.previewFile.name}
                 </span>
               </div>
-              <MoreHorizontal className="h-4 w-4 text-slate-400 shrink-0" />
+              <DotsThree weight="bold" className="h-4 w-4 text-muted-foreground shrink-0" />
             </div>
           ) : internalDrag.previewVariant === "list-row" ? (
             <div className="h-full rounded-xl border border-slate-200/90 dark:border-white/[0.06] bg-white dark:bg-[#141518] flex items-center gap-3 px-4 shadow-[0_16px_32px_-20px_rgba(15,23,42,0.45)]">
@@ -2525,7 +2526,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   {internalDrag.ids.length > 1 ? t("browser.dragPreview.items", { count: internalDrag.ids.length }) : formatFileSize(internalDrag.previewFile.size)}
                 </p>
               </div>
-              <MoreHorizontal className="h-4 w-4 text-slate-400 shrink-0" />
+              <DotsThree weight="bold" className="h-4 w-4 text-muted-foreground shrink-0" />
             </div>
           ) : (
             <div className="h-full rounded-2xl border border-slate-200/80 dark:border-white/[0.06] bg-white dark:bg-[#111214] overflow-hidden shadow-[0_20px_40px_-24px_rgba(15,23,42,0.5)]">
@@ -2564,7 +2565,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   title={t("browser.bulkBar.restoreSelected")}
                   aria-label={t("browser.bulkBar.restoreSelected")}
                 >
-                  <RotateCcw className="h-4.5 w-4.5" />
+                  <ArrowCounterClockwise weight="duotone" className="h-4.5 w-4.5" />
                 </button>
                 <button
                   type="button"
@@ -2573,7 +2574,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   title={t("browser.bulkBar.deletePermanently")}
                   aria-label={t("browser.bulkBar.deletePermanently")}
                 >
-                  <Trash2 className="h-4.5 w-4.5" />
+                  <Trash weight="duotone" className="h-4.5 w-4.5" />
                 </button>
               </>
             ) : (
@@ -2585,7 +2586,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   title={t("browser.bulkBar.downloadSelected", "Download selected")}
                   aria-label={t("browser.bulkBar.downloadSelected", "Download selected")}
                 >
-                  <Download className="h-4.5 w-4.5" />
+                  <DownloadSimple weight="duotone" className="h-4.5 w-4.5" />
                 </button>
                 {mode !== "backups" && mode !== "archived" && (
                   <button
@@ -2595,7 +2596,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                     title={t("browser.bulkBar.moveSelected", "Move selected")}
                     aria-label={t("browser.bulkBar.moveSelected", "Move selected")}
                   >
-                    <FolderInput className="h-4.5 w-4.5" />
+                    <ArrowBendUpRight weight="duotone" className="h-4.5 w-4.5" />
                   </button>
                 )}
                 <button
@@ -2605,7 +2606,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   title={t("browser.bulkBar.moveSelectedToTrash")}
                   aria-label={t("browser.bulkBar.moveSelectedToTrash")}
                 >
-                  <Trash2 className="h-4.5 w-4.5" />
+                  <Trash weight="duotone" className="h-4.5 w-4.5" />
                 </button>
               </>
             )}
@@ -2617,7 +2618,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               title={t("browser.bulkBar.clearSelection")}
               aria-label={t("browser.bulkBar.clearSelection")}
             >
-              <X className="h-4.5 w-4.5" />
+              <X weight="bold" className="h-4.5 w-4.5" />
             </button>
           </div>
         </div>
@@ -2723,7 +2724,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Eye className="h-4 w-4 text-slate-500" />
+                      <Eye weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.preview")}</span>
                     </button>
                   )}
@@ -2736,7 +2737,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Edit2 className="h-4 w-4 text-slate-500" />
+                      <NotePencil weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.edit")}</span>
                     </button>
                   )}
@@ -2748,7 +2749,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Download className="h-4 w-4 text-slate-500" />
+                      <DownloadSimple weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.download")}</span>
                     </button>
                   )}
@@ -2762,10 +2763,10 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       className="flex items-center justify-between px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
                       <div className="flex items-center gap-3">
-                        <CheckCircle className={`h-4 w-4 ${mobileContextFile.offline ? "text-green-500 fill-green-500/20" : "text-slate-500"}`} />
+                        <CheckCircle weight={mobileContextFile.offline ? "fill" : "duotone"} className={`h-4 w-4 ${mobileContextFile.offline ? "text-emerald-500" : "text-muted-foreground"}`} />
                         <span>{t("menu.availableOffline")}</span>
                       </div>
-                      {mobileContextFile.offline && <Check className="h-4 w-4 text-green-500 shrink-0" />}
+                      {mobileContextFile.offline && <Check weight="bold" className="h-4 w-4 text-emerald-500 shrink-0" />}
                     </button>
                   )}
                   {!mobileContextFile.trashed && (
@@ -2776,7 +2777,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Edit2 className="h-4 w-4 text-slate-500" />
+                      <PencilSimple weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.rename")}</span>
                     </button>
                   )}
@@ -2789,7 +2790,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <FolderInput className="h-4 w-4 text-slate-500" />
+                      <ArrowBendUpRight weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.moveTo")}</span>
                     </button>
                   )}
@@ -2801,7 +2802,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Star className={`h-4 w-4 ${mobileContextFile.starred ? "fill-amber-400 text-amber-400" : "text-slate-500"}`} />
+                      <Star weight={mobileContextFile.starred ? "fill" : "duotone"} className={`h-4 w-4 ${mobileContextFile.starred ? "text-amber-400" : "text-muted-foreground"}`} />
                       <span>{mobileContextFile.starred ? t("browser.mobileMenu.removeFromStarred") : t("browser.mobileMenu.addToStarred")}</span>
                     </button>
                   )}
@@ -2813,7 +2814,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-slate-100 dark:hover:bg-[#1f2124] text-left font-semibold text-slate-700 dark:text-slate-200 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <RotateCcw className="h-4 w-4 text-slate-500" />
+                      <ArrowCounterClockwise weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.restore")}</span>
                     </button>
                   ) : (
@@ -2824,7 +2825,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-red-50 dark:hover:bg-red-950/20 text-left font-semibold text-red-600 dark:text-red-400 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Trash2 className="h-4 w-4 text-slate-500" />
+                      <Trash weight="duotone" className="h-4 w-4 text-muted-foreground" />
                       <span>{t("menu.moveToTrash")}</span>
                     </button>
                   )}
@@ -2837,7 +2838,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                       }}
                       className="flex items-center gap-3 px-3 py-3 text-sm rounded-xl hover:bg-red-50 dark:hover:bg-red-950/20 text-left font-semibold text-red-600 dark:text-red-400 border-0 cursor-pointer w-full bg-transparent"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash weight="duotone" className="h-4 w-4" />
                       <span>{t("menu.deletePermanently")}</span>
                     </button>
                   )}
@@ -2855,7 +2856,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
+              <Trash weight="duotone" className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.emptyTrash.title")}
             </DialogTitle>
           </DialogHeader>
@@ -2899,7 +2900,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
+              <Trash weight="duotone" className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.deleteItem.title")}
             </DialogTitle>
           </DialogHeader>
@@ -2950,7 +2951,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
         <DialogContent className="max-w-sm sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Trash2 className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
+              <Trash weight="duotone" className="h-4.5 w-4.5 text-red-600 dark:text-red-400 shrink-0" />
               {t("browser.dialogs.bulkDelete.title")}
             </DialogTitle>
           </DialogHeader>

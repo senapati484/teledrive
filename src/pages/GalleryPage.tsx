@@ -4,13 +4,13 @@ import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
   CheckCircle,
-  Folder,
-  Grid2x2,
-  Grid3x3,
+  FolderSimple,
+  GridNine,
   Images,
+  SquaresFour,
   Star,
-  Upload,
-} from "lucide-react";
+  UploadSimple,
+} from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { VideoCornerBadge, VideoPlaceholderIcon } from "@/components/files/FilePreviewWell";
 import { useFileStore } from "@/stores/fileStore";
@@ -142,7 +142,7 @@ export default function GalleryPage() {
               aria-label={t("gallery.backToAlbums", "Back to albums")}
               className="h-9 w-9 rounded-full shrink-0 cursor-pointer"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft weight="bold" className="h-5 w-5" />
             </Button>
           )}
           <div className="flex items-baseline gap-2.5 min-w-0">
@@ -217,7 +217,7 @@ export default function GalleryPage() {
               }
               className="h-9 w-9 mb-0.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer shrink-0"
             >
-              {compactGrid ? <Grid2x2 className="h-4 w-4" /> : <Grid3x3 className="h-4 w-4" />}
+              {compactGrid ? <SquaresFour weight="duotone" className="h-4 w-4" /> : <GridNine weight="duotone" className="h-4 w-4" />}
             </Button>
           )}
         </div>
@@ -261,7 +261,7 @@ export default function GalleryPage() {
                               onError={() => handleThumbError(album.coverFile, cover)}
                             />
                           ) : (
-                            <Images className="h-5 w-5 text-muted-foreground" />
+                            <Images weight="duotone" className="h-5 w-5 text-muted-foreground" />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
@@ -311,11 +311,11 @@ export default function GalleryPage() {
                               onError={() => handleThumbError(album.coverFile, cover)}
                             />
                           ) : (
-                            <Folder className="h-8 w-8 text-muted-foreground/60" />
+                            <FolderSimple weight="duotone" className="h-8 w-8 text-muted-foreground/60" />
                           )}
                         </div>
                         <div className="mt-2 flex items-center gap-1.5 min-w-0">
-                          <Folder className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                          <FolderSimple weight="duotone" className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
                           <p className="text-sm font-medium text-foreground truncate">
                             {album.title}
                           </p>
@@ -382,7 +382,7 @@ export default function GalleryPage() {
                           {isVideo ? (
                             <VideoPlaceholderIcon className="h-10 w-10 sm:h-11 sm:w-11" />
                           ) : (
-                            <Images className="h-6 w-6 text-muted-foreground" />
+                            <Images weight="duotone" className="h-6 w-6 text-muted-foreground" />
                           )}
                           <span className="absolute inset-x-2 bottom-2 text-[11px] text-muted-foreground truncate text-center leading-tight">
                             {item.name}
@@ -396,7 +396,7 @@ export default function GalleryPage() {
                       )}
 
                       {item.starred && (
-                        <Star className="absolute top-1.5 right-1.5 h-3.5 w-3.5 fill-amber-400 text-amber-400 drop-shadow-xs" />
+                        <Star weight="fill" className="absolute top-1.5 right-1.5 h-3.5 w-3.5 text-amber-400 drop-shadow-xs" />
                       )}
 
                       {item.offline && !isVideo && (
@@ -404,7 +404,7 @@ export default function GalleryPage() {
                           aria-hidden="true"
                           className="absolute bottom-1.5 left-1.5 inline-flex items-center justify-center h-5 w-5 rounded-full bg-black/65 ring-1 ring-white/20"
                         >
-                          <CheckCircle className="h-3 w-3 text-emerald-400" />
+                          <CheckCircle weight="fill" className="h-3 w-3 text-emerald-400" />
                         </span>
                       )}
 
@@ -449,7 +449,7 @@ function GalleryEmptyState({
   return (
     <div className="py-16 px-4 text-center space-y-4">
       <div className="mx-auto h-14 w-14 rounded-2xl bg-secondary border border-border flex items-center justify-center text-primary">
-        <Images className="h-7 w-7" />
+        <Images weight="duotone" className="h-7 w-7" />
       </div>
       <div className="space-y-1 max-w-sm mx-auto">
         <h2 className="text-base font-semibold text-foreground">
@@ -467,7 +467,7 @@ function GalleryEmptyState({
           onClick={onUpload}
           className="rounded-full h-10 px-5 text-xs font-semibold cursor-pointer"
         >
-          <Upload className="h-3.5 w-3.5 mr-1.5" />
+          <UploadSimple weight="bold" className="h-3.5 w-3.5 mr-1.5" />
           {t("gallery.uploadMedia", "Upload photos")}
         </Button>
         <Button

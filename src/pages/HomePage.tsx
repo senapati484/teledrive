@@ -2,22 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
-  ChevronRight,
-  Loader2,
-  Pin,
-  Upload,
-} from "lucide-react";
-import {
   Archive,
+  CaretRight,
+  CircleNotch,
   Clock,
   CloudArrowUp,
   CloudCheck,
   HardDrives,
   Images,
   PaperPlaneTilt,
+  PushPin,
   ShieldWarning,
   Star,
   Trash,
+  UploadSimple,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -265,7 +263,7 @@ export default function HomePage() {
             onClick={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))}
             className="rounded-full h-9 px-4 text-xs font-semibold cursor-pointer"
           >
-            <Upload className="h-3.5 w-3.5 mr-1.5" />
+            <UploadSimple weight="bold" className="h-3.5 w-3.5 mr-1.5" />
             {t("newMenu.fileUpload", "File upload")}
           </Button>
         </div>
@@ -313,7 +311,7 @@ export default function HomePage() {
                 className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline cursor-pointer"
               >
                 <span>{t("home.seeAll", "See all")}</span>
-                <ChevronRight className="h-3.5 w-3.5" />
+                <CaretRight weight="bold" className="h-3.5 w-3.5" />
               </button>
             </div>
 
@@ -330,7 +328,7 @@ export default function HomePage() {
                   onClick={() => window.dispatchEvent(new Event("teledrive-trigger-upload"))}
                   className="rounded-full h-9 px-4 text-xs font-semibold cursor-pointer"
                 >
-                  <Upload className="h-3.5 w-3.5 mr-1.5" />
+                  <UploadSimple weight="bold" className="h-3.5 w-3.5 mr-1.5" />
                   {t("newMenu.fileUpload", "File upload")}
                 </Button>
               </div>
@@ -403,7 +401,7 @@ export default function HomePage() {
                   className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline cursor-pointer"
                 >
                   <span>{t("home.seeAll", "See all")}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <CaretRight weight="bold" className="h-3.5 w-3.5" />
                 </button>
               </div>
 
@@ -457,7 +455,7 @@ export default function HomePage() {
                 )}
               >
                 {backupActive ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
+                  <CircleNotch weight="bold" className="h-5 w-5 animate-spin" />
                 ) : backupFailed ? (
                   <ShieldWarning weight="duotone" className="h-5 w-5" />
                 ) : hasBackupFolders ? (
@@ -527,7 +525,7 @@ export default function HomePage() {
               </span>
               {offlineCount > 0 && (
                 <span className="inline-flex items-center gap-1 shrink-0">
-                  <Pin className="h-3 w-3" />
+                  <PushPin weight="duotone" className="h-3 w-3" />
                   {t("home.offlineCount", { count: offlineCount, defaultValue: "{{count}} offline" })}
                 </span>
               )}

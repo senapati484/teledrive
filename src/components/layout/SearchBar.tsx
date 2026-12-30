@@ -1,5 +1,5 @@
 import React, { useState, useDeferredValue, useMemo } from "react";
-import { Search, X } from "lucide-react";
+import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -72,7 +72,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
             : "bg-[#edf2fc] hover:bg-[#e1e8f5] dark:bg-secondary dark:hover:bg-muted border-slate-200/70 dark:border-white/[0.08] shadow-xs"
         }`}
       >
-        <Search className="h-4.5 w-4.5 md:h-5 md:w-5 text-[#444746] dark:text-[#c4c7c5] mr-2 md:mr-3 shrink-0" />
+        <MagnifyingGlass weight="regular" className="h-4.5 w-4.5 md:h-5 md:w-5 text-muted-foreground mr-2 md:mr-3 shrink-0" />
         
         <input
           id="main-search-input"
@@ -101,7 +101,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
             aria-label={t("search.clear", "Clear search")}
             className="relative h-10 w-10 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-0.5 sm:before:hidden rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
           >
-            <X className="h-4 w-4" />
+            <X weight="bold" className="h-4 w-4" />
           </Button>
         )}
       </form>

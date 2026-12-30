@@ -3,27 +3,25 @@ import { logger } from "@/lib/logger";
 import React, { useEffect, useMemo, useState, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  AlertTriangle,
-  ChevronLeft,
-  Cloud,
-  FolderUp,
-  Loader2,
-  Menu,
-  RefreshCw,
-} from "lucide-react";
-import {
   Archive,
+  ArrowsClockwise,
+  CaretLeft,
+  CircleNotch,
   Clock,
+  Cloud,
+  CloudArrowUp,
   GearSix,
   HardDrives,
   House,
   Images,
+  List,
   LockKey,
   Moon,
   ShieldCheck,
   Star,
   Sun,
   Trash,
+  Warning,
   type IconWeight,
 } from "@phosphor-icons/react";
 import { DriveSidebar } from "./DriveSidebar";
@@ -101,7 +99,7 @@ const IndexLoadBanner = React.memo(function IndexLoadBanner() {
       className="m-3 md:m-4 mb-0 rounded-2xl border border-amber-300/70 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3"
     >
       <div className="flex items-start gap-2.5 flex-1 min-w-0">
-        <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-amber-700 dark:text-amber-300 mt-0.5" />
+        <Warning weight="duotone" className="h-4.5 w-4.5 shrink-0 text-amber-700 dark:text-amber-300 mt-0.5" />
         <div className="min-w-0">
           <p className="text-sm font-semibold text-amber-900 dark:text-amber-100">
             {t("indexLoad.bannerTitle")}
@@ -122,7 +120,7 @@ const IndexLoadBanner = React.memo(function IndexLoadBanner() {
         }}
         className="shrink-0 border-amber-300 dark:border-amber-700 bg-white/70 dark:bg-transparent text-amber-900 dark:text-amber-100 hover:bg-white dark:hover:bg-amber-900/30"
       >
-        <RefreshCw className={cn("h-3.5 w-3.5 mr-1.5", retrying && "animate-spin")} />
+        <ArrowsClockwise weight="bold" className={cn("h-3.5 w-3.5 mr-1.5", retrying && "animate-spin")} />
         {retrying ? t("indexLoad.retrying") : t("indexLoad.retry")}
       </Button>
     </div>
@@ -171,13 +169,13 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
       )}
     >
       {indexQueueState === "failed" ? (
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <Warning weight="duotone" className="h-3.5 w-3.5 shrink-0" />
       ) : indexQueueState === "syncing-remote" ? (
-        <Cloud className="h-3.5 w-3.5 shrink-0" />
+        <Cloud weight="duotone" className="h-3.5 w-3.5 shrink-0" />
       ) : indexQueueState === "backup-running" ? (
         <ShieldCheck weight="duotone" className="h-3.5 w-3.5 shrink-0" />
       ) : (
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0b57d0] shrink-0" />
+        <CircleNotch weight="bold" className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
       )}
       <span className="text-[11px] font-semibold hidden sm:inline">
         {indexQueueState === "failed"
@@ -209,7 +207,7 @@ const IndexQueuePill = React.memo(function IndexQueuePill() {
           }}
           className="ml-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/40 text-amber-900 dark:text-amber-100 text-[11px] font-semibold uppercase tracking-wide cursor-pointer"
         >
-          <RefreshCw className="h-3 w-3" />
+          <ArrowsClockwise weight="bold" className="h-3 w-3" />
           {t("indexQueue.retry")}
         </button>
       )}
@@ -873,7 +871,7 @@ export default function DriveLayout() {
       <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#edf2fc]/95 dark:bg-surface/95 border-2 border-dashed border-[#0b57d0] m-4 rounded-3xl animate-in fade-in zoom-in-95 duration-200 select-none pointer-events-none">
           <div className="flex flex-col items-center gap-4 text-[#0b57d0] dark:text-[#a8c7fa]">
             <div className="p-5 rounded-full bg-white dark:bg-card shadow-lg border border-slate-200/80 dark:border-white/[0.04] transition-transform duration-300 scale-105">
-              <FolderUp className="h-10 w-10 text-[#0b57d0] dark:text-[#a8c7fa]" />
+              <CloudArrowUp weight="duotone" className="h-10 w-10 text-primary" />
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-[#1f1f1f] dark:text-[#e3e3e3]">
               {t("dropOverlay.titleWithFolders", "Drop files or folders to upload")}
@@ -895,7 +893,7 @@ export default function DriveLayout() {
                 aria-label={t("search.close", "Close search")}
                 className="h-10 w-10 shrink-0 rounded-full hover:bg-muted text-muted-foreground cursor-pointer"
               >
-                <ChevronLeft className="h-5 w-5" />
+                <CaretLeft weight="bold" className="h-5 w-5" />
               </Button>
               <div className="flex-1">
                 <SearchBar autoFocus onBlur={() => {}} />
@@ -912,7 +910,7 @@ export default function DriveLayout() {
                       aria-label={t("nav.myDrive") ?? "Menu"}
                       className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.92] transition-[transform,background-color] duration-150 cursor-pointer shrink-0"
                     >
-                      <Menu className="h-5 w-5" />
+                      <List weight="bold" className="h-5 w-5" />
                     </button>
                   </SheetTrigger>
                   <SheetContent
@@ -1177,7 +1175,7 @@ export default function DriveLayout() {
                     : "none",
               }}
             >
-              <Loader2 className={cn("h-4.5 w-4.5 text-primary", isRefreshing && "animate-spin")} />
+              <CircleNotch weight="bold" className={cn("h-4.5 w-4.5 text-primary", isRefreshing && "animate-spin")} />
             </div>
           )}
           <div

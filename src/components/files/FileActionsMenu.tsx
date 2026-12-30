@@ -8,21 +8,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import {
-  MoreVertical,
-  Eye,
-  Download,
-  Edit2,
-  Pencil,
-  FolderInput,
-  Star,
-  Trash2,
-  RotateCcw,
   Archive,
-  ArchiveRestore,
-  CheckCircle,
+  ArrowBendUpRight,
+  ArrowCounterClockwise,
+  BoxArrowUp,
   Check,
+  CheckCircle,
+  DotsThreeVertical,
+  DownloadSimple,
+  Eye,
   Info,
-} from "lucide-react";
+  NotePencil,
+  PencilSimple,
+  Star,
+  Trash,
+} from "@phosphor-icons/react";
 import { TeleFile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { isEditableFile } from "@/lib/files/editableTypes";
@@ -78,7 +78,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
           )}
           onClick={(e) => e.stopPropagation()} // Prevent trigger select/click row
         >
-          <MoreVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-current" />
+          <DotsThreeVertical weight="bold" className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-current" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -95,7 +95,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                   onClick={() => onPreview(file)}
                   className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
                 >
-                  <Eye className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+                  <Eye weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
                   <span>{t("menu.preview")}</span>
                 </DropdownMenuItem>
                 {onEdit && isEditableFile(file) && (
@@ -103,7 +103,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                     onClick={() => onEdit(file)}
                     className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
                   >
-                    <Pencil className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+                    <NotePencil weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
                     <span>{t("menu.edit")}</span>
                   </DropdownMenuItem>
                 )}
@@ -113,7 +113,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onDownload(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <Download className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <DownloadSimple weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{isDirectory ? t("menu.downloadAsZip", "Download as ZIP") : t("menu.download")}</span>
             </DropdownMenuItem>
             {!isDirectory && onOfflineToggle && (
@@ -122,13 +122,16 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                 className="flex items-center justify-between px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
               >
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle className={cn(
-                    "h-4 w-4 shrink-0 transition-colors",
-                    file.offline ? "text-emerald-500 fill-emerald-500/20" : "text-[#444746] dark:text-[#c4c7c5]"
-                  )} strokeWidth={1.75} />
+                  <CheckCircle
+                    weight={file.offline ? "fill" : "duotone"}
+                    className={cn(
+                      "h-4 w-4 shrink-0 transition-colors",
+                      file.offline ? "text-emerald-500" : "text-muted-foreground"
+                    )}
+                  />
                   <span>{t("menu.availableOffline")}</span>
                 </div>
-                {file.offline && <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
+                {file.offline && <Check weight="bold" className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
               </DropdownMenuItem>
             )}
             <DropdownMenuSeparator className="-mx-1.5 my-1 bg-slate-200/70 dark:bg-white/[0.06]" />
@@ -142,7 +145,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onRename(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <Edit2 className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <PencilSimple weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.rename")}</span>
             </DropdownMenuItem>
             {onMoveTo && (
@@ -150,7 +153,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                 onClick={() => onMoveTo(file)}
                 className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
               >
-                <FolderInput className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+                <ArrowBendUpRight weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
                 <span>{t("menu.moveTo")}</span>
               </DropdownMenuItem>
             )}
@@ -159,13 +162,11 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
               <Star
+                weight={file.starred ? "fill" : "duotone"}
                 className={cn(
                   "h-4 w-4 shrink-0 transition-colors",
-                  file.starred
-                    ? "fill-amber-400 text-amber-400"
-                    : "text-[#444746] dark:text-[#c4c7c5]"
+                  file.starred ? "text-amber-400" : "text-muted-foreground"
                 )}
-                strokeWidth={1.75}
               />
               <span>{file.starred ? t("menu.removeStar") : t("menu.addStar")}</span>
             </DropdownMenuItem>
@@ -174,7 +175,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                 onClick={() => onGetInfo(file)}
                 className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
               >
-                <Info className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+                <Info weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
                 <span>{t("menu.getInfo", "Get Info")}</span>
               </DropdownMenuItem>
             )}
@@ -189,7 +190,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onArchive(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <Archive className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <Archive weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.archive")}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator className="-mx-1.5 my-1 bg-slate-200/70 dark:bg-white/[0.06]" />
@@ -201,7 +202,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onUnarchive(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <ArchiveRestore className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <BoxArrowUp weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.unarchive")}</span>
             </DropdownMenuItem>
             <DropdownMenuSeparator className="-mx-1.5 my-1 bg-slate-200/70 dark:bg-white/[0.06]" />
@@ -215,7 +216,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onTrash(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124]"
             >
-              <RotateCcw className="h-4 w-4 text-[#444746] dark:text-[#c4c7c5] shrink-0" strokeWidth={1.75} />
+              <ArrowCounterClockwise weight="duotone" className="h-4 w-4 text-muted-foreground shrink-0" />
               <span>{t("menu.restore")}</span>
             </DropdownMenuItem>
             {onDeletePermanently && (
@@ -225,7 +226,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
                   onClick={() => onDeletePermanently(file)}
                   className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20"
                 >
-                  <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  <Trash weight="duotone" className="h-4 w-4 shrink-0" />
                   <span>{t("menu.deletePermanently")}</span>
                 </DropdownMenuItem>
               </>
@@ -237,7 +238,7 @@ export const FileActionsMenu = React.memo(function FileActionsMenu({
               onClick={() => onTrash(file)}
               className="flex items-center gap-2.5 px-3 py-2.5 sm:py-2 min-h-[40px] sm:min-h-0 text-xs font-medium cursor-pointer rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/20"
             >
-              <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <Trash weight="duotone" className="h-4 w-4 shrink-0" />
               <span>{t("menu.moveToTrash")}</span>
             </DropdownMenuItem>
           )
