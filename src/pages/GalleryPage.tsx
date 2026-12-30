@@ -35,6 +35,11 @@ import {
   usePinchGridZoom,
   type GalleryColumns,
 } from "@/hooks/usePinchGridZoom";
+import {
+  computeGridColumns,
+  computeOffsetRange,
+  useVirtualScrollState,
+} from "@/hooks/useVirtualWindow";
 import { useFileActions } from "@/hooks/useFileActions";
 import { downloadSelectionAsZip } from "@/lib/telegram/zipDownloader";
 import { useFileStore } from "@/stores/fileStore";
@@ -53,14 +58,21 @@ import type { TeleFile } from "@/lib/types";
 
 type GalleryTab = "all" | "photos" | "videos" | "albums";
 
-const INITIAL_RENDER_LIMIT = 240;
-
 const COLUMN_GRID_CLASSES: Record<GalleryColumns, string> = {
   1: "grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-3",
   2: "grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2",
   3: "grid-cols-3 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-1.5 sm:gap-2",
   4: "grid-cols-4 sm:grid-cols-[repeat(auto-fill,minmax(116px,1fr))] gap-1",
 };
+
+const COLUMN_DESKTOP_SPEC: Record<GalleryColumns, { minCol: number; gap: number; mobileGap: number }> = {
+  1: { minCol: 320, gap: 12, mobileGap: 12 },
+  2: { minCol: 220, gap: 8, mobileGap: 8 },
+  3: { minCol: 160, gap: 8, mobileGap: 6 },
+  4: { minCol: 116, gap: 4, mobileGap: 4 },
+};
+
+const GALLERY_HEADER_ROW_HEIGHT = 40;
 
 const COLUMN_TILE_RADIUS: Record<GalleryColumns, string> = {
   1: "rounded-2xl",
@@ -101,7 +113,6 @@ export default function GalleryPage() {
 
   const [activeTab, setActiveTab] = useState<GalleryTab>(initialTab);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
-  const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER_LIMIT);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [moveDialogOpen, setMoveDialogOpen] = useState(false);
@@ -145,7 +156,6 @@ export default function GalleryPage() {
   const changeTab = (next: GalleryTab) => {
     setActiveTab(next);
     setSelectedAlbumId(null);
-    setRenderLimit(INITIAL_RENDER_LIMIT);
     clearSelection();
     const params = new URLSearchParams(searchParams);
     if (next === "all") params.delete("tab");
@@ -192,25 +202,118 @@ export default function GalleryPage() {
   );
   const ActiveDensityIcon = COLUMN_ICON[columns];
 
-  const visibleSlice = useMemo(
-    () => filteredMedia.slice(0, renderLimit),
-    [filteredMedia, renderLimit]
-  );
+  const isGridActive = activeTab !== "albums" && filteredMedia.length > 0;
+  const virtualScroll = useVirtualScrollState(gridRegionRef, {
+    useAncestorScroller: true,
+    active: isGridActive,
+  });
 
   const dateGroups = useMemo(
     () =>
-      groupMediaByDate(visibleSlice, {
+      groupMediaByDate(filteredMedia, {
         todayLabel: t("gallery.dates.today", "Today"),
         yesterdayLabel: t("gallery.dates.yesterday", "Yesterday"),
         thisWeekLabel: t("gallery.dates.thisWeek", "This week"),
         earlierLabel: t("gallery.dates.earlier", "Earlier"),
         locale: i18n.language,
       }),
-    [visibleSlice, t, i18n.language]
+    [filteredMedia, t, i18n.language]
   );
 
+  // Flatten date groups into variable-height virtual rows matching CSS grid math.
+  const virtualLayout = useMemo(() => {
+    const spec = COLUMN_DESKTOP_SPEC[columns];
+    const isDesktop = virtualScroll.width >= 640;
+    const gap = isDesktop ? spec.gap : spec.mobileGap;
+    const effCols =
+      virtualScroll.width > 0
+        ? isDesktop
+          ? computeGridColumns(virtualScroll.width, spec.minCol, gap)
+          : columns
+        : columns;
+    const tileSize =
+      virtualScroll.width > 0
+        ? Math.max(48, (virtualScroll.width - gap * (effCols - 1)) / effCols)
+        : 180;
+    const tileRowHeight = tileSize + gap;
+
+    type GalleryVirtualRow =
+      | { kind: "header"; key: string; label: string; count: number; gapAfter: number }
+      | { kind: "tiles"; key: string; items: TeleFile[]; gapAfter: number };
+
+    const rows: GalleryVirtualRow[] = [];
+    const offsets: number[] = [];
+    const heights: number[] = [];
+    let y = 0;
+
+    for (let gIdx = 0; gIdx < dateGroups.length; gIdx++) {
+      const group = dateGroups[gIdx];
+      offsets.push(y);
+      heights.push(GALLERY_HEADER_ROW_HEIGHT);
+      rows.push({
+        kind: "header",
+        key: `hdr-${group.key}`,
+        label: group.label,
+        count: group.items.length,
+        gapAfter: 8,
+      });
+      y += GALLERY_HEADER_ROW_HEIGHT;
+
+      const rowCount = Math.ceil(group.items.length / effCols);
+      for (let r = 0; r < rowCount; r++) {
+        const isLastRowInGroup = r === rowCount - 1 && gIdx < dateGroups.length - 1;
+        const extraGap = isLastRowInGroup ? 16 : 0;
+        const rowH = tileRowHeight + extraGap;
+        offsets.push(y);
+        heights.push(rowH);
+        rows.push({
+          kind: "tiles",
+          key: `row-${group.key}-${r}`,
+          items: group.items.slice(r * effCols, (r + 1) * effCols),
+          gapAfter: isLastRowInGroup ? gap + 16 : gap,
+        });
+        y += rowH;
+      }
+    }
+
+    return { rows, offsets, heights, totalHeight: y };
+  }, [dateGroups, columns, virtualScroll.width]);
+
+  const virtualRange = useMemo(
+    () =>
+      computeOffsetRange(
+        virtualScroll.scrollTop,
+        virtualScroll.viewportHeight,
+        virtualLayout.offsets,
+        virtualLayout.heights,
+        virtualLayout.totalHeight,
+        3
+      ),
+    [
+      virtualScroll.scrollTop,
+      virtualScroll.viewportHeight,
+      virtualLayout.offsets,
+      virtualLayout.heights,
+      virtualLayout.totalHeight,
+    ]
+  );
+
+  const visibleGalleryRows = useMemo(
+    () => virtualLayout.rows.slice(virtualRange.start, virtualRange.end),
+    [virtualLayout.rows, virtualRange.start, virtualRange.end]
+  );
+
+  const visibleThumbItems = useMemo(() => {
+    const out: TeleFile[] = [];
+    for (const row of visibleGalleryRows) {
+      if (row.kind === "tiles") out.push(...row.items);
+    }
+    return out;
+  }, [visibleGalleryRows]);
+
   const albumCoverFiles = useMemo(() => albums.map((a) => a.coverFile), [albums]);
-  const thumbTargets = activeTab === "albums" && !selectedAlbum ? albumCoverFiles : visibleSlice;
+  const thumbTargets =
+    activeTab === "albums" && !selectedAlbum ? albumCoverFiles : visibleThumbItems;
   const { getThumbSrc, handleThumbError } = useFileThumbnails(thumbTargets);
 
   const openPreview = (file: TeleFile) => {
@@ -555,7 +658,6 @@ export default function GalleryPage() {
                         type="button"
                         onClick={() => {
                           setSelectedAlbumId(album.id);
-                          setRenderLimit(INITIAL_RENDER_LIMIT);
                         }}
                         className="group flex items-center gap-3 p-2 pr-3.5 rounded-2xl bg-card border border-border/80 hover:border-primary/40 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
@@ -606,7 +708,6 @@ export default function GalleryPage() {
                         type="button"
                         onClick={() => {
                           setSelectedAlbumId(album.id);
-                          setRenderLimit(INITIAL_RENDER_LIMIT);
                         }}
                         className="group text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-2xl"
                       >
@@ -667,134 +768,127 @@ export default function GalleryPage() {
 
           <div
             ref={gridRegionRef}
-            className="relative space-y-6 origin-center"
+            className="relative origin-center"
           >
+            {virtualRange.topSpacer > 0 && (
+              <div aria-hidden="true" style={{ height: virtualRange.topSpacer }} />
+            )}
 
-          {dateGroups.map((group) => (
-            <section key={group.key} aria-labelledby={`gallery-group-${group.key}`} className="space-y-2.5">
-              {/* Editorial date rule header: label — hairline — count */}
-              <div className="sticky top-0 z-10 py-1.5 flex items-center gap-3 bg-surface">
-                <h2
-                  id={`gallery-group-${group.key}`}
-                  className="text-[13px] font-semibold text-foreground shrink-0"
+            {visibleGalleryRows.map((row) =>
+              row.kind === "header" ? (
+                <div
+                  key={row.key}
+                  style={{ height: GALLERY_HEADER_ROW_HEIGHT }}
+                  className="py-1.5 flex items-center gap-3 bg-surface"
                 >
-                  {group.label}
-                </h2>
-                <span className="h-px flex-1 bg-border/70" aria-hidden="true" />
-                <span className="text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
-                  {group.items.length}
-                </span>
-              </div>
+                  <h2 className="text-[13px] font-semibold text-foreground shrink-0">
+                    {row.label}
+                  </h2>
+                  <span className="h-px flex-1 bg-border/70" aria-hidden="true" />
+                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums shrink-0">
+                    {row.count}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  key={row.key}
+                  style={{ marginBottom: row.gapAfter }}
+                  className={cn(
+                    "grid",
+                    gridColsClass,
+                    isSettling && "animate-gallery-grid-settle"
+                  )}
+                >
+                  {row.items.map((item) => {
+                    const thumb = getThumbSrc(item);
+                    const isVideo = isGalleryVideo(item);
+                    const isSelected = selectedIdsSet.has(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        data-gallery-item={item.id}
+                        type="button"
+                        aria-pressed={selectMode ? isSelected : undefined}
+                        onClick={() => handleTileClick(item)}
+                        onTouchStart={(e) => handleTileTouchStart(e, item.id)}
+                        onTouchMove={handleTileTouchMove}
+                        onTouchEnd={cancelLongPress}
+                        onTouchCancel={cancelLongPress}
+                        aria-label={item.name}
+                        className={cn(
+                          "group relative aspect-square overflow-hidden bg-muted transition-[transform,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          isSelected
+                            ? "ring-2 ring-primary ring-inset scale-[0.94]"
+                            : "border border-transparent hover:border-primary/50",
+                          tileRadiusClass
+                        )}
+                      >
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                            onError={() => handleThumbError(item, thumb)}
+                          />
+                        ) : (
+                          <div className={cn("w-full h-full relative flex items-center justify-center bg-muted/75 border border-border/45 p-2", tileRadiusClass)}>
+                            {isVideo ? (
+                              <VideoPlaceholderIcon className="h-10 w-10 sm:h-11 sm:w-11" />
+                            ) : (
+                              <Images weight="duotone" className="h-6 w-6 text-muted-foreground" />
+                            )}
+                            <span className="absolute inset-x-2 bottom-2 text-[11px] text-muted-foreground truncate text-center leading-tight">
+                              {item.name}
+                            </span>
+                          </div>
+                        )}
 
-              <div
-                className={cn(
-                  "grid",
-                  gridColsClass,
-                  isSettling && "animate-gallery-grid-settle"
-                )}
-              >
-                {group.items.map((item) => {
-                  const thumb = getThumbSrc(item);
-                  const isVideo = isGalleryVideo(item);
-                  const isSelected = selectedIdsSet.has(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      data-gallery-item={item.id}
-                      type="button"
-                      aria-pressed={selectMode ? isSelected : undefined}
-                      onClick={() => handleTileClick(item)}
-                      onTouchStart={(e) => handleTileTouchStart(e, item.id)}
-                      onTouchMove={handleTileTouchMove}
-                      onTouchEnd={cancelLongPress}
-                      onTouchCancel={cancelLongPress}
-                      aria-label={item.name}
-                      className={cn(
-                        "group relative aspect-square overflow-hidden bg-muted transition-[transform,border-color,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [content-visibility:auto] [contain-intrinsic-size:auto_180px]",
-                        isSelected
-                          ? "ring-2 ring-primary ring-inset scale-[0.94]"
-                          : "border border-transparent hover:border-primary/50",
-                        tileRadiusClass
-                      )}
-                    >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={item.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                          onError={() => handleThumbError(item, thumb)}
-                        />
-                      ) : (
-                        <div className={cn("w-full h-full relative flex items-center justify-center bg-muted/75 border border-border/45 p-2", tileRadiusClass)}>
-                          {isVideo ? (
-                            <VideoPlaceholderIcon className="h-10 w-10 sm:h-11 sm:w-11" />
-                          ) : (
-                            <Images weight="duotone" className="h-6 w-6 text-muted-foreground" />
-                          )}
-                          <span className="absolute inset-x-2 bottom-2 text-[11px] text-muted-foreground truncate text-center leading-tight">
-                            {item.name}
+                        {thumb && isVideo && (
+                          <VideoCornerBadge className="absolute bottom-1.5 left-1.5" />
+                        )}
+
+                        {selectMode && (
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "absolute top-2 left-2 z-10 h-6 w-6 rounded-full flex items-center justify-center transition-[transform,background-color,border-color] duration-150 shadow-xs",
+                              isSelected
+                                ? "bg-primary text-primary-foreground scale-100"
+                                : "bg-black/30 ring-[1.5px] ring-inset ring-white/90 text-transparent scale-95"
+                            )}
+                          >
+                            <Check weight="bold" className="h-3.5 w-3.5" />
                           </span>
-                        </div>
-                      )}
+                        )}
 
-                      {/* Shared bottom-left video pill (only when a thumbnail exists, avoiding double play icon) */}
-                      {thumb && isVideo && (
-                        <VideoCornerBadge className="absolute bottom-1.5 left-1.5" />
-                      )}
+                        {item.starred && (
+                          <Star weight="fill" className="absolute top-1.5 right-1.5 h-3.5 w-3.5 text-amber-400 drop-shadow-xs" />
+                        )}
 
-                      {selectMode && (
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "absolute top-2 left-2 z-10 h-6 w-6 rounded-full flex items-center justify-center transition-[transform,background-color,border-color] duration-150 shadow-xs",
-                            isSelected
-                              ? "bg-primary text-primary-foreground scale-100"
-                              : "bg-black/30 ring-[1.5px] ring-inset ring-white/90 text-transparent scale-95"
-                          )}
-                        >
-                          <Check weight="bold" className="h-3.5 w-3.5" />
+                        {item.offline && !isVideo && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute bottom-1.5 left-1.5 inline-flex items-center justify-center h-5 w-5 rounded-full bg-black/65 ring-1 ring-white/20"
+                          >
+                            <CheckCircle weight="fill" className="h-3 w-3 text-emerald-400" />
+                          </span>
+                        )}
+
+                        <span className="pointer-events-none hidden sm:block absolute inset-x-0 bottom-0 px-2 py-1.5 text-left text-[11px] text-white truncate bg-gradient-to-t from-black/75 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
+                          {item.name}
                         </span>
-                      )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            )}
 
-                      {item.starred && (
-                        <Star weight="fill" className="absolute top-1.5 right-1.5 h-3.5 w-3.5 text-amber-400 drop-shadow-xs" />
-                      )}
-
-                      {item.offline && !isVideo && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute bottom-1.5 left-1.5 inline-flex items-center justify-center h-5 w-5 rounded-full bg-black/65 ring-1 ring-white/20"
-                        >
-                          <CheckCircle weight="fill" className="h-3 w-3 text-emerald-400" />
-                        </span>
-                      )}
-
-                      {/* Hover filename reveal on desktop pointer devices */}
-                      <span className="pointer-events-none hidden sm:block absolute inset-x-0 bottom-0 px-2 py-1.5 text-left text-[11px] text-white truncate bg-gradient-to-t from-black/75 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity">
-                        {item.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-
-          {filteredMedia.length > renderLimit && (
-            <div className="flex justify-center pt-2">
-              <Button
-                variant="outline"
-                onClick={() => setRenderLimit((prev) => prev + INITIAL_RENDER_LIMIT)}
-                className="rounded-full h-10 px-6 text-xs font-medium cursor-pointer"
-              >
-                {t("gallery.loadMore", "Load more ({{remaining}} remaining)", {
-                  remaining: filteredMedia.length - renderLimit,
-                })}
-              </Button>
-            </div>
-          )}
+            {virtualRange.bottomSpacer > 0 && (
+              <div aria-hidden="true" style={{ height: virtualRange.bottomSpacer }} />
+            )}
           </div>
 
           {/* Floating Bulk Action Bar — matches FileBrowser concentric pill geometry */}

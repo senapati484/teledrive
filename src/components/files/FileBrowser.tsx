@@ -78,7 +78,13 @@ import {
   getCachedThumbnailUrl,
   invalidateThumbnailCache,
   requestFileThumbnails,
+  subscribeThumbnailCacheClear,
 } from "@/lib/files/thumbnails";
+import {
+  computeFixedRange,
+  computeGridColumns,
+  useVirtualScrollState,
+} from "@/hooks/useVirtualWindow";
 import { downloadSelectionAsZip } from "@/lib/telegram/zipDownloader";
 import { useFileBrowserDragAndDrop } from "@/hooks/useFileBrowserDragAndDrop";
 import { EmptyState } from "./EmptyState";
@@ -832,6 +838,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   renderLimitRef.current = renderLimit;
   const isExpandingBatchRef = useRef(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const filesSectionRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const scrollSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const totalDisplayCountRef = useRef(0);
@@ -1159,6 +1166,86 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     viewMode === "grid" ? Math.max(folders.length, regularFiles.length) : displayFiles.length;
   totalDisplayCountRef.current = totalDisplayCount;
 
+  // Virtual window across both Grid (by responsive row) and List (by row) so
+  // multi-thousand-item folders only mount ~24–60 DOM nodes at once.
+  const browserVirtualScroll = useVirtualScrollState(scrollContainerRef, {
+    useAncestorScroller: true,
+    active:
+      !isLoading &&
+      bootstrapComplete &&
+      displayFiles.length > 0 &&
+      !(mode === "trash" && trashViewMode === "tree"),
+  });
+
+  const gridIsDesktop = browserVirtualScroll.width >= 640;
+  const gridGap = gridIsDesktop ? 14 : 10;
+  const gridCols =
+    browserVirtualScroll.width > 0
+      ? gridIsDesktop
+        ? computeGridColumns(browserVirtualScroll.width, 210, 14)
+        : browserVirtualScroll.width >= 360
+          ? 2
+          : 1
+      : 3;
+  const gridRowHeight = (gridIsDesktop ? 208 : 192) + gridGap;
+  const filesSectionTopOffset =
+    viewMode === "grid" && folders.length > 0 ? (filesSectionRef.current?.offsetTop ?? 0) : 0;
+  const gridRowCount = Math.ceil(regularFiles.length / gridCols);
+  const gridRowRange = useMemo(
+    () =>
+      computeFixedRange(
+        Math.max(0, browserVirtualScroll.scrollTop - filesSectionTopOffset),
+        browserVirtualScroll.viewportHeight,
+        gridRowCount,
+        gridRowHeight,
+        2
+      ),
+    [
+      browserVirtualScroll.scrollTop,
+      browserVirtualScroll.viewportHeight,
+      filesSectionTopOffset,
+      gridRowCount,
+      gridRowHeight,
+    ]
+  );
+  const visibleGridFiles = useMemo(
+    () =>
+      regularFiles.slice(
+        gridRowRange.start * gridCols,
+        gridRowRange.end * gridCols
+      ),
+    [regularFiles, gridRowRange.start, gridRowRange.end, gridCols]
+  );
+
+  const listRowHeight = gridIsDesktop ? 48 : 44;
+  const listRange = useMemo(
+    () =>
+      computeFixedRange(
+        Math.max(0, browserVirtualScroll.scrollTop - 44),
+        browserVirtualScroll.viewportHeight,
+        displayFiles.length,
+        listRowHeight,
+        8
+      ),
+    [
+      browserVirtualScroll.scrollTop,
+      browserVirtualScroll.viewportHeight,
+      displayFiles.length,
+      listRowHeight,
+    ]
+  );
+  const visibleListFiles = useMemo(
+    () => displayFiles.slice(listRange.start, listRange.end),
+    [displayFiles, listRange.start, listRange.end]
+  );
+
+  useEffect(() => {
+    return subscribeThumbnailCacheClear(() => {
+      setThumbUrls({});
+      setFailedThumbSrcs({});
+    });
+  }, []);
+
   // DriveLayout's <main> owns page scrolling while FileBrowser grows with its content;
   // observe both a bottom sentinel (IntersectionObserver) and the real scroll container(s)
   // so progressive batching always advances past the initial 72 items even after cold boot.
@@ -1277,8 +1364,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   // ephemeral local/blob URLs back into the synced Telegram Schema v3 index.
   // Batches state commits in 50ms windows to avoid N full-grid re-renders per scroll.
   useEffect(() => {
-    if (viewMode !== "grid" || regularFiles.length === 0) return;
-    const visible = regularFiles.slice(0, renderLimit);
+    if (viewMode !== "grid" || visibleGridFiles.length === 0) return;
     const pendingBatch = new Map<string, string>();
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1302,7 +1388,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       });
     };
 
-    const cancel = requestFileThumbnails(visible, (fileId, url) => {
+    const cancel = requestFileThumbnails(visibleGridFiles, (fileId, url) => {
       pendingBatch.set(fileId, url);
       if (!flushTimer) {
         flushTimer = setTimeout(flush, 50);
@@ -1313,7 +1399,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       if (flushTimer) clearTimeout(flushTimer);
       cancel();
     };
-  }, [viewMode, regularFiles, renderLimit]);
+  }, [viewMode, visibleGridFiles]);
 
   // Breadcrumbs — only recompute when folderPath/mode change.
   // For `mode === "backups"` the link prefix is the Backups route so the
@@ -2318,16 +2404,17 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
             </div>
           )}
 
-          {/* Files Section */}
+          {/* Files Section (row-windowed for large folders) */}
           {regularFiles.length > 0 && (
-            <div className="space-y-2.5">
+            <div ref={filesSectionRef} className="space-y-2.5">
               <h2 className="text-xs font-semibold text-[#444746] dark:text-[#c4c7c5] tracking-wide block">
-                {regularFiles.length > renderLimit
-                  ? t("browser.sections.filesPartial", { shown: Math.min(regularFiles.length, renderLimit), total: regularFiles.length })
-                  : t("browser.sections.files")}
+                {t("browser.sections.files")}
               </h2>
+              {gridRowRange.topSpacer > 0 && (
+                <div aria-hidden="true" style={{ height: gridRowRange.topSpacer }} />
+              )}
               <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3.5">
-                {regularFiles.slice(0, renderLimit).map((file, index) => {
+                {visibleGridFiles.map((file, index) => {
                   const isSelected = selectedIdsSet.has(file.id);
                   const isBeingDragged =
                     draggedId !== null && (draggedId === file.id || (isSelected && selectedIdsSet.has(draggedId)));
@@ -2371,10 +2458,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   );
                 })}
               </div>
+              {gridRowRange.bottomSpacer > 0 && (
+                <div aria-hidden="true" style={{ height: gridRowRange.bottomSpacer }} />
+              )}
             </div>
           )}
 
-          {renderLimit < totalDisplayCount && (
+          {folders.length > renderLimit && (
             <div ref={loadMoreSentinelRef} className="flex justify-center pt-2 pb-4">
               <button
                 type="button"
@@ -2382,9 +2472,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                 className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-lg border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
               >
                 {t("browser.sections.loadMore", {
-                  remaining: totalDisplayCount - Math.min(renderLimit, totalDisplayCount),
-                  shown: Math.min(renderLimit, totalDisplayCount),
-                  total: totalDisplayCount,
+                  remaining: folders.length - Math.min(renderLimit, folders.length),
+                  shown: Math.min(renderLimit, folders.length),
+                  total: folders.length,
                   defaultValue: "Show {{remaining}} more ({{shown}} of {{total}})",
                 })}
               </button>
@@ -2426,7 +2516,12 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
               </tr>
             </thead>
             <tbody>
-              {displayFiles.slice(0, renderLimit).map((file, index) => {
+              {listRange.topSpacer > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={6} style={{ height: listRange.topSpacer, padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {visibleListFiles.map((file, index) => {
                 const isSelected = selectedIdsSet.has(file.id);
                 const isDir = file.mime === "inode/directory" || file.mime === "application/x-directory";
                 const isBeingDragged =
@@ -2467,24 +2562,13 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   />
                 );
               })}
+              {listRange.bottomSpacer > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={6} style={{ height: listRange.bottomSpacer, padding: 0, border: 0 }} />
+                </tr>
+              )}
             </tbody>
           </table>
-          {renderLimit < totalDisplayCount && (
-            <div ref={loadMoreSentinelRef} className="flex justify-center py-4 border-t border-slate-100 dark:border-white/[0.04]">
-              <button
-                type="button"
-                onClick={expandRenderBatch}
-                className="text-xs font-medium text-muted-foreground hover:text-foreground px-4 py-2 rounded-lg border border-border/60 bg-background/80 hover:bg-muted/60 transition-colors cursor-pointer"
-              >
-                {t("browser.sections.loadMore", {
-                  remaining: totalDisplayCount - Math.min(renderLimit, totalDisplayCount),
-                  shown: Math.min(renderLimit, totalDisplayCount),
-                  total: totalDisplayCount,
-                  defaultValue: "Show {{remaining}} more ({{shown}} of {{total}})",
-                })}
-              </button>
-            </div>
-          )}
         </div>
       )}
 

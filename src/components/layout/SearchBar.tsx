@@ -1,10 +1,12 @@
-import React, { useState, useDeferredValue, useMemo } from "react";
+import React, { useState, useDeferredValue, useEffect, useMemo } from "react";
 import { MagnifyingGlass, X } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useFileStore } from "@/stores/fileStore";
 import { fuzzySearch } from "@/lib/search/searchEngine";
+import { queryNativeSearchIndex, syncNativeSearchIndex } from "@/lib/search/nativeSearch";
+import { isTauriRuntime } from "@/lib/runtime/bridge";
 import { FileIcon } from "../files/FileIcon";
 import { TeleFile } from "@/lib/types";
 import { buildDriveFolderRoute, normalizeFolderFullPath } from "@/lib/utils";
@@ -17,20 +19,46 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
   
   const files = useFileStore((state) => state.files);
 
+  const inTauri = isTauriRuntime();
+  const [nativeResults, setNativeResults] = useState<TeleFile[] | null>(null);
+
+  useEffect(() => {
+    if (!inTauri) return;
+    void syncNativeSearchIndex(files);
+  }, [inTauri, files]);
+
   // Defer the fuzzy-search computation so the input stays responsive
   const deferredQuery = useDeferredValue(query);
 
-  // Memoize non-trashed files so keystrokes don't re-filter on every render
-  const nonTrashedFiles = useMemo(() => files.filter((f) => !f.trashed), [files]);
+  // Use Rust native trigram index on Tauri when available; keep JS fallback for web.
+  useEffect(() => {
+    if (!inTauri || !deferredQuery.trim()) {
+      setNativeResults(null);
+      return;
+    }
+    let cancelled = false;
+    void queryNativeSearchIndex(files, deferredQuery, { limit: 5 }).then((res) => {
+      if (!cancelled && res !== null) {
+        setNativeResults(res);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inTauri, files, deferredQuery]);
+
+  // Memoize non-trashed files for web / initial fallback before native index syncs.
+  const nonTrashedFiles = useMemo(
+    () => (inTauri && nativeResults !== null ? [] : files.filter((f) => !f.trashed)),
+    [inTauri, nativeResults, files]
+  );
 
   // Get top 5 fuzzy match quick results for non-trashed files
-  const quickResults = useMemo(
-    () =>
-      deferredQuery.trim()
-        ? fuzzySearch(nonTrashedFiles, deferredQuery).slice(0, 5)
-        : [],
-    [nonTrashedFiles, deferredQuery]
-  );
+  const quickResults = useMemo(() => {
+    if (!deferredQuery.trim()) return [];
+    if (inTauri && nativeResults !== null) return nativeResults;
+    return fuzzySearch(nonTrashedFiles, deferredQuery).slice(0, 5);
+  }, [inTauri, nativeResults, nonTrashedFiles, deferredQuery]);
 
   // Whether search results are stale (input faster than search)
   const isStale = deferredQuery !== query;

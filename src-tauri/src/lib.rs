@@ -13,6 +13,7 @@ mod drag_out;
 mod ios_lazy_picker;
 mod media_stream;
 mod proxy;
+mod search;
 pub mod webdav;
 mod zip_writer;
 
@@ -2849,6 +2850,8 @@ pub fn run() {
             zip_writer::zip_writer_end_entry,
             zip_writer::zip_writer_finish,
             zip_writer::zip_writer_abort,
+            search::search_index_sync,
+            search::search_index_query,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2927,6 +2930,7 @@ pub fn run() {
                     sync_folder::stop_watch();
                     clear_open_file_handles();
                     zip_writer::abort_all();
+                    search::clear();
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main_window(_app_handle),

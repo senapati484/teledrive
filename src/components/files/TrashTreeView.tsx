@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback, useEffect } from "react";
+import React, { useMemo, useState, useCallback, useEffect, useRef } from "react";
 import {
   ArrowCounterClockwise as RotateCcw,
   ArrowsInLineVertical as ChevronsDownUp,
@@ -20,6 +20,9 @@ import {
 } from "@/lib/files/trashTree";
 import { FileIcon } from "./FileIcon";
 import { FolderIcon } from "./FolderIcon";
+import { computeFixedRange, useVirtualScrollState } from "@/hooks/useVirtualWindow";
+
+const TRASH_ROW_HEIGHT = 56;
 
 interface TrashTreeViewProps {
   items: readonly TeleFile[];
@@ -82,6 +85,17 @@ export const TrashTreeView = React.memo(function TrashTreeView({
     [treeRoots, collapsedKeys]
   );
 
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { scrollTop, viewportHeight } = useVirtualScrollState(scrollRef);
+  const virtualRange = useMemo(
+    () => computeFixedRange(scrollTop, viewportHeight, rows.length, TRASH_ROW_HEIGHT, 8),
+    [scrollTop, viewportHeight, rows.length]
+  );
+  const visibleRows = useMemo(
+    () => rows.slice(virtualRange.start, virtualRange.end),
+    [rows, virtualRange.start, virtualRange.end]
+  );
+
   const allRealIds = useMemo(() => items.map((item) => item.id), [items]);
   const allSelected =
     allRealIds.length > 0 && selectedIds.length === allRealIds.length;
@@ -129,6 +143,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
 
   return (
     <div
+      ref={scrollRef}
       data-testid="trash-tree-view"
       className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 select-none pb-20 md:pb-2 border border-border/80 rounded-2xl bg-card shadow-xs"
     >
@@ -175,9 +190,12 @@ export const TrashTreeView = React.memo(function TrashTreeView({
         </div>
       </div>
 
-      {/* Tree rows */}
+      {/* Tree rows (windowed for large trashes) */}
       <div role="tree" aria-label={t("browser.header.trash")} className="divide-y divide-slate-100/80 dark:divide-white/[0.04]">
-        {rows.map(({ node, depth, expanded }) => {
+        {virtualRange.topSpacer > 0 && (
+          <div aria-hidden="true" style={{ height: virtualRange.topSpacer }} />
+        )}
+        {visibleRows.map(({ node, depth, expanded }) => {
           const isContainer = node.kind !== "file";
           const targetIds = node.kind === "file" ? [node.file!.id] : node.descendantIds;
           const allNodeSelected =
@@ -195,7 +213,7 @@ export const TrashTreeView = React.memo(function TrashTreeView({
               aria-expanded={isContainer ? expanded : undefined}
               aria-selected={allNodeSelected}
               className={cn(
-                "group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors",
+                "group flex items-center gap-2 sm:gap-3 px-3 sm:px-4 h-[56px] min-h-[56px] transition-colors",
                 allNodeSelected
                   ? "bg-accent/35"
                   : "hover:bg-muted/70"
@@ -367,6 +385,9 @@ export const TrashTreeView = React.memo(function TrashTreeView({
             </div>
           );
         })}
+        {virtualRange.bottomSpacer > 0 && (
+          <div aria-hidden="true" style={{ height: virtualRange.bottomSpacer }} />
+        )}
       </div>
     </div>
   );
