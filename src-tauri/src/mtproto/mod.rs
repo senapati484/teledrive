@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod checkpoints;
 pub mod cooldown;
 pub mod download;
@@ -224,8 +225,54 @@ pub async fn mtproto_upload_file(
     proxy_settings: ProxySettings,
     request: upload::NativeUploadRequest,
 ) -> Result<upload::NativeUploadResult, String> {
-    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    let rt = runtime::get_or_connect_with_app(api_id, &session_string, proxy_settings, Some(app.clone())).await?;
     upload::upload_file_native(&app, rt, request).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_send_code(
+    api_id: i32,
+    api_hash: String,
+    phone: String,
+    proxy_settings: ProxySettings,
+) -> Result<(), String> {
+    auth::send_code(api_id, api_hash, phone, proxy_settings).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_sign_in(code: String) -> Result<auth::AuthOutcome, String> {
+    auth::sign_in_code(code).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_check_password(password: String) -> Result<auth::AuthOutcome, String> {
+    auth::check_password(password).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_export_qr(
+    api_id: i32,
+    api_hash: String,
+    except_ids: Vec<i64>,
+    proxy_settings: ProxySettings,
+) -> Result<auth::QrLoginStep, String> {
+    auth::export_qr_login(api_id, api_hash, except_ids, proxy_settings).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_cancel() {
+    auth::cancel_auth().await;
+}
+
+#[tauri::command]
+pub async fn mtproto_start_realtime_sync(
+    app: tauri::AppHandle,
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+) -> Result<(), String> {
+    let _ = runtime::get_or_connect_with_app(api_id, &session_string, proxy_settings, Some(app)).await?;
+    Ok(())
 }
 
 #[tauri::command]
