@@ -8,6 +8,8 @@ export interface SyncFolderConfig {
   enabled: boolean;
   folderPath: string;
   direction: SyncFolderDirection;
+  /** Opt-in: propagate deletions to TeleDrive Trash / `.teledrive-trash` instead of skipping. */
+  syncDeletes?: boolean;
 }
 
 export interface SyncFolderStatus {
@@ -22,11 +24,12 @@ const DEFAULT_CONFIG: SyncFolderConfig = {
   enabled: false,
   folderPath: "",
   direction: "two-way",
+  syncDeletes: false,
 };
 
 const IGNORED_BASENAMES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
 const IGNORED_SUFFIXES = [".tmp", ".part", ".crdownload", ".teledrive-tmp"];
-const IGNORED_DIRS = new Set([".git", ".teledrive-cache"]);
+const IGNORED_DIRS = new Set([".git", ".teledrive-cache", ".teledrive-trash"]);
 
 export function isSyncFolderSupported(): boolean {
   return isTauriRuntime() && !isMobilePlatform();
@@ -41,6 +44,7 @@ export function loadSyncFolderConfig(): SyncFolderConfig {
       enabled: Boolean(parsed.enabled),
       folderPath: typeof parsed.folderPath === "string" ? parsed.folderPath : "",
       direction: parsed.direction === "upload-only" ? "upload-only" : "two-way",
+      syncDeletes: Boolean(parsed.syncDeletes),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -238,4 +242,13 @@ export async function commitSyncTempFile(
 export async function removeSyncTempFile(root: string, tempRel: string): Promise<void> {
   if (!isSyncFolderSupported()) return;
   return invoke<void>("remove_sync_temp_file", { root, tempRel });
+}
+
+export async function trashSyncFile(
+  root: string,
+  relPath: string,
+  bucket: string
+): Promise<string> {
+  if (!isSyncFolderSupported()) return "";
+  return invoke<string>("trash_sync_file", { root, relPath, bucket });
 }

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { TeleFile } from "../../types";
 import { EchoSuppressionRegistry } from "../syncFolder";
-import { buildSyncPlan, splitRelativePath, type LocalSyncFile, type SyncManifest } from "../syncFolderPlanner";
+import {
+  buildSyncPlan,
+  shouldHashLocalFile,
+  splitRelativePath,
+  type LocalSyncFile,
+  type SyncManifest,
+} from "../syncFolderPlanner";
 
 function makeRemote(overrides: Partial<TeleFile> = {}): TeleFile {
   return {
@@ -222,5 +228,101 @@ describe("buildSyncPlan", () => {
 
     expect(plan.uploads).toHaveLength(0);
     expect(plan.downloads).toHaveLength(0);
+  });
+
+  it("propagates deletions to recoverable trash only when syncDeletes is opted in", () => {
+    const manifest: SyncManifest = {
+      "deleted-locally.txt": {
+        relPath: "deleted-locally.txt",
+        size: 10,
+        mtimeMs: 1000,
+        remoteId: "rem-1",
+        remoteMessageId: 1,
+        syncedAt: 1000,
+      },
+      "deleted-remotely.txt": {
+        relPath: "deleted-remotely.txt",
+        size: 10,
+        mtimeMs: 1000,
+        remoteId: "rem-2",
+        remoteMessageId: 2,
+        syncedAt: 1000,
+      },
+    };
+
+    const twoWay = buildSyncPlan({
+      localFiles: [makeLocal({ relPath: "deleted-remotely.txt", absPath: "/root/deleted-remotely.txt", size: 10 })],
+      remoteFiles: [makeRemote({ id: "rem-1", name: "deleted-locally.txt", size: 10, messageId: 1 })],
+      manifest,
+      direction: "two-way",
+      syncDeletes: true,
+      now: fixedNow,
+    });
+
+    expect(twoWay.trashRemote.map((t) => t.relPath)).toEqual(["deleted-locally.txt"]);
+    expect(twoWay.trashLocal.map((t) => t.relPath)).toEqual(["deleted-remotely.txt"]);
+    expect(twoWay.skippedDeletes).toBe(0);
+
+    const uploadOnly = buildSyncPlan({
+      localFiles: [makeLocal({ relPath: "deleted-remotely.txt", absPath: "/root/deleted-remotely.txt", size: 10 })],
+      remoteFiles: [makeRemote({ id: "rem-1", name: "deleted-locally.txt", size: 10, messageId: 1 })],
+      manifest,
+      direction: "upload-only",
+      syncDeletes: true,
+      now: fixedNow,
+    });
+
+    expect(uploadOnly.trashRemote.map((t) => t.relPath)).toEqual(["deleted-locally.txt"]);
+    expect(uploadOnly.trashLocal).toHaveLength(0);
+    expect(uploadOnly.skippedDeletes).toBe(1);
+  });
+
+  it("identifies same-size hash candidates accurately", () => {
+    const prior = {
+      relPath: "a.txt",
+      size: 100,
+      mtimeMs: 1000,
+      hash: "sha-old",
+      remoteId: "r1",
+      remoteMessageId: 1,
+      syncedAt: 1000,
+    };
+
+    // Same size + drifted mtime + manifest hash => verify content hash.
+    expect(shouldHashLocalFile(makeLocal({ size: 100, mtimeMs: 9000 }), prior, undefined)).toBe(true);
+    // Same size + unchanged mtime => skip hashing.
+    expect(shouldHashLocalFile(makeLocal({ size: 100, mtimeMs: 1200 }), prior, undefined)).toBe(false);
+    // Different size => already dirty, skip hashing.
+    expect(shouldHashLocalFile(makeLocal({ size: 101, mtimeMs: 9000 }), prior, undefined)).toBe(false);
+    // Unmanifested same-size file vs hashed remote => verify before adopting.
+    expect(
+      shouldHashLocalFile(makeLocal({ size: 100 }), undefined, makeRemote({ size: 100, hash: "sha-r" }))
+    ).toBe(true);
+  });
+
+  it("avoids false upload when same-size mtime drift has matching SHA-256", () => {
+    const manifest: SyncManifest = {
+      "report.pdf": {
+        relPath: "report.pdf",
+        size: 1000,
+        mtimeMs: 1000,
+        hash: "same-sha",
+        remoteId: "rem-1",
+        remoteMessageId: 42,
+        syncedAt: 1000,
+      },
+    };
+
+    const plan = buildSyncPlan({
+      localFiles: [makeLocal({ size: 1000, mtimeMs: 99999, hash: "same-sha" })],
+      remoteFiles: [makeRemote({ size: 1000, messageId: 42, hash: "same-sha" })],
+      manifest,
+      direction: "two-way",
+      now: fixedNow,
+    });
+
+    expect(plan.uploads).toHaveLength(0);
+    expect(plan.downloads).toHaveLength(0);
+    expect(plan.conflicts).toHaveLength(0);
   });
 });
