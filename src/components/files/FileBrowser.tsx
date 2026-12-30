@@ -1969,7 +1969,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   type="button"
                   onClick={() => setFilterType(filter)}
                   className={cn(
-                    "h-9 md:h-auto px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    "h-9 md:h-auto px-3 py-1.5 sm:px-3.5 text-xs font-medium rounded-lg border transition-[transform,background-color,border-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                     isActive
                       ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -1988,7 +1988,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   type="button"
                   aria-label={t("browser.filters.dateLabel", "Filter by date")}
                   className={cn(
-                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-[transform,background-color,border-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                     dateRangeFilter !== "all"
                       ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -2034,7 +2034,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
                   type="button"
                   aria-label={t("browser.filters.sizeLabel", "Filter by size")}
                   className={cn(
-                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-all duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+                    "h-9 md:h-auto px-2.5 py-1.5 sm:px-3 text-xs font-medium rounded-lg border transition-[transform,background-color,border-color,color,box-shadow] duration-150 cursor-pointer whitespace-nowrap active:scale-95 inline-flex items-center gap-1.5 shrink-0 outline-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
                     sizeRangeFilter !== "all"
                       ? "bg-[#c2e7ff] text-[#001d35] border-transparent font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff] shadow-xs"
                       : "bg-white dark:bg-[#161719] border-slate-300/70 dark:border-white/[0.04] text-[#444746] dark:text-[#c4c7c5] hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] hover:text-[#1f1f1f] dark:hover:text-[#e3e3e3]"
@@ -2229,16 +2229,19 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Main Files Display Area */}
       {(isLoading || !bootstrapComplete) ? (
-        <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4 overflow-y-auto">
-          {Array.from({ length: 12 }).map((_, i) => (
+        <div className="flex-1 grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-2.5 sm:gap-3.5 overflow-y-auto content-start">
+          {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="h-28 rounded-2xl border border-slate-200 dark:border-white/[0.04] bg-white dark:bg-[#111214] p-3 animate-pulse space-y-3"
+              className="h-48 sm:h-52 rounded-2xl border border-border/80 bg-card flex flex-col overflow-hidden animate-pulse"
             >
-              <div className="h-10 w-10 bg-slate-200 dark:bg-[#161719] rounded-xl" />
-              <div className="space-y-1.5">
-                <div className="h-3 w-3/4 bg-slate-200 dark:bg-[#161719] rounded" />
-                <div className="h-2 w-1/2 bg-slate-200 dark:bg-[#161719] rounded" />
+              <div className="flex-1 mx-1.5 mt-1.5 rounded-xl bg-muted/80" />
+              <div className="px-2.5 pt-2 pb-2.5 space-y-1.5 shrink-0">
+                <div className="h-3 w-3/4 bg-muted rounded" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-2.5 w-12 bg-muted rounded" />
+                  <div className="h-2.5 w-10 bg-muted rounded" />
+                </div>
               </div>
             </div>
           ))}
@@ -2545,12 +2548,11 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-20 md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-1.5 sm:gap-4 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#141518] text-[#1f1f1f] dark:text-[#e3e3e3] px-2.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-2xl border border-slate-300/80 dark:border-white/[0.08] animate-slide-up select-none">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-bold bg-[#0b57d0] dark:bg-[#a8c7fa] px-2.5 py-0.5 rounded-full text-white dark:text-[#003258] shrink-0 tabular-nums">{selectedIds.length}</span>
-            <span className="hidden min-[440px]:inline text-xs font-medium whitespace-nowrap text-[#1f1f1f] dark:text-[#e3e3e3]">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
+        <div className="fixed bottom-[calc(var(--mobile-nav-height)+var(--safe-area-bottom,0px)+16px)] md:bottom-[max(1.5rem,var(--safe-area-bottom,0px))] left-3 right-[84px] md:left-1/2 md:right-auto md:-translate-x-1/2 z-50 flex items-center justify-between md:justify-start gap-2 sm:gap-4 h-14 md:h-auto max-w-[calc(100vw-1.5rem)] bg-card text-foreground px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-full shadow-2xl border border-border/85 animate-bulk-bar-in select-none">
+          <div className="flex items-center gap-2 min-w-0 pr-3 border-r border-border shrink-0">
+            <span className="text-xs font-bold bg-primary px-2.5 py-1 rounded-full text-primary-foreground shrink-0 tabular-nums leading-none">{selectedIds.length}</span>
+            <span className="hidden min-[440px]:inline text-xs font-medium whitespace-nowrap text-foreground">{t("browser.bulkBar.selected", { count: selectedIds.length })}</span>
           </div>
-          <div className="h-4 w-px bg-slate-300/80 dark:bg-white/[0.06] shrink-0" />
 
           <div className="flex items-center gap-0.5 sm:gap-1.5">
             {mode === "trash" ? (
@@ -2694,7 +2696,8 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       {/* Mobile Context Menu Bottom Sheet */}
       {showTouchAffordances && (
         <Sheet open={!!mobileContextFile} onOpenChange={(open) => !open && setMobileContextFile(null)}>
-          <SheetContent side="bottom" className="rounded-t-2xl px-4 sm:px-6 pt-5 pb-[calc(var(--safe-area-bottom,0px)+1rem)] max-h-[85dvh] overflow-y-auto bg-white dark:bg-[#0d0e11] border-t dark:border-white/[0.08]">
+          <SheetContent side="bottom" className="rounded-t-2xl px-4 sm:px-6 pt-3 pb-[calc(var(--safe-area-bottom,0px)+1rem)] max-h-[85dvh] overflow-y-auto bg-card border-t border-border/80">
+            <div aria-hidden="true" className="w-9 h-1 rounded-full bg-border mx-auto mb-1 shrink-0" />
             {mobileContextFile && (
               <div className="space-y-4 select-none">
                 <div className="flex items-center gap-3 border-b dark:border-white/[0.04] pb-3">

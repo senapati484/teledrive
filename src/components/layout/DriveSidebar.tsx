@@ -87,7 +87,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
               }}
               data-drop-target={item.dropTarget ?? undefined}
               className={cn(
-                "flex items-center gap-3.5 px-4 rounded-full text-sm font-medium transition-colors select-none cursor-pointer",
+                "flex items-center gap-3.5 px-4 rounded-full text-sm font-medium transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] select-none cursor-pointer",
                 isMobile || isTouchInput ? "h-11" : "h-11 sm:h-10",
                 isActive
                   ? "bg-[#c2e7ff] text-[#001d35] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]"
