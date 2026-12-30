@@ -604,10 +604,8 @@ pub async fn regenerate_webdav_password(
 pub fn webdav_bridge_response(
     state: State<'_, WebdavState>,
     id: u64,
-    response: serde_json::Value,
+    response: BridgeResponse,
 ) -> Result<(), String> {
-    let parsed: BridgeResponse = serde_json::from_value(response)
-        .map_err(|e| format!("Invalid WebDAV bridge response: {e}"))?;
     let sender = {
         let mut pending = state
             .pending
@@ -617,7 +615,7 @@ pub fn webdav_bridge_response(
     };
     match sender {
         Some(tx) => tx
-            .send(parsed)
+            .send(response)
             .map_err(|_| "WebDAV request already finished".to_string()),
         None => Err(format!("Unknown WebDAV request id {id}")),
     }
@@ -868,7 +866,8 @@ fn handle_connection(
     in_flight_temps: &Arc<Mutex<HashSet<PathBuf>>>,
 ) {
     let _ = stream.set_read_timeout(Some(HEADER_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(BODY_TIMEOUT));
+    // Start with a short write timeout for control/XML responses; Body::File raises it.
+    let _ = stream.set_write_timeout(Some(HEADER_TIMEOUT));
     let _ = stream.set_nodelay(true);
 
     let reader_stream = match stream.try_clone() {
@@ -1437,9 +1436,21 @@ fn read_exact_body(
     if len > MAX_SMALL_BODY as u64 {
         return Err(413);
     }
-    out.resize(len as usize, 0);
-    reader.read_exact(out.as_mut_slice()).map_err(|_| 400u16)?;
-    *received = len;
+    // Read incrementally in 64 KiB steps instead of eagerly zero-allocating up to 4 MiB.
+    let mut remaining = len;
+    let mut scratch = [0u8; 64 * 1024];
+    let reserve_hint = len.min(64 * 1024) as usize;
+    out.reserve(reserve_hint);
+    while remaining > 0 {
+        let want = remaining.min(scratch.len() as u64) as usize;
+        let read = reader.read(&mut scratch[..want]).map_err(|_| 400u16)?;
+        if read == 0 {
+            return Err(400);
+        }
+        out.extend_from_slice(&scratch[..read]);
+        *received += read as u64;
+        remaining -= read as u64;
+    }
     Ok(())
 }
 
@@ -1851,15 +1862,9 @@ fn write_response(
                 true,
             )?;
             if !is_head {
+                let _ = stream.set_write_timeout(Some(BODY_TIMEOUT));
                 let mut file = file;
-                let mut buffer = vec![0u8; 64 * 1024];
-                loop {
-                    let read = file.read(&mut buffer)?;
-                    if read == 0 {
-                        break;
-                    }
-                    stream.write_all(&buffer[..read])?;
-                }
+                std::io::copy(&mut file, stream)?;
                 stream.flush()?;
             }
             Ok(())

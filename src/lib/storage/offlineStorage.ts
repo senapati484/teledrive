@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { logger } from "@/lib/logger";
 import { readDir, readFile, remove, mkdir, exists } from "@tauri-apps/plugin-fs";
@@ -69,6 +70,22 @@ export async function removeOfflineCache(fileId: string): Promise<void> {
 export async function readOfflineCache(fileId: string): Promise<Uint8Array> {
   const localPath = await getOfflineFilePath(fileId);
   return await readFile(localPath);
+}
+
+/**
+ * Reads only the leading `maxBytes` of a cached offline file via Rust
+ * (`read_file_prefix`), avoiding loading giant offline logs/code into RAM.
+ */
+export async function readOfflineCachePrefix(
+  fileId: string,
+  maxBytes: number
+): Promise<Uint8Array> {
+  const localPath = await getOfflineFilePath(fileId);
+  const res = await invoke<ArrayBuffer | Uint8Array>("read_file_prefix", {
+    path: localPath,
+    maxBytes,
+  });
+  return res instanceof Uint8Array ? res : new Uint8Array(res);
 }
 
 /**

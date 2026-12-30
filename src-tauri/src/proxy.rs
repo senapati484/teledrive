@@ -121,6 +121,7 @@ enum ProxyReadStream {
     FakeTls {
         reader: ReadHalf<TcpStream>,
         buffered: Vec<u8>,
+        offset: usize,
     },
 }
 
@@ -149,12 +150,21 @@ impl ProxyReadStream {
                     .await
                     .map_err(|e| classify_io_error("Socket read failed", &e))
             }
-            ProxyReadStream::FakeTls { reader, buffered } => {
+            ProxyReadStream::FakeTls {
+                reader,
+                buffered,
+                offset,
+            } => {
                 loop {
-                    if !buffered.is_empty() {
-                        let take = buffered.len().min(out.len());
-                        out[..take].copy_from_slice(&buffered[..take]);
-                        buffered.drain(..take);
+                    if *offset < buffered.len() {
+                        let available = buffered.len() - *offset;
+                        let take = available.min(out.len());
+                        out[..take].copy_from_slice(&buffered[*offset..*offset + take]);
+                        *offset += take;
+                        if *offset >= buffered.len() {
+                            buffered.clear();
+                            *offset = 0;
+                        }
                         return Ok(take);
                     }
                     let mut hdr = [0u8; 5];
@@ -170,29 +180,52 @@ impl ProxyReadStream {
                             "Fake-TLS framing error: oversized TLS record ({rec_len} bytes)"
                         ));
                     }
-                    let mut payload = vec![0u8; rec_len];
-                    reader
-                        .read_exact(&mut payload)
-                        .await
-                        .map_err(|e| classify_io_error("Fake-TLS payload read failed", &e))?;
+
+                    // Zero-copy fast path: read Application Data straight into caller's
+                    // buffer when it fits (eliminates per-record heap alloc + extra copy).
+                    if rec_type == 0x17 && rec_len > 0 && rec_len <= out.len() {
+                        reader
+                            .read_exact(&mut out[..rec_len])
+                            .await
+                            .map_err(|e| classify_io_error("Fake-TLS payload read failed", &e))?;
+                        return Ok(rec_len);
+                    }
+
+                    // Otherwise reuse the scratch buffer (no per-record allocation or drain memmove).
+                    buffered.resize(rec_len, 0);
+                    if rec_len > 0 {
+                        reader
+                            .read_exact(&mut buffered[..rec_len])
+                            .await
+                            .map_err(|e| classify_io_error("Fake-TLS payload read failed", &e))?;
+                    }
 
                     match rec_type {
                         // Application Data -> decapsulated MTProto bytes
                         0x17 => {
-                            if !payload.is_empty() {
-                                *buffered = payload;
+                            *offset = 0;
+                            if rec_len == 0 {
+                                buffered.clear();
                             }
                         }
                         // ChangeCipherSpec -> harmless mid-stream middlebox compat record
-                        0x14 => continue,
+                        0x14 => {
+                            buffered.clear();
+                            *offset = 0;
+                            continue;
+                        }
                         // TLS Alert -> peer closed or rejected Fake-TLS
                         0x15 => {
-                            let desc = payload.get(1).copied().unwrap_or(0);
+                            let desc = buffered.get(1).copied().unwrap_or(0);
+                            buffered.clear();
+                            *offset = 0;
                             return Err(format!(
                                 "Fake-TLS proxy sent TLS alert (code {desc}); check secret or server"
                             ));
                         }
                         other => {
+                            buffered.clear();
+                            *offset = 0;
                             return Err(format!(
                                 "Fake-TLS framing error: unexpected TLS record type 0x{other:02x}"
                             ));
@@ -1058,6 +1091,7 @@ async fn perform_http_connect_handshake(
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0u8; 512];
     loop {
+        let prev_len = buf.len();
         let n = stream
             .read(&mut chunk)
             .await
@@ -1066,7 +1100,8 @@ async fn perform_http_connect_handshake(
             return Err("HTTP proxy closed connection during CONNECT handshake.".to_string());
         }
         buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        let scan_start = prev_len.saturating_sub(3);
+        if buf[scan_start..].windows(4).any(|w| w == b"\r\n\r\n") {
             return parse_http_connect_response(&buf);
         }
         if buf.len() >= MAX_HTTP_HEADER_BYTES {
@@ -1131,6 +1166,7 @@ async fn connect_through_proxy_with_timeout(
                     ProxyReadStream::FakeTls {
                         reader,
                         buffered: Vec::new(),
+                        offset: 0,
                     },
                     ProxyWriteStream::FakeTls {
                         writer,
@@ -1358,7 +1394,7 @@ pub async fn test_proxy_connection(settings: ProxySettings) -> TestProxyResult {
         probe_telegram_mtproto(&mut reader, &mut writer, mtproxy_secret),
     )
     .await;
-    writer.shutdown().await;
+    let _ = timeout(Duration::from_secs(2), writer.shutdown()).await;
 
     let latency_ms = started.elapsed().as_millis() as u64;
     match probe_res {
@@ -1671,7 +1707,7 @@ async fn probe_route_fast(settings: &ProxySettings) -> bool {
         probe_telegram_mtproto(&mut reader, &mut writer, mtproxy_secret),
     )
     .await;
-    writer.shutdown().await;
+    let _ = timeout(Duration::from_secs(2), writer.shutdown()).await;
     matches!(res, Ok(Ok(())))
 }
 
@@ -1681,7 +1717,12 @@ pub async fn discover_telegram_route(app: AppHandle) -> Option<ProxySettings> {
     let saved = settings_path(&app)
         .map(|p| load_from_path(&p))
         .unwrap_or_default();
-    let candidates = collect_auto_route_candidates(&saved);
+    // Run scutil / reg query off the Tokio async worker pool.
+    let candidates = tauri::async_runtime::spawn_blocking(move || {
+        collect_auto_route_candidates(&saved)
+    })
+    .await
+    .ok()?;
 
     for candidate in candidates {
         if probe_route_fast(&candidate).await {

@@ -1803,6 +1803,45 @@ fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// read. The Rust side runs with full filesystem access (Tauri's Rust
 /// commands are not subject to the JS plugin-fs scope), so this command
 /// works for any path the OS can read.
+const MAX_OPEN_READ_HANDLES: usize = 16;
+
+/// Bounded LRU pool of open local reader handles for `read_file_chunk` so
+/// sequential 512 KiB upload reads reuse the OS FD instead of paying
+/// open/stat/seek/close on every chunk.
+fn local_stream_readers(
+) -> &'static Mutex<std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>> {
+    static READERS: OnceLock<
+        Mutex<std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>>,
+    > = OnceLock::new();
+    READERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn take_local_stream_reader(path: &Path) -> Option<(std::fs::File, u64)> {
+    local_stream_readers().lock().ok().and_then(|mut map| {
+        let now = std::time::Instant::now();
+        map.retain(|_, (_, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        map.remove(path).map(|(file, len, _)| (file, len))
+    })
+}
+
+fn put_local_stream_reader(path: PathBuf, file: std::fs::File, len: u64) {
+    if let Ok(mut map) = local_stream_readers().lock() {
+        let now = std::time::Instant::now();
+        map.retain(|_, (_, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        while map.len() >= MAX_OPEN_READ_HANDLES {
+            let Some(oldest_key) = map
+                .iter()
+                .min_by_key(|(_, (_, _, last_used))| *last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest_key);
+        }
+        map.insert(path, (file, len, now));
+    }
+}
+
 #[tauri::command]
 async fn read_file_chunk(
     path: String,
@@ -1818,26 +1857,101 @@ async fn read_file_chunk(
         const MAX_CHUNK: u64 = 8 * 1024 * 1024;
         let length = length.min(MAX_CHUNK);
         let open_path = to_long_fs_path(Path::new(&path_owned));
-        let mut file = std::fs::File::open(&open_path)
-            .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
-        let file_len = file
-            .metadata()
-            .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
-            .len();
+        // Always open fresh at offset 0 so an overwritten file never reuses a stale FD.
+        let (mut file, file_len) = if offset > 0 {
+            if let Some(cached) = take_local_stream_reader(&open_path) {
+                cached
+            } else {
+                let f = std::fs::File::open(&open_path)
+                    .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+                let len = f
+                    .metadata()
+                    .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
+                    .len();
+                (f, len)
+            }
+        } else {
+            let f = std::fs::File::open(&open_path)
+                .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+            let len = f
+                .metadata()
+                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
+                .len();
+            (f, len)
+        };
         if offset > file_len || offset.saturating_add(length) > file_len {
-            return Err(format!(
-                "read({length} bytes @{offset}) is out of bounds for {path_owned} ({file_len} bytes)"
-            ));
+            // Re-check file metadata in case the file grew since caching the handle.
+            let fresh_len = file
+                .metadata()
+                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
+                .len();
+            if offset > fresh_len || offset.saturating_add(length) > fresh_len {
+                put_local_stream_reader(open_path, file, fresh_len);
+                return Err(format!(
+                    "read({length} bytes @{offset}) is out of bounds for {path_owned} ({fresh_len} bytes)"
+                ));
+            }
+            let _ = file.seek(SeekFrom::Start(offset));
+            let mut buf = vec![0u8; length as usize];
+            let read_res = file.read_exact(&mut buf);
+            put_local_stream_reader(open_path, file, fresh_len);
+            read_res.map_err(|e| format!("read({length} bytes @{offset}) failed: {e}"))?;
+            return Ok::<tauri::ipc::Response, String>(tauri::ipc::Response::new(buf));
         }
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| format!("seek({offset}) failed: {e}"))?;
         let mut buf = vec![0u8; length as usize];
-        file.read_exact(&mut buf)
-            .map_err(|e| format!("read({length} bytes @{offset}) failed: {e}"))?;
+        let read_res = file.read_exact(&mut buf);
+        // Only keep the handle pooled while more sequential reads may follow.
+        if offset.saturating_add(length) < file_len {
+            put_local_stream_reader(open_path, file, file_len);
+        }
+        read_res.map_err(|e| format!("read({length} bytes @{offset}) failed: {e}"))?;
         Ok::<tauri::ipc::Response, String>(tauri::ipc::Response::new(buf))
     })
     .await
     .map_err(|e| format!("read_file_chunk join failed: {e}"))?
+}
+
+/// Reads at most `max_bytes` (capped at 8 MiB) from the start of a local file,
+/// returning raw binary IPC bytes so oversized offline previews never load the
+/// entire file into WebView RAM.
+#[tauri::command]
+async fn read_file_prefix(
+    path: String,
+    max_bytes: u64,
+) -> Result<tauri::ipc::Response, String> {
+    use std::io::Read;
+    let path_owned = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        const MAX_PREFIX: u64 = 8 * 1024 * 1024;
+        let cap = max_bytes.min(MAX_PREFIX);
+        let open_path = to_long_fs_path(Path::new(&path_owned));
+        let mut file = std::fs::File::open(&open_path)
+            .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("read_file_prefix({path_owned}) refused non-regular file"));
+        }
+        let to_read = meta.len().min(cap) as usize;
+        let mut buf = vec![0u8; to_read];
+        let mut filled = 0usize;
+        while filled < to_read {
+            let n = file
+                .read(&mut buf[filled..])
+                .map_err(|e| format!("read_file_prefix({path_owned}) failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            filled += n;
+        }
+        buf.truncate(filled);
+        Ok::<tauri::ipc::Response, String>(tauri::ipc::Response::new(buf))
+    })
+    .await
+    .map_err(|e| format!("read_file_prefix join failed: {e}"))?
 }
 
 /// Streams `path` in 512 KiB chunks and returns the lowercase hex SHA-256.
@@ -2137,6 +2251,9 @@ fn take_local_stream_writer(tmp: &Path) -> Option<std::fs::File> {
 fn clear_open_file_handles() {
     if let Ok(mut writers) = local_stream_writers().lock() {
         writers.clear();
+    }
+    if let Ok(mut readers) = local_stream_readers().lock() {
+        readers.clear();
     }
     #[cfg(target_os = "android")]
     if let Ok(mut handles) = content_uri_handles().lock() {
@@ -2724,6 +2841,7 @@ pub fn run() {
             cancel_backup_walk,
             get_app_data_dir,
             read_file_chunk,
+            read_file_prefix,
             hash_file,
             write_file_binary,
             write_file_chunk,
