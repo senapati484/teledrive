@@ -96,14 +96,14 @@ pub(crate) struct ParsedMtproxySecret {
 /// Managed pool of native proxy-backed TCP sockets keyed by numeric handle ID.
 pub struct ProxySocketState {
     next_id: AtomicU64,
-    sockets: Mutex<HashMap<u64, Arc<SocketEntry>>>,
+    sockets: Arc<Mutex<HashMap<u64, Arc<SocketEntry>>>>,
 }
 
 impl Default for ProxySocketState {
     fn default() -> Self {
         Self {
             next_id: AtomicU64::new(1),
-            sockets: Mutex::new(HashMap::new()),
+            sockets: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -1027,6 +1027,14 @@ async fn perform_http_connect_handshake(
     target_host: &str,
     target_port: u16,
 ) -> Result<Vec<u8>, String> {
+    if target_host.is_empty()
+        || target_port == 0
+        || target_host
+            .chars()
+            .any(|c| c.is_ascii_control() || c.is_whitespace())
+    {
+        return Err("Invalid proxy target host or port.".to_string());
+    }
     let authority = format_host_port(target_host, target_port);
     let mut req = format!(
         "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: Keep-Alive\r\n"
@@ -1699,7 +1707,8 @@ pub async fn proxy_socket_connect(
 
     let socket_id = state.next_id.fetch_add(1, Ordering::Relaxed);
     let writer_arc = Arc::new(AsyncMutex::new(Some(writer)));
-    let sockets_ref = &state.sockets;
+    let reader_writer = Arc::clone(&writer_arc);
+    let reader_sockets = Arc::clone(&state.sockets);
 
     let reader_handle = tauri::async_runtime::spawn(async move {
         let mut buf = vec![0u8; READ_BUFFER_BYTES];
@@ -1720,14 +1729,34 @@ pub async fn proxy_socket_connect(
                 }
             }
         }
+        // Always reclaim the map entry and close the write half when reading stops.
+        if let Ok(mut map) = reader_sockets.lock() {
+            map.remove(&socket_id);
+        }
+        if let Ok(mut guard) = tokio::time::timeout(
+            Duration::from_secs(2),
+            reader_writer.lock(),
+        )
+        .await
+        {
+            if let Some(mut w) = guard.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), w.shutdown()).await;
+            }
+        }
     });
 
     let entry = Arc::new(SocketEntry {
         writer: writer_arc,
         reader_handle,
     });
-    if let Ok(mut map) = sockets_ref.lock() {
-        map.insert(socket_id, entry);
+    match state.sockets.lock() {
+        Ok(mut map) => {
+            map.insert(socket_id, entry);
+        }
+        Err(_) => {
+            entry.reader_handle.abort();
+            return Err("Proxy socket state lock poisoned.".to_string());
+        }
     }
 
     Ok(socket_id)
@@ -1784,11 +1813,15 @@ pub async fn proxy_socket_close(
         map.remove(&socket_id)
     };
     if let Some(entry) = entry {
-        let mut guard = entry.writer.lock().await;
-        if let Some(mut writer) = guard.take() {
-            writer.shutdown().await;
-        }
+        // Abort reader first so close never hangs behind an active stalled write.
         entry.reader_handle.abort();
+        if let Ok(mut guard) =
+            tokio::time::timeout(Duration::from_secs(3), entry.writer.lock()).await
+        {
+            if let Some(mut writer) = guard.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), writer.shutdown()).await;
+            }
+        }
     }
     Ok(())
 }

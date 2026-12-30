@@ -11,25 +11,34 @@ import { normalizeBridgeResponse, parseBridgeRequest } from "./types";
 const EVENT_NAME = "teledrive://webdav-request";
 
 let started = false;
+let bridgeGen = 0;
 let unlisten: (() => void) | null = null;
 let inFlight = 0;
 
 export async function startWebdavBridge(): Promise<void> {
   if (started || !isTauriRuntime()) return;
   started = true;
+  const gen = ++bridgeGen;
   try {
     const [{ listen }, { invoke }] = await Promise.all([
       import("@tauri-apps/api/event"),
       import("@tauri-apps/api/core"),
     ]);
+    if (gen !== bridgeGen) return;
     const handler = getWebdavHandler();
 
-    unlisten = await listen<unknown>(EVENT_NAME, (event) => {
+    const dispose = await listen<unknown>(EVENT_NAME, (event) => {
+      if (gen !== bridgeGen) return;
       inFlight += 1;
       void handleEvent(event.payload).finally(() => {
         inFlight -= 1;
       });
     });
+    if (gen !== bridgeGen) {
+      dispose();
+      return;
+    }
+    unlisten = dispose;
 
     // Only now is it safe for Rust to bind the socket: events emitted before
     // this listener existed would be dropped and the client would hang.
@@ -61,12 +70,13 @@ export async function startWebdavBridge(): Promise<void> {
       }
     }
   } catch (err) {
-    started = false;
+    if (gen === bridgeGen) started = false;
     logger.warn("[webdav] Failed to register the bridge listener:", err);
   }
 }
 
 export function stopWebdavBridge(): void {
+  bridgeGen += 1;
   unlisten?.();
   unlisten = null;
   started = false;

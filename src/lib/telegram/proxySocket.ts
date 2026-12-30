@@ -154,6 +154,8 @@ export function createTauriProxySocketClass(settings: ProxySettings) {
     private handleRemoteClose(error: Error | null): void {
       if (this.closed) return;
       this.closed = true;
+      const socketId = this.socketId;
+      this.socketId = null;
       if (error && !this.terminalError) {
         this.terminalError = error;
       }
@@ -166,6 +168,9 @@ export function createTauriProxySocketClass(settings: ProxySettings) {
       }
 
       this.rejectPendingReaders(this.terminalError ?? new Error("Connection closed by remote peer."));
+      if (socketId !== null) {
+        void invoke("proxy_socket_close", { socketId }).catch(() => {});
+      }
     }
 
     private rejectPendingReaders(err: Error): void {

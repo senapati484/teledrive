@@ -108,7 +108,7 @@ export function applySearchFilters(
 
 function scoreSingleToken(file: TeleFile, q: string): number {
   let score = 0;
-  const name = file.name.toLowerCase();
+  const name = (file.name ?? "").toLowerCase();
 
   if (name === q) {
     score += 100; // Exact match
@@ -121,12 +121,12 @@ function scoreSingleToken(file: TeleFile, q: string): number {
     score += bestTokenTrigramScore(q, name);
   }
 
-  const path = file.folderPath.toLowerCase();
+  const path = (file.folderPath ?? "").toLowerCase();
   if (path.includes(q)) {
     score += 20; // Folder path match
   }
 
-  const mime = file.mime.toLowerCase();
+  const mime = (file.mime ?? "").toLowerCase();
   if (mime.includes(q)) {
     score += 10; // File type match
   }
@@ -173,6 +173,8 @@ export function fuzzySearch(
       }
       if (allMatch) {
         score = Math.max(score, Math.round(tokenSum / tokens.length) + 10);
+      } else {
+        score = 0;
       }
     }
 

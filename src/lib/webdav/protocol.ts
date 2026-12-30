@@ -41,7 +41,7 @@ export class WebdavPathError extends WebdavError {
 export function normalizeVirtualPath(input: string): string {
   if (typeof input !== "string") throw new WebdavPathError();
   if (input.includes("\0")) throw new WebdavPathError();
-  let decoderFree = input;
+  const decoderFree = input.normalize("NFC");
   if (decoderFree === "") return "/";
   if (/[\u0001-\u001f\u007f]/.test(decoderFree)) throw new WebdavPathError();
   const segments: string[] = [];
@@ -168,11 +168,13 @@ export function parseTimeoutHeader(
   return Math.min(maxSeconds, Math.max(1, Math.floor(seconds)));
 }
 
-/** Extracts every `<...>` token from an If / Lock-Token header. */
+/** Extracts active `<...>` lock tokens from an If / Lock-Token header, ignoring `Not` negations. */
 export function extractLockTokens(header: string | null | undefined): string[] {
   if (!header) return [];
   const tokens: string[] = [];
-  const matches = header.matchAll(/<([^>]*)>/g);
+  // Strip negated `Not <...>` segments inside RFC 4918 `If` condition lists.
+  const withoutNegated = header.replace(/\bNot\s+<[^>]*>/gi, "");
+  const matches = withoutNegated.matchAll(/<([^>]*)>/g);
   for (const match of matches) {
     const token = match[1]?.trim();
     if (token) tokens.push(token);
@@ -181,9 +183,12 @@ export function extractLockTokens(header: string | null | undefined): string[] {
 }
 
 export function escapeXml(value: string): string {
-  // Only the three characters that are illegal in element text. Values are
-  // never interpolated into XML attributes, so quotes stay readable (ETags).
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // Strip XML 1.0 illegal C0 control characters before escaping element text.
+  return value
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 /** XML 1.0 forbids most C0 controls; strip them from client-supplied text. */

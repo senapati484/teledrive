@@ -16,7 +16,7 @@ export function isFolderEntry(entry: Pick<TeleFile, "mime">): boolean {
 /** Absolute virtual path of a catalog entry. */
 export function fullPathOf(entry: Pick<TeleFile, "folderPath" | "name">): string {
   const parent = normalizeFolderPath(entry.folderPath);
-  const name = entry.name.replace(/^\/+|\/+$/g, "");
+  const name = entry.name.replace(/^\/+|\/+$/g, "").normalize("NFC");
   return parent === "/" ? `/${name}` : `${parent}/${name}`;
 }
 

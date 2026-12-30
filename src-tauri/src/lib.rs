@@ -253,16 +253,27 @@ fn set_active_account_at(path: &Path, account_id: &str) -> Result<SavedAccountRe
 fn remove_account_at(path: &Path, account_id: &str) -> Result<SessionStoreState, String> {
     let mut state = read_session_store_at(path)?;
     let trimmed = account_id.trim();
-    let was_active = state.active_account_id.as_deref() == Some(trimmed)
-        || (state.active_account_id.is_none() && state.phone.as_deref() == Some(trimmed));
+    let active_id = state.active_account_id.as_deref();
+    let active_phone = state.phone.as_deref();
+    let mut was_active = active_id == Some(trimmed)
+        || (active_id.is_none() && active_phone == Some(trimmed));
 
-    state
-        .accounts
-        .retain(|a| a.id != trimmed && a.phone.trim() != trimmed);
+    state.accounts.retain(|a| {
+        let remove = a.id == trimmed || (!a.phone.trim().is_empty() && a.phone.trim() == trimmed);
+        if remove {
+            if active_id == Some(a.id.as_str())
+                || (active_id.is_none() && active_phone == Some(a.phone.trim()))
+            {
+                was_active = true;
+            }
+        }
+        !remove
+    });
 
     if was_active {
         state.active_account_id = None;
         state.session = None;
+        state.phone = None;
     }
 
     write_session_store_at(path, &state)?;
@@ -1314,7 +1325,13 @@ async fn read_dir_recursive(
             .app_data_dir()
             .map_err(|e| format!("Failed to get app data dir: {e}"))?;
         let requested = Path::new(&path);
-        if !requested.starts_with(&data_dir) {
+        let has_parent_dir = requested
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
+        let canon_data = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
+        let canon_req = std::fs::canonicalize(requested)
+            .map_err(|e| format!("iOS: cannot resolve requested directory: {e}"))?;
+        if has_parent_dir || !canon_req.starts_with(&canon_data) {
             return Err(format!(
                 "iOS: directory access is restricted to the app data directory. Requested: {path}"
             ));
@@ -1673,9 +1690,15 @@ async fn collect_upload_paths(
             .path()
             .app_data_dir()
             .map_err(|e| format!("Failed to get app data dir: {e}"))?;
+        let canon_data = std::fs::canonicalize(&data_dir).unwrap_or(data_dir);
         for raw in &paths {
             let requested = normalize_local_file_path(raw)?;
-            if !requested.starts_with(&data_dir) {
+            let has_parent_dir = requested
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+            let canon_req = std::fs::canonicalize(&requested)
+                .map_err(|e| format!("iOS: cannot resolve requested file: {e}"))?;
+            if has_parent_dir || !canon_req.starts_with(&canon_data) {
                 return Err(format!(
                     "iOS: file access is restricted to the app data directory. Requested: {raw}"
                 ));
@@ -1770,6 +1793,12 @@ fn hash_file_sync(path: &Path) -> Result<String, String> {
     let open_path = to_long_fs_path(path);
     let mut file = std::fs::File::open(&open_path)
         .map_err(|e| format!("open({}) failed: {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("metadata({}) failed: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("hash_file({}) refused non-regular file", path.display()));
+    }
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 512 * 1024];
     loop {
@@ -2272,7 +2301,7 @@ async fn cleanup_preview_cache(
             let is_part = path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| n.contains(".part"))
+                .map(|n| n.ends_with(".part"))
                 .unwrap_or(false);
             if is_part {
                 if let Ok(age) = now.duration_since(modified) {
@@ -2324,16 +2353,22 @@ fn quick_look_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        if !std::path::Path::new(&path).exists() {
-            return Err("File not found on disk for Quick Look.".into());
+        let canonical = std::fs::canonicalize(&path)
+            .map_err(|e| format!("File not found on disk for Quick Look: {e}"))?;
+        if !canonical.is_file() {
+            return Err("Quick Look requires a regular file on disk.".into());
         }
-        std::process::Command::new("/usr/bin/qlmanage")
+        let mut child = std::process::Command::new("/usr/bin/qlmanage")
             .arg("-p")
-            .arg(&path)
+            .arg(&canonical)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to launch Quick Look: {e}"))?;
+        // Reap the child process asynchronously so Quick Look never leaves zombies.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]

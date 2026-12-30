@@ -134,6 +134,7 @@ export function EmailPreviewView({ data }: { data: EmailPreviewData }) {
       data.htmlBody
         ? DOMPurify.sanitize(data.htmlBody, {
             FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
+            FORBID_ATTR: ["style", "srcset"],
           })
         : "",
     [data.htmlBody]

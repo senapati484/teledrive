@@ -1441,7 +1441,13 @@ fn is_loopback_host(host: &str) -> bool {
     let value = host.trim();
     let without_port = if let Some(rest) = value.strip_prefix('[') {
         match rest.split_once(']') {
-            Some((inner, _)) => return inner.eq_ignore_ascii_case("::1"),
+            Some((inner, suffix)) => {
+                let valid_suffix = suffix.is_empty()
+                    || suffix
+                        .strip_prefix(':')
+                        .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+                return valid_suffix && inner.eq_ignore_ascii_case("::1");
+            }
             None => return false,
         }
     } else if let Some((name, port)) = value.rsplit_once(':') {
@@ -1780,7 +1786,12 @@ fn write_response(
 
     match &response.body {
         Body::Empty => {
-            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-length")) {
+            let omit_length = response.status == 204
+                || response.status == 304
+                || (100..200).contains(&response.status);
+            if !omit_length
+                && !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-length"))
+            {
                 headers.push(("Content-Length".to_string(), "0".to_string()));
             }
             write_raw(
