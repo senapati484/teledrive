@@ -4,7 +4,7 @@
  * Provides sticky header, sticky row numbers, search/filtering, and cell copy.
  */
 import { memo, useState, useMemo, useCallback, useEffect } from "react";
-import { Search, Check } from "lucide-react";
+import { Check, MagnifyingGlass as Search } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
@@ -187,7 +187,7 @@ export const CsvTableViewer = memo(function CsvTableViewer({
               borderColor: isDark ? "rgba(255, 255, 255, 0.06)" : "#e0e2e7",
             }}
           >
-            <Search className="h-3.5 w-3.5 shrink-0 opacity-60" />
+            <Search weight="regular" className="h-3.5 w-3.5 shrink-0 opacity-60" />
             <input
               type="text"
               placeholder={t("csv.filterPlaceholder", { count: dataRows.length })}
@@ -332,7 +332,7 @@ export const CsvTableViewer = memo(function CsvTableViewer({
                           <span className="truncate block">{cellVal}</span>
                           {isCopied && (
                             <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-emerald-500 font-bold text-[11px] flex items-center gap-0.5 bg-emerald-500/10 px-1 rounded">
-                              <Check className="h-3 w-3" />
+                              <Check weight="bold" className="h-3 w-3" />
                             </span>
                           )}
                         </td>

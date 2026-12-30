@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
+  ArrowsClockwise as RefreshCw,
   Check,
   Copy,
   Eye,
-  EyeOff,
+  EyeSlash as EyeOff,
+  HardDrives as Server,
   Info,
-  KeyRound,
-  RefreshCw,
-  Server,
-} from "lucide-react";
+  Key as KeyRound,
+  Warning as AlertTriangle,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -196,7 +196,7 @@ export default function WebdavSection() {
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-              <Server className="h-4.5 w-4.5" />
+              <Server weight="duotone" className="h-4.5 w-4.5" />
             </div>
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -264,7 +264,7 @@ export default function WebdavSection() {
             role="alert"
             className="select-text flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300"
           >
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <AlertTriangle weight="duotone" className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{status.error}</span>
           </div>
         ) : null}
@@ -290,9 +290,9 @@ export default function WebdavSection() {
               className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
               {copiedKey === "url" ? (
-                <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
+                <Check weight="bold" className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
               ) : (
-                <Copy className="h-4 w-4" />
+                <Copy weight="duotone" className="h-4 w-4" />
               )}
             </Button>
           </div>
@@ -332,9 +332,9 @@ export default function WebdavSection() {
                 className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
               >
                 {copiedKey === "username" ? (
-                  <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
+                  <Check weight="bold" className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
                 ) : (
-                  <Copy className="h-4 w-4" />
+                  <Copy weight="duotone" className="h-4 w-4" />
                 )}
               </Button>
             </div>
@@ -361,7 +361,7 @@ export default function WebdavSection() {
                 aria-label={t("webdav.fields.togglePassword", "Show or hide password")}
                 title={t("webdav.fields.togglePassword", "Show or hide password")}
               >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showPassword ? <EyeOff weight="duotone" className="h-4 w-4" /> : <Eye weight="duotone" className="h-4 w-4" />}
               </button>
             </div>
             <Button
@@ -375,9 +375,9 @@ export default function WebdavSection() {
               className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
               {copiedKey === "password" ? (
-                <Check className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
+                <Check weight="bold" className="h-4 w-4 text-emerald-700 dark:text-emerald-300" />
               ) : (
-                <Copy className="h-4 w-4" />
+                <Copy weight="duotone" className="h-4 w-4" />
               )}
             </Button>
             <Button
@@ -390,7 +390,7 @@ export default function WebdavSection() {
               title={t("webdav.fields.regenerate", "Generate a new password")}
               className="h-10 w-10 sm:h-9 sm:w-9 shrink-0 rounded-xl cursor-pointer"
             >
-              <KeyRound className="h-4 w-4" />
+              <KeyRound weight="duotone" className="h-4 w-4" />
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
@@ -413,7 +413,7 @@ export default function WebdavSection() {
                 "bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0"
             )}
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", isSaving && "animate-spin")} />
+            <RefreshCw weight="bold" className={cn("h-3.5 w-3.5", isSaving && "animate-spin")} />
             {hasUnsavedChanges && status.running
               ? t("webdav.actions.applyAndRestart", "Apply & restart")
               : t("webdav.actions.apply", "Apply")}
@@ -497,9 +497,9 @@ export default function WebdavSection() {
                   className="h-8 w-8 shrink-0 rounded-lg cursor-pointer"
                 >
                   {copiedKey === "linux" ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" />
+                    <Check weight="bold" className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-300" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5" />
+                    <Copy weight="duotone" className="h-3.5 w-3.5" />
                   )}
                 </Button>
               </div>
@@ -518,7 +518,7 @@ export default function WebdavSection() {
 
       {/* Security Callout */}
       <div className="select-text p-4 rounded-2xl border border-border/70 bg-muted/60 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <div className="space-y-1">
           <p className="font-semibold text-foreground">
             {t("webdav.security.title", "Security notes")}

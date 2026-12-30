@@ -5,7 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { XIcon } from "lucide-react"
+import { X as XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next"
 
 function Dialog({
@@ -76,7 +76,7 @@ function DialogContent({
               className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 h-8 w-8 rounded-full p-0 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
               size="icon-sm"
             >
-              <XIcon className="h-4 w-4" />
+              <XIcon weight="bold" className="h-4 w-4" />
               <span className="sr-only">{t("actions.close")}</span>
             </Button>
           </DialogPrimitive.Close>

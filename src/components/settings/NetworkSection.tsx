@@ -1,4 +1,4 @@
-import { Check, Gauge, Info } from "lucide-react";
+import { Check, Gauge, Info } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export default function NetworkSection() {
       <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-4">
         <div className="flex items-start gap-3">
           <div className="h-9 w-9 rounded-xl bg-[#0B57D0]/10 dark:bg-[#8ab4f8]/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-            <Gauge className="h-4.5 w-4.5" />
+            <Gauge weight="duotone" className="h-4.5 w-4.5" />
           </div>
           <div className="space-y-0.5">
             <h3 className="text-sm font-semibold text-foreground">
@@ -98,7 +98,7 @@ export default function NetworkSection() {
                         : "border border-slate-300 dark:border-white/[0.12]"
                     )}
                   >
-                    {active && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                    {active && <Check weight="bold" className="h-2.5 w-2.5" />}
                   </span>
                 </div>
                 <div className="text-[11px] text-muted-foreground mt-1 tabular-nums leading-relaxed">
@@ -115,7 +115,7 @@ export default function NetworkSection() {
       </div>
 
       <div className="p-4 rounded-2xl border border-border/70 bg-muted/60 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <p>
           {t(
             "network.autoFallbackNote",

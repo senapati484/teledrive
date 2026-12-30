@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
-  Download,
-  ExternalLink,
-  Folder,
-  FolderArchive,
-  Search,
+  ArrowSquareOut as ExternalLink,
+  DownloadSimple as Download,
+  FileArchive as FolderArchive,
+  FolderSimple as Folder,
+  MagnifyingGlass as Search,
   X,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { save as tauriSaveDialog } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
@@ -225,12 +225,12 @@ export function ArchiveExplorer({
               onClick={() => setInnerPreview(null)}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
+              <ArrowLeft weight="bold" className="h-3.5 w-3.5" />
               <span>{t("archive.backToList", "Back to files")}</span>
             </button>
           ) : (
             <div className="h-8 w-8 rounded-lg bg-amber-500/10 text-amber-500 flex items-center justify-center shrink-0">
-              <FolderArchive className="h-4 w-4" />
+              <FolderArchive weight="duotone" className="h-4 w-4" />
             </div>
           )}
           <div className="min-w-0">
@@ -251,7 +251,7 @@ export function ArchiveExplorer({
         <div className="flex items-center gap-2">
           {!innerPreview && (
             <div className="relative">
-              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search weight="regular" className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={query}
@@ -267,7 +267,7 @@ export function ArchiveExplorer({
                   aria-label={t("archive.clearFilter", "Clear filter")}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
-                  <X className="h-3 w-3" />
+                  <X weight="bold" className="h-3 w-3" />
                 </button>
               )}
             </div>
@@ -276,14 +276,14 @@ export function ArchiveExplorer({
             onClick={onOpenSystemApp}
             className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#0b57d0] hover:bg-[#0842a0] text-white cursor-pointer"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink weight="duotone" className="h-3.5 w-3.5" />
             <span>{t("archive.openInSystem", "Open in System App")}</span>
           </button>
           <button
             onClick={onDownloadArchive}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-slate-200 cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download weight="duotone" className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t("archive.download", "Download")}</span>
           </button>
         </div>
@@ -364,7 +364,7 @@ export function ArchiveExplorer({
                     >
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         {entry.isDir ? (
-                          <Folder className="h-4 w-4 text-amber-500 shrink-0" />
+                          <Folder weight="duotone" className="h-4 w-4 text-amber-500 shrink-0" />
                         ) : (
                           <FileIcon name={entry.path} mime="" size="sm" bare />
                         )}
@@ -386,7 +386,7 @@ export function ArchiveExplorer({
                               title={t("archive.extractFile", "Extract file")}
                               className="p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-white/[0.08] text-slate-500 dark:text-slate-300 cursor-pointer"
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <Download weight="duotone" className="h-3.5 w-3.5" />
                             </button>
                           </>
                         )}

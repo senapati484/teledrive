@@ -3,7 +3,7 @@ import { Dialog as SheetPrimitive } from "radix-ui"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { XIcon } from "lucide-react"
+import { X as XIcon } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
@@ -75,7 +75,7 @@ function SheetContent({
               className="absolute top-[max(var(--safe-area-top,0.75rem),0.75rem)] right-3"
               size="icon-sm"
             >
-              <XIcon />
+              <XIcon weight="bold" />
               <span className="sr-only">{t("actions.close")}</span>
             </Button>
           </SheetPrimitive.Close>

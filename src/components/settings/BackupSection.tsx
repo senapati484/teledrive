@@ -12,38 +12,38 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { logger } from "@/lib/logger";
 import { Trans, useTranslation } from "react-i18next";
 import {
-  Clock,
-  RefreshCw,
-  History,
-  ChevronDown,
-  ChevronRight,
-  Check,
-  CheckCircle2,
-  FolderPlus,
-  X,
-  Folder,
-  FileX2,
-  Plus,
   ArrowRight,
-  Shield,
-  AlertTriangle,
-  Camera,
-  Download,
-  Image,
-  FileText,
-  Music,
-  Film,
-  MessageSquare,
-  Send,
-  Lightbulb,
-  Info,
-  Wifi,
+  ArrowsClockwise as RefreshCw,
   BatteryCharging,
-  SlidersHorizontal,
   Bell,
-  Search,
-} from "lucide-react";
-import { Trash2 as AutoDeleteIcon } from "lucide-react";
+  Camera,
+  CaretDown as ChevronDown,
+  CaretRight as ChevronRight,
+  ChatCircle as MessageSquare,
+  Check,
+  CheckCircle as CheckCircle2,
+  Clock,
+  ClockCounterClockwise as History,
+  DownloadSimple as Download,
+  FileText,
+  FileX as FileX2,
+  FilmStrip as Film,
+  FolderSimple as Folder,
+  FolderSimplePlus as FolderPlus,
+  Image,
+  Info,
+  Lightbulb,
+  MagnifyingGlass as Search,
+  MusicNote as Music,
+  PaperPlaneRight as Send,
+  Plus,
+  Shield,
+  SlidersHorizontal,
+  Trash as AutoDeleteIcon,
+  Warning as AlertTriangle,
+  WifiHigh as Wifi,
+  X,
+} from "@phosphor-icons/react";
 import { open as tauriOpenDialog } from "@tauri-apps/plugin-dialog";
 import { useLicenseStore } from "@/stores/licenseStore";
 import { Button } from "@/components/ui/button";
@@ -523,7 +523,7 @@ export default function BackupSection() {
           className="p-4 rounded-2xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/50 dark:bg-amber-950/30 space-y-3"
         >
           <div className="flex items-start gap-2.5">
-            <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle weight="duotone" className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
                 {t("backup.androidReadiness.title")}
@@ -537,9 +537,9 @@ export default function BackupSection() {
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="flex items-center gap-2 text-amber-900 dark:text-amber-100">
                 {androidStorageGranted ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <CheckCircle2 weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 ) : (
-                  <Shield className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <Shield weight="duotone" className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 )}
                 {t("backup.androidReadiness.storage")}
               </span>
@@ -561,9 +561,9 @@ export default function BackupSection() {
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="flex items-center gap-2 text-amber-900 dark:text-amber-100">
                 {androidBatteryUnrestricted ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <CheckCircle2 weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 ) : (
-                  <BatteryCharging className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <BatteryCharging weight="duotone" className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 )}
                 {t("backup.androidReadiness.battery")}
               </span>
@@ -588,9 +588,9 @@ export default function BackupSection() {
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="flex items-center gap-2 text-amber-900 dark:text-amber-100">
                 {androidNotifGranted ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <CheckCircle2 weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 ) : (
-                  <Bell className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <Bell weight="duotone" className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 )}
                 {t("backup.androidReadiness.notifications")}
               </span>
@@ -618,7 +618,7 @@ export default function BackupSection() {
 
       {/* Backup vs Sync explainer */}
       <div className="flex items-start gap-3 p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground">
-        <Info className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
         <div className="space-y-0.5 leading-relaxed">
           <p className="font-semibold text-foreground">
             {t("backup.explainer.title")}
@@ -645,7 +645,7 @@ export default function BackupSection() {
       >
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
-            <Folder className="h-5 w-5" />
+            <Folder weight="duotone" className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
@@ -678,7 +678,7 @@ export default function BackupSection() {
                       key={p}
                       className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-muted/60 border border-border/70 text-xs"
                     >
-                      <Folder
+                      <Folder weight="duotone"
                         className={cn(
                           "h-4 w-4 shrink-0",
                           isMissing
@@ -726,7 +726,7 @@ export default function BackupSection() {
                         className="h-11 w-11 sm:h-6 sm:w-6 rounded-full hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-[#747775] hover:text-rose-600 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/45"
                         aria-label={t("backup.remove", { item: p })}
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X weight="bold" className="h-3.5 w-3.5" />
                       </button>
                     </li>
                   );
@@ -742,7 +742,7 @@ export default function BackupSection() {
                 disabled={paths.length >= MAX_BACKUP_FOLDERS}
                 className="rounded-full text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-4"
               >
-                <FolderPlus className="h-3.5 w-3.5 mr-1.5 text-primary" />
+                <FolderPlus weight="duotone" className="h-3.5 w-3.5 mr-1.5 text-primary" />
                 {t("backup.folders.add")}
               </Button>
               {paths.length > 0 && !isWebRuntime() && (
@@ -753,7 +753,7 @@ export default function BackupSection() {
                   disabled={previewing || isRunning}
                   className="rounded-full text-xs font-medium text-primary hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer h-9 px-3.5"
                 >
-                  <Search className={cn("h-3.5 w-3.5 mr-1.5", previewing && "animate-pulse")} />
+                  <Search weight="regular" className={cn("h-3.5 w-3.5 mr-1.5", previewing && "animate-pulse")} />
                   {previewing ? t("backup.preview.scanning") : t("backup.preview.button")}
                 </Button>
               )}
@@ -801,9 +801,9 @@ export default function BackupSection() {
                         className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200 cursor-pointer"
                       >
                         {showMissingList ? (
-                          <ChevronDown className="h-3.5 w-3.5" />
+                          <ChevronDown weight="bold" className="h-3.5 w-3.5" />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5" />
+                          <ChevronRight weight="bold" className="h-3.5 w-3.5" />
                         )}
                         {t("backup.preview.missingListTitle", { count: preview.missingCount })}
                       </button>
@@ -848,9 +848,9 @@ export default function BackupSection() {
                       className="flex items-center gap-1.5 font-semibold text-primary cursor-pointer"
                     >
                       {showDuplicateList ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
+                        <ChevronDown weight="bold" className="h-3.5 w-3.5" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
+                        <ChevronRight weight="bold" className="h-3.5 w-3.5" />
                       )}
                       {t("backup.preview.duplicateListTitle", { count: preview.duplicateCount })}
                     </button>
@@ -881,9 +881,9 @@ export default function BackupSection() {
                       className="flex items-center gap-1.5 font-medium text-muted-foreground cursor-pointer"
                     >
                       {showRemovedList ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
+                        <ChevronDown weight="bold" className="h-3.5 w-3.5" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
+                        <ChevronRight weight="bold" className="h-3.5 w-3.5" />
                       )}
                       {t("backup.preview.removedListTitle", { count: preview.removedFromDisk.length })}
                     </button>
@@ -938,7 +938,7 @@ export default function BackupSection() {
                                 : "hover:bg-slate-50 dark:hover:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.08] active:scale-[0.98]",
                             )}
                           >
-                            <Icon className="h-4 w-4 text-primary shrink-0" />
+                            <Icon weight="duotone" className="h-4 w-4 text-primary shrink-0" />
                             <div className="min-w-0 flex-1 truncate">
                               <div className="font-medium text-foreground truncate">
                                 {preset.label}
@@ -1003,7 +1003,7 @@ export default function BackupSection() {
       <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
-            <SlidersHorizontal className="h-5 w-5" />
+            <SlidersHorizontal weight="duotone" className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-4">
             <div className="space-y-1">
@@ -1045,7 +1045,7 @@ export default function BackupSection() {
               {isMobile && (
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <Wifi className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <Wifi weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                     <div>
                       <p id="backup-wifi-label" className="text-xs font-medium text-foreground">
                         {t("backup.rules.wifiOnly")}
@@ -1078,7 +1078,7 @@ export default function BackupSection() {
 
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <BatteryCharging className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                  <BatteryCharging weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
                   <div>
                     <p id="backup-charging-label" className="text-xs font-medium text-foreground">
                       {t("backup.rules.chargingOnly")}
@@ -1121,7 +1121,7 @@ export default function BackupSection() {
           aria-expanded={excludesOpen}
         >
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0">
-            <FileX2 className="h-5 w-5" />
+            <FileX2 weight="duotone" className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
             <h4 className="text-sm font-semibold text-foreground">
@@ -1132,9 +1132,9 @@ export default function BackupSection() {
             </span>
           </div>
           {excludesOpen ? (
-            <ChevronDown className="h-4 w-4 text-[#747775] shrink-0" />
+            <ChevronDown weight="bold" className="h-4 w-4 text-[#747775] shrink-0" />
           ) : (
-            <ChevronRight className="h-4 w-4 text-[#747775] shrink-0" />
+            <ChevronRight weight="bold" className="h-4 w-4 text-[#747775] shrink-0" />
           )}
         </button>
 
@@ -1174,7 +1174,7 @@ export default function BackupSection() {
                       className="h-11 w-11 sm:h-6 sm:w-6 rounded-full hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-[#747775] hover:text-rose-600 transition-colors cursor-pointer shrink-0"
                       aria-label={t("backup.remove", { item: p })}
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X weight="bold" className="h-3.5 w-3.5" />
                     </button>
                   </li>
                 ))}
@@ -1207,7 +1207,7 @@ export default function BackupSection() {
                 }
                 className="rounded-full text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-3.5"
               >
-                <Plus className="h-3.5 w-3.5 mr-1" />
+                <Plus weight="bold" className="h-3.5 w-3.5 mr-1" />
                 {t("backup.excludes.add")}
               </Button>
             </div>
@@ -1227,7 +1227,7 @@ export default function BackupSection() {
                   : "bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border-[#0B57D0]/20 dark:border-[#1a73e8]/20 text-primary",
               )}
             >
-              <AutoDeleteIcon className="h-5 w-5" />
+              <AutoDeleteIcon weight="duotone" className="h-5 w-5" />
             </div>
             <div className="flex-1 min-w-0 space-y-2">
               <div className="flex items-center justify-between gap-3">
@@ -1314,7 +1314,7 @@ export default function BackupSection() {
       <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-5 shadow-xs">
         <div className="flex items-start gap-3.5">
           <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 border border-[#0B57D0]/20 dark:border-[#1a73e8]/20 flex items-center justify-center text-primary shrink-0 mt-0.5">
-            <Clock className="h-5 w-5" />
+            <Clock weight="duotone" className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1344,10 +1344,10 @@ export default function BackupSection() {
                     className="w-full sm:w-56 rounded-full h-10 text-xs font-medium justify-between border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer"
                   >
                     <span className="flex items-center gap-2">
-                      <Clock className="h-4 w-4 text-[#747775] dark:text-[#9aa0a6]" />
+                      <Clock weight="duotone" className="h-4 w-4 text-[#747775] dark:text-[#9aa0a6]" />
                       {t(currentLabelKey)}
                     </span>
-                    <ChevronDown className="h-4 w-4 text-[#747775] dark:text-[#9aa0a6]" />
+                    <ChevronDown weight="bold" className="h-4 w-4 text-[#747775] dark:text-[#9aa0a6]" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -1366,7 +1366,7 @@ export default function BackupSection() {
                       >
                         <span className="flex-1">{t(p.labelKey)}</span>
                         {isCurrent && (
-                          <Check className="h-4 w-4 text-primary" />
+                          <Check weight="bold" className="h-4 w-4 text-primary" />
                         )}
                       </DropdownMenuItem>
                     );
@@ -1381,7 +1381,7 @@ export default function BackupSection() {
         <div className="flex items-center justify-between flex-wrap gap-3 pt-4 border-t border-border/80">
           <div className="flex flex-col gap-0.5 text-xs text-[#747775] dark:text-[#9aa0a6] min-w-0">
             <div className="flex items-center gap-2">
-              <History className="h-3.5 w-3.5 shrink-0" />
+              <History weight="duotone" className="h-3.5 w-3.5 shrink-0" />
               <span>
                 <span className="font-medium text-foreground">
                   {t("backup.lastBackup")}
@@ -1436,7 +1436,7 @@ export default function BackupSection() {
                 role="alert"
                 className="mt-1 ml-5 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 dark:border-amber-700/40 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200"
               >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <AlertTriangle weight="duotone" className="h-3.5 w-3.5 shrink-0" />
                 <span>{t("backup.missingRoots", { count: missingRoots.length })}</span>
                 <button
                   type="button"
@@ -1456,7 +1456,7 @@ export default function BackupSection() {
                 role="alert"
                 className="mt-1 ml-5 flex flex-wrap items-center gap-2 rounded-xl border border-rose-300/60 bg-rose-50/80 dark:border-rose-700/40 dark:bg-rose-950/30 px-2.5 py-1.5 text-[11px] text-rose-800 dark:text-rose-200"
               >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <AlertTriangle weight="duotone" className="h-3.5 w-3.5 shrink-0" />
                 <span>{t("backup.manifestCorrupt")}</span>
                 <button
                   type="button"
@@ -1475,7 +1475,7 @@ export default function BackupSection() {
                   role="alert"
                   className="mt-1 ml-5 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 dark:border-amber-700/40 dark:bg-amber-950/30 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200"
                 >
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <AlertTriangle weight="duotone" className="h-3.5 w-3.5 shrink-0" />
                   <span>
                     {watchStatus.state === "error"
                       ? t("backup.watch.error")
@@ -1522,12 +1522,12 @@ export default function BackupSection() {
             >
               {isRunning ? (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 animate-spin text-primary" />
+                  <RefreshCw weight="bold" className="h-3.5 w-3.5 mr-1.5 animate-spin text-primary" />
                   {t("backup.running")}
                 </>
               ) : (
                 <>
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 text-primary" />
+                  <RefreshCw weight="bold" className="h-3.5 w-3.5 mr-1.5 text-primary" />
                   {t("backup.runNow")}
                 </>
               )}
@@ -1539,7 +1539,7 @@ export default function BackupSection() {
       {/* Footer explainer callout */}
       <div className="flex items-start sm:items-center gap-3.5 justify-between flex-wrap p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed">
         <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
-          <Lightbulb className="h-4 w-4 text-amber-500 dark:text-amber-400 shrink-0 mt-0.5" />
+          <Lightbulb weight="duotone" className="h-4 w-4 text-amber-500 dark:text-amber-400 shrink-0 mt-0.5" />
           <span>
             <Trans t={t} i18nKey="backup.howItWorks" components={{ strong: <strong /> }} />
           </span>
@@ -1550,9 +1550,9 @@ export default function BackupSection() {
           onClick={() => navigate("/drive/backups")}
           className="rounded-full text-xs font-medium border-slate-300 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] text-slate-700 dark:text-slate-200 cursor-pointer h-9 px-4 shrink-0"
         >
-          <Shield className="h-3.5 w-3.5 mr-1.5 text-primary" />
+          <Shield weight="duotone" className="h-3.5 w-3.5 mr-1.5 text-primary" />
           {t("backup.viewBackups")}
-          <ArrowRight className="h-3.5 w-3.5 ml-1.5" />
+          <ArrowRight weight="bold" className="h-3.5 w-3.5 ml-1.5" />
         </Button>
       </div>
     </div>

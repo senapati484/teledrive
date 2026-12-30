@@ -2,22 +2,22 @@ import { useCallback, useEffect, useState } from "react";
 import { logger } from "@/lib/logger";
 import { Trans, useTranslation } from "react-i18next";
 import {
-  Smartphone,
-  Database,
-  RefreshCw,
-  Copy,
+  ArrowsClockwise as RefreshCw,
+  ArrowsLeftRight as ArrowLeftRight,
   Check,
-  Info,
-  ShieldCheck,
+  CircleNotch as Loader2,
   Cloud,
-  LogOut,
-  Plus,
-  ArrowLeftRight,
+  Copy,
   Crown,
-  Loader2,
-  Trash2,
-  Users,
-} from "lucide-react";
+  Database,
+  DeviceMobile as Smartphone,
+  Info,
+  Plus,
+  ShieldCheck,
+  SignOut as LogOut,
+  Trash as Trash2,
+  UsersThree as Users,
+} from "@phosphor-icons/react";
 import { useAuthStore } from "@/stores/authStore";
 import {
   getStorageChannelId,
@@ -318,7 +318,7 @@ export default function TelegramAccountSection() {
       {!isAuthenticated ? (
         <div className="p-8 border border-border rounded-2xl bg-card text-center shadow-xs">
           <div className="h-12 w-12 rounded-full bg-[#EDF2FC] dark:bg-muted/50 border border-border/70 flex items-center justify-center text-primary mx-auto mb-3">
-            <Smartphone className="h-6 w-6 stroke-[1.75]" />
+            <Smartphone weight="duotone" className="h-6 w-6" />
           </div>
           <h4 className="font-semibold text-foreground text-sm">
             {t("account.notConnected.title")}
@@ -340,7 +340,7 @@ export default function TelegramAccountSection() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="h-10 w-10 rounded-xl bg-muted border border-border/70 flex items-center justify-center text-muted-foreground shrink-0">
-                  <Users className="h-4.5 w-4.5" />
+                  <Users weight="duotone" className="h-4.5 w-4.5" />
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-sm font-semibold text-foreground">
@@ -361,7 +361,7 @@ export default function TelegramAccountSection() {
                 disabled={switchingAccountId !== null || removingAccountId !== null}
                 className="rounded-full text-xs font-semibold h-9 px-4 shrink-0 cursor-pointer gap-1.5"
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus weight="bold" className="h-3.5 w-3.5" />
                 {t("account.accounts.add", "Add Account")}
               </Button>
             </div>
@@ -404,13 +404,13 @@ export default function TelegramAccountSection() {
                           </span>
                           {acc.isPremium && (
                             <span className="inline-flex items-center gap-1 bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium text-[11px] px-2 py-0.5 rounded-full">
-                              <Crown className="h-2.5 w-2.5" />
+                              <Crown weight="duotone" className="h-2.5 w-2.5" />
                               Premium
                             </span>
                           )}
                           {isActive && (
                             <span className="inline-flex items-center gap-1 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-medium text-[11px] px-2 py-0.5 rounded-full border border-emerald-500/20">
-                              <ShieldCheck className="h-2.5 w-2.5" />
+                              <ShieldCheck weight="duotone" className="h-2.5 w-2.5" />
                               {t("account.activeSession")}
                             </span>
                           )}
@@ -434,9 +434,9 @@ export default function TelegramAccountSection() {
                           className="rounded-full text-xs font-medium border border-slate-300 dark:border-white/[0.08] hover:bg-[#EDF2FC] dark:hover:bg-white/[0.06] text-primary cursor-pointer h-8.5 px-3.5 gap-1.5"
                         >
                           {isSwitchingThis ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                           ) : (
-                            <ArrowLeftRight className="h-3.5 w-3.5" />
+                            <ArrowLeftRight weight="bold" className="h-3.5 w-3.5" />
                           )}
                           {isSwitchingThis
                             ? t("account.accounts.switching", "Switching…")
@@ -457,11 +457,11 @@ export default function TelegramAccountSection() {
                         }
                       >
                         {isRemovingThis ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                         ) : isActive ? (
-                          <LogOut className="h-3.5 w-3.5" />
+                          <LogOut weight="duotone" className="h-3.5 w-3.5" />
                         ) : (
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 weight="duotone" className="h-3.5 w-3.5" />
                         )}
                         {isActive
                           ? t("account.disconnect")
@@ -478,7 +478,7 @@ export default function TelegramAccountSection() {
           <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card space-y-4">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-10 w-10 rounded-xl bg-muted border border-border/70 flex items-center justify-center text-muted-foreground shrink-0">
-                <Database className="h-4.5 w-4.5" />
+                <Database weight="duotone" className="h-4.5 w-4.5" />
               </div>
               <div className="min-w-0">
                 <h4 className="text-sm font-semibold text-foreground">
@@ -497,7 +497,7 @@ export default function TelegramAccountSection() {
                   {t("account.channel.name")}
                 </span>
                 <div className="flex items-center gap-1.5 font-medium text-xs text-foreground">
-                  <Cloud className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <Cloud weight="duotone" className="h-3.5 w-3.5 text-primary shrink-0" />
                   <span>TeleDrive Storage</span>
                 </div>
               </div>
@@ -519,9 +519,9 @@ export default function TelegramAccountSection() {
                       aria-label={t("account.channel.copyId")}
                     >
                       {copiedId ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check weight="bold" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy weight="duotone" className="h-3.5 w-3.5" />
                       )}
                     </button>
                   )}
@@ -538,7 +538,7 @@ export default function TelegramAccountSection() {
                 aria-busy={isSyncing}
                 onClick={() => void handleSyncNow()}
               >
-                <RefreshCw className={cn("h-3.5 w-3.5", isSyncing && "animate-spin")} />
+                <RefreshCw weight="bold" className={cn("h-3.5 w-3.5", isSyncing && "animate-spin")} />
                 {isSyncing ? t("account.syncing") : t("account.syncNow")}
               </Button>
               <Button
@@ -554,7 +554,7 @@ export default function TelegramAccountSection() {
 
           {/* Architecture & Shared Channel Tip */}
           <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 flex items-start gap-3 text-xs text-muted-foreground leading-relaxed">
-            <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+            <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
             <div className="space-y-1.5">
               <p>
                 <Trans
@@ -618,7 +618,7 @@ export default function TelegramAccountSection() {
                 className="rounded-lg text-xs font-semibold h-9 px-3.5 shrink-0 cursor-pointer bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] border-0 shadow-xs disabled:opacity-45"
               >
                 {switchingChannel ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   t("storage.channel.connectButton", "Connect")
                 )}
@@ -627,7 +627,7 @@ export default function TelegramAccountSection() {
 
             {loadingChannels ? (
               <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                 {t("storage.channel.loadingList", "Loading your Telegram channels…")}
               </div>
             ) : channelsError ? (

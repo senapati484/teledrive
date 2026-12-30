@@ -27,18 +27,18 @@ import {
 import { logger } from "@/lib/logger";
 import { useTranslation } from "react-i18next";
 import {
-  ChevronLeft,
-  ChevronRight,
-  RotateCw,
-  ExternalLink,
-  Maximize2,
+  ArrowClockwise as RotateCw,
+  ArrowSquareOut as ExternalLink,
+  ArrowsOut as Maximize2,
+  CaretLeft as ChevronLeft,
+  CaretRight as ChevronRight,
+  CircleNotch as Loader2,
   FileText,
-  Loader2,
-  AlertCircle,
-  Printer,
   Minus,
   Plus,
-} from "lucide-react";
+  Printer,
+  WarningCircle as AlertCircle,
+} from "@phosphor-icons/react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -556,10 +556,10 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
       <div className="w-full h-full flex flex-col items-center justify-center bg-[#000000] text-slate-300 gap-4 select-none">
         <div className="relative">
           <div className="w-14 h-14 rounded-2xl bg-[#111214] border border-white/[0.04] flex items-center justify-center">
-            <FileText className="h-7 w-7 text-red-400" />
+            <FileText weight="duotone" className="h-7 w-7 text-red-400" />
           </div>
           <div className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-blue-500 flex items-center justify-center">
-            <Loader2 className="h-3 w-3 animate-spin text-white" />
+            <Loader2 weight="bold" className="h-3 w-3 animate-spin text-white" />
           </div>
         </div>
         <div className="text-center">
@@ -577,7 +577,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-[#000000] text-white p-6 text-center select-none">
         <div className="w-16 h-16 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-400 mb-5">
-          <AlertCircle className="h-8 w-8" />
+          <AlertCircle weight="duotone" className="h-8 w-8" />
         </div>
         <h3 className="text-base font-semibold mb-2 text-white">{t("pdf.errorTitle")}</h3>
         <p className="text-sm text-slate-400 max-w-md mb-6 leading-relaxed">{t(error)}</p>
@@ -587,7 +587,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
               onClick={onOpenSystemApp}
               className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white font-semibold text-sm transition-colors shadow-lg shadow-blue-600/20 cursor-pointer"
             >
-              <ExternalLink className="h-4 w-4" />
+              <ExternalLink weight="duotone" className="h-4 w-4" />
               {t("pdf.openInSystemViewer")}
             </button>
           )}
@@ -613,7 +613,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.previousPage")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft weight="bold" className="h-3.5 w-3.5" />
           </button>
 
           {/* Page input */}
@@ -661,7 +661,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.nextPage")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight weight="bold" className="h-3.5 w-3.5" />
           </button>
 
           {/* Separator */}
@@ -670,7 +670,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           {/* Filename badge */}
           {fileName && (
             <div className="hidden lg:flex items-center gap-1.5 text-slate-500 truncate max-w-[180px]">
-              <FileText className="h-3 w-3 text-red-400 flex-shrink-0" />
+              <FileText weight="duotone" className="h-3 w-3 text-red-400 flex-shrink-0" />
               <span className="truncate text-[11px]">{fileName}</span>
             </div>
           )}
@@ -685,7 +685,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.zoomOut")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <Minus className="h-3 w-3" />
+            <Minus weight="bold" className="h-3 w-3" />
           </button>
 
           <button
@@ -704,7 +704,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.zoomIn")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <Plus className="h-3 w-3" />
+            <Plus weight="bold" className="h-3 w-3" />
           </button>
 
           <div className="w-px h-4 bg-white/[0.06] mx-0.5" />
@@ -715,7 +715,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.fitWidth")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <Maximize2 className="h-3 w-3" />
+            <Maximize2 weight="bold" className="h-3 w-3" />
           </button>
 
           <button
@@ -733,7 +733,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.rotate")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <RotateCw className="h-3 w-3" />
+            <RotateCw weight="bold" className="h-3 w-3" />
           </button>
         </div>
 
@@ -745,7 +745,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
             aria-label={t("pdf.toolbar.print")}
             className="p-1.5 rounded-md hover:bg-[#1f2124] transition-colors cursor-pointer text-slate-400 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
           >
-            <Printer className="h-3.5 w-3.5" />
+            <Printer weight="duotone" className="h-3.5 w-3.5" />
           </button>
 
           {onOpenSystemApp && (
@@ -755,7 +755,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
               aria-label={t("pdf.toolbar.openInSystemAppTitle")}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/80 hover:bg-blue-600 active:bg-blue-700 text-white font-semibold text-[11px] transition-colors cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/70"
             >
-              <ExternalLink className="h-3 w-3" />
+              <ExternalLink weight="duotone" className="h-3 w-3" />
               <span className="hidden sm:inline">{t("pdf.toolbar.systemViewer")}</span>
             </button>
           )}

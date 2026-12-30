@@ -1,5 +1,5 @@
 import { useEffect, useCallback } from "react";
-import { Delete, Check } from "lucide-react";
+import { Backspace as Delete, Check } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 
 interface PinKeypadProps {
@@ -94,7 +94,7 @@ export function PinKeypad({
           "hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/70 dark:hover:bg-white/[0.06]"
         )}
       >
-        <Delete className="h-6 w-6 sm:h-7 sm:w-7 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5" />
+        <Delete weight="bold" className="h-6 w-6 sm:h-7 sm:w-7 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5" />
       </button>
 
       {/* 0 button */}
@@ -129,7 +129,7 @@ export function PinKeypad({
           "hover:bg-[#0B57D0]/10 dark:hover:bg-[#8ab4f8]/10"
         )}
       >
-        <Check className="h-6 w-6 sm:h-7 sm:w-7 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5" />
+        <Check weight="bold" className="h-6 w-6 sm:h-7 sm:w-7 [@media(max-height:560px)]:h-5 [@media(max-height:560px)]:w-5" />
       </button>
     </div>
   );

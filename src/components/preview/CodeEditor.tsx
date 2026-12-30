@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { logger } from "@/lib/logger";
-import { Loader2 } from "lucide-react";
+import { CircleNotch as Loader2 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { detectLang } from "@/lib/files/langDetect";
@@ -384,7 +384,7 @@ export function CodeEditor({
           className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3"
           style={{ background: bg }}
         >
-          <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
+          <Loader2 weight="bold" className="h-6 w-6 animate-spin text-blue-500" />
           <span
             className="text-[11px] font-mono font-bold uppercase tracking-widest"
             style={{ color: isDark ? "#475569" : "#94a3b8" }}

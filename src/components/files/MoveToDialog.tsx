@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ChevronDown,
-  ChevronRight,
-  Folder,
-  FolderInput,
-  FolderPlus,
-  Home,
-  Loader2,
-  Search,
+  ArrowBendUpRight as FolderInput,
+  CaretDown as ChevronDown,
+  CaretRight as ChevronRight,
+  CircleNotch as Loader2,
+  FolderSimple as Folder,
+  FolderSimplePlus as FolderPlus,
+  House as Home,
+  MagnifyingGlass as Search,
   X,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import {
   Dialog,
   DialogContent,
@@ -331,12 +331,12 @@ export function MoveToDialog({
             >
               {hasChildren &&
                 (isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown weight="bold" className="h-3.5 w-3.5" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight weight="bold" className="h-3.5 w-3.5" />
                 ))}
             </button>
-            <Folder
+            <Folder weight="duotone"
               className={cn(
                 "h-4 w-4 shrink-0 transition-colors",
                 isSelected
@@ -370,7 +370,7 @@ export function MoveToDialog({
       <DialogContent className="rounded-2xl max-w-md p-5 sm:p-6 gap-4 bg-white dark:bg-[#0e1015] border border-slate-200/90 dark:border-white/[0.08] shadow-2xl">
         <DialogHeader className="gap-1">
           <DialogTitle className="text-[15px] sm:text-base font-semibold tracking-[-0.01em] text-slate-900 dark:text-white flex items-center gap-2 pr-8">
-            <FolderInput className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+            <FolderInput weight="duotone" className="h-4.5 w-4.5 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
             <span className="truncate">{titleText}</span>
           </DialogTitle>
         </DialogHeader>
@@ -378,7 +378,7 @@ export function MoveToDialog({
         <div className="space-y-2.5">
           {/* Search filter */}
           <div className="relative">
-            <Search className="h-3.5 w-3.5 text-slate-400 dark:text-[#8e918f] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search weight="regular" className="h-3.5 w-3.5 text-slate-400 dark:text-[#8e918f] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -405,7 +405,7 @@ export function MoveToDialog({
                 onClick={() => setSearchQuery("")}
                 className="absolute right-0.5 sm:right-2 top-1/2 -translate-y-1/2 h-9 w-9 sm:h-6 sm:w-6 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-md flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.08] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
               >
-                <X className="h-3.5 w-3.5" />
+                <X weight="bold" className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
@@ -457,7 +457,7 @@ export function MoveToDialog({
                           : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06] cursor-pointer"
                       )}
                     >
-                      <Folder
+                      <Folder weight="duotone"
                         className={cn(
                           "h-4 w-4 shrink-0",
                           isSelected
@@ -513,7 +513,7 @@ export function MoveToDialog({
                       : "bg-transparent text-[#1f1f1f] dark:text-[#e3e3e3] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06]"
                   )}
                 >
-                  <Home
+                  <Home weight="duotone"
                     className={cn(
                       "h-4 w-4 shrink-0",
                       selectedPath === "/"
@@ -616,7 +616,7 @@ export function MoveToDialog({
                 }}
                 className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer shrink-0"
               >
-                <X className="h-3.5 w-3.5" />
+                <X weight="bold" className="h-3.5 w-3.5" />
               </Button>
             </form>
           )}
@@ -630,7 +630,7 @@ export function MoveToDialog({
             onClick={() => setCreatingSubfolder((v) => !v)}
             className="rounded-lg h-9 px-2.5 text-xs font-medium text-[#0b57d0] dark:text-[#a8c7fa] hover:bg-[#edf2f8] dark:hover:bg-white/[0.06] cursor-pointer"
           >
-            <FolderPlus className="h-3.5 w-3.5 mr-1.5" />
+            <FolderPlus weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
             {t("browser.dialogs.moveTo.newFolder", "New folder")}
           </Button>
 
@@ -651,7 +651,7 @@ export function MoveToDialog({
             >
               {busy ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  <Loader2 weight="bold" className="h-3.5 w-3.5 mr-1.5 animate-spin" />
                   {t("browser.dialogs.moveTo.moving", "Moving...")}
                 </>
               ) : (

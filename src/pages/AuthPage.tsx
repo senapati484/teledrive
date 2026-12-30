@@ -3,27 +3,27 @@ import { logger } from "@/lib/logger";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import {
-  AlertTriangle,
-  Eye,
-  EyeOff,
-  Loader2,
   ArrowLeft,
-  MessageSquare,
-  Lock,
-  Languages,
+  ArrowSquareOut as ExternalLink,
+  ArrowsClockwise as RefreshCw,
+  ChatCircle as MessageSquare,
   Check,
-  QrCode,
-  Smartphone,
-  Mail,
-  Send,
+  CircleNotch as Loader2,
   Clock,
-  Info,
-  ExternalLink,
   Copy,
-  PhoneCall,
-  RefreshCw,
+  DeviceMobile as Smartphone,
+  EnvelopeSimple as Mail,
+  Eye,
+  EyeSlash as EyeOff,
   Globe,
-} from "lucide-react";
+  Info,
+  LockKey as Lock,
+  PaperPlaneRight as Send,
+  PhoneCall,
+  QrCode,
+  Translate as Languages,
+  Warning as AlertTriangle,
+} from "@phosphor-icons/react";
 import { Api, TelegramClient } from "telegram";
 import { useAuthStore } from "@/stores/authStore";
 import { initClient, getClient, disconnectClient } from "@/lib/telegram/client";
@@ -189,7 +189,7 @@ function ResendFooter({
     <div className="flex items-center justify-between px-1 text-[11px] min-h-[16px]">
       {floodRemaining > 0 ? (
         <div className="flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
-          <Clock className="h-3 w-3" />
+          <Clock weight="duotone" className="h-3 w-3" />
           <span>
             {t("otp.floodWait", { seconds: formatDuration(floodRemaining) })}
           </span>
@@ -197,7 +197,7 @@ function ResendFooter({
       ) : nextDelivery ? (
         resendRemaining > 0 ? (
           <div className="flex items-center gap-1 text-muted-foreground">
-            <Clock className="h-3 w-3" />
+            <Clock weight="duotone" className="h-3 w-3" />
             <span>
               {t("otp.resend.wait", {
                 seconds: formatDuration(resendRemaining),
@@ -213,7 +213,7 @@ function ResendFooter({
           >
             {resending ? (
               <>
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 weight="bold" className="h-3 w-3 animate-spin" />
                 <span>{t("otp.resend.sending")}</span>
               </>
             ) : (
@@ -396,7 +396,7 @@ function OtpBox({
 function ErrorBanner({ message }: { message: string }) {
   return (
     <div className="w-full flex items-start gap-2 p-2.5 rounded-xl bg-rose-500/[0.08] dark:bg-rose-500/[0.12] text-rose-700 dark:text-rose-300 text-xs animate-in fade-in duration-200 text-left">
-      <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-rose-500 dark:text-rose-400" />
+      <AlertTriangle weight="duotone" className="h-3.5 w-3.5 shrink-0 mt-0.5 text-rose-500 dark:text-rose-400" />
       <span className="leading-tight font-medium text-[11px]">{message}</span>
     </div>
   );
@@ -443,7 +443,7 @@ function PrimaryButton({
       </span>
       {loading && (
         <span className="absolute inset-0 flex items-center justify-center">
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <Loader2 weight="bold" className="h-4 w-4 animate-spin" />
           <span className="ml-2 text-xs">{loadingLabel}</span>
         </span>
       )}
@@ -468,7 +468,7 @@ function BackButton({
       onClick={onClick}
       className="w-full h-11 sm:h-9 rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.05] flex gap-1.5 justify-center items-center text-xs font-medium text-[#0B57D0] dark:text-[#A8C7FA] transition-all duration-200 cursor-pointer"
     >
-      <ArrowLeft className="h-3 w-3" />
+      <ArrowLeft weight="bold" className="h-3 w-3" />
       {label}
     </Button>
   );
@@ -1632,7 +1632,7 @@ export default function AuthPage() {
         <div className="flex flex-col items-center gap-3">
           <div className="relative">
             <div className="h-8 w-8 rounded-full border-2 border-slate-200 dark:border-white/10" />
-            <Loader2 className="h-8 w-8 animate-spin text-[#0B57D0] dark:text-[#A8C7FA] absolute inset-0" />
+            <Loader2 weight="bold" className="h-8 w-8 animate-spin text-[#0B57D0] dark:text-[#A8C7FA] absolute inset-0" />
           </div>
           <span className="text-xs font-medium text-muted-foreground">
             {t("loading")}
@@ -1654,7 +1654,7 @@ export default function AuthPage() {
             onClick={() => void handleCancelAddAccount()}
             className="h-10 sm:h-8.5 px-3 sm:px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/50 transition-all flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
+            <ArrowLeft weight="bold" className="h-3.5 w-3.5" />
             <span>{t("addAccountBack", "Back to Settings")}</span>
           </Button>
         )}
@@ -1669,7 +1669,7 @@ export default function AuthPage() {
             title={t("proxy.tooltip", "Configure Telegram MTProto / SOCKS5 proxy")}
           >
             <span className="relative flex items-center justify-center shrink-0">
-              <Globe className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
+              <Globe weight="duotone" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
               {proxySettings.enabled && (
                 <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-background" />
               )}
@@ -1689,7 +1689,7 @@ export default function AuthPage() {
               size="sm"
               className="h-10 sm:h-8.5 px-3 sm:px-2.5 rounded-full text-xs font-medium text-muted-foreground hover:text-foreground bg-secondary/50 hover:bg-secondary/80 border border-border/50 transition-all flex items-center gap-1.5 cursor-pointer"
             >
-              <Languages className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
+              <Languages weight="duotone" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
               <span>
                 {SUPPORTED_LANGUAGES.find(
                   (l) => l.code === (i18n.resolvedLanguage || i18n.language)
@@ -1717,7 +1717,7 @@ export default function AuthPage() {
                 >
                   <span>{lang.label}</span>
                   {isSelected && (
-                    <Check className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
+                    <Check weight="bold" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA]" />
                   )}
                 </DropdownMenuItem>
               );
@@ -1755,7 +1755,7 @@ export default function AuthPage() {
                   onClick={() => setProxyOpen(true)}
                   className="w-full min-h-10 sm:min-h-8 px-3 py-1.5 rounded-xl text-xs font-medium text-[#0B57D0] dark:text-[#A8C7FA] bg-[#EDF2FC] dark:bg-[#004A77]/30 hover:bg-[#D2E3FC] dark:hover:bg-[#004A77]/50 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Globe className="h-3.5 w-3.5" />
+                  <Globe weight="duotone" className="h-3.5 w-3.5" />
                   <span>{t("proxy.configureOnError", "Connect via MTProto / SOCKS5 Proxy")}</span>
                 </button>
               )}
@@ -1778,7 +1778,7 @@ export default function AuthPage() {
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  <Smartphone className="h-3.5 w-3.5" />
+                  <Smartphone weight="duotone" className="h-3.5 w-3.5" />
                   <span>{t("phone.tabPhone")}</span>
                 </button>
                 <button
@@ -1791,7 +1791,7 @@ export default function AuthPage() {
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  <QrCode className="h-3.5 w-3.5" />
+                  <QrCode weight="duotone" className="h-3.5 w-3.5" />
                   <span>{t("phone.tabQr")}</span>
                 </button>
               </div>
@@ -1836,7 +1836,7 @@ export default function AuthPage() {
                       </div>
                     )}
                     <div className="flex items-start gap-1.5 px-1 text-[11px] text-muted-foreground leading-tight">
-                      <Info className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0 mt-0.5" />
+                      <Info weight="duotone" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0 mt-0.5" />
                       <span>{t("phone.deliveryTip")}</span>
                     </div>
                   </div>
@@ -1877,7 +1877,7 @@ export default function AuthPage() {
                     <div className="p-2.5 bg-white rounded-2xl shadow-xs border border-black/5 dark:border-white/10">
                       {qrLoading || !qrDataUrl ? (
                         <div className="w-[140px] h-[140px] sm:w-[150px] sm:h-[150px] flex flex-col items-center justify-center gap-2">
-                          <Loader2 className="h-6 w-6 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
+                          <Loader2 weight="bold" className="h-6 w-6 animate-spin text-[#0B57D0] dark:text-[#A8C7FA]" />
                           <span className="text-[11px] font-medium text-muted-foreground">
                             {t("qr.refreshing")}
                           </span>
@@ -1893,7 +1893,7 @@ export default function AuthPage() {
                   </div>
 
                   <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
-                    <Smartphone className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
+                    <Smartphone weight="duotone" className="h-3.5 w-3.5 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
                     <span>{t("qr.scanInstruction")}</span>
                   </div>
 
@@ -1906,16 +1906,16 @@ export default function AuthPage() {
                         className="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] active:bg-[#063177] dark:bg-[#A8C7FA] dark:hover:bg-[#c2d8fb] dark:text-[#062E6F] text-white font-medium text-xs sm:text-sm shadow-xs transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       >
                         {openingTelegram ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <Send className="h-3.5 w-3.5" />
+                          <Send weight="duotone" className="h-3.5 w-3.5" />
                         )}
                         <span>
                           {openingTelegram
                             ? t("qr.openingTelegram")
                             : t("qr.oneTapLogin")}
                         </span>
-                        <ExternalLink className="h-3 w-3 opacity-75" />
+                        <ExternalLink weight="duotone" className="h-3 w-3 opacity-75" />
                       </button>
 
                       <button
@@ -1930,7 +1930,7 @@ export default function AuthPage() {
                         }}
                         className="inline-flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground transition-colors py-0.5 cursor-pointer"
                       >
-                        <Copy className="h-3 w-3" />
+                        <Copy weight="duotone" className="h-3 w-3" />
                         <span>{t("qr.copyLink")}</span>
                       </button>
                     </div>
@@ -1948,7 +1948,7 @@ export default function AuthPage() {
             >
               <div className="text-center space-y-0.5">
                 <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-[#EDF2FC] dark:bg-[#1a2744] mb-1">
-                  <MessageSquare className="h-4 w-4 text-[#0B57D0] dark:text-[#A8C7FA]" />
+                  <MessageSquare weight="duotone" className="h-4 w-4 text-[#0B57D0] dark:text-[#A8C7FA]" />
                 </div>
                 <h1 className="text-base sm:text-lg font-semibold text-foreground leading-tight">
                   {t("otp.title")}
@@ -1977,7 +1977,7 @@ export default function AuthPage() {
                 <div className="p-3 rounded-2xl bg-sky-500/[0.08] dark:bg-sky-400/[0.08] text-left border border-sky-500/20 animate-in fade-in duration-200 space-y-2">
                   <div className="flex items-start gap-2.5">
                     <div className="w-7 h-7 rounded-xl bg-sky-500/20 dark:bg-sky-400/20 flex items-center justify-center shrink-0 mt-0.5">
-                      <Send className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                      <Send weight="duotone" className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -2000,22 +2000,22 @@ export default function AuthPage() {
                     className="flex items-center justify-center gap-2 w-full py-2 px-3 rounded-xl bg-[#0B57D0] hover:bg-[#0842A0] active:bg-[#063177] dark:bg-[#A8C7FA] dark:hover:bg-[#c2d8fb] dark:text-[#062E6F] text-white text-xs font-medium shadow-xs transition-all cursor-pointer disabled:opacity-60"
                   >
                     {openingTelegram ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <Send className="h-3.5 w-3.5" />
+                      <Send weight="duotone" className="h-3.5 w-3.5" />
                     )}
                     <span>
                       {openingTelegram
                         ? t("qr.openingTelegram")
                         : t("otp.delivery.openApp")}
                     </span>
-                    <ExternalLink className="h-3 w-3 opacity-75" />
+                    <ExternalLink weight="duotone" className="h-3 w-3 opacity-75" />
                   </button>
                 </div>
               ) : deliveryType === "sms" ? (
                 <div className="p-2.5 rounded-xl bg-emerald-500/10 text-left border border-emerald-500/20 animate-in fade-in duration-200">
                   <div className="flex items-center gap-2.5">
-                    <Smartphone className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <Smartphone weight="duotone" className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.smsTitle")}
@@ -2031,7 +2031,7 @@ export default function AuthPage() {
               ) : deliveryType === "email" ? (
                 <div className="p-2.5 rounded-xl bg-purple-500/10 text-left animate-in fade-in duration-200">
                   <div className="flex items-center gap-2.5">
-                    <Mail className="h-4 w-4 text-purple-600 dark:text-purple-400 shrink-0" />
+                    <Mail weight="duotone" className="h-4 w-4 text-purple-600 dark:text-purple-400 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.emailTitle")}
@@ -2049,14 +2049,14 @@ export default function AuthPage() {
                     onClick={handleResetLoginEmail}
                     className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-purple-700 dark:text-purple-300 hover:underline disabled:opacity-50 cursor-pointer"
                   >
-                    <RefreshCw className="h-3 w-3" />
+                    <RefreshCw weight="bold" className="h-3 w-3" />
                     <span>{t("otp.delivery.emailReset")}</span>
                   </button>
                 </div>
               ) : deliveryType === "call" ? (
                 <div className="p-2.5 rounded-xl bg-amber-500/10 text-left border border-amber-500/20 animate-in fade-in duration-200">
                   <div className="flex items-center gap-2.5">
-                    <PhoneCall className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <PhoneCall weight="duotone" className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.callTitle")}
@@ -2072,7 +2072,7 @@ export default function AuthPage() {
               ) : deliveryType === "fragment" ? (
                 <div className="p-2.5 rounded-xl bg-sky-500/10 text-left border border-sky-500/20 animate-in fade-in duration-200">
                   <div className="flex items-center gap-2.5">
-                    <ExternalLink className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <ExternalLink weight="duotone" className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <span className="text-[11px] font-semibold text-foreground">
                         {t("otp.delivery.fragmentTitle")}
@@ -2088,7 +2088,7 @@ export default function AuthPage() {
                       onClick={() => void runtimeOpenUrl(pending.fragmentUrl!)}
                       className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 hover:underline cursor-pointer"
                     >
-                      <ExternalLink className="h-3 w-3" />
+                      <ExternalLink weight="duotone" className="h-3 w-3" />
                       <span>{t("otp.delivery.fragmentOpen")}</span>
                     </button>
                   )}
@@ -2152,7 +2152,7 @@ export default function AuthPage() {
                   onClick={openQrStep}
                   className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#0B57D0] dark:text-[#A8C7FA] hover:bg-[#0B57D0]/10 dark:hover:bg-[#A8C7FA]/10 py-1 px-3 rounded-full transition-colors cursor-pointer"
                 >
-                  <QrCode className="h-3.5 w-3.5" />
+                  <QrCode weight="duotone" className="h-3.5 w-3.5" />
                   <span>{t("otp.tryQr")}</span>
                 </button>
               </div>
@@ -2163,7 +2163,7 @@ export default function AuthPage() {
             <div className="space-y-3 animate-in fade-in duration-200">
               <div className="text-center space-y-0.5">
                 <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-purple-500/10 dark:bg-purple-400/10 text-purple-600 dark:text-purple-400 mb-1">
-                  <Mail className="h-4 w-4" />
+                  <Mail weight="duotone" className="h-4 w-4" />
                 </div>
                 <h1 className="text-base sm:text-lg font-semibold text-foreground leading-tight">
                   {emailStage === "address"
@@ -2274,7 +2274,7 @@ export default function AuthPage() {
             >
               <div className="text-center space-y-0.5">
                 <div className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/10 dark:bg-amber-400/10 text-amber-600 dark:text-amber-400 mb-1">
-                  <Lock className="h-4 w-4" />
+                  <Lock weight="duotone" className="h-4 w-4" />
                 </div>
                 <h1 className="text-base sm:text-lg font-semibold text-foreground leading-tight">
                   {t("password.title")}
@@ -2307,9 +2307,9 @@ export default function AuthPage() {
                     aria-label={showPassword ? t("password.hide") : t("password.show")}
                   >
                     {showPassword ? (
-                      <EyeOff className="h-3.5 w-3.5" />
+                      <EyeOff weight="duotone" className="h-3.5 w-3.5" />
                     ) : (
-                      <Eye className="h-3.5 w-3.5" />
+                      <Eye weight="duotone" className="h-3.5 w-3.5" />
                     )}
                   </button>
                 }
@@ -2363,7 +2363,7 @@ export default function AuthPage() {
                     return (
                       <div className="text-left bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 space-y-3 animate-in fade-in duration-200">
                         <div className="flex items-start gap-2.5">
-                          <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                          <AlertTriangle weight="duotone" className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                           <div>
                             <h3 className="text-xs font-semibold text-foreground">
                               {t("bootstrap.restriction.title")}
@@ -2480,7 +2480,7 @@ export default function AuthPage() {
                             onClick={() => void handleOpenTelegram("https://t.me/spambot")}
                             className="text-[11px] text-muted-foreground hover:text-foreground text-center py-0.5 transition-colors flex items-center justify-center gap-1 cursor-pointer"
                           >
-                            <ExternalLink className="w-3 h-3" />
+                            <ExternalLink weight="duotone" className="w-3 h-3" />
                             {t("bootstrap.restriction.checkSpamBot")}
                           </button>
                         </div>
@@ -2548,7 +2548,7 @@ export default function AuthPage() {
                 onClick={handleCopyDiagnostics}
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground/70 hover:text-foreground transition-colors cursor-pointer py-1.5 px-2 rounded-lg"
               >
-                <Copy className="h-3 w-3" />
+                <Copy weight="duotone" className="h-3 w-3" />
                 <span>{t("diagnostics.copy")}</span>
               </button>
             </div>

@@ -1,5 +1,5 @@
 import { Trans, useTranslation } from "react-i18next";
-import { Check, Info, Languages } from "lucide-react";
+import { Check, Info, Translate as Languages } from "@phosphor-icons/react";
 import { SUPPORTED_LANGUAGES } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -47,7 +47,7 @@ export default function LanguageSection() {
                 onClick={() => i18n.changeLanguage(lang.code)}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Languages
+                  <Languages weight="duotone"
                     className={cn(
                       "hidden sm:block h-4 w-4 shrink-0",
                       isSelected ? "text-primary" : "text-muted-foreground"
@@ -71,7 +71,7 @@ export default function LanguageSection() {
                       : "border border-slate-300 dark:border-white/[0.1]"
                   )}
                 >
-                  {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                  {isSelected && <Check weight="bold" className="h-2.5 w-2.5" />}
                 </div>
               </button>
             );
@@ -81,7 +81,7 @@ export default function LanguageSection() {
 
       {/* Info Callout */}
       <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <p><Trans t={t} i18nKey="language.callout" components={{ strong: <strong /> }} /></p>
       </div>
     </div>
