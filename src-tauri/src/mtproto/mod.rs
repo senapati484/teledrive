@@ -1,8 +1,12 @@
+pub mod checkpoints;
+pub mod cooldown;
 pub mod download;
+pub mod gzip_index;
 pub mod proxy_bridge;
 pub mod runtime;
 pub mod session;
 pub mod tde1;
+pub mod upload;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -210,4 +214,37 @@ pub async fn mtproto_register_native_stream(
     let total_size = spec.plain_size;
     let source = Arc::new(download::NativeStreamSource::new(rt, spec)?);
     crate::media_stream::register_native_media_stream(&app, total_size, mime, file_name, source).await
+}
+
+#[tauri::command]
+pub async fn mtproto_upload_file(
+    app: tauri::AppHandle,
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    request: upload::NativeUploadRequest,
+) -> Result<upload::NativeUploadResult, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    upload::upload_file_native(&app, rt, request).await
+}
+
+#[tauri::command]
+pub fn mtproto_upload_cancel(transfer_id: String) -> bool {
+    upload::cancel_upload(&transfer_id)
+}
+
+#[tauri::command]
+pub fn mtproto_gzip_compress(bytes: Vec<u8>) -> Result<tauri::ipc::Response, String> {
+    let out = gzip_index::gzip_compress(&bytes)?;
+    Ok(tauri::ipc::Response::new(out))
+}
+
+#[tauri::command]
+pub fn mtproto_gzip_decompress(
+    bytes: Vec<u8>,
+    max_output_bytes: Option<usize>,
+) -> Result<tauri::ipc::Response, String> {
+    let limit = max_output_bytes.unwrap_or(gzip_index::DEFAULT_MAX_GUNZIP_BYTES);
+    let out = gzip_index::gzip_decompress_bounded(&bytes, limit)?;
+    Ok(tauri::ipc::Response::new(out))
 }

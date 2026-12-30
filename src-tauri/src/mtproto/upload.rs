@@ -1,0 +1,800 @@
+//! Native zero-JS streaming upload worker pool (Phase 2 M2).
+//!
+//! Reads directly from local disk without passing file bytes across WebView IPC,
+//! computes streaming plaintext SHA-256 (+ small-file MD5), optionally applies
+//! `TDE1` AES-256-GCM framing on the fly, adapts part concurrency (`1..=4`) via
+//! `CooldownGate` on `FLOOD_WAIT` / transport errors, persists contiguous
+//! `teledrive_upload_checkpoints_v1`-compatible checkpoints, and commits segments
+//! via `messages.SendMedia`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use grammers_tl_types as tl;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{watch, Semaphore};
+use tokio::task::JoinSet;
+
+use crate::mtproto::checkpoints::{
+    build_checkpoint_key, contiguous_prefix_from_acked, now_unix_ms, CheckpointStore,
+    TeleFileSegmentRecord, UploadCheckpoint, CHECKPOINTS_FILE_NAME,
+};
+use crate::mtproto::cooldown::{
+    clamp_flood_wait, is_hard_error, is_transport_retry_error, next_concurrency_after_clean_ack,
+    next_concurrency_after_flood, parse_flood_wait_error, parse_flood_wait_message, CooldownGate,
+    DEFAULT_BIG_PART_CONCURRENCY,
+};
+use crate::mtproto::download::{decode_optional_key, ChannelRef};
+use crate::mtproto::runtime::MtprotoRuntime;
+use crate::mtproto::tde1::{
+    encrypted_size_for_plain_size, Tde1StreamEncryptor, E2EE_DEFAULT_BLOCK_SIZE,
+};
+use crate::normalize_local_file_path;
+
+pub const UPLOAD_CHUNK_SIZE: usize = 512 * 1024;
+pub const BIG_FILE_THRESHOLD_BYTES: u64 = 10 * 1024 * 1024;
+pub const SAFE_FREE_SEGMENT_BYTES: u64 = 1_900 * 1024 * 1024;
+pub const SAFE_PREMIUM_SEGMENT_BYTES: u64 = 3_800 * 1024 * 1024;
+const MAX_PART_RETRIES: usize = 6;
+const MAX_FLOOD_WAIT_FOR_RETRY: Duration = Duration::from_secs(300);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSegment {
+    pub index: u32,
+    pub offset: u64,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUploadRequest {
+    pub transfer_id: String,
+    pub channel: ChannelRef,
+    pub folder_path: String,
+    pub file_path: String,
+    pub file_name: String,
+    pub mime_type: String,
+    pub caption: String,
+    pub is_premium: bool,
+    /// Optional base64-encoded 32-byte AES-256-GCM key for `TDE1` encryption.
+    pub e2ee_key_b64: Option<String>,
+    /// Optional override for checkpoint resume key scoping.
+    pub source_key: Option<String>,
+    /// Optional max concurrent part RPCs (`1..=4`, default `4`).
+    pub concurrency: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUploadProgress {
+    pub transfer_id: String,
+    pub bytes_sent: u64,
+    pub total_bytes: u64,
+    pub segment_index: u32,
+    pub total_segments: u32,
+    pub concurrency: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUploadResult {
+    pub segments: Vec<TeleFileSegmentRecord>,
+    pub plain_size: u64,
+    pub plain_sha256_hex: String,
+    pub encrypted: bool,
+    pub file_salt_b64: Option<String>,
+}
+
+static ACTIVE_UPLOADS: OnceLock<Mutex<HashMap<String, watch::Sender<bool>>>> = OnceLock::new();
+
+fn active_uploads() -> &'static Mutex<HashMap<String, watch::Sender<bool>>> {
+    ACTIVE_UPLOADS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ActiveUploadGuard {
+    id: String,
+}
+
+impl Drop for ActiveUploadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = active_uploads().lock() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+pub fn cancel_upload(transfer_id: &str) -> bool {
+    let Ok(map) = active_uploads().lock() else {
+        return false;
+    };
+    if let Some(tx) = map.get(transfer_id) {
+        let _ = tx.send(true);
+        return true;
+    }
+    false
+}
+
+pub fn cancel_all_uploads() {
+    if let Ok(map) = active_uploads().lock() {
+        for tx in map.values() {
+            let _ = tx.send(true);
+        }
+    }
+}
+
+/// Splits `total_size` into sequential upload segments bounded by `max_segment_bytes`.
+pub fn plan_file_segments(total_size: u64, max_segment_bytes: u64) -> Vec<PlannedSegment> {
+    if total_size == 0 || max_segment_bytes == 0 {
+        return Vec::new();
+    }
+    if total_size <= max_segment_bytes {
+        return vec![PlannedSegment {
+            index: 0,
+            offset: 0,
+            size: total_size,
+        }];
+    }
+    let mut segments = Vec::new();
+    let mut offset = 0u64;
+    let mut index = 0u32;
+    while offset < total_size {
+        let size = max_segment_bytes.min(total_size - offset);
+        segments.push(PlannedSegment {
+            index,
+            offset,
+            size,
+        });
+        offset = offset.saturating_add(size);
+        index += 1;
+    }
+    segments
+}
+
+fn random_i64() -> Result<i64, String> {
+    let mut buf = [0u8; 8];
+    getrandom::fill(&mut buf).map_err(|e| format!("CSPRNG error: {e}"))?;
+    Ok(i64::from_le_bytes(buf))
+}
+
+fn random_salt() -> Result<[u8; 16], String> {
+    let mut buf = [0u8; 16];
+    getrandom::fill(&mut buf).map_err(|e| format!("CSPRNG error: {e}"))?;
+    Ok(buf)
+}
+
+fn encode_base64_small(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn decode_salt_b64(raw: &str) -> Option<[u8; 16]> {
+    let bytes = crate::decode_base64(raw.trim()).ok()?;
+    bytes.try_into().ok()
+}
+
+fn to_hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn extract_sent_message_id(updates: &tl::enums::Updates, expected_random_id: i64) -> Option<i32> {
+    let list = match updates {
+        tl::enums::Updates::Updates(u) => &u.updates,
+        tl::enums::Updates::Combined(c) => &c.updates,
+        tl::enums::Updates::UpdateShortSentMessage(s) => return Some(s.id),
+        tl::enums::Updates::UpdateShort(s) => {
+            return match &s.update {
+                tl::enums::Update::NewChannelMessage(m) => match &m.message {
+                    tl::enums::Message::Message(msg) => Some(msg.id),
+                    _ => None,
+                },
+                tl::enums::Update::MessageId(mid) if mid.random_id == expected_random_id => {
+                    Some(mid.id)
+                }
+                _ => None,
+            };
+        }
+        _ => return None,
+    };
+
+    for upd in list {
+        if let tl::enums::Update::MessageId(mid) = upd {
+            if mid.random_id == expected_random_id {
+                return Some(mid.id);
+            }
+        }
+    }
+    for upd in list {
+        if let tl::enums::Update::NewChannelMessage(m) = upd {
+            if let tl::enums::Message::Message(msg) = &m.message {
+                return Some(msg.id);
+            }
+        }
+    }
+    None
+}
+
+async fn upload_part_with_retry(
+    runtime: &MtprotoRuntime,
+    cooldown: &CooldownGate,
+    cancel_rx: &watch::Receiver<bool>,
+    is_big: bool,
+    file_id: i64,
+    part_index: i32,
+    total_parts: i32,
+    bytes: Vec<u8>,
+) -> Result<bool /* hit_throttle */, String> {
+    let mut hit_throttle = false;
+    for attempt in 0..MAX_PART_RETRIES {
+        cooldown
+            .wait_abortable(Some(MAX_FLOOD_WAIT_FOR_RETRY), Some(cancel_rx))
+            .await?;
+        if *cancel_rx.borrow() {
+            return Err("Upload cancelled.".to_string());
+        }
+
+        let rpc_res = if is_big {
+            runtime
+                .client
+                .invoke(&tl::functions::upload::SaveBigFilePart {
+                    file_id,
+                    file_part: part_index,
+                    file_total_parts: total_parts,
+                    bytes: bytes.clone(),
+                })
+                .await
+        } else {
+            runtime
+                .client
+                .invoke(&tl::functions::upload::SaveFilePart {
+                    file_id,
+                    file_part: part_index,
+                    bytes: bytes.clone(),
+                })
+                .await
+        };
+
+        match rpc_res {
+            Ok(true) => return Ok(hit_throttle),
+            Ok(false) => {
+                hit_throttle = true;
+                if attempt + 1 >= MAX_PART_RETRIES {
+                    return Err(format!("Telegram rejected upload part {part_index}."));
+                }
+                tokio::time::sleep(Duration::from_millis(500 * (attempt as u64 + 1))).await;
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                if let Some(secs) = parse_flood_wait_error(&err).or_else(|| parse_flood_wait_message(&msg)) {
+                    hit_throttle = true;
+                    cooldown.record_flood_wait(clamp_flood_wait(secs));
+                    if attempt + 1 >= MAX_PART_RETRIES {
+                        return Err(format!("FLOOD_WAIT_{secs} exhausted retries on part {part_index}."));
+                    }
+                    continue;
+                }
+                if is_hard_error(&msg) || !is_transport_retry_error(&msg) {
+                    return Err(format!("Upload part {part_index} failed: {msg}"));
+                }
+                hit_throttle = true;
+                if attempt + 1 >= MAX_PART_RETRIES {
+                    return Err(format!("Upload part {part_index} failed after retries: {msg}"));
+                }
+                let backoff_ms = (500u64 << attempt.min(4)).min(8_000);
+                let mut rx_clone = cancel_rx.clone();
+                tokio::select! {
+                    biased;
+                    _ = rx_clone.changed() => return Err("Upload cancelled.".to_string()),
+                    _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                }
+            }
+        }
+    }
+    Err(format!("Upload part {part_index} exhausted retries."))
+}
+
+/// Streams a local file to Telegram using bounded adaptive concurrency, optional
+/// `TDE1` encryption, streaming SHA-256, and atomic checkpoint resume.
+pub async fn upload_file_native(
+    app: &AppHandle,
+    runtime: Arc<MtprotoRuntime>,
+    req: NativeUploadRequest,
+) -> Result<NativeUploadResult, String> {
+    let local_path = normalize_local_file_path(&req.file_path)?;
+    let plain_size = std::fs::metadata(&local_path)
+        .map_err(|e| format!("Cannot stat {}: {e}", local_path.display()))?
+        .len();
+    if plain_size == 0 {
+        return Err("Cannot upload an empty file.".to_string());
+    }
+
+    let e2ee_key = decode_optional_key(req.e2ee_key_b64.as_deref())?;
+    let encrypted = e2ee_key.is_some();
+    let max_plain_seg = if req.is_premium {
+        SAFE_PREMIUM_SEGMENT_BYTES
+    } else {
+        SAFE_FREE_SEGMENT_BYTES
+    };
+    let target_concurrency = req
+        .concurrency
+        .unwrap_or(DEFAULT_BIG_PART_CONCURRENCY)
+        .clamp(1, DEFAULT_BIG_PART_CONCURRENCY);
+
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    {
+        let mut map = active_uploads()
+            .lock()
+            .map_err(|_| "active uploads lock poisoned".to_string())?;
+        map.insert(req.transfer_id.clone(), cancel_tx);
+    }
+    let _guard = ActiveUploadGuard {
+        id: req.transfer_id.clone(),
+    };
+
+    let cp_path = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join(CHECKPOINTS_FILE_NAME);
+    let cp_store = CheckpointStore::new(cp_path);
+    let cp_key = build_checkpoint_key(
+        &req.channel.channel_id.to_string(),
+        &req.folder_path,
+        &req.file_name,
+        plain_size,
+        req.source_key.as_deref(),
+    );
+    let existing_cp = cp_store.load(&cp_key, now_unix_ms()).filter(|cp| {
+        cp.encrypted == encrypted
+            && cp.max_plain_segment_bytes.unwrap_or(max_plain_seg) == max_plain_seg
+    });
+
+    let segments = plan_file_segments(plain_size, max_plain_seg);
+    let total_segments = segments.len() as u32;
+    let cooldown = Arc::new(CooldownGate::new());
+
+    let mut completed_segments: Vec<TeleFileSegmentRecord> = existing_cp
+        .as_ref()
+        .map(|cp| cp.completed_segments.clone())
+        .unwrap_or_default();
+    let mut sha256_hasher = Sha256::new();
+    let mut file_salt_b64: Option<String> = existing_cp
+        .as_ref()
+        .and_then(|cp| cp.file_salt_b64.clone());
+
+    let mut global_plain_sent = 0u64;
+    let mut current_concurrency = target_concurrency;
+    let mut clean_acks = 0usize;
+
+    let input_peer = tl::enums::InputPeer::Channel(tl::types::InputPeerChannel {
+        channel_id: req.channel.channel_id,
+        access_hash: req.channel.access_hash,
+    });
+
+    for seg in &segments {
+        // Compute streaming SHA-256 across every segment (including already-completed ones)
+        // without re-uploading completed segments.
+        if let Some(done) = completed_segments.iter().find(|s| s.index == seg.index) {
+            let path_clone = local_path.clone();
+            let offset = seg.offset;
+            let size = seg.size;
+            let digest_state = tauri::async_runtime::spawn_blocking(move || {
+                let mut f = File::open(&path_clone)
+                    .map_err(|e| format!("Failed opening {}: {e}", path_clone.display()))?;
+                f.seek(SeekFrom::Start(offset))
+                    .map_err(|e| format!("Seek failed: {e}"))?;
+                let mut buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+                let mut left = size;
+                while left > 0 {
+                    let want = (left as usize).min(buf.len());
+                    let n = f
+                        .read(&mut buf[..want])
+                        .map_err(|e| format!("Read failed: {e}"))?;
+                    if n == 0 {
+                        return Err("Unexpected EOF while hashing resumed segment.".to_string());
+                    }
+                    sha256_hasher.update(&buf[..n]);
+                    left -= n as u64;
+                }
+                Ok::<Sha256, String>(sha256_hasher)
+            })
+            .await
+            .map_err(|e| format!("hash task join error: {e}"))??;
+            sha256_hasher = digest_state;
+            global_plain_sent = global_plain_sent.saturating_add(done.size);
+            continue;
+        }
+
+        let wire_size = if encrypted {
+            encrypted_size_for_plain_size(seg.size, E2EE_DEFAULT_BLOCK_SIZE)
+        } else {
+            seg.size
+        };
+        let total_parts = wire_size.div_ceil(UPLOAD_CHUNK_SIZE as u64) as i32;
+        let is_big = wire_size > BIG_FILE_THRESHOLD_BYTES;
+
+        let resume_cp = existing_cp
+            .as_ref()
+            .filter(|cp| cp.segment_index == seg.index && cp.total_parts == total_parts);
+
+        let file_id = resume_cp
+            .and_then(|cp| cp.file_id_str.parse::<i64>().ok())
+            .unwrap_or(random_i64()?);
+        let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0).max(0);
+
+        let mut encryptor = if let Some(key) = e2ee_key.as_ref() {
+            let salt = resume_cp
+                .and_then(|cp| cp.file_salt_b64.as_deref())
+                .and_then(decode_salt_b64)
+                .unwrap_or(random_salt()?);
+            file_salt_b64 = Some(encode_base64_small(&salt));
+            Some(Tde1StreamEncryptor::new(key, E2EE_DEFAULT_BLOCK_SIZE, salt)?)
+        } else {
+            None
+        };
+
+        let mut md5_hasher = if !is_big {
+            Some(md5::Context::new())
+        } else {
+            None
+        };
+
+        let mut acked_parts: BTreeSet<i32> = (0..resume_completed_parts).collect();
+        let mut last_persisted_prefix = resume_completed_parts;
+        let mut part_buf: Vec<u8> = Vec::with_capacity(UPLOAD_CHUNK_SIZE * 2);
+        if let Some(enc) = encryptor.as_ref() {
+            part_buf.extend_from_slice(&enc.header);
+        }
+
+        let mut f = File::open(&local_path)
+            .map_err(|e| format!("Failed opening {}: {e}", local_path.display()))?;
+        f.seek(SeekFrom::Start(seg.offset))
+            .map_err(|e| format!("Seek failed: {e}"))?;
+
+        let sem = Arc::new(Semaphore::new(current_concurrency));
+        let mut in_flight: JoinSet<Result<(i32, usize, bool), String>> = JoinSet::new();
+        let mut next_part_index = 0i32;
+        let mut plain_left = seg.size;
+        let mut read_buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+        let mut seg_wire_sent = (resume_completed_parts as u64) * (UPLOAD_CHUNK_SIZE as u64);
+
+        let mut drain_one = |joined: Result<Result<(i32, usize, bool), String>, tokio::task::JoinError>,
+                             curr_conc: &mut usize,
+                             clean_count: &mut usize|
+         -> Result<(), String> {
+            let (part_idx, part_len, hit_throttle) = joined
+                .map_err(|e| format!("Upload worker panic: {e}"))??;
+            acked_parts.insert(part_idx);
+            seg_wire_sent = seg_wire_sent.saturating_add(part_len as u64);
+            if hit_throttle {
+                *curr_conc = next_concurrency_after_flood(*curr_conc);
+                *clean_count = 0;
+            } else {
+                let (next_c, next_clean) = next_concurrency_after_clean_ack(
+                    *curr_conc,
+                    target_concurrency,
+                    *clean_count,
+                );
+                *curr_conc = next_c;
+                *clean_count = next_clean;
+            }
+
+            let prefix = contiguous_prefix_from_acked(&acked_parts);
+            if prefix > last_persisted_prefix {
+                last_persisted_prefix = prefix;
+                let _ = cp_store.save(
+                    UploadCheckpoint {
+                        key: cp_key.clone(),
+                        segment_index: seg.index,
+                        file_id_str: file_id.to_string(),
+                        total_parts,
+                        completed_parts: prefix,
+                        file_salt_b64: file_salt_b64.clone(),
+                        completed_segments: completed_segments.clone(),
+                        max_plain_segment_bytes: Some(max_plain_seg),
+                        encrypted,
+                        updated_at: now_unix_ms(),
+                    },
+                    now_unix_ms(),
+                );
+            }
+
+            let _ = app.emit(
+                "mtproto-upload-progress",
+                NativeUploadProgress {
+                    transfer_id: req.transfer_id.clone(),
+                    bytes_sent: global_plain_sent.saturating_add(seg_wire_sent.min(seg.size)),
+                    total_bytes: plain_size,
+                    segment_index: seg.index,
+                    total_segments,
+                    concurrency: *curr_conc,
+                },
+            );
+            Ok(())
+        };
+
+        while plain_left > 0 || !part_buf.is_empty() {
+            if plain_left > 0 && part_buf.len() < UPLOAD_CHUNK_SIZE {
+                let want = (plain_left as usize).min(UPLOAD_CHUNK_SIZE);
+                let n = f
+                    .read(&mut read_buf[..want])
+                    .map_err(|e| format!("Read failed: {e}"))?;
+                if n == 0 {
+                    return Err("Unexpected EOF while reading upload file.".to_string());
+                }
+                plain_left -= n as u64;
+                sha256_hasher.update(&read_buf[..n]);
+                if let Some(enc) = encryptor.as_mut() {
+                    let frame = enc.encrypt_block(&read_buf[..n])?;
+                    part_buf.extend_from_slice(&frame);
+                } else {
+                    part_buf.extend_from_slice(&read_buf[..n]);
+                }
+            }
+
+            let flush_ready = part_buf.len() >= UPLOAD_CHUNK_SIZE || (plain_left == 0 && !part_buf.is_empty());
+            if !flush_ready {
+                continue;
+            }
+            let take = part_buf.len().min(UPLOAD_CHUNK_SIZE);
+            let part_bytes: Vec<u8> = part_buf.drain(..take).collect();
+            if let Some(md5) = md5_hasher.as_mut() {
+                md5.consume(&part_bytes);
+            }
+
+            let part_idx = next_part_index;
+            next_part_index += 1;
+            if part_idx < resume_completed_parts {
+                continue;
+            }
+
+            while in_flight.len() >= current_concurrency {
+                if let Some(joined) = in_flight.join_next().await {
+                    drain_one(joined, &mut current_concurrency, &mut clean_acks)?;
+                }
+            }
+
+            let permit = sem
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| "Upload semaphore closed.".to_string())?;
+            let rt_clone = Arc::clone(&runtime);
+            let cd_clone = Arc::clone(&cooldown);
+            let cancel_clone = cancel_rx.clone();
+            let part_len = part_bytes.len();
+            in_flight.spawn(async move {
+                let _p = permit;
+                let throttled = upload_part_with_retry(
+                    &rt_clone,
+                    &cd_clone,
+                    &cancel_clone,
+                    is_big,
+                    file_id,
+                    part_idx,
+                    total_parts,
+                    part_bytes,
+                )
+                .await?;
+                Ok((part_idx, part_len, throttled))
+            });
+        }
+
+        while let Some(joined) = in_flight.join_next().await {
+            drain_one(joined, &mut current_concurrency, &mut clean_acks)?;
+        }
+
+        let input_file = if is_big {
+            tl::enums::InputFile::Big(tl::types::InputFileBig {
+                id: file_id,
+                parts: total_parts,
+                name: req.file_name.clone(),
+            })
+        } else {
+            let md5_checksum = md5_hasher
+                .map(|m| format!("{:x}", m.finalize()))
+                .unwrap_or_default();
+            tl::enums::InputFile::File(tl::types::InputFile {
+                id: file_id,
+                parts: total_parts,
+                name: req.file_name.clone(),
+                md5_checksum,
+            })
+        };
+
+        let random_id = random_i64()?;
+        let media = tl::enums::InputMedia::UploadedDocument(tl::types::InputMediaUploadedDocument {
+            nosound_video: false,
+            force_file: true,
+            spoiler: false,
+            file: input_file,
+            thumb: None,
+            mime_type: req.mime_type.clone(),
+            attributes: vec![tl::enums::DocumentAttribute::Filename(
+                tl::types::DocumentAttributeFilename {
+                    file_name: req.file_name.clone(),
+                },
+            )],
+            stickers: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        });
+
+        let updates = runtime
+            .client
+            .invoke(&tl::functions::messages::SendMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer: input_peer.clone(),
+                reply_to: None,
+                media,
+                message: req.caption.clone(),
+                random_id,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| format!("messages.SendMedia failed: {e}"))?;
+
+        let msg_id = extract_sent_message_id(&updates, random_id)
+            .ok_or_else(|| "messages.SendMedia response did not include a message id.".to_string())?;
+
+        completed_segments.push(TeleFileSegmentRecord {
+            message_id: msg_id,
+            size: seg.size,
+            index: seg.index,
+        });
+        global_plain_sent = global_plain_sent.saturating_add(seg.size);
+
+        let _ = cp_store.save(
+            UploadCheckpoint {
+                key: cp_key.clone(),
+                segment_index: seg.index + 1,
+                file_id_str: String::new(),
+                total_parts: 0,
+                completed_parts: 0,
+                file_salt_b64: file_salt_b64.clone(),
+                completed_segments: completed_segments.clone(),
+                max_plain_segment_bytes: Some(max_plain_seg),
+                encrypted,
+                updated_at: now_unix_ms(),
+            },
+            now_unix_ms(),
+        );
+    }
+
+    let _ = cp_store.clear(&cp_key);
+    let plain_sha256_hex = to_hex_lower(&sha256_hasher.finalize());
+
+    Ok(NativeUploadResult {
+        segments: completed_segments,
+        plain_size,
+        plain_sha256_hex,
+        encrypted,
+        file_salt_b64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plans_single_and_multi_segments_accurately() {
+        assert!(plan_file_segments(0, 100).is_empty());
+        assert_eq!(
+            plan_file_segments(50, 100),
+            vec![PlannedSegment {
+                index: 0,
+                offset: 0,
+                size: 50,
+            }]
+        );
+        assert_eq!(
+            plan_file_segments(250, 100),
+            vec![
+                PlannedSegment {
+                    index: 0,
+                    offset: 0,
+                    size: 100,
+                },
+                PlannedSegment {
+                    index: 1,
+                    offset: 100,
+                    size: 100,
+                },
+                PlannedSegment {
+                    index: 2,
+                    offset: 200,
+                    size: 50,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn computes_md5_and_encrypted_part_count_parity() {
+        let mut ctx = md5::Context::new();
+        ctx.consume(b"abc");
+        assert_eq!(
+            format!("{:x}", ctx.finalize()),
+            "900150983cd24fb0d6963f7d28e17f72"
+        );
+        // 1 MiB plain encrypted with 512 KiB blocks -> 32 + 2*(4+16) + 1 MiB
+        let wire = encrypted_size_for_plain_size(1024 * 1024, E2EE_DEFAULT_BLOCK_SIZE);
+        assert_eq!(wire, 32 + 40 + 1024 * 1024);
+        let parts = wire.div_ceil(UPLOAD_CHUNK_SIZE as u64);
+        assert_eq!(parts, 3);
+    }
+
+    #[test]
+    fn extracts_message_id_from_updates_short_and_channel_update() {
+        let short = tl::enums::Updates::UpdateShortSentMessage(
+            tl::types::UpdateShortSentMessage {
+                out: true,
+                id: 777,
+                pts: 1,
+                pts_count: 1,
+                date: 100,
+                media: None,
+                entities: None,
+                ttl_period: None,
+            },
+        );
+        assert_eq!(extract_sent_message_id(&short, 123), Some(777));
+
+        let combined = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![tl::enums::Update::MessageId(tl::types::UpdateMessageId {
+                id: 888,
+                random_id: 42,
+            })],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 100,
+            seq: 1,
+        });
+        assert_eq!(extract_sent_message_id(&combined, 42), Some(888));
+    }
+}

@@ -2866,6 +2866,14 @@ pub fn run() {
             mtproto::mtproto_zip_download,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_register_native_stream,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_upload_file,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_upload_cancel,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_gzip_compress,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_gzip_decompress,
             hash_file,
             write_file_binary,
             write_file_chunk,
@@ -2947,6 +2955,8 @@ pub fn run() {
                     clear_open_file_handles();
                     zip_writer::abort_all();
                     search::clear();
+                    #[cfg(feature = "native-mtproto")]
+                    mtproto::upload::cancel_all_uploads();
                     #[cfg(feature = "native-mtproto")]
                     mtproto::runtime::shutdown_shared_sync();
                 }
