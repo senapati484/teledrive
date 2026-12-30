@@ -106,7 +106,7 @@ export function BackupProgressOverlay() {
 
   const sublabel = (() => {
     if (isActive) {
-      if (state.phase === "saving" && catalogRetrying) {
+      if (catalogRetrying && (state.phase === "saving" || !transfer)) {
         return t("backup.catalogRetry", { remaining: formatRemaining(catalogRetrySec * 1000) });
       }
       // Retry state takes priority over the current-file label — when a

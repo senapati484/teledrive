@@ -38,14 +38,14 @@ const channelStats = new Map<string, ChannelStats>();
 
 /**
  * Throttle parameters for automatic background checkpoints during backup:
- * Minimum interval between automatic checkpoints (30 seconds).
+ * Minimum interval between automatic checkpoints (60 seconds).
  */
-export const BACKUP_CHECKPOINT_INTERVAL_MS = 30_000;
+export const BACKUP_CHECKPOINT_INTERVAL_MS = 60_000;
 
 /**
  * Minimum number of files uploaded before triggering an automatic checkpoint.
  */
-export const BACKUP_CHECKPOINT_MIN_FILES = 20;
+export const BACKUP_CHECKPOINT_MIN_FILES = 50;
 
 /**
  * Quiet debounce window for scheduled flushes (3 seconds).

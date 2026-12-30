@@ -860,16 +860,12 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       });
 
       const queueRateLimited = Boolean(isChannelQueueRateLimited?.(channelId));
-      // Flush the Telegram index periodically mid-run so an Android background
-      // kill or low-memory stop never leaves dozens of uploaded files invisible.
-      if (
-        !queueRateLimited &&
-        filesUploaded > 0 &&
-        filesUploaded % 5 === 0 &&
-        i < totalToUpload - 1
-      ) {
-        await flushBackupIndexSave(channelId).catch(() => {});
-      }
+      // Do NOT call flushBackupIndexSave() every 5 files mid-run: on multi-chunk
+      // libraries (20+ index chunks), synchronous structural commits trigger
+      // Telegram FLOOD_WAIT (200-300s) on messages.SendMessage and stall the loop.
+      // Every uploaded file is already persisted locally via appendManifestEntry,
+      // and queueBackupIndexSave() handles coalesced periodic checkpoints while
+      // the final flushBackupIndexSave() commits once at the end of the run.
       if (queueRateLimited && i < totalToUpload - 1) {
         // Telegram rate limit active on the index queue; give it a breather to cool down
         await interruptibleSleep(Math.min(BACKUP_BREATHER_MS * 2, 5_000), opts.signal);
