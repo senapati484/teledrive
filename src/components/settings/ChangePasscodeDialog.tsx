@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { KeyRound, Loader2 } from "lucide-react";
+import { CircleNotch as Loader2, Key as KeyRound } from "@phosphor-icons/react";
 import {
   Dialog,
   DialogContent,
@@ -103,7 +103,7 @@ export function ChangePasscodeDialog({
         <DialogHeader>
           <div className="flex items-center gap-2.5 pr-8">
             <div className="h-9 w-9 rounded-xl bg-[#E8F0FE] dark:bg-[#004A77]/40 text-primary flex items-center justify-center shrink-0">
-              <KeyRound className="h-4.5 w-4.5" />
+              <KeyRound weight="duotone" className="h-4.5 w-4.5" />
             </div>
             <DialogTitle className="pr-0">
               {hasExistingCustom
@@ -199,7 +199,7 @@ export function ChangePasscodeDialog({
               className="rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
             >
               {isSubmitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <span>{t("security.dialog.save", "Save Passcode")}</span>
               )}

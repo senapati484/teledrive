@@ -1,4 +1,10 @@
-import { Sun, Moon, Laptop, Check, Info } from "lucide-react";
+import {
+  Check,
+  Info,
+  Laptop,
+  Moon,
+  Sun,
+} from "@phosphor-icons/react";
 import { Trans, useTranslation } from "react-i18next";
 import { useUIStore } from "@/stores/uiStore";
 import { cn } from "@/lib/utils";
@@ -107,7 +113,7 @@ export default function AppearanceSection() {
                 {/* Title & selection indicator */}
                 <div className="flex items-center justify-between w-full pt-0.5">
                   <div className="flex items-center gap-2">
-                    <Icon className={cn("h-4 w-4", isSelected ? "text-primary" : "text-muted-foreground")} />
+                    <Icon weight={isSelected ? "fill" : "duotone"} className={cn("h-4 w-4", isSelected ? "text-primary" : "text-muted-foreground")} />
                     <span className={cn("text-xs font-semibold", isSelected ? "text-accent-foreground" : "text-foreground")}>
                       {opt.label}
                     </span>
@@ -117,7 +123,7 @@ export default function AppearanceSection() {
                     "h-4 w-4 rounded-full flex items-center justify-center transition-all",
                     isSelected ? "bg-primary text-primary-foreground" : "border border-slate-300 dark:border-white/[0.1]"
                   )}>
-                    {isSelected && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                    {isSelected && <Check weight="bold" className="h-2.5 w-2.5" />}
                   </div>
                 </div>
 
@@ -132,7 +138,7 @@ export default function AppearanceSection() {
 
       {/* Info Callout */}
       <div className="p-4 rounded-2xl bg-muted/60 border border-border/70 text-xs text-muted-foreground leading-relaxed flex items-start gap-3">
-        <Info className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
+        <Info weight="duotone" className="h-4.5 w-4.5 text-primary shrink-0 mt-0.5" />
         <p><Trans t={t} i18nKey="appearance.callout" components={{ strong: <strong /> }} /></p>
       </div>
     </div>

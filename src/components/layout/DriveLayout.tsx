@@ -22,6 +22,7 @@ import {
   Sun,
   Trash,
   Warning,
+  WifiSlash,
   type IconWeight,
 } from "@phosphor-icons/react";
 import { DriveSidebar } from "./DriveSidebar";
@@ -1121,9 +1122,7 @@ export default function DriveLayout() {
       {/* Offline banner */}
       {!isOnline && (
         <div className="bg-amber-500 text-white text-xs font-semibold py-1.5 px-4 flex items-center justify-center gap-2 select-none animate-fade-in shrink-0">
-          <svg className="h-4 w-4 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 5.636a9 9 0 010 12.728m0 0l-2.829-2.829m2.829 2.829L21 21M15.536 8.464a5 5 0 010 7.072m0 0l-2.829-2.829m-4.243 2.829a4.978 4.978 0 01-1.414-3.536 4.978 4.978 0 011.414-3.536m0 0L8.464 8.464" />
-          </svg>
+          <WifiSlash weight="duotone" className="h-4 w-4 animate-pulse" />
           <span>{t("offlineBanner")}</span>
         </div>
       )}

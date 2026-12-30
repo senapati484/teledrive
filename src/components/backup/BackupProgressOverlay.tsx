@@ -21,14 +21,14 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  CheckCircle as CheckCircle2,
+  CircleNotch as Loader2,
   Cloud,
-  CheckCircle2,
-  XCircle,
-  Loader2,
+  Warning as AlertTriangle,
+  WarningCircle as AlertCircle,
   X,
-  AlertCircle,
-  AlertTriangle,
-} from "lucide-react";
+  XCircle,
+} from "@phosphor-icons/react";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
 import { useFileStore } from "@/stores/fileStore";
 import { useTransferStore } from "@/stores/transferStore";
@@ -199,18 +199,18 @@ export function BackupProgressOverlay() {
           <div className={cn("shrink-0", iconColor)}>
             {isActive ? (
               state.status === "walking" ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
+                <Loader2 weight="bold" className="h-5 w-5 animate-spin" />
               ) : (
-                <Cloud className="h-5 w-5 animate-pulse" />
+                <Cloud weight="duotone" className="h-5 w-5 animate-pulse" />
               )
             ) : isPartial ? (
-              <AlertTriangle className="h-5 w-5" />
+              <AlertTriangle weight="duotone" className="h-5 w-5" />
             ) : state.status === "done" ? (
-              <CheckCircle2 className="h-5 w-5" />
+              <CheckCircle2 weight="duotone" className="h-5 w-5" />
             ) : state.status === "cancelled" ? (
-              <XCircle className="h-5 w-5" />
+              <XCircle weight="duotone" className="h-5 w-5" />
             ) : (
-              <AlertCircle className="h-5 w-5" />
+              <AlertCircle weight="duotone" className="h-5 w-5" />
             )}
           </div>
           <div className="flex-1 min-w-0">
@@ -245,7 +245,7 @@ export function BackupProgressOverlay() {
             className="relative h-9 w-9 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-1 sm:before:hidden rounded-full hover:bg-[#F0F4F9] dark:hover:bg-white/[0.08] flex items-center justify-center text-[#444746] dark:text-[#C4C7C5] hover:text-[#1F1F1F] dark:hover:text-[#E3E3E3] shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
             aria-label={t("backup.dismiss")}
           >
-            <X className="h-4 w-4" />
+            <X weight="bold" className="h-4 w-4" />
           </button>
         </div>
 

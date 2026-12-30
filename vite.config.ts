@@ -73,7 +73,6 @@ export default defineConfig(async () => ({
         "i18next",
         "react-i18next",
         "i18next-browser-languagedetector",
-        "lucide-react",
         "sonner",
         "radix-ui",
         "next-themes",

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { logger } from "@/lib/logger";
 import { useTranslation } from "react-i18next";
-import { Loader2, RotateCcw, TriangleAlert } from "lucide-react";
+import { ArrowCounterClockwise as RotateCcw, CircleNotch as Loader2, Warning as TriangleAlert } from "@phosphor-icons/react";
 import {
   Dialog,
   DialogContent,
@@ -196,7 +196,7 @@ export default function RecoveryDialog() {
         </DialogHeader>
 
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-200">
-          <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />
+          <TriangleAlert weight="duotone" className="h-4 w-4 shrink-0 mt-0.5" />
           <span>{t("storage.recovery.warning")}</span>
         </div>
 
@@ -207,7 +207,7 @@ export default function RecoveryDialog() {
             className="flex flex-col items-center justify-center gap-2 py-10 text-sm text-slate-500 dark:text-slate-400"
           >
             <span className="flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 weight="bold" className="h-4 w-4 animate-spin" />
               {t("storage.recovery.scanning")}
             </span>
             <span className="max-w-md text-center text-xs">
@@ -387,9 +387,9 @@ export default function RecoveryDialog() {
             className="gap-2 rounded-lg h-9 px-4 bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] text-xs font-semibold shadow-xs cursor-pointer border-0 disabled:opacity-45"
           >
             {restoring ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 weight="bold" className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <RotateCcw className="h-3.5 w-3.5" />
+              <RotateCcw weight="bold" className="h-3.5 w-3.5" />
             )}
             {restoring
               ? t("storage.recovery.restoring")

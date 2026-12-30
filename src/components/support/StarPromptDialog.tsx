@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { Star, X } from "lucide-react";
+import { Star, X } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { runtimeOpenUrl } from "@/lib/runtime/bridge";
 
@@ -107,13 +107,13 @@ export default function StarPromptDialog() {
           aria-label="Close"
           className="absolute top-3.5 right-3.5 z-20 h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
         >
-          <X className="h-4 w-4" />
+          <X weight="bold" className="h-4 w-4" />
         </button>
 
         {/* ── Header ── */}
         <div className="relative flex flex-col items-center gap-2.5 pt-6 pb-4 px-5 sm:pt-7 sm:pb-4 sm:px-6 bg-gradient-to-b from-blue-500/[0.06] via-transparent to-transparent shrink-0">
           <div className="h-11 w-11 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-500 dark:text-amber-400 flex items-center justify-center shadow-xs shrink-0">
-            <Star className="h-5 w-5 fill-current" />
+            <Star weight="fill" className="h-5 w-5" />
           </div>
           <DialogTitle className="text-base font-bold text-center text-slate-900 dark:text-white">
             {t("starPrompt.title")}
@@ -129,7 +129,7 @@ export default function StarPromptDialog() {
             onClick={handleStar}
             className="w-full h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-all cursor-pointer border-0"
           >
-            <Star className="h-3.5 w-3.5 mr-1.5 fill-current text-amber-300 dark:text-[#003258]" />
+            <Star weight="fill" className="h-3.5 w-3.5 mr-1.5 text-amber-300 dark:text-[#003258]" />
             {t("starPrompt.starButton")}
           </Button>
 

@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  ArrowsClockwise as FolderSync,
+  CursorClick as MousePointerClick,
+  DeviceMobile as Smartphone,
   Eye,
-  FileCode2,
-  FolderSync,
+  FileCode as FileCode2,
   Globe,
-  Layers,
-  MousePointerClick,
+  Lightning as Zap,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
+  Sparkle as Sparkles,
+  Stack as Layers,
   Star,
   X,
-  Zap,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { APP_VERSION } from "@/lib/telegram/config";
 import { runtimeGetVersion, runtimeOpenUrl } from "@/lib/runtime/bridge";
@@ -155,7 +155,7 @@ export default function WhatsNewDialog() {
           <div className="relative flex items-start justify-between gap-3">
             <div className="flex items-start gap-3 min-w-0 flex-1">
               <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-[#0B57D0] via-[#1a73e8] to-sky-400 flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 mt-0.5">
-                <Sparkles className="h-5 w-5 text-white stroke-[2]" />
+                <Sparkles weight="duotone" className="h-5 w-5 text-white" />
               </div>
               <div className="space-y-0.5 min-w-0 flex-1">
                 <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -180,7 +180,7 @@ export default function WhatsNewDialog() {
               aria-label="Close"
               className="h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 -mr-1 -mt-0.5"
             >
-              <X className="h-4 w-4" />
+              <X weight="bold" className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -199,7 +199,7 @@ export default function WhatsNewDialog() {
                 <div
                   className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-105 shadow-2xs ${conf.containerClass}`}
                 >
-                  <Icon className="h-4.5 w-4.5 stroke-[2]" />
+                  <Icon weight="duotone" className="h-4.5 w-4.5" />
                 </div>
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="text-[13px] sm:text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 leading-snug tracking-[-0.01em]">
@@ -224,7 +224,7 @@ export default function WhatsNewDialog() {
               onClick={handleStar}
               className="w-full sm:flex-1 h-9.5 px-4 flex items-center justify-center gap-2 rounded-lg border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-all cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
             >
-              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0" />
+              <Star weight="fill" className="h-3.5 w-3.5 text-amber-500 shrink-0" />
               <span className="truncate">{starButtonText || "Star on GitHub"}</span>
             </button>
           )}

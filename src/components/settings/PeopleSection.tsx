@@ -2,18 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   BatteryCharging,
-  HardDrive,
-  Loader2,
-  Merge,
-  Pencil,
-  ScanFace,
+  Check,
+  CircleNotch as Loader2,
+  GitMerge as Merge,
+  HardDrives as HardDrive,
+  PencilSimple as Pencil,
+  ScanSmiley as ScanFace,
   ShieldCheck,
   Square,
-  Trash2,
-  Users,
-  Check,
+  Trash as Trash2,
+  UsersThree as Users,
   X,
-} from "lucide-react";
+} from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -197,7 +197,7 @@ export default function PeopleSection() {
 
       {/* Zero-bloat privacy & footprint card */}
       <div className="p-5 bg-muted/60 border border-border/70 rounded-2xl flex items-start gap-3.5 text-xs text-muted-foreground">
-        <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+        <ShieldCheck weight="duotone" className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
         <div className="space-y-1 leading-relaxed">
           <p className="font-semibold text-foreground">
             {t("people.privacyTitle")}
@@ -237,7 +237,7 @@ export default function PeopleSection() {
 
         <div className="flex items-center justify-between gap-3 pt-1">
           <div className="flex items-start gap-2.5">
-            <HardDrive className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            <HardDrive weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
             <div className="text-xs">
               <p className="font-medium text-foreground">
                 {t("people.engineLabel")}
@@ -261,7 +261,7 @@ export default function PeopleSection() {
 
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            <BatteryCharging className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            <BatteryCharging weight="duotone" className="h-4 w-4 text-primary shrink-0 mt-0.5" />
             <div className="text-xs">
               <p id="people-charging-label" className="font-medium text-foreground">
                 {t("people.chargingOnly")}
@@ -310,7 +310,7 @@ export default function PeopleSection() {
                   onClick={() => scanAbortRef.current?.abort()}
                   className="rounded-full text-xs h-9 px-3.5 cursor-pointer"
                 >
-                  <Square className="h-3 w-3 mr-1.5" />
+                  <Square weight="duotone" className="h-3 w-3 mr-1.5" />
                   {t("people.stopScan", "Stop")}
                 </Button>
               ) : (
@@ -320,7 +320,7 @@ export default function PeopleSection() {
                   onClick={() => void handleScanExistingPhotos()}
                   className="rounded-full text-xs h-9 px-3.5 bg-[#0B57D0] hover:bg-[#0842A0] text-white cursor-pointer"
                 >
-                  <ScanFace className="h-3.5 w-3.5 mr-1.5" />
+                  <ScanFace weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
                   {t("people.scanPhotos", "Scan photos")}
                 </Button>
               )}
@@ -331,7 +331,7 @@ export default function PeopleSection() {
                 onClick={() => void handleClear()}
                 className="rounded-full text-xs h-9 px-3.5 text-rose-600 dark:text-rose-400 border-rose-200 dark:border-rose-900/50 hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0 cursor-pointer"
               >
-                <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+                <Trash2 weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
                 {t("people.clearIndex")}
               </Button>
             </div>
@@ -340,7 +340,7 @@ export default function PeopleSection() {
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
-                  {scanning && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {scanning && <Loader2 weight="bold" className="h-3 w-3 animate-spin" />}
                   {scanProgress
                     ? `${scanProgress.scanned}/${scanProgress.total} scanned · ${scanProgress.facesFound} face(s)`
                     : "Fetching thumbnails locally…"}
@@ -362,7 +362,7 @@ export default function PeopleSection() {
       {/* People clusters */}
       <div className="p-4 sm:p-6 bg-card border border-border rounded-2xl space-y-4 shadow-xs">
         <div className="flex items-center gap-2">
-          <Users className="h-4 w-4 text-primary" />
+          <Users weight="duotone" className="h-4 w-4 text-primary" />
           <h4 className="text-sm font-semibold text-foreground">
             {t("people.clustersTitle")}
           </h4>
@@ -388,7 +388,7 @@ export default function PeopleSection() {
                     />
                   ) : (
                     <div className="h-10 w-10 rounded-full bg-[#C2E7FF]/60 dark:bg-[#004A77]/40 flex items-center justify-center shrink-0">
-                      <Users className="h-4 w-4 text-primary" />
+                      <Users weight="duotone" className="h-4 w-4 text-primary" />
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
@@ -404,10 +404,10 @@ export default function PeopleSection() {
                           }}
                         />
                         <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={t("people.saveName", "Save name")} onClick={() => void handleSaveRename(cluster.id)}>
-                          <Check className="h-3.5 w-3.5" />
+                          <Check weight="bold" className="h-3.5 w-3.5" />
                         </Button>
                         <Button size="icon" variant="ghost" className="h-8 w-8" aria-label={t("people.cancelRename", "Cancel rename")} onClick={() => setEditingId(null)}>
-                          <X className="h-3.5 w-3.5" />
+                          <X weight="bold" className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     ) : (
@@ -436,7 +436,7 @@ export default function PeopleSection() {
                         }}
                         aria-label={t("people.rename")}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil weight="duotone" className="h-3.5 w-3.5" />
                       </Button>
                       {mergeSourceId && !isMergeSource ? (
                         <Button
@@ -455,7 +455,7 @@ export default function PeopleSection() {
                           onClick={() => setMergeSourceId(isMergeSource ? null : cluster.id)}
                           aria-label={t("people.merge")}
                         >
-                          <Merge className="h-3.5 w-3.5" />
+                          <Merge weight="duotone" className="h-3.5 w-3.5" />
                         </Button>
                       )}
                     </div>
