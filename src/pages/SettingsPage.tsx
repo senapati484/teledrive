@@ -277,7 +277,7 @@ export default function SettingsPage() {
   return (
     <div className="flex flex-col h-[100dvh] min-h-[100dvh] overflow-hidden bg-background text-foreground select-none">
       {/* Topbar Settings Header */}
-      <header className="flex items-center gap-3 px-4 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pl-[max(1rem,var(--safe-area-left,0px))] pr-[max(1rem,var(--safe-area-right,0px))] shrink-0 bg-background border-b md:border-b-0 border-border/60">
+      <header className="flex items-center gap-3 h-[calc(3.5rem+var(--safe-area-top,0px))] md:h-[calc(4rem+var(--safe-area-top,0px))] pt-[var(--safe-area-top,0px)] pl-[max(0.75rem,var(--safe-area-left,0px))] pr-[max(0.75rem,var(--safe-area-right,0px))] md:pl-[max(1rem,var(--safe-area-left,0px))] md:pr-[max(1rem,var(--safe-area-right,0px))] shrink-0 bg-background border-b md:border-b-0 border-border/60">
         <Button
           variant="ghost"
           size="icon"

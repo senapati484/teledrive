@@ -42,7 +42,7 @@ export function MobileBottomNav({ action }: MobileBottomNavProps) {
         aria-hidden="true"
         className="fixed inset-x-0 bottom-0 h-[calc(var(--mobile-dock-clearance)+28px)] bg-gradient-to-t from-background via-background/70 to-transparent pointer-events-none z-30"
       />
-      <div className="fixed bottom-[var(--mobile-dock-offset)] left-0 right-0 z-40 pl-[max(0.75rem,var(--safe-area-left,0px))] pr-[max(0.75rem,var(--safe-area-right,0px))] flex items-center justify-center gap-2.5 pointer-events-none select-none">
+      <div className="fixed bottom-[var(--mobile-dock-offset)] left-0 right-0 z-40 pl-[max(0.75rem,var(--safe-area-left,0px))] pr-[max(0.75rem,var(--safe-area-right,0px))] sm:pl-[max(1rem,var(--safe-area-left,0px))] sm:pr-[max(1rem,var(--safe-area-right,0px))] flex items-center justify-center gap-2.5 pointer-events-none select-none">
         <nav
           aria-label={t("nav.mobileNavLabel", "Primary navigation")}
           className={cn(

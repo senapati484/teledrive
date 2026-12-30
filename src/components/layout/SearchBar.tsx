@@ -66,7 +66,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
     <div className="relative w-full">
       <form
         onSubmit={handleSubmit}
-        className={`relative flex items-center w-full h-10 md:h-11 transition-all duration-200 rounded-full px-3.5 md:px-4 border ${
+        className={`relative flex items-center w-full h-10 md:h-11 transition-all duration-200 rounded-full pl-3.5 md:pl-4 ${query ? "pr-[3px] md:pr-[5px]" : "pr-3.5 md:pr-4"} border ${
           isFocused
             ? "bg-white dark:bg-[#111318] border-slate-300/80 dark:border-white/[0.14] shadow-[0_1px_3px_0_rgba(60,64,67,0.28),0_4px_8px_3px_rgba(60,64,67,0.12)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.65)] ring-1 ring-[#0B57D0]/15 dark:ring-[#8ab4f8]/20"
             : "bg-[#edf2fc] hover:bg-[#e1e8f5] dark:bg-secondary dark:hover:bg-muted border-slate-200/70 dark:border-white/[0.08] shadow-xs"
@@ -99,7 +99,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
             size="icon"
             onClick={handleClear}
             aria-label={t("search.clear", "Clear search")}
-            className="relative h-10 w-10 sm:h-7 sm:w-7 before:content-[''] before:absolute before:-inset-0.5 sm:before:hidden rounded-full hover:bg-black/5 dark:hover:bg-[#1f2124] text-[#444746] hover:text-[#1f1f1f] dark:text-[#c4c7c5] dark:hover:text-[#e3e3e3] shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
+            className="relative h-8 w-8 before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden rounded-full hover:bg-black/[0.06] dark:hover:bg-white/[0.08] text-muted-foreground hover:text-foreground shrink-0 ml-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X weight="bold" className="h-4 w-4" />
           </Button>
