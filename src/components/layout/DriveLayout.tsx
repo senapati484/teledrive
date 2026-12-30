@@ -907,7 +907,7 @@ export default function DriveLayout() {
                     <button
                       type="button"
                       aria-label={t("nav.myDrive") ?? "Menu"}
-                      className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all cursor-pointer shrink-0"
+                      className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.92] transition-[transform,background-color] duration-150 cursor-pointer shrink-0"
                     >
                       <Menu className="h-5 w-5" />
                     </button>
@@ -1017,7 +1017,7 @@ export default function DriveLayout() {
                 <button
                   type="button"
                   onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-                  className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-95 transition-all cursor-pointer shrink-0"
+                  className="h-10 w-10 rounded-full flex items-center justify-center text-[#444746] dark:text-[#c4c7c5] hover:bg-black/5 dark:hover:bg-white/5 active:scale-[0.92] transition-[transform,background-color] duration-150 cursor-pointer shrink-0"
                   title={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                   aria-label={theme === "dark" ? t("header.switchToLight") : t("header.switchToDark")}
                 >
@@ -1030,7 +1030,7 @@ export default function DriveLayout() {
                   onClick={() => navigate("/settings")}
                   title={accountLabel}
                   aria-label={accountLabel}
-                  className="rounded-full shrink-0 mr-0.5 cursor-pointer active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                  className="rounded-full shrink-0 mr-0.5 cursor-pointer active:scale-[0.92] transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
                 >
                   <Avatar className="h-8.5 w-8.5 border border-border">
                     <AvatarFallback className="bg-gradient-to-tr from-[#0b57d0] to-[#1a73e8] text-white font-semibold text-[11px] select-none">
@@ -1161,22 +1161,32 @@ export default function DriveLayout() {
           <IndexLoadBanner />
           {/* Mobile FAB */}
           {isMobile && <NewActionButton isFab />}
-          {/* Pull to refresh spinner */}
+          {/* Pull to refresh spinner — GPU transform only while dragging */}
           {(pullProgress > 0 || isRefreshing) && (
             <div
-              className="absolute left-1/2 -translate-x-1/2 z-50 flex items-center justify-center bg-white dark:bg-[#141518] border border-slate-200 dark:border-white/[0.06] shadow-md rounded-full transition-all"
+              className="absolute top-3 left-1/2 z-50 flex items-center justify-center bg-card border border-border shadow-md rounded-full h-9 w-9 pointer-events-none"
               style={{
-                top: `${12 + (pullProgress / 100) * 32}px`,
-                width: "36px",
-                height: "36px",
-                opacity: pullProgress / 100,
-                transform: `translate(-50%, 0) rotate(${pullProgress * 3.6}deg)`,
+                opacity: Math.min(1, pullProgress / 70),
+                transform: `translate3d(-50%, ${Math.round((pullProgress / 100) * 32)}px, 0) rotate(${Math.round(pullProgress * 3.6)}deg)`,
+                transition:
+                  touchStartRef.current === 0 || isRefreshing
+                    ? "transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease-out"
+                    : "none",
               }}
             >
-              <Loader2 className={cn("h-4.5 w-4.5 text-brand-500", isRefreshing && "animate-spin")} />
+              <Loader2 className={cn("h-4.5 w-4.5 text-primary", isRefreshing && "animate-spin")} />
             </div>
           )}
-          <div className="animate-slide-up-fade min-h-full w-full min-w-0">
+          <div
+            key={
+              location.pathname.startsWith("/drive/folder/")
+                ? "/drive/folder"
+                : location.pathname.startsWith("/drive/backups")
+                  ? "/drive/backups"
+                  : location.pathname
+            }
+            className="animate-tab-enter min-h-full w-full min-w-0"
+          >
             <Outlet />
           </div>
         </main>
