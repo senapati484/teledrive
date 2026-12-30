@@ -256,7 +256,15 @@ function errorToResponse(
     return textResponse(507, "Telegram file-size limit exceeded");
   }
   if (upper.includes("FLOOD_WAIT")) {
-    return textResponse(503, "Telegram rate limit; retry later");
+    const match = /FLOOD_WAIT[_ ]+(\d+)|A wait of (\d+) seconds?/i.exec(message);
+    const parsedSeconds = match ? Number(match[1] ?? match[2]) : NaN;
+    const retryAfter =
+      Number.isFinite(parsedSeconds) && parsedSeconds > 0
+        ? Math.min(MAX_PUT_RETRY_AFTER_SECONDS, Math.ceil(parsedSeconds))
+        : 5;
+    return textResponse(503, "Telegram rate limit; retry later", {
+      "Retry-After": String(retryAfter),
+    });
   }
   log(`unhandled error: ${message}`);
   return textResponse(500, "Internal WebDAV bridge error");

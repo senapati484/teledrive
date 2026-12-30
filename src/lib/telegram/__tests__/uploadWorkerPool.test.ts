@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __configureUploadWorkerPoolForTests,
   acquireUploadWorkerPool,
+  recordPrimaryFloodWait,
   teardownUploadWorkerPool,
+  waitForPrimaryCooldown,
   type UploadWorkerSender,
 } from "../uploadWorkerPool";
 
@@ -286,5 +288,57 @@ describe("uploadWorkerPool (#4b)", () => {
     await expect(pending).rejects.toThrow("cancelled");
     expect(client.invoke).toHaveBeenCalledTimes(1);
     pool.release();
+  });
+
+  it("does not expire timeoutMs while waiting out a FLOOD_WAIT cooldown", async () => {
+    vi.useFakeTimers();
+    const client = {
+      invoke: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("FLOOD_WAIT_90"))
+        .mockResolvedValueOnce("ok-after-cooldown"),
+    };
+
+    const pool = await acquireUploadWorkerPool(1);
+    await expect(pool.invokePart(client, { filePart: 0 })).rejects.toThrow("FLOOD_WAIT_90");
+
+    const promise = pool.invokePart(
+      client,
+      { filePart: 1 },
+      { timeoutMs: 60_000, timeoutLabel: "SaveBigFilePart(1/2)" }
+    );
+
+    // Advance past timeoutMs (60s) while still inside the 90s cooldown: must NOT time out.
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(client.invoke).toHaveBeenCalledTimes(1);
+
+    // Advance past the remaining 20s cooldown: RPC now executes and succeeds.
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(await promise).toBe("ok-after-cooldown");
+    expect(client.invoke).toHaveBeenCalledTimes(2);
+    pool.release();
+  });
+
+  it("shares primary cooldown gate across single-socket callers", async () => {
+    vi.useFakeTimers();
+    recordPrimaryFloodWait(25);
+
+    await expect(
+      waitForPrimaryCooldown({ maxCooldownWaitMs: 5_000 })
+    ).rejects.toMatchObject({
+      name: "FloodWaitAbortError",
+      code: "FLOOD_WAIT_ABORT",
+      floodWaitSeconds: 25,
+    });
+
+    let done = false;
+    const waitPromise = waitForPrimaryCooldown().then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(24_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await waitPromise;
+    expect(done).toBe(true);
   });
 });
