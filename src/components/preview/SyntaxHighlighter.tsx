@@ -150,15 +150,8 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
         }}
       >
         {isTooLarge && (
-          <div
-            className="mb-3 text-[11px] font-bold rounded-md px-3 py-1.5 inline-block"
-            style={{
-              background: isDark ? "rgba(245,158,11,0.12)" : "#fef9c3",
-              color: isDark ? "#fbbf24" : "#92400e",
-              border: `1px solid ${isDark ? "rgba(245,158,11,0.25)" : "#fde68a"}`,
-            }}
-          >
-            ⚠ {t("syntaxHighlighter.largeFile", { count: lineCount })}
+          <div className="mb-3 inline-flex items-center gap-1.5 text-[11px] font-semibold rounded-md px-3 py-1.5 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+            <span>{t("syntaxHighlighter.largeFile", { count: lineCount })}</span>
           </div>
         )}
         <code className="hljs font-mono" dangerouslySetInnerHTML={{ __html: highlighted }} />
