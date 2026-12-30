@@ -1,5 +1,5 @@
-import React from "react";
-import { Link, useLocation } from "react-router-dom";
+import React, { useEffect, useRef } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Trans, useTranslation } from "react-i18next";
 import { Cloud, GearSix, type IconWeight } from "@phosphor-icons/react";
 import { NewActionButton } from "./NewActionButton";
@@ -47,7 +47,43 @@ export const DriveSidebar = React.memo(function DriveSidebar({
   handleSidebarDrop,
 }: DriveSidebarProps) {
   const location = useLocation();
+  const navigate = useNavigate();
   const { t } = useTranslation("drive");
+  const navTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+    };
+  }, []);
+
+  /**
+   * On mobile, start the drawer slide-out immediately and defer the route
+   * transition slightly so the new section mounts mid-glide instead of
+   * stuttering frame 1 of the close animation.
+   */
+  const handleMobileNavClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    path: string
+  ) => {
+    if (!isMobile) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      setSidebarOpen(false);
+      return;
+    }
+    e.preventDefault();
+    setSidebarOpen(false);
+    if (location.pathname === path) return;
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+    }
+    navTimerRef.current = window.setTimeout(() => {
+      navTimerRef.current = null;
+      navigate(path);
+    }, 95);
+  };
 
   return (
     <div className="flex flex-col h-full bg-background select-none">
@@ -60,7 +96,7 @@ export const DriveSidebar = React.memo(function DriveSidebar({
 
       {/* Navigation items: Google Drive full-rounded pills */}
       <nav className="flex-1 px-3 py-2 space-y-1 overflow-y-auto">
-        {navItems.map((item) => {
+        {navItems.map((item, idx) => {
           const Icon = item.icon;
           const isActive =
             location.pathname === item.path ||
@@ -70,7 +106,8 @@ export const DriveSidebar = React.memo(function DriveSidebar({
             <Link
               key={item.label}
               to={item.path}
-              onClick={() => isMobile && setSidebarOpen(false)}
+              style={isMobile ? { animationDelay: `${Math.min(idx * 22, 160)}ms` } : undefined}
+              onClick={(e) => handleMobileNavClick(e, item.path)}
               onDragOver={(e) => handleSidebarDragOver(e, item.path)}
               onDragEnter={(e) => handleSidebarDragEnter(e, item.path)}
               onDragLeave={handleSidebarDragLeave}
@@ -87,7 +124,8 @@ export const DriveSidebar = React.memo(function DriveSidebar({
               }}
               data-drop-target={item.dropTarget ?? undefined}
               className={cn(
-                "flex items-center gap-3.5 px-4 rounded-full text-sm font-medium transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.985] select-none cursor-pointer",
+                "flex items-center gap-3.5 px-4 rounded-full text-sm font-medium transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.98] select-none cursor-pointer",
+                isMobile && "drawer-item-enter",
                 isMobile || isTouchInput ? "h-11" : "h-11 sm:h-10",
                 isActive
                   ? "bg-[#c2e7ff] text-[#001d35] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]"
@@ -120,9 +158,10 @@ export const DriveSidebar = React.memo(function DriveSidebar({
           <div className="pt-2 mt-2 border-t border-slate-200/50 dark:border-white/[0.04]">
             <Link
               to="/settings"
-              onClick={() => setSidebarOpen(false)}
+              style={{ animationDelay: `${Math.min(navItems.length * 22, 180)}ms` }}
+              onClick={(e) => handleMobileNavClick(e, "/settings")}
               className={cn(
-                "flex items-center gap-3.5 px-4 h-11 rounded-full text-sm font-medium transition-colors select-none cursor-pointer",
+                "drawer-item-enter flex items-center gap-3.5 px-4 h-11 rounded-full text-sm font-medium transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.98] select-none cursor-pointer",
                 location.pathname === "/settings"
                   ? "bg-[#c2e7ff] text-[#001d35] font-semibold dark:bg-[#004a77] dark:text-[#c2e7ff]"
                   : "text-[#444746] dark:text-[#c4c7c5] hover:bg-[#e9eef6] dark:hover:bg-[#161719]"

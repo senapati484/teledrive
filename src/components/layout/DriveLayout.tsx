@@ -965,7 +965,7 @@ export default function DriveLayout() {
                         }
                       }
                     }}
-                    className="w-[280px] max-w-[82vw] p-0 pt-[var(--safe-area-top,0px)] bg-background flex flex-col border-r border-slate-200/60 dark:border-white/[0.04]"
+                    className="teledrive-drawer-content w-[280px] max-w-[82vw] p-0 pt-[var(--safe-area-top,0px)] bg-background flex flex-col border-r border-border/70 shadow-2xl"
                   >
                     <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200/50 dark:border-white/[0.04]">
                       <div className="flex items-center gap-2.5">
