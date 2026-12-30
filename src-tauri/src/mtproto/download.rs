@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use grammers_mtsender::InvocationError;
 use grammers_tl_types as tl;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tokio::sync::{watch, Semaphore};
 
 use crate::mtproto::runtime::MtprotoRuntime;
@@ -30,10 +30,28 @@ const THUMB_CONCURRENCY: usize = 4;
 const FILE_MIGRATE_CODE: i32 = 303;
 const GET_MESSAGES_BATCH: usize = 100;
 
+fn de_i64_str_or_num<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StrOrNum {
+        Str(String),
+        Num(i64),
+    }
+    match StrOrNum::deserialize(deserializer)? {
+        StrOrNum::Num(n) => Ok(n),
+        StrOrNum::Str(s) => s.trim().parse::<i64>().map_err(serde::de::Error::custom),
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelRef {
+    #[serde(deserialize_with = "de_i64_str_or_num")]
     pub channel_id: i64,
+    #[serde(deserialize_with = "de_i64_str_or_num")]
     pub access_hash: i64,
 }
 
@@ -863,5 +881,19 @@ mod tests {
         let zero_b64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
         assert_eq!(decode_optional_key(Some(zero_b64)).unwrap(), Some([0u8; 32]));
         assert!(decode_optional_key(Some("AAAA")).is_err());
+    }
+
+    #[test]
+    fn deserializes_full_64bit_channel_ref_from_string_or_number() {
+        let from_str: ChannelRef =
+            serde_json::from_str(r#"{"channelId":"1234567890","accessHash":"-9007199254740993123"}"#)
+                .unwrap();
+        assert_eq!(from_str.channel_id, 1_234_567_890);
+        assert_eq!(from_str.access_hash, -9_007_199_254_740_993_123);
+
+        let from_num: ChannelRef =
+            serde_json::from_str(r#"{"channelId":42,"accessHash":99}"#).unwrap();
+        assert_eq!(from_num.channel_id, 42);
+        assert_eq!(from_num.access_hash, 99);
     }
 }

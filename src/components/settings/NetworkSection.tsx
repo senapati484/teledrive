@@ -1,6 +1,17 @@
-import { Check, Gauge, Info } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { Check, Cpu, Gauge, Info, Lightning } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
+import { Button } from "@/components/ui/button";
+import { getActiveNativeCredentials } from "@/lib/telegram/client";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  runNativeSmokeTest,
+  setMtprotoBackendMode,
+  type MtprotoBackendMode,
+} from "@/lib/telegram/nativeBackend";
 import { cn } from "@/lib/utils";
 import { useUIStore, type UploadConcurrencyMode } from "@/stores/uiStore";
 
@@ -32,6 +43,51 @@ export default function NetworkSection() {
   const { t } = useTranslation("settings");
   const uploadConcurrencyMode = useUIStore((s) => s.uploadConcurrencyMode);
   const setUploadConcurrencyMode = useUIStore((s) => s.setUploadConcurrencyMode);
+  const [nativeAvailable, setNativeAvailable] = useState<boolean | null>(null);
+  const [backendMode, setBackendMode] = useState<MtprotoBackendMode>(() =>
+    getMtprotoBackendMode()
+  );
+  const [testingNative, setTestingNative] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void isNativeMtprotoAvailable().then((ok) => {
+      if (active) setNativeAvailable(ok);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleNativeBackend = () => {
+    const next: MtprotoBackendMode = backendMode === "rust" ? "gramjs" : "rust";
+    setMtprotoBackendMode(next);
+    setBackendMode(next);
+    toast.success(
+      next === "rust"
+        ? t("network.nativeEngine.enabledToast", "Switched uploads to Native Rust Engine")
+        : t("network.nativeEngine.disabledToast", "Switched back to GramJS Engine")
+    );
+  };
+
+  const handleTestNativeEngine = async () => {
+    const creds = getActiveNativeCredentials();
+    if (!creds) {
+      toast.error(t("network.nativeEngine.noSession", "Sign in first to test the native engine."));
+      return;
+    }
+    setTestingNative(true);
+    try {
+      const res = await runNativeSmokeTest(creds);
+      toast.success(
+        `Native Rust OK · DC${res.dcId} (${res.route}) · ${res.username ? `@${res.username}` : res.userId} · ${res.latencyMs}ms`
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTestingNative(false);
+    }
+  };
 
   return (
     <div className="space-y-6 select-none">
@@ -108,6 +164,77 @@ export default function NetworkSection() {
             );
           })}
         </div>
+      </div>
+
+      <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card shadow-xs space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
+              <Cpu weight="duotone" className="h-4.5 w-4.5" />
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
+                </h3>
+                <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground">
+                  {nativeAvailable ? "Available" : nativeAvailable === false ? "Flag Required" : "Checking"}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {nativeAvailable
+                  ? t(
+                      "network.nativeEngine.description",
+                      "Streams local-path uploads directly through native Rust (grammers-client) with zero JS chunk IPC."
+                    )
+                  : t(
+                      "network.nativeEngine.unavailable",
+                      "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
+                    )}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={backendMode === "rust" && Boolean(nativeAvailable)}
+            aria-label={t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
+            disabled={!nativeAvailable}
+            onClick={handleToggleNativeBackend}
+            className={cn(
+              "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed",
+              backendMode === "rust" && nativeAvailable
+                ? "bg-primary"
+                : "bg-slate-300 dark:bg-white/20"
+            )}
+          >
+            <span
+              className={cn(
+                "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200",
+                backendMode === "rust" && nativeAvailable ? "translate-x-5 dark:bg-[#003258]" : "translate-x-0"
+              )}
+            />
+          </button>
+        </div>
+
+        {nativeAvailable && (
+          <div className="flex items-center justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={testingNative}
+              onClick={() => void handleTestNativeEngine()}
+              className="rounded-xl text-xs"
+            >
+              <Lightning weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
+              {testingNative
+                ? t("network.nativeEngine.testing", "Testing…")
+                : t("network.nativeEngine.testButton", "Test Rust Connection")}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="p-5 sm:p-6 border border-border rounded-2xl bg-card shadow-xs animate-fade-in">

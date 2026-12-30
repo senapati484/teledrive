@@ -7,6 +7,7 @@ import { getPlatform } from "../platform";
 import { withTimeout } from "../storage/metadataStore";
 import { APP_VERSION } from "./config";
 import {
+  DEFAULT_PROXY_SETTINGS,
   discoverTelegramRoute,
   getProxySettings,
   isProxySupported,
@@ -503,4 +504,30 @@ export function resetClient(): void {
 
 export function isClientConnected(): boolean {
   return isConnectedStatus && clientInstance !== null;
+}
+
+/**
+ * Returns live credentials for the optional native Rust MTProto backend
+ * (`src/lib/telegram/nativeBackend.ts`) without re-authenticating.
+ */
+export function getActiveNativeCredentials(): {
+  apiId: number;
+  sessionString: string;
+  proxySettings: ProxySettings;
+} | null {
+  if (!activeApiId) return null;
+  const savedSession =
+    (typeof clientInstance?.session?.save === "function"
+      ? (clientInstance.session.save() as unknown as string)
+      : null) || activeSessionString;
+  if (!savedSession) return null;
+  return {
+    apiId: activeApiId,
+    sessionString: savedSession,
+    proxySettings: activeRoute ?? {
+      ...DEFAULT_PROXY_SETTINGS,
+      enabled: false,
+      proxyType: "direct",
+    },
+  };
 }

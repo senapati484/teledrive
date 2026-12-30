@@ -14,6 +14,7 @@ export const THUMB_MAX_DIMENSION = 320;
 export const LEGACY_IMAGE_THUMB_MAX_BYTES = 5 * 1024 * 1024;
 export const LEGACY_VIDEO_THUMB_MAX_BYTES = 12 * 1024 * 1024;
 export const PDF_THUMB_MAX_BYTES = 8 * 1024 * 1024;
+export const LEGACY_HEIC_THUMB_MAX_BYTES = 12 * 1024 * 1024;
 export const UPLOAD_THUMB_MAX_BYTES = 40 * 1024 * 1024;
 
 const THUMB_BATCH_SIZE = 20;
@@ -360,6 +361,55 @@ async function renderVideoFileToThumbBytes(file: Blob): Promise<Uint8Array | nul
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(url);
+  }
+}
+
+function isHeicLegacyThumbCandidate(
+  file: Pick<TeleFile, "name" | "mime" | "size" | "messageId" | "trashed" | "enc">
+): boolean {
+  if (!isTauriRuntime() || !isThumbnailEligible(file)) return false;
+  if (file.size <= 0 || file.size > LEGACY_HEIC_THUMB_MAX_BYTES) return false;
+  const ext = getFileExtension(file.name);
+  const mime = (file.mime || "").toLowerCase();
+  return ext === "heic" || ext === "heif" || mime === "image/heic" || mime === "image/heif";
+}
+
+/**
+ * Generates a compact JPEG preview thumbnail (`<= 320px`) natively from a local
+ * file path on macOS (supports HEIC/HEIF, DNG/RAW, PSD, TIFF, and standard rasters).
+ * Returns `null` cleanly on other platforms or unsupported formats.
+ */
+export async function generateUploadThumbnailFromPath(
+  sourcePath: string,
+  fileName: string,
+  mime: string
+): Promise<Uint8Array | null> {
+  if (!isTauriRuntime() || !sourcePath) return null;
+  const ext = getFileExtension(fileName);
+  const mimeLower = (mime || "").toLowerCase();
+  const isImageLike =
+    mimeLower.startsWith("image/") ||
+    IMAGE_EXTS.has(ext) ||
+    ext === "heic" ||
+    ext === "heif" ||
+    UNRENDERABLE_IMAGE_EXTS.has(ext);
+  if (!isImageLike || ext === "svg" || mimeLower === "image/svg+xml") {
+    return null;
+  }
+  try {
+    const convertedPath = await invoke<string | null>("convert_image_for_preview", {
+      sourcePath,
+      maxDimension: THUMB_MAX_DIMENSION,
+    });
+    if (!convertedPath) return null;
+    const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("read_file_prefix", {
+      path: convertedPath,
+      maxBytes: 512 * 1024,
+    });
+    const bytes = toUint8Array(raw) ?? (Array.isArray(raw) ? new Uint8Array(raw) : null);
+    return bytes && isValidRasterImageBytes(bytes) ? bytes : null;
+  } catch {
+    return null;
   }
 }
 
@@ -762,7 +812,14 @@ export function requestFileThumbnails(
               !canLegacyVideo &&
               (!file.segments || file.segments.length <= 1) &&
               isPdfThumbCandidate(file);
-            const hasLegacyGenerator = canLegacyRaster || canLegacyVideo || canPdf;
+            const canLegacyHeic =
+              !canLegacyRaster &&
+              !canLegacyVideo &&
+              !canPdf &&
+              (!file.segments || file.segments.length <= 1) &&
+              isHeicLegacyThumbCandidate(file);
+            const hasLegacyGenerator =
+              canLegacyRaster || canLegacyVideo || canPdf || canLegacyHeic;
 
             // Skip low-res stripped preview when full raster downscale is cheap & crisp.
             const preferLegacyOverStripped =
@@ -823,6 +880,18 @@ export function requestFileThumbnails(
                       );
                     } else if (canPdf) {
                       thumbBytes = await renderPdfBytesToThumbBytes(bytes);
+                    } else if (canLegacyHeic && isTauriRuntime()) {
+                      const safeName = file.name.replace(/[/\\?%*:|"<>]/g, "_").trim() || "image.heic";
+                      const rawCachePath = await invoke<string>("get_preview_cache_path", {
+                        fileName: `heic_src_${file.id}_${safeName}`,
+                      });
+                      await writeDownloadChunk(rawCachePath, bytes, false);
+                      await finalizeDownloadFile(rawCachePath);
+                      thumbBytes = await generateUploadThumbnailFromPath(
+                        rawCachePath,
+                        file.name,
+                        file.mime || "image/heic"
+                      );
                     }
 
                     if (thumbBytes && !cancelled) {
