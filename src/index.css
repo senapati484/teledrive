@@ -314,6 +314,21 @@ html.teledrive-privacy-shield *::after {
   animation: tabFadeThrough 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
+@keyframes galleryGridSettle {
+  from {
+    opacity: 0.94;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-gallery-grid-settle {
+  animation: galleryGridSettle 0.22s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
 /* Mobile left navigation drawer — Material 3 Emphasized Decelerate / Accelerate */
 @keyframes drawerSlideInLeft {
   from {
@@ -1089,6 +1104,7 @@ img, svg {
   .animate-tab-enter,
   .animate-bulk-bar-in,
   .animate-fade-in,
+  .animate-gallery-grid-settle,
   .drawer-item-enter,
   .teledrive-drawer-content[data-state="open"],
   .teledrive-drawer-content[data-state="closed"],
