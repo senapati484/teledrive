@@ -302,6 +302,25 @@ export async function listenNativeRemoteUpdates(
   });
 }
 
+export interface NativeThumbnailBatchItem {
+  messageId: number;
+  bytes?: number[] | null;
+}
+
+export async function fetchThumbnailsNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageIds: number[]
+): Promise<NativeThumbnailBatchItem[]> {
+  return invoke<NativeThumbnailBatchItem[]>("mtproto_fetch_thumbnails", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageIds,
+  });
+}
+
 export async function listenNativeUploadProgress(
   onProgress: (progress: NativeUploadProgress) => void
 ): Promise<UnlistenFn> {

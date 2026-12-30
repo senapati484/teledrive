@@ -33,8 +33,9 @@ export function getFileExtension(fileName: string): string {
 
 export const IMAGE_EXTS = new Set([
   "jpg","jpeg","png","gif","bmp","webp","svg","tiff","tif",
-  "heic","heif","ico","psd","ai","raw","cr2","nef","orf","arw",
-  "dng","avif","jxl","xbm","ppm","pgm","pbm","tga",
+  "heic","heif","ico","psd","psb","ai","eps","icns","jp2","raw",
+  "cr2","cr3","nef","nrw","orf","arw","rw2","raf","pef","srw",
+  "dng","avif","jxl","xbm","ppm","pgm","pbm","tga","exr","hdr",
 ]);
 
 export const VIDEO_EXTS = new Set([
@@ -220,7 +221,19 @@ const AUDIO_MIME_BY_EXT: Record<string, string> = {
 };
 
 export const UNRENDERABLE_IMAGE_EXTS = new Set([
-  "psd", "ai", "raw", "cr2", "nef", "orf", "arw", "dng", "tga",
+  "psd", "psb", "ai", "eps", "icns", "jp2", "raw",
+  "cr2", "cr3", "nef", "nrw", "orf", "arw", "rw2", "raf", "pef", "srw",
+  "dng", "tga", "exr", "hdr",
+]);
+
+/**
+ * Formats macOS QuickLook (`qlmanage -t`) can render as crisp high-res poster
+ * previews natively on disk without pulling large JS decoders into memory.
+ */
+export const QUICKLOOK_PREVIEW_EXTS = new Set([
+  "doc", "xls", "ppt", "pages", "numbers", "key",
+  "usdz", "obj", "dae", "stl", "ps", "sketch", "ai", "eps",
+  "djvu", "xps", "oxps",
 ]);
 
 export const NON_PREVIEWABLE_BINARY_EXTS = new Set([

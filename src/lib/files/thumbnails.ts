@@ -1,5 +1,10 @@
 import { loadPdfJs } from "./pdfjsLoader";
-import { getClient } from "../telegram/client";
+import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import {
+  fetchThumbnailsNative,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+} from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
 import { finalizeDownloadFile, writeDownloadChunk } from "../storage/downloadStreamWriter";
 import {
@@ -773,7 +778,47 @@ export function requestFileThumbnails(
         }
 
         for (let offset = 0; offset < channelFiles.length && !cancelled; offset += THUMB_BATCH_SIZE) {
-          const slice = channelFiles.slice(offset, offset + THUMB_BATCH_SIZE);
+          let slice = channelFiles.slice(offset, offset + THUMB_BATCH_SIZE);
+
+          // Fast native Rust thumbnail batch when the experimental Rust engine is active.
+          if (
+            getMtprotoBackendMode() === "rust" &&
+            (await isNativeMtprotoAvailable())
+          ) {
+            const creds = getActiveNativeCredentials();
+            const rawPeer: any = peer;
+            if (creds && rawPeer?.channelId != null && rawPeer?.accessHash != null) {
+              try {
+                const nativeThumbs = await fetchThumbnailsNative(
+                  creds,
+                  {
+                    channelId: rawPeer.channelId.toString(),
+                    accessHash: rawPeer.accessHash.toString(),
+                  },
+                  slice.map((f) => f.messageId)
+                );
+                const resolvedIds = new Set<number>();
+                for (const item of nativeThumbs) {
+                  if (!item.bytes || item.bytes.length === 0) continue;
+                  const f = slice.find((sf) => Number(sf.messageId) === Number(item.messageId));
+                  if (!f) continue;
+                  const rawBytes = new Uint8Array(item.bytes);
+                  if (!isValidRasterImageBytes(rawBytes)) continue;
+                  const url = await seedThumbnailCache(f.channelId, f.messageId, rawBytes);
+                  if (!cancelled && url) {
+                    onResolved(f.id, url);
+                    inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
+                    resolvedIds.add(Number(f.messageId));
+                  }
+                }
+                slice = slice.filter((f) => !resolvedIds.has(Number(f.messageId)));
+                if (slice.length === 0) continue;
+              } catch {
+                // Fall back seamlessly to GramJS batch below.
+              }
+            }
+          }
+
           let messages: any[] = [];
           try {
             messages = await client.getMessages(peer, {
