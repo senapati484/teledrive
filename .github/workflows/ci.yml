@@ -63,3 +63,6 @@ jobs:
 
       - name: Cargo check
         run: cargo check --all-targets --manifest-path src-tauri/Cargo.toml
+
+      - name: Cargo check & test (native-mtproto)
+        run: cargo check --all-targets --features native-mtproto --manifest-path src-tauri/Cargo.toml && cargo test --lib --features native-mtproto --manifest-path src-tauri/Cargo.toml

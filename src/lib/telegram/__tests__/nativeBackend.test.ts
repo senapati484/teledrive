@@ -1,0 +1,58 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+const listenMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (...args: unknown[]) => listenMock(...args),
+}));
+
+import {
+  downloadPrefixNative,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  setMtprotoBackendMode,
+} from "../nativeBackend";
+
+describe("nativeBackend", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    listenMock.mockReset();
+  });
+
+  it("defaults safely to gramjs when localStorage is unavailable", () => {
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+    setMtprotoBackendMode("rust"); // no-op without localStorage
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+  });
+
+  it("probes availability safely outside Tauri and converts binary responses", async () => {
+    expect(await isNativeMtprotoAvailable()).toBe(false);
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    const sample = new Uint8Array([1, 2, 3, 4]);
+    invokeMock.mockResolvedValueOnce(sample.buffer);
+    const out = await downloadPrefixNative(
+      {
+        apiId: 123,
+        sessionString: "1AAA",
+        proxySettings: {
+          enabled: false,
+          proxyType: "direct",
+          host: "",
+          port: 443,
+          secret: "",
+          username: "",
+          password: "",
+        },
+      },
+      { channel: { channelId: 1, accessHash: 2 }, messageIds: [9], plainSize: 4 },
+      4
+    );
+    expect(Array.from(out)).toEqual([1, 2, 3, 4]);
+    expect(invokeMock).toHaveBeenCalledWith("mtproto_download_prefix", expect.any(Object));
+  });
+});

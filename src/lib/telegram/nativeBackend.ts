@@ -1,0 +1,309 @@
+/**
+ * Typed TypeScript bridge and runtime backend selector for Phase 2 native Rust
+ * MTProto (`src-tauri/src/mtproto/*`, behind Cargo feature `native-mtproto`).
+ *
+ * Defaults to `"gramjs"` until live soak tests complete and M4 flips the default.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ProxySettings } from "./proxy";
+
+export type MtprotoBackendMode = "gramjs" | "rust";
+
+const BACKEND_STORAGE_KEY = "teledrive_mtproto_backend";
+
+export function getMtprotoBackendMode(): MtprotoBackendMode {
+  if (typeof localStorage === "undefined") return "gramjs";
+  try {
+    return localStorage.getItem(BACKEND_STORAGE_KEY) === "rust" ? "rust" : "gramjs";
+  } catch {
+    return "gramjs";
+  }
+}
+
+export function setMtprotoBackendMode(mode: MtprotoBackendMode): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(BACKEND_STORAGE_KEY, mode);
+  } catch {
+    /* ignore quota / privacy errors */
+  }
+}
+
+export interface NativeChannelRef {
+  channelId: number;
+  accessHash: number;
+}
+
+export interface NativeFileSpec {
+  channel: NativeChannelRef;
+  messageIds: number[];
+  plainSize: number;
+  e2eeKeyB64?: string | null;
+}
+
+export interface NativeZipEntrySpec {
+  entryName: string;
+  mtimeUnix?: number | null;
+  file: NativeFileSpec;
+}
+
+export interface NativeUploadRequest {
+  transferId: string;
+  channel: NativeChannelRef;
+  folderPath: string;
+  filePath: string;
+  fileName: string;
+  mimeType: string;
+  caption: string;
+  isPremium: boolean;
+  e2eeKeyB64?: string | null;
+  sourceKey?: string | null;
+  concurrency?: number;
+}
+
+export interface NativeUploadResult {
+  segments: Array<{ messageId: number; size: number; index: number }>;
+  plainSize: number;
+  plainSha256Hex: string;
+  encrypted: boolean;
+  fileSaltB64?: string | null;
+}
+
+export interface NativeUploadProgress {
+  transferId: string;
+  bytesSent: number;
+  totalBytes: number;
+  segmentIndex: number;
+  totalSegments: number;
+  concurrency: number;
+}
+
+export interface NativeAuthUserProfile {
+  userId: string;
+  phone: string;
+  username?: string | null;
+  displayName: string;
+  isPremium: boolean;
+  sessionString: string;
+  dcId: number;
+}
+
+export type NativeAuthOutcome =
+  | { status: "authorized"; profile: NativeAuthUserProfile }
+  | { status: "passwordRequired"; hint?: string | null }
+  | { status: "signUpRequired" }
+  | { status: "invalidCode" };
+
+export type NativeQrLoginStep =
+  | { status: "token"; url: string; expires: number }
+  | { status: "authorized"; profile: NativeAuthUserProfile };
+
+export interface NativeSmokeResult {
+  ok: boolean;
+  dcId: number;
+  route: string;
+  userId: number;
+  username?: string | null;
+  isPremium: boolean;
+  dcOptionCount: number;
+  latencyMs: number;
+}
+
+export interface NativeRemoteChannelDelta {
+  kind: string;
+  channelId: string;
+}
+
+export interface NativeCredentials {
+  apiId: number;
+  sessionString: string;
+  proxySettings: ProxySettings;
+}
+
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+/** Checks whether the running binary was compiled with `--features native-mtproto`. */
+export async function isNativeMtprotoAvailable(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    // Calling cancel with an unknown id is a zero-cost no-op that returns false
+    // when the native-mtproto feature is compiled in, and throws "unknown command" otherwise.
+    await invoke<boolean>("mtproto_upload_cancel", { transferId: "__probe__" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function runNativeSmokeTest(
+  creds: NativeCredentials
+): Promise<NativeSmokeResult> {
+  return invoke<NativeSmokeResult>("mtproto_m0_smoke_test", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+  });
+}
+
+export async function downloadFileNative(
+  creds: NativeCredentials,
+  spec: NativeFileSpec,
+  destPath: string
+): Promise<number> {
+  return invoke<number>("mtproto_download_to_path", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    spec,
+    destPath,
+  });
+}
+
+export async function downloadPrefixNative(
+  creds: NativeCredentials,
+  spec: NativeFileSpec,
+  maxBytes: number
+): Promise<Uint8Array> {
+  const raw = await invoke<ArrayBuffer | number[]>("mtproto_download_prefix", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    spec,
+    maxBytes,
+  });
+  return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+}
+
+export async function zipDownloadNative(
+  creds: NativeCredentials,
+  destZipPath: string,
+  entries: NativeZipEntrySpec[]
+): Promise<number> {
+  return invoke<number>("mtproto_zip_download", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    destZipPath,
+    entries,
+  });
+}
+
+export async function registerNativeMediaStream(
+  creds: NativeCredentials,
+  spec: NativeFileSpec,
+  mime: string,
+  fileName: string
+): Promise<{ streamId: string; url: string }> {
+  return invoke<{ streamId: string; url: string }>("mtproto_register_native_stream", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    spec,
+    mime,
+    fileName,
+  });
+}
+
+export async function uploadFileNative(
+  creds: NativeCredentials,
+  request: NativeUploadRequest
+): Promise<NativeUploadResult> {
+  return invoke<NativeUploadResult>("mtproto_upload_file", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    request,
+  });
+}
+
+export async function cancelNativeUpload(transferId: string): Promise<boolean> {
+  return invoke<boolean>("mtproto_upload_cancel", { transferId });
+}
+
+export async function gzipCompressNative(bytes: Uint8Array): Promise<Uint8Array> {
+  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_compress", {
+    bytes: Array.from(bytes),
+  });
+  return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+}
+
+export async function gzipDecompressNative(
+  bytes: Uint8Array,
+  maxOutputBytes?: number
+): Promise<Uint8Array> {
+  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_decompress", {
+    bytes: Array.from(bytes),
+    maxOutputBytes: maxOutputBytes ?? null,
+  });
+  return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+}
+
+export async function nativeAuthSendCode(
+  apiId: number,
+  apiHash: string,
+  phone: string,
+  proxySettings: ProxySettings
+): Promise<void> {
+  await invoke("mtproto_auth_send_code", { apiId, apiHash, phone, proxySettings });
+}
+
+export async function nativeAuthSignIn(code: string): Promise<NativeAuthOutcome> {
+  return invoke<NativeAuthOutcome>("mtproto_auth_sign_in", { code });
+}
+
+export async function nativeAuthCheckPassword(
+  password: string
+): Promise<NativeAuthOutcome> {
+  return invoke<NativeAuthOutcome>("mtproto_auth_check_password", { password });
+}
+
+export async function nativeAuthExportQr(
+  apiId: number,
+  apiHash: string,
+  exceptIds: number[],
+  proxySettings: ProxySettings
+): Promise<NativeQrLoginStep> {
+  return invoke<NativeQrLoginStep>("mtproto_auth_export_qr", {
+    apiId,
+    apiHash,
+    exceptIds,
+    proxySettings,
+  });
+}
+
+export async function nativeAuthCancel(): Promise<void> {
+  await invoke("mtproto_auth_cancel");
+}
+
+export async function startNativeRealtimeSync(
+  creds: NativeCredentials
+): Promise<void> {
+  await invoke("mtproto_start_realtime_sync", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+  });
+}
+
+export async function listenNativeRemoteUpdates(
+  onDelta: (delta: NativeRemoteChannelDelta) => void
+): Promise<UnlistenFn> {
+  return listen<NativeRemoteChannelDelta>("teledrive-remote-update", (event) => {
+    onDelta(event.payload);
+  });
+}
+
+export async function listenNativeUploadProgress(
+  onProgress: (progress: NativeUploadProgress) => void
+): Promise<UnlistenFn> {
+  return listen<NativeUploadProgress>("mtproto-upload-progress", (event) => {
+    onProgress(event.payload);
+  });
+}
