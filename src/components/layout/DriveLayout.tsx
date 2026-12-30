@@ -1282,7 +1282,7 @@ export default function DriveLayout() {
             style={{ opacity: sidebarDragProgress * 0.45 }}
           />
           <div
-            className="absolute top-0 bottom-0 left-0 w-[280px] max-w-[82vw] bg-background border-r border-slate-200/60 dark:border-white/[0.06] shadow-2xl pt-[var(--safe-area-top,0px)] flex flex-col will-change-transform"
+            className="absolute top-0 bottom-0 left-0 w-[280px] max-w-[82vw] bg-background border-r border-border/70 shadow-2xl pt-[var(--safe-area-top,0px)] flex flex-col will-change-transform"
             style={{
               transform: `translate3d(${(sidebarDragProgress - 1) * SIDEBAR_DRAWER_WIDTH}px, 0, 0)`,
             }}

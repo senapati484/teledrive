@@ -39,7 +39,7 @@ export default function LanguageSection() {
                 lang={lang.code}
                 aria-pressed={isSelected}
                 className={cn(
-                  "p-3 sm:p-4 min-h-[48px] rounded-xl flex items-center justify-between gap-2 sm:gap-3 border text-left transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                  "p-3 sm:p-4 min-h-[48px] rounded-xl flex items-center justify-between gap-2 sm:gap-3 border text-left transition-[background-color,border-color,box-shadow] duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                   isSelected
                     ? "bg-accent/30 border-primary shadow-xs"
                     : "bg-muted/60 border-border/80 hover:border-slate-300 dark:hover:border-white/[0.1] hover:bg-[#F0F4F9] dark:hover:bg-white/[0.04]"
@@ -65,7 +65,7 @@ export default function LanguageSection() {
 
                 <div
                   className={cn(
-                    "h-4 w-4 shrink-0 rounded-full flex items-center justify-center transition-all",
+                    "h-4 w-4 shrink-0 rounded-full flex items-center justify-center transition-[background-color,border-color]",
                     isSelected
                       ? "bg-primary text-primary-foreground"
                       : "border border-slate-300 dark:border-white/[0.1]"

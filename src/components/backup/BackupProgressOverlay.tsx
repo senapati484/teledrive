@@ -159,12 +159,12 @@ export function BackupProgressOverlay() {
     state.status === "failed"
       ? "border-rose-300 dark:border-rose-800 bg-rose-50/95 dark:bg-rose-950/70"
       : state.status === "cancelled"
-        ? "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0e1015]"
+        ? "border-border bg-card"
         : isPartial
         ? "border-amber-300 dark:border-amber-800 bg-amber-50/95 dark:bg-amber-950/70"
         : state.status === "done"
           ? "border-emerald-300 dark:border-emerald-800 bg-emerald-50/95 dark:bg-emerald-950/70"
-          : "border-slate-200 dark:border-white/[0.08] bg-white dark:bg-[#0e1015]";
+          : "border-border bg-card";
 
   const iconColor =
     state.status === "failed"

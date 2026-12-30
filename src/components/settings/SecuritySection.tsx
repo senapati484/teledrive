@@ -146,7 +146,7 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                "p-4 rounded-xl border text-left cursor-pointer transition-[background-color,border-color,box-shadow] duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                 mode === "device_biometric"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
                   : "border-slate-200/80 dark:border-white/[0.08] bg-card hover:border-slate-300 dark:hover:border-white/[0.15]"
@@ -191,7 +191,7 @@ export default function SecuritySection() {
                 }
               }}
               className={cn(
-                "p-4 rounded-xl border text-left cursor-pointer transition-all duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                "p-4 rounded-xl border text-left cursor-pointer transition-[background-color,border-color,box-shadow] duration-150 flex flex-col justify-between relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B57D0]/50 dark:focus-visible:ring-[#8ab4f8]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-card",
                 mode === "custom_passcode"
                   ? "border-[#0B57D0] bg-[#E8F0FE]/30 dark:bg-[#0B57D0]/10 dark:border-[#8ab4f8]"
                   : "border-slate-200/80 dark:border-white/[0.08] bg-card hover:border-slate-300 dark:hover:border-white/[0.15]"

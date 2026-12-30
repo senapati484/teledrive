@@ -103,7 +103,7 @@ export const NewActionButton = React.memo(function NewActionButton({
         side={isFab ? "top" : "bottom"}
         sideOffset={isFab ? 12 : 8}
         className={cn(
-          "w-56 p-1.5 rounded-2xl bg-card border border-border/90 shadow-[0_4px_16px_rgba(0,0,0,0.12),0_1px_4px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.6)] z-50 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-120",
+          "w-56 p-1.5 rounded-2xl bg-popover border border-border/80 shadow-[0_4px_16px_rgba(0,0,0,0.12),0_1px_4px_rgba(0,0,0,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.6)] z-50 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-open:duration-180 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:duration-120",
           isFab ? "origin-bottom-right" : "origin-top-left"
         )}
       >
@@ -112,19 +112,19 @@ export const NewActionButton = React.memo(function NewActionButton({
             e.preventDefault();
             handleCreateFolder();
           }}
-          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] flex items-center gap-3 text-[#1f1f1f] dark:text-[#e3e3e3]"
+          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 min-h-[40px] sm:min-h-0 cursor-pointer hover:bg-muted focus:bg-muted focus:text-foreground flex items-center gap-3 text-foreground"
         >
           <FolderSimplePlus weight="duotone" className="h-4.5 w-4.5 text-primary" />
           <span>{t("newMenu.newFolder")}</span>
         </DropdownMenuItem>
-        <div className="h-px bg-slate-200/70 dark:bg-white/[0.06] my-1.5" />
+        <div className="h-px bg-border/70 my-1.5" />
         {isIos && (
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
               handleUploadPhotos();
             }}
-            className="rounded-xl text-xs font-semibold px-3.5 py-2.5 cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] flex items-center gap-3 text-[#1f1f1f] dark:text-[#e3e3e3]"
+            className="rounded-xl text-xs font-semibold px-3.5 py-2.5 min-h-[40px] sm:min-h-0 cursor-pointer hover:bg-muted focus:bg-muted focus:text-foreground flex items-center gap-3 text-foreground"
           >
             <Images weight="duotone" className="h-4.5 w-4.5 text-primary" />
             <span>{t("newMenu.photoUpload", "Photos & Videos")}</span>
@@ -135,7 +135,7 @@ export const NewActionButton = React.memo(function NewActionButton({
             e.preventDefault();
             handleUploadFile();
           }}
-          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] flex items-center gap-3 text-[#1f1f1f] dark:text-[#e3e3e3]"
+          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 min-h-[40px] sm:min-h-0 cursor-pointer hover:bg-muted focus:bg-muted focus:text-foreground flex items-center gap-3 text-foreground"
         >
           <UploadSimple weight="duotone" className="h-4.5 w-4.5 text-primary" />
           <span>{t("newMenu.fileUpload")}</span>
@@ -145,7 +145,7 @@ export const NewActionButton = React.memo(function NewActionButton({
             e.preventDefault();
             handleUploadFolder();
           }}
-          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 cursor-pointer hover:bg-[#f0f4f9] dark:hover:bg-[#1f2124] flex items-center gap-3 text-[#1f1f1f] dark:text-[#e3e3e3]"
+          className="rounded-xl text-xs font-semibold px-3.5 py-2.5 min-h-[40px] sm:min-h-0 cursor-pointer hover:bg-muted focus:bg-muted focus:text-foreground flex items-center gap-3 text-foreground"
         >
           <FolderSimple weight="duotone" className="h-4.5 w-4.5 text-muted-foreground" />
           <span>{t("newMenu.folderUpload")}</span>
