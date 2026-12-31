@@ -6,7 +6,13 @@ import {
   type ProxyType,
   type TestProxyResult,
 } from "@/lib/telegram/proxy";
-import { reconnectActiveClient } from "@/lib/telegram/client";
+import { getMtprotoBackendMode } from "@/lib/telegram/nativeBackend";
+
+async function reconnectGramJsIfActive(): Promise<boolean> {
+  if (getMtprotoBackendMode() === "rust") return false;
+  const { reconnectActiveClient } = await import("@/lib/telegram/client");
+  return reconnectActiveClient();
+}
 
 export type SelectableProxyType = Exclude<ProxyType, "direct">;
 
@@ -94,7 +100,7 @@ export async function applyTestedProxySettings(
 ): Promise<ApplyProxyOutcome> {
   const testFn = deps.testFn ?? testProxyConnection;
   const saveFn = deps.saveFn ?? saveProxySettings;
-  const reconnectFn = deps.reconnectFn ?? reconnectActiveClient;
+  const reconnectFn = deps.reconnectFn ?? reconnectGramJsIfActive;
 
   let latencyMs = 0;
   if (!deps.forceSave) {

@@ -14,7 +14,6 @@ import {
   registerNativeMediaStream,
 } from "./nativeBackend";
 import { resolveNativeChannelRef } from "./rpcClient";
-import { iteratePipelinedDownloadParts } from "./pipelinedDownload";
 
 export interface RegisteredMediaStream {
   streamId: string;
@@ -135,7 +134,10 @@ async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
   activeRequests.set(requestId, { streamId, controller });
 
   try {
-    const { getClient } = await import("./client");
+    const [{ getClient }, { iteratePipelinedDownloadParts }] = await Promise.all([
+      import("./client"),
+      import("./pipelinedDownload"),
+    ]);
     const client = getClient();
     if (!meta.cachedPeer || !meta.cachedMedia) {
       const peer = await resolveChannelInputPeer(meta.file.channelId);

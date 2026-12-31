@@ -1,4 +1,4 @@
-import { getActiveNativeCredentials, getClient } from "./client";
+import { getActiveNativeCredentials } from "./sessionState";
 import {
   downloadFileNative,
   downloadPrefixNative,
@@ -42,13 +42,11 @@ import {
 import {
   SAFE_FREE_SEGMENT_BYTES,
   SAFE_PREMIUM_SEGMENT_BYTES,
-} from "./uploader";
-import {
-  DEFAULT_DOWNLOAD_CONCURRENCY,
-  iteratePipelinedDownloadParts,
-} from "./pipelinedDownload";
+} from "./uploadMeta";
 import { isWebRuntime, triggerBrowserBlobDownload } from "../runtime/bridge";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/runtime/wakeLock";
+
+const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
 
 export interface DownloadFileOptions {
   segments?: TeleFileSegment[];
@@ -173,6 +171,10 @@ async function runDownload(job: DownloadJob): Promise<void> {
 
   await acquireWakeLock();
   try {
+    const [{ getClient }, { iteratePipelinedDownloadParts }] = await Promise.all([
+      import("./client"),
+      import("./pipelinedDownload"),
+    ]);
     const client = getClient();
     if (!client.connected) {
       await client.connect();
@@ -360,6 +362,7 @@ function toNumber(val: any): number {
  * Safely resolves a channel ID string to a peer entity for GramJS client queries.
  */
 async function resolvePeer(channelId: string): Promise<any> {
+  const { getClient } = await import("./client");
   const client = getClient();
   const id = canonicalChannelId(channelId);
   try {
@@ -375,6 +378,7 @@ export async function resolveDownloadSegments(
   messageId: number,
   options?: DownloadFileOptions
 ): Promise<{ peer: any; segments: ResolvedDownloadSegment[]; totalSize: number }> {
+  const { getClient } = await import("./client");
   const client = getClient();
   if (!client.connected) {
     await client.connect();
@@ -436,6 +440,10 @@ export async function* iterateTelegramPlainChunks(params: {
   requestSize?: number;
   signal?: AbortSignal;
 }): AsyncGenerator<Uint8Array> {
+  const [{ getClient }, { iteratePipelinedDownloadParts }] = await Promise.all([
+    import("./client"),
+    import("./pipelinedDownload"),
+  ]);
   const client = getClient();
   const decryptor =
     params.enc && params.enc.v === 1
@@ -989,6 +997,10 @@ export async function streamTeleFileRangeToLocalPath(
     );
   }
 
+  const [{ getClient }, { iteratePipelinedDownloadParts }] = await Promise.all([
+    import("./client"),
+    import("./pipelinedDownload"),
+  ]);
   const client = getClient();
   const batchLimit = getWriteBatchBytes();
   // Set by the segment loop before streamSegmentRange() runs.

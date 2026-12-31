@@ -29,6 +29,14 @@ vi.mock("../../storage/downloadStreamWriter", () => ({
   discardDownloadFile: discardDownloadFileMock,
 }));
 
+vi.mock("../sessionState", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sessionState")>();
+  return {
+    ...actual,
+    getActiveNativeCredentials: () => null,
+  };
+});
+
 vi.mock("../client", () => ({
   getClient: () => ({
     connected: true,
@@ -125,7 +133,10 @@ describe("collectFilesForZipExport", () => {
 
 describe("downloadSelectionAsZip", () => {
   it("streams multiple Telegram files into a valid ZIP written via writeDownloadChunk", async () => {
-    (globalThis as any).window = { __TAURI_INTERNALS__: {} };
+    (globalThis as any).window = {
+      __TAURI_INTERNALS__: {},
+      location: { protocol: "http:", hostname: "localhost", href: "http://localhost/" },
+    };
 
     const folder = makeFolder("f1", "Bundle", "/");
     const f1 = makeFile("1", "hello.txt", "/Bundle", 101, 5);

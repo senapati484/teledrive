@@ -37,15 +37,12 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { logger } from "@/lib/logger";
-import {
-  isHashedUploadResult,
-  uploadFileToTelegram,
-} from "../telegram/uploader";
+import { isHashedUploadResult } from "../telegram/uploadMeta";
 import { useFileStore } from "@/stores/fileStore";
 import { useLicenseStore } from "@/stores/licenseStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
-import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import { getActiveNativeCredentials } from "../telegram/sessionState";
 import {
   cancelNativeUpload,
   getMtprotoBackendMode,
@@ -375,6 +372,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     isPureRustBootEnabled() && Boolean(getActiveNativeCredentials());
   if (!usingPureRustSession) {
     try {
+      const { getClient } = await import("../telegram/client");
       const client = getClient();
       if (!client.connected) {
         let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -824,6 +822,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         }
       }
       if (!upload) {
+        const { uploadFileToTelegram } = await import("../telegram/uploader");
         upload = await uploadFileToTelegram(
           channelId,
           target.fileName,

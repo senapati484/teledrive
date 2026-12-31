@@ -17,7 +17,7 @@ import {
 import { canonicalChannelId } from "@/lib/telegram/peerId";
 import { resolveNativeChannelRef } from "@/lib/telegram/rpcClient";
 import { getActiveNativeCredentials } from "@/lib/telegram/sessionState";
-import { isHashedUploadResult, uploadFileToTelegram } from "@/lib/telegram/uploader";
+import { isHashedUploadResult } from "@/lib/telegram/uploadMeta";
 import { getMimeFromExtension } from "@/lib/upload/uploadManager";
 import type { TeleFile } from "@/lib/types";
 import {
@@ -317,6 +317,7 @@ async function executeSyncPass(): Promise<void> {
                   }
                 : undefined;
           } else {
+            const { uploadFileToTelegram } = await import("@/lib/telegram/uploader");
             const result = await uploadFileToTelegram(
               channelId,
               upload.fileName,

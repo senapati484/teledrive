@@ -23,7 +23,7 @@ import {
   subscribeProxySettings,
   type ProxySettings,
 } from "@/lib/telegram/proxy";
-import { reconnectActiveClient } from "@/lib/telegram/client";
+import { getMtprotoBackendMode } from "@/lib/telegram/nativeBackend";
 import {
   applyTestedProxySettings,
   buildManualProxyCandidate,
@@ -189,7 +189,10 @@ export default function ProxySettingsPanel({
     try {
       const cleared = await clearProxySettings();
       setSavedSettings(cleared);
-      await reconnectActiveClient().catch(() => false);
+      if (getMtprotoBackendMode() !== "rust") {
+        const { reconnectActiveClient } = await import("@/lib/telegram/client");
+        await reconnectActiveClient().catch(() => false);
+      }
       toast.success(t("network.toasts.directRestored", "Switched back to direct connection"));
       onApplied?.(cleared);
     } catch (err: unknown) {
