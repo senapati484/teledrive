@@ -46,6 +46,7 @@ pub struct NativeChannelInfo {
     pub title: String,
     pub username: Option<String>,
     pub is_creator: bool,
+    pub can_post: bool,
     pub is_broadcast: bool,
     pub is_megagroup: bool,
 }
@@ -111,15 +112,24 @@ fn check_cooldown(label: &str) -> Result<(), String> {
 
 pub(crate) fn extract_channel_info(chat: &tl::enums::Chat) -> Option<NativeChannelInfo> {
     match chat {
-        tl::enums::Chat::Channel(ch) => Some(NativeChannelInfo {
-            channel_id: ch.id.to_string(),
-            access_hash: ch.access_hash?.to_string(),
-            title: ch.title.clone(),
-            username: ch.username.clone(),
-            is_creator: ch.creator,
-            is_broadcast: ch.broadcast,
-            is_megagroup: ch.megagroup,
-        }),
+        tl::enums::Chat::Channel(ch) => {
+            let can_post = ch.creator
+                || ch.megagroup
+                || ch.admin_rights.as_ref().is_some_and(|rights| {
+                    let tl::enums::ChatAdminRights::Rights(r) = rights;
+                    r.post_messages
+                });
+            Some(NativeChannelInfo {
+                channel_id: ch.id.to_string(),
+                access_hash: ch.access_hash?.to_string(),
+                title: ch.title.clone(),
+                username: ch.username.clone(),
+                is_creator: ch.creator,
+                can_post,
+                is_broadcast: ch.broadcast,
+                is_megagroup: ch.megagroup,
+            })
+        }
         _ => None,
     }
 }
@@ -316,9 +326,9 @@ pub async fn list_channels(
             .await
             .map_err(|e| record_and_format_error("messages.GetDialogs", e))?;
 
-        let (dialogs, messages, chats) = match res {
-            tl::enums::messages::Dialogs::Dialogs(d) => (d.dialogs, d.messages, d.chats),
-            tl::enums::messages::Dialogs::Slice(d) => (d.dialogs, d.messages, d.chats),
+        let (dialogs, messages, chats, users) = match res {
+            tl::enums::messages::Dialogs::Dialogs(d) => (d.dialogs, d.messages, d.chats, d.users),
+            tl::enums::messages::Dialogs::Slice(d) => (d.dialogs, d.messages, d.chats, d.users),
             tl::enums::messages::Dialogs::NotModified(_) => break,
         };
 
@@ -337,11 +347,12 @@ pub async fn list_channels(
             break;
         };
         offset_id = last_dlg.top_message;
-        if let Some(last_msg) = messages.iter().find_map(|m| match m {
-            tl::enums::Message::Message(msg) if msg.id == last_dlg.top_message => Some(msg),
+        if let Some(date) = messages.iter().find_map(|m| match m {
+            tl::enums::Message::Message(msg) if msg.id == last_dlg.top_message => Some(msg.date),
+            tl::enums::Message::Service(svc) if svc.id == last_dlg.top_message => Some(svc.date),
             _ => None,
         }) {
-            offset_date = last_msg.date;
+            offset_date = date;
         } else {
             break;
         }
@@ -358,7 +369,21 @@ pub async fn list_channels(
                     _ => None,
                 })
                 .unwrap_or(tl::enums::InputPeer::Empty),
-            _ => tl::enums::InputPeer::Empty,
+            tl::enums::Peer::Chat(chat) => tl::enums::InputPeer::Chat(tl::types::InputPeerChat {
+                chat_id: chat.chat_id,
+            }),
+            tl::enums::Peer::User(user) => users
+                .iter()
+                .find_map(|u| match u {
+                    tl::enums::User::User(info) if info.id == user.user_id => {
+                        Some(tl::enums::InputPeer::User(tl::types::InputPeerUser {
+                            user_id: info.id,
+                            access_hash: info.access_hash?,
+                        }))
+                    }
+                    _ => None,
+                })
+                .unwrap_or(tl::enums::InputPeer::Empty),
         };
         if matches!(offset_peer, tl::enums::InputPeer::Empty) {
             break;

@@ -14,7 +14,7 @@ import {
 } from "./sessionState";
 import { clearThumbnailMemoryCache } from "../files/thumbnails";
 import { useEncryptionStore } from "../secure/e2ee";
-import { isPureRustBootEnabled } from "./nativeBackend";
+import { isPureRustBootEnabled, shutdownNativeRuntime } from "./nativeBackend";
 
 const LOGOUT_TIMEOUT_MS = 6000;
 
@@ -49,6 +49,7 @@ export async function logoutTelegram(): Promise<void> {
     await clearPendingLogin();
     if (isPureRustBootEnabled()) {
       clearNativeSessionCredentials();
+      await shutdownNativeRuntime().catch(() => {});
     } else {
       const { disconnectClient } = await import("./client");
       await disconnectClient();

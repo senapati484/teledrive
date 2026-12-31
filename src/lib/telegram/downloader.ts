@@ -500,7 +500,10 @@ export async function* iterateTelegramPlainChunks(params: {
 }
 
 async function exportKeyToBase64(key: CryptoKey | null): Promise<string | null> {
-  if (!key || typeof crypto === "undefined" || !crypto.subtle) return null;
+  if (!key) return null;
+  if (typeof crypto === "undefined" || !crypto.subtle) {
+    throw new Error("WebCrypto SubtleCrypto is required to export the active encryption key.");
+  }
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
   let bin = "";
   for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
@@ -764,15 +767,17 @@ async function tryResolveNativeChannel(
   channelId: string
 ): Promise<{ creds: NativeCredentials; channel: NativeChannelRef } | null> {
   if (getMtprotoBackendMode() !== "rust") return null;
-  if (!(await isNativeMtprotoAvailable())) return null;
-  const creds = getActiveNativeCredentials();
-  if (!creds) return null;
-  try {
-    const channel = await resolveNativeChannelRef(creds, channelId);
-    return { creds, channel };
-  } catch {
-    return null;
+  if (!(await isNativeMtprotoAvailable())) {
+    throw new Error(
+      "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+    );
   }
+  const creds = getActiveNativeCredentials();
+  if (!creds) {
+    throw new Error("Native Rust session credentials are unavailable.");
+  }
+  const channel = await resolveNativeChannelRef(creds, channelId);
+  return { creds, channel };
 }
 
 export async function streamFileToLocalPath(
@@ -796,13 +801,17 @@ export async function streamFileToLocalPath(
   }
 
   // Zero-JS native Rust download path (plain + TDE1 E2EE).
-  if (!targetPath.startsWith("content://") && expectedSize > 0) {
+  if (!targetPath.startsWith("content://")) {
     const nativeCtx = await tryResolveNativeChannel(channelId);
     if (nativeCtx) {
       const msgIds =
         options?.segments && options.segments.length > 0
           ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(messageId)];
+      const nativePlainSize =
+        expectedSize > 0
+          ? expectedSize
+          : options?.plainSize ?? options?.enc?.plainSize ?? 0;
       const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
       try {
         const bytes = await downloadFileNative(
@@ -810,7 +819,7 @@ export async function streamFileToLocalPath(
           {
             channel: nativeCtx.channel,
             messageIds: msgIds,
-            plainSize: expectedSize,
+            plainSize: nativePlainSize,
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
           targetPath
@@ -1290,8 +1299,8 @@ export async function downloadFilePrefixToBuffer(
         options?.segments && options.segments.length > 0
           ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(messageId)];
-      const plainSize = options?.plainSize ?? options?.enc?.plainSize ?? maxBytes;
-      if (plainSize > 0) {
+      const plainSize = options?.plainSize ?? options?.enc?.plainSize ?? 0;
+      if (!decryptionKey || plainSize > 0) {
         const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
         const data = await downloadPrefixNative(
           nativeCtx.creds,
@@ -1308,6 +1317,7 @@ export async function downloadFilePrefixToBuffer(
         const truncated = totalSize > 0 ? totalSize > data.length : data.length >= maxBytes;
         return { data, truncated, totalSize };
       }
+      throw new Error("Encrypted prefix preview requires known plainSize.");
     }
   }
 

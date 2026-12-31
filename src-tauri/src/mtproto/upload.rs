@@ -32,7 +32,7 @@ use crate::mtproto::cooldown::{
 use crate::mtproto::download::{decode_optional_key, ChannelRef};
 use crate::mtproto::runtime::MtprotoRuntime;
 use crate::mtproto::tde1::{
-    encrypted_size_for_plain_size, Tde1StreamEncryptor, E2EE_DEFAULT_BLOCK_SIZE,
+    encrypted_segment_wire_size, Tde1StreamEncryptor, E2EE_DEFAULT_BLOCK_SIZE,
 };
 use crate::normalize_local_file_path;
 
@@ -190,6 +190,71 @@ fn encode_base64_small(input: &[u8]) -> String {
         });
     }
     out
+}
+
+fn build_segment_file_name(base_name: &str, seg_index: u32, total_segments: u32) -> String {
+    if total_segments <= 1 {
+        return base_name.to_string();
+    }
+    format!("{base_name}.part{:03}", seg_index + 1)
+}
+
+fn build_segment_caption(
+    fallback_caption: &str,
+    folder_path: &str,
+    file_name: &str,
+    seg_index: u32,
+    total_segments: u32,
+) -> String {
+    if total_segments <= 1 {
+        return fallback_caption.to_string();
+    }
+    let prefix = if seg_index == 0 {
+        "teledrive_file:"
+    } else {
+        "teledrive_file_part:"
+    };
+    let normalized = {
+        let trimmed = folder_path.trim().replace('\\', "/");
+        if trimmed.is_empty() || trimmed == "/" {
+            "/".to_string()
+        } else {
+            let with_slash = if trimmed.starts_with('/') {
+                trimmed
+            } else {
+                format!("/{trimmed}")
+            };
+            with_slash.trim_end_matches('/').to_string()
+        }
+    };
+    let mut candidate = normalized;
+    loop {
+        let payload = serde_json::json!({
+            "folder": candidate,
+            "name": file_name,
+            "seg": seg_index,
+            "totalSegs": total_segments,
+        });
+        let full = format!("{prefix}{payload}");
+        if full.len() <= 1024 || candidate == "/" {
+            if full.len() <= 1024 {
+                return full;
+            }
+            let max_name = file_name.len().min(64);
+            let truncated: String = file_name.chars().take(max_name).collect();
+            let short = serde_json::json!({
+                "folder": "/",
+                "name": truncated,
+                "seg": seg_index,
+                "totalSegs": total_segments,
+            });
+            return format!("{prefix}{short}");
+        }
+        candidate = match candidate.rfind('/') {
+            Some(0) | None => "/".to_string(),
+            Some(pos) => candidate[..pos].to_string(),
+        };
+    }
 }
 
 fn decode_salt_b64(raw: &str) -> Option<[u8; 16]> {
@@ -403,7 +468,7 @@ pub async fn upload_file_native(
     for seg in &segments {
         // Compute streaming SHA-256 across every segment (including already-completed ones)
         // without re-uploading completed segments.
-        if let Some(done) = completed_segments.iter().find(|s| s.index == seg.index) {
+        if completed_segments.iter().any(|s| s.index == seg.index) {
             let path_clone = local_path.clone();
             let offset = seg.offset;
             let size = seg.size;
@@ -430,12 +495,13 @@ pub async fn upload_file_native(
             .await
             .map_err(|e| format!("hash task join error: {e}"))??;
             sha256_hasher = digest_state;
-            global_plain_sent = global_plain_sent.saturating_add(done.size);
+            global_plain_sent = global_plain_sent.saturating_add(seg.size);
             continue;
         }
 
+        let include_e2ee_header = seg.index == 0;
         let wire_size = if encrypted {
-            encrypted_size_for_plain_size(seg.size, E2EE_DEFAULT_BLOCK_SIZE)
+            encrypted_segment_wire_size(seg.size, E2EE_DEFAULT_BLOCK_SIZE, include_e2ee_header)
         } else {
             seg.size
         };
@@ -452,12 +518,23 @@ pub async fn upload_file_native(
         let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0).max(0);
 
         let mut encryptor = if let Some(key) = e2ee_key.as_ref() {
-            let salt = resume_cp
-                .and_then(|cp| cp.file_salt_b64.as_deref())
+            let salt = file_salt_b64
+                .as_deref()
                 .and_then(decode_salt_b64)
+                .or_else(|| {
+                    resume_cp
+                        .and_then(|cp| cp.file_salt_b64.as_deref())
+                        .and_then(decode_salt_b64)
+                })
                 .unwrap_or(random_salt()?);
             file_salt_b64 = Some(encode_base64_small(&salt));
-            Some(Tde1StreamEncryptor::new(key, E2EE_DEFAULT_BLOCK_SIZE, salt)?)
+            let mut enc = Tde1StreamEncryptor::new(key, E2EE_DEFAULT_BLOCK_SIZE, salt)?;
+            if !include_e2ee_header {
+                let start_block = u32::try_from(seg.offset / (E2EE_DEFAULT_BLOCK_SIZE as u64))
+                    .map_err(|_| "E2EE block index exceeds u32 limit.".to_string())?;
+                enc.set_block_index(start_block);
+            }
+            Some(enc)
         } else {
             None
         };
@@ -471,8 +548,10 @@ pub async fn upload_file_native(
         let mut acked_parts: BTreeSet<i32> = (0..resume_completed_parts).collect();
         let mut last_persisted_prefix = resume_completed_parts;
         let mut part_buf: Vec<u8> = Vec::with_capacity(UPLOAD_CHUNK_SIZE * 2);
-        if let Some(enc) = encryptor.as_ref() {
-            part_buf.extend_from_slice(&enc.header);
+        if include_e2ee_header {
+            if let Some(enc) = encryptor.as_ref() {
+                part_buf.extend_from_slice(&enc.header);
+            }
         }
 
         let mut f = File::open(&local_path)
@@ -545,19 +624,23 @@ pub async fn upload_file_native(
         while plain_left > 0 || !part_buf.is_empty() {
             if plain_left > 0 && part_buf.len() < UPLOAD_CHUNK_SIZE {
                 let want = (plain_left as usize).min(UPLOAD_CHUNK_SIZE);
-                let n = f
-                    .read(&mut read_buf[..want])
-                    .map_err(|e| format!("Read failed: {e}"))?;
-                if n == 0 {
-                    return Err("Unexpected EOF while reading upload file.".to_string());
+                let mut filled = 0usize;
+                while filled < want {
+                    let n = f
+                        .read(&mut read_buf[filled..want])
+                        .map_err(|e| format!("Read failed: {e}"))?;
+                    if n == 0 {
+                        return Err("Unexpected EOF while reading upload file.".to_string());
+                    }
+                    filled += n;
                 }
-                plain_left -= n as u64;
-                sha256_hasher.update(&read_buf[..n]);
+                plain_left -= filled as u64;
+                sha256_hasher.update(&read_buf[..filled]);
                 if let Some(enc) = encryptor.as_mut() {
-                    let frame = enc.encrypt_block(&read_buf[..n])?;
+                    let frame = enc.encrypt_block(&read_buf[..filled])?;
                     part_buf.extend_from_slice(&frame);
                 } else {
-                    part_buf.extend_from_slice(&read_buf[..n]);
+                    part_buf.extend_from_slice(&read_buf[..filled]);
                 }
             }
 
@@ -613,11 +696,24 @@ pub async fn upload_file_native(
             drain_one(joined, &mut current_concurrency, &mut clean_acks)?;
         }
 
+        if *cancel_rx.borrow() {
+            return Err("Upload cancelled.".to_string());
+        }
+
+        let seg_file_name = build_segment_file_name(&req.file_name, seg.index, total_segments);
+        let seg_caption = build_segment_caption(
+            &req.caption,
+            &req.folder_path,
+            &req.file_name,
+            seg.index,
+            total_segments,
+        );
+
         let input_file = if is_big {
             tl::enums::InputFile::Big(tl::types::InputFileBig {
                 id: file_id,
                 parts: total_parts,
-                name: req.file_name.clone(),
+                name: seg_file_name.clone(),
             })
         } else {
             let md5_checksum = md5_hasher
@@ -626,7 +722,7 @@ pub async fn upload_file_native(
             tl::enums::InputFile::File(tl::types::InputFile {
                 id: file_id,
                 parts: total_parts,
-                name: req.file_name.clone(),
+                name: seg_file_name.clone(),
                 md5_checksum,
             })
         };
@@ -641,7 +737,7 @@ pub async fn upload_file_native(
             mime_type: req.mime_type.clone(),
             attributes: vec![tl::enums::DocumentAttribute::Filename(
                 tl::types::DocumentAttributeFilename {
-                    file_name: req.file_name.clone(),
+                    file_name: seg_file_name,
                 },
             )],
             stickers: None,
@@ -663,7 +759,7 @@ pub async fn upload_file_native(
                 peer: input_peer.clone(),
                 reply_to: None,
                 media,
-                message: req.caption.clone(),
+                message: seg_caption,
                 random_id,
                 reply_markup: None,
                 entities: None,
@@ -683,7 +779,7 @@ pub async fn upload_file_native(
 
         completed_segments.push(TeleFileSegmentRecord {
             message_id: msg_id,
-            size: seg.size,
+            size: wire_size,
             index: seg.index,
         });
         global_plain_sent = global_plain_sent.saturating_add(seg.size);
@@ -763,10 +859,27 @@ mod tests {
             "900150983cd24fb0d6963f7d28e17f72"
         );
         // 1 MiB plain encrypted with 512 KiB blocks -> 32 + 2*(4+16) + 1 MiB
-        let wire = encrypted_size_for_plain_size(1024 * 1024, E2EE_DEFAULT_BLOCK_SIZE);
+        let wire = encrypted_segment_wire_size(1024 * 1024, E2EE_DEFAULT_BLOCK_SIZE, true);
         assert_eq!(wire, 32 + 40 + 1024 * 1024);
+        let cont_wire = encrypted_segment_wire_size(1024 * 1024, E2EE_DEFAULT_BLOCK_SIZE, false);
+        assert_eq!(cont_wire, 40 + 1024 * 1024);
         let parts = wire.div_ceil(UPLOAD_CHUNK_SIZE as u64);
         assert_eq!(parts, 3);
+    }
+
+    #[test]
+    fn builds_multi_segment_captions_and_filenames() {
+        assert_eq!(build_segment_file_name("big.bin", 0, 1), "big.bin");
+        assert_eq!(build_segment_file_name("big.bin", 0, 2), "big.bin.part001");
+        assert_eq!(build_segment_file_name("big.bin", 1, 2), "big.bin.part002");
+
+        let cap0 = build_segment_caption("fallback", "/Videos", "big.bin", 0, 2);
+        assert!(cap0.starts_with("teledrive_file:"));
+        assert!(cap0.contains("\"seg\":0") && cap0.contains("\"totalSegs\":2"));
+
+        let cap1 = build_segment_caption("fallback", "/Videos", "big.bin", 1, 2);
+        assert!(cap1.starts_with("teledrive_file_part:"));
+        assert!(cap1.contains("\"seg\":1") && cap1.contains("\"totalSegs\":2"));
     }
 
     #[test]

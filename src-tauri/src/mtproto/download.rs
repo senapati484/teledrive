@@ -764,15 +764,23 @@ pub async fn download_range_to_path(
     let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
     let mut written = 0u64;
 
-    let res = if spec.plain_size > 0 && range_start <= range_end {
-        let clamped_end = range_end.min(spec.plain_size - 1);
+    let effective_plain_size = if spec.plain_size > 0 {
+        spec.plain_size
+    } else if key.is_none() {
+        segments.iter().map(|s| s.wire_size).sum()
+    } else {
+        0
+    };
+
+    let res = if effective_plain_size > 0 && range_start <= range_end {
+        let clamped_end = range_end.min(effective_plain_size - 1);
         if range_start > clamped_end {
             Err("Requested byte range exceeds file size.".to_string())
         } else {
             stream_plaintext_range(
                 runtime,
                 &segments,
-                spec.plain_size,
+                effective_plain_size,
                 key.as_ref(),
                 range_start,
                 clamped_end,
@@ -817,7 +825,11 @@ pub async fn download_to_path(
     spec: &NativeFileSpec,
     dest_path: &str,
 ) -> Result<u64, String> {
-    let end = spec.plain_size.saturating_sub(1);
+    let end = if spec.plain_size > 0 {
+        spec.plain_size - 1
+    } else {
+        u64::MAX
+    };
     download_range_to_path(runtime, spec, 0, end, dest_path).await
 }
 
@@ -829,16 +841,29 @@ pub async fn download_prefix(
 ) -> Result<Vec<u8>, String> {
     let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
     let cap = max_bytes.min(MAX_PREFIX_BYTES) as u64;
-    let take = spec.plain_size.min(cap);
-    if take == 0 {
+    if cap == 0 {
         return Ok(Vec::new());
     }
     let segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
+    let total_wire: u64 = segments.iter().map(|s| s.wire_size).sum();
+    let effective_plain_size = if key.is_none() {
+        if spec.plain_size > 0 {
+            spec.plain_size.min(total_wire)
+        } else {
+            total_wire
+        }
+    } else {
+        spec.plain_size
+    };
+    let take = effective_plain_size.min(cap);
+    if take == 0 {
+        return Ok(Vec::new());
+    }
     let mut out = Vec::with_capacity(take as usize);
     stream_plaintext_range(
         runtime,
         &segments,
-        spec.plain_size,
+        effective_plain_size,
         key.as_ref(),
         0,
         take - 1,

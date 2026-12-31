@@ -33,6 +33,7 @@ pub struct MtprotoSmokeResult {
     pub route: String,
     pub user_id: i64,
     pub username: Option<String>,
+    pub display_name: String,
     pub is_premium: bool,
     pub dc_option_count: usize,
     pub latency_ms: u64,
@@ -111,12 +112,15 @@ pub async fn run_smoke_test(
             .map_err(|e| format!("users.GetFullUser failed: {e}"))?;
         let tl::enums::users::UserFull::Full(full) = full_enum;
 
-        let (user_id, username, is_premium) = full
+        let (user_id, username, display_name, is_premium) = full
             .users
             .into_iter()
             .find_map(|u| match u {
                 tl::enums::User::User(user) if user.is_self => {
-                    Some((user.id, user.username, user.premium))
+                    let first = user.first_name.unwrap_or_default();
+                    let last = user.last_name.unwrap_or_default();
+                    let name = format!("{first} {last}").trim().to_string();
+                    Some((user.id, user.username, name, user.premium))
                 }
                 _ => None,
             })
@@ -128,6 +132,7 @@ pub async fn run_smoke_test(
             route: route_label,
             user_id,
             username,
+            display_name,
             is_premium,
             dc_option_count: cfg.dc_options.len(),
             latency_ms: started.elapsed().as_millis() as u64,
@@ -294,6 +299,11 @@ pub async fn mtproto_start_realtime_sync(
 ) -> Result<(), String> {
     let _ = runtime::get_or_connect_with_app(api_id, &session_string, proxy_settings, Some(app)).await?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn mtproto_shutdown() {
+    runtime::shutdown_shared().await;
 }
 
 #[tauri::command]

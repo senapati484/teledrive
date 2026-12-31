@@ -35,15 +35,28 @@ pub struct Tde1SeekPlan {
     pub plain_length_needed: u64,
 }
 
-pub fn encrypted_size_for_plain_size(plain_size: u64, block_size: u32) -> u64 {
+pub fn encrypted_segment_wire_size(
+    plain_size: u64,
+    block_size: u32,
+    include_header: bool,
+) -> u64 {
+    let header_bytes = if include_header {
+        E2EE_HEADER_BYTES as u64
+    } else {
+        0
+    };
     if plain_size == 0 {
-        return E2EE_HEADER_BYTES as u64;
+        return header_bytes;
     }
     let bs = block_size.max(1) as u64;
     let blocks = plain_size.div_ceil(bs);
-    (E2EE_HEADER_BYTES as u64)
+    header_bytes
         .saturating_add(blocks.saturating_mul(E2EE_FRAME_OVERHEAD))
         .saturating_add(plain_size)
+}
+
+pub fn encrypted_size_for_plain_size(plain_size: u64, block_size: u32) -> u64 {
+    encrypted_segment_wire_size(plain_size, block_size, true)
 }
 
 pub fn derive_block_nonce(file_salt: &[u8; 16], block_index: u32) -> [u8; 12] {
@@ -150,6 +163,10 @@ impl Tde1StreamEncryptor {
             block_size,
             block_index: 0,
         })
+    }
+
+    pub fn set_block_index(&mut self, start_block: u32) {
+        self.block_index = start_block;
     }
 
     pub fn encrypt_block(&mut self, plain_chunk: &[u8]) -> Result<Vec<u8>, String> {

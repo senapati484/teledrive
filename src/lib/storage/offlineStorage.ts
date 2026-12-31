@@ -46,7 +46,16 @@ export async function cacheFileOffline(
   options?: DownloadFileOptions
 ): Promise<void> {
   const localPath = await getOfflineFilePath(fileId);
-  await streamFileToLocalPath(channelId, messageId, localPath, onProgress, undefined, 0, options);
+  const expectedSize = options?.plainSize ?? options?.enc?.plainSize ?? 0;
+  await streamFileToLocalPath(
+    channelId,
+    messageId,
+    localPath,
+    onProgress,
+    undefined,
+    expectedSize,
+    options
+  );
 }
 
 /**
@@ -165,7 +174,11 @@ export async function syncOfflineStatusWithDisk(files: TeleFile[]): Promise<Tele
         file.messageId !== 0
       ) {
         logger.log(`[offlineStorage] Background syncing missing offline file: ${file.name}`);
-        cacheFileOffline(file.channelId, file.messageId, file.id).catch((err) => {
+        cacheFileOffline(file.channelId, file.messageId, file.id, undefined, {
+          segments: file.segments,
+          enc: file.enc,
+          plainSize: file.enc?.plainSize ?? file.size,
+        }).catch((err) => {
           logger.warn(`[offlineStorage] Background sync failed for ${file.name}:`, err);
         });
       }

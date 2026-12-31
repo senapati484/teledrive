@@ -805,91 +805,102 @@ export async function processQueue(): Promise<void> {
             if (
               getMtprotoBackendMode() === "rust" &&
               typeof fileSource === "string" &&
-              !shouldEncrypt &&
-              (await isNativeMtprotoAvailable())
+              !shouldEncrypt
             ) {
+              if (!(await isNativeMtprotoAvailable())) {
+                throw new Error(
+                  "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+                );
+              }
               const creds = getActiveNativeCredentials();
-              const nativeChannel = creds
-                ? await resolveNativeChannelRef(creds, activeChannelId).catch(() => null)
-                : null;
-              if (creds && nativeChannel) {
-                const unlisten = await listenNativeUploadProgress((p) => {
-                  if (p.transferId !== item.id || control.reason !== null) return;
-                  const now = Date.now();
-                  speedSamples.push([now, p.bytesSent]);
-                  const cutoff = now - SPEED_WINDOW_MS;
-                  while (speedSamples.length > 1 && speedSamples[0][0] < cutoff) {
-                    speedSamples.shift();
-                  }
-                  let speed: number | undefined;
-                  let eta: number | undefined;
-                  if (speedSamples.length >= 2) {
-                    const oldest = speedSamples[0];
-                    const dt = (now - oldest[0]) / 1000;
-                    if (dt > 0) {
-                      speed = (p.bytesSent - oldest[1]) / dt;
-                      const remaining = p.totalBytes - p.bytesSent;
-                      eta = speed > 0 ? Math.round(remaining / speed) : undefined;
-                    }
-                  }
-                  if (now - lastDispatchAt >= PROGRESS_THROTTLE_MS || p.bytesSent >= p.totalBytes) {
-                    lastDispatchAt = now;
-                    const pct = p.totalBytes > 0 ? Math.round((p.bytesSent / p.totalBytes) * 100) : 0;
-                    updateQueueItem(item.id, {
-                      progress: Math.min(pct, 95),
-                      uploadedBytes: p.bytesSent,
-                      speed,
-                      eta,
-                      ...(pct < 95 ? { error: undefined } : {}),
-                    });
-                  }
-                });
-                const onNativeAbort = () => {
-                  void cancelNativeUpload(item.id).catch(() => {});
-                };
-                if (control.controller.signal.aborted) {
-                  throwIfControlAborted();
+              if (!creds) {
+                throw new Error("Native Rust session credentials are unavailable for upload.");
+              }
+              const nativeChannel = await resolveNativeChannelRef(creds, activeChannelId);
+              const unlisten = await listenNativeUploadProgress((p) => {
+                if (p.transferId !== item.id || control.reason !== null) return;
+                const now = Date.now();
+                speedSamples.push([now, p.bytesSent]);
+                const cutoff = now - SPEED_WINDOW_MS;
+                while (speedSamples.length > 1 && speedSamples[0][0] < cutoff) {
+                  speedSamples.shift();
                 }
-                control.controller.signal.addEventListener("abort", onNativeAbort, {
-                  once: true,
-                });
-                try {
-                  const nativeRes = await uploadFileNative(creds, {
-                    transferId: item.id,
-                    channel: nativeChannel,
-                    folderPath: destinationFolder,
-                    filePath: fileSource,
-                    fileName: resolvedName,
-                    mimeType,
-                    caption: buildUploadCaption({
-                      folderPath: destinationFolder,
-                      fileName: resolvedName,
-                      seg: 0,
-                      totalSegs: 1,
-                    }),
-                    isPremium: false,
-                    sourceKey: String(sourceKey ?? ""),
-                    concurrency: Math.min(preset.partConcurrency, 4),
+                let speed: number | undefined;
+                let eta: number | undefined;
+                if (speedSamples.length >= 2) {
+                  const oldest = speedSamples[0];
+                  const dt = (now - oldest[0]) / 1000;
+                  if (dt > 0) {
+                    speed = (p.bytesSent - oldest[1]) / dt;
+                    const remaining = p.totalBytes - p.bytesSent;
+                    eta = speed > 0 ? Math.round(remaining / speed) : undefined;
+                  }
+                }
+                if (now - lastDispatchAt >= PROGRESS_THROTTLE_MS || p.bytesSent >= p.totalBytes) {
+                  lastDispatchAt = now;
+                  const pct = p.totalBytes > 0 ? Math.round((p.bytesSent / p.totalBytes) * 100) : 0;
+                  updateQueueItem(item.id, {
+                    progress: Math.min(pct, 95),
+                    uploadedBytes: p.bytesSent,
+                    speed,
+                    eta,
+                    ...(pct < 95 ? { error: undefined } : {}),
                   });
-                  const firstSeg = nativeRes.segments[0];
-                  message = { id: firstSeg?.messageId ?? 0 };
-                  resolvedHash = resolvedHash || nativeRes.plainSha256Hex;
-                  uploadedSegments =
-                    nativeRes.segments.length > 1
-                      ? nativeRes.segments.map((s) => ({
-                          messageId: s.messageId,
-                          size: s.size,
-                        }))
-                      : undefined;
-                  usedNativeRust = true;
-                } finally {
-                  control.controller.signal.removeEventListener("abort", onNativeAbort);
-                  unlisten();
                 }
+              });
+              const onNativeAbort = () => {
+                void cancelNativeUpload(item.id).catch(() => {});
+              };
+              if (control.controller.signal.aborted) {
+                throwIfControlAborted();
+              }
+              control.controller.signal.addEventListener("abort", onNativeAbort, {
+                once: true,
+              });
+              try {
+                const nativeRes = await uploadFileNative(creds, {
+                  transferId: item.id,
+                  channel: nativeChannel,
+                  folderPath: destinationFolder,
+                  filePath: fileSource,
+                  fileName: resolvedName,
+                  mimeType,
+                  caption: buildUploadCaption({
+                    folderPath: destinationFolder,
+                    fileName: resolvedName,
+                    seg: 0,
+                    totalSegs: 1,
+                  }),
+                  isPremium: Boolean(useAuthStore.getState().isPremium),
+                  sourceKey: String(sourceKey ?? ""),
+                  concurrency: Math.min(preset.partConcurrency, 4),
+                });
+                const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
+                const firstSeg = orderedSegs[0];
+                message = { id: firstSeg?.messageId ?? 0 };
+                resolvedHash = resolvedHash || nativeRes.plainSha256Hex;
+                uploadedSegments =
+                  orderedSegs.length > 1
+                    ? orderedSegs.map((s) => ({
+                        messageId: s.messageId,
+                        size: s.size,
+                      }))
+                    : undefined;
+                usedNativeRust = true;
+              } finally {
+                control.controller.signal.removeEventListener("abort", onNativeAbort);
+                unlisten();
               }
             }
 
             if (!usedNativeRust) {
+            if (getMtprotoBackendMode() === "rust") {
+              throw new Error(
+                shouldEncrypt
+                  ? "Encrypted upload via uploadManager is not yet wired to native Rust."
+                  : "Pure-Rust uploads require a local file path (staging non-path File sources is not yet enabled)."
+              );
+            }
             const { uploadFileToTelegram } = await import("../telegram/uploader");
             const uploadResult = await uploadFileToTelegram(
               activeChannelId,

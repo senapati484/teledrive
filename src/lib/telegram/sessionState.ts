@@ -90,6 +90,20 @@ export function clearNativeSessionCredentials(): void {
 }
 
 /**
+ * Updates the proxy settings on an active pure-Rust session so the next native
+ * RPC/transfer reconnects `MtprotoRuntime` through the new route without reload.
+ */
+export function updateNativeSessionProxySettings(
+  proxySettings: ProxySettings
+): void {
+  if (!nativeOverrideCredentials) return;
+  nativeOverrideCredentials = {
+    ...nativeOverrideCredentials,
+    proxySettings,
+  };
+}
+
+/**
  * Returns live credentials for the native Rust MTProto backend without
  * re-authenticating or forcing GramJS to load when pure-Rust mode is active.
  */

@@ -3084,6 +3084,8 @@ pub fn run() {
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_start_realtime_sync,
             #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_shutdown,
+            #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_list_channels,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_create_channel,
