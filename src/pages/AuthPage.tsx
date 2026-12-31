@@ -1015,7 +1015,12 @@ export default function AuthPage() {
 
     (async () => {
       try {
-        if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+        if (isPureRustBootEnabled()) {
+          if (!(await isNativeMtprotoAvailable())) {
+            throw new Error(
+              "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+            );
+          }
           nativeAuthActiveRef.current = true;
           const activeProxy = await getProxySettings().catch(() => ({
             ...DEFAULT_PROXY_SETTINGS,
@@ -1301,7 +1306,12 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
-      if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+      if (isPureRustBootEnabled()) {
+        if (!(await isNativeMtprotoAvailable())) {
+          throw new Error(
+            "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+          );
+        }
         const activeProxy = await getProxySettings().catch(() => ({
           ...DEFAULT_PROXY_SETTINGS,
           enabled: false,
@@ -1806,6 +1816,15 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        toast.info(
+          t(
+            "emailSetup.unavailableNative",
+            "Login email verification is not yet supported in Pure-Rust mode."
+          )
+        );
+        return;
+      }
       const [{ Api }, client, purpose] = await Promise.all([
         import("telegram"),
         ensureClient(),
@@ -1851,6 +1870,15 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        toast.info(
+          t(
+            "emailSetup.unavailableNative",
+            "Login email verification is not yet supported in Pure-Rust mode."
+          )
+        );
+        return;
+      }
       const [{ Api }, client, purpose] = await Promise.all([
         import("telegram"),
         ensureClient(),

@@ -873,7 +873,29 @@ export async function processQueue(): Promise<void> {
               control.controller.signal.addEventListener("abort", onNativeAbort, {
                 once: true,
               });
+              let tmpThumbPath: string | null = null;
+              let fsRemove: ((p: string) => Promise<void>) | null = null;
               try {
+                if (thumbPromise) {
+                  const thumbBytes = await Promise.race([
+                    thumbPromise.catch(() => null),
+                    new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+                  ]);
+                  if (thumbBytes && thumbBytes.length > 0 && thumbBytes.length <= 200 * 1024) {
+                    try {
+                      const { writeFile, remove } = await import("@tauri-apps/plugin-fs");
+                      const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+                      const candidate = await invoke<string>("get_preview_cache_path", {
+                        fileName: `up_thumb_${safeId}.jpg`,
+                      });
+                      await writeFile(candidate, thumbBytes);
+                      tmpThumbPath = candidate;
+                      fsRemove = (p) => remove(p);
+                    } catch {
+                      tmpThumbPath = null;
+                    }
+                  }
+                }
                 const nativeRes = await uploadFileNative(creds, {
                   transferId: item.id,
                   channel: nativeChannel,
@@ -891,6 +913,7 @@ export async function processQueue(): Promise<void> {
                   sourceKey: String(sourceKey ?? ""),
                   concurrency: Math.min(preset.partConcurrency, 4),
                   maxFloodWaitSeconds: 60,
+                  ...(tmpThumbPath ? { thumbPath: tmpThumbPath } : {}),
                 });
                 const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
                 const firstSeg = orderedSegs[0];
@@ -905,6 +928,9 @@ export async function processQueue(): Promise<void> {
                     : undefined;
                 usedNativeRust = true;
               } finally {
+                if (tmpThumbPath && fsRemove) {
+                  await fsRemove(tmpThumbPath).catch(() => {});
+                }
                 control.controller.signal.removeEventListener("abort", onNativeAbort);
                 unlisten();
                 unlistenRetry();

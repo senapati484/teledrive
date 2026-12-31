@@ -1729,10 +1729,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
       const { getMtprotoBackendMode, isNativeMtprotoAvailable, uploadFileNative } =
         await import("@/lib/telegram/nativeBackend");
-      if (
-        getMtprotoBackendMode() === "rust" &&
-        (await isNativeMtprotoAvailable())
-      ) {
+      if (getMtprotoBackendMode() === "rust") {
+        if (!(await isNativeMtprotoAvailable())) {
+          throw new Error(
+            "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+          );
+        }
         const [{ getActiveNativeCredentials }, { resolveNativeChannelRef }, { buildUploadCaption }, { writeFile, remove }] =
           await Promise.all([
             import("@/lib/telegram/sessionState"),

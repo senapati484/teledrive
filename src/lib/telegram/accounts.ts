@@ -538,6 +538,12 @@ export async function switchToAccount(
               sessionString: rollback.session,
               proxySettings,
             });
+            const { startNativeRealtimeSync } = await import("./nativeBackend");
+            void startNativeRealtimeSync({
+              apiId,
+              sessionString: rollback.session,
+              proxySettings,
+            }).catch(() => {});
           } else {
             clearNativeSessionCredentials();
             const { initClient } = await import("@/lib/telegram/client");
