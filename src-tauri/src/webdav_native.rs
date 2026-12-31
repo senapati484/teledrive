@@ -320,7 +320,7 @@ fn find_entry_by_path<'a>(
         if full_path_of(entry) != normalized {
             continue;
         }
-        if best.map_or(true, |existing| prefer_entry(entry, existing)) {
+        if best.is_none_or(|existing| prefer_entry(entry, existing)) {
             best = Some(entry);
         }
     }
@@ -376,7 +376,7 @@ fn child_nodes_of<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Vec<T
         }
         let replace = by_name
             .get(&entry.name)
-            .map_or(true, |existing| prefer_entry(entry, existing));
+            .is_none_or(|existing| prefer_entry(entry, existing));
         if replace {
             by_name.insert(entry.name.clone(), entry);
         }

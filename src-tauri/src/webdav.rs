@@ -879,6 +879,7 @@ fn start_server_with_limits_and_tracker(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_connection(
     stream: &mut TcpStream,
     config: &ServerConfig,
@@ -1555,7 +1556,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     }
 
     let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
@@ -1593,6 +1594,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 /// Decodes an absolute or origin-form request target into a normalized virtual
 /// path. Rejects malformed percent escapes, control characters, NULs and any
 /// attempt to escape the virtual root with `..`.
+#[allow(clippy::result_unit_err)]
 pub fn decode_virtual_path(target: &str) -> Result<String, ()> {
     let raw = target.trim();
     if raw.is_empty() {
@@ -2073,7 +2075,7 @@ mod tests {
 
     #[test]
     fn base64_decoder_matches_rfc4648_vectors() {
-        assert_eq!(base64_decode("").is_none(), true);
+        assert!(base64_decode("").is_none());
         assert_eq!(base64_decode("Zg==").unwrap(), b"f");
         assert_eq!(base64_decode("Zm8=").unwrap(), b"fo");
         assert_eq!(base64_decode("Zm9v").unwrap(), b"foo");

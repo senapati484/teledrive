@@ -363,6 +363,7 @@ async fn upload_optional_thumb(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn upload_part_with_retry(
     app: &AppHandle,
     transfer_id: &str,

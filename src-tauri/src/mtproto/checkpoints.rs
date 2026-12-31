@@ -96,7 +96,7 @@ impl CheckpointStore {
             .into_iter()
             .filter(|(_, v)| now_ms.saturating_sub(v.updated_at) < CHECKPOINT_TTL_MS)
             .collect();
-        fresh.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at));
+        fresh.sort_by_key(|b| std::cmp::Reverse(b.1.updated_at));
         fresh.truncate(MAX_CHECKPOINTS);
         let trimmed: HashMap<String, UploadCheckpoint> = fresh.into_iter().collect();
         let bytes = serde_json::to_vec(&trimmed)
