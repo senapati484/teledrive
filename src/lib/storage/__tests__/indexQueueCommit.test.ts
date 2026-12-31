@@ -490,8 +490,8 @@ describe("atomic index writer", () => {
     expect(vi.mocked(discoverIndex)).toHaveBeenCalledTimes(1);
     const sends = fake.calls.filter((c) => c.op === "send");
     // First attempt sends the changed non-zero chunk(s); the COW recovery
-    // then sends every chunk, including chunk 0.
-    expect(sends.length).toBe(1 + chunks.length);
+    // reuses already-sent tail chunks via partialChunkCache (no duplicate send!).
+    expect(sends.length).toBe(chunks.length);
     expect(fake.calls.some((c) => c.op === "pin")).toBe(true);
     expect(fake.calls.find((c) => c.op === "delete")!.ids!.sort()).toEqual(
       [...ids].sort()
@@ -525,5 +525,25 @@ describe("atomic index writer", () => {
     for (const send of sends) {
       expect(send.parseMode).toBe(false);
     }
+  });
+
+  it("reuses already-sent tail chunks when a multi-chunk commit fails mid-flight (prevents FLOOD_WAIT loop)", async () => {
+    const files = makeFiles(500);
+    const { chunks } = packChunks(files);
+    expect(chunks.length).toBeGreaterThanOrEqual(4);
+    let sendCount = 0;
+    fake.failSend = () => {
+      sendCount++;
+      // Fail once on the 2nd send (chunk 2) so chunk 1 is already uploaded before retry.
+      return sendCount === 2 ? new Error("MSG_ID_INVALID") : null;
+    };
+    fake.calls = [];
+
+    await enqueueSave(CHANNEL, files);
+    const totalSends = fake.calls.filter((c) => c.op === "send").length;
+    // 1 failed attempt on chunk 2 + exactly `chunks.length` successful sends
+    // (chunk 1 reused from partialChunkCache; without caching this would be chunks.length + 2).
+    expect(totalSends).toBe(chunks.length + 1);
+    expect(fake.messages.size).toBe(chunks.length);
   });
 });
