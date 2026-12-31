@@ -335,6 +335,16 @@ export async function downloadSelectionAsZip(
           return;
         }
       } catch (nativeZipErr) {
+        if (getMtprotoBackendMode() === "rust") {
+          unregisterExternalTransferControl(jobId);
+          useTransferStore.getState().updateDownload(jobId, {
+            status: "error",
+            error: nativeZipErr instanceof Error ? nativeZipErr.message : String(nativeZipErr),
+            speed: undefined,
+            eta: undefined,
+          });
+          throw nativeZipErr;
+        }
         logger.warn("[zipDownloader] native Rust zip pipeline failed, falling back:", nativeZipErr);
       }
     }

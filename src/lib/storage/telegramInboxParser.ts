@@ -96,12 +96,60 @@ export function parseExternalTelegramMessage(
 ): TeleFile | null {
   const msgId = Number(msg?.id);
   if (!Number.isFinite(msgId) || msgId <= 0) return null;
-  if (!msg?.media) return null;
+  if (!msg?.media && !msg?.hasMedia) return null;
   if (isTeleDriveSystemMessage(msg)) return null;
 
   const uploadedAt = (Number(msg.date) || 0) * 1000;
   const dateTag = formatIsoDateUtc(uploadedAt);
   const media = msg.media;
+
+  if (!media && msg.mediaKind === "document") {
+    const mime =
+      typeof msg.mimeType === "string" && msg.mimeType.trim().length > 0
+        ? msg.mimeType.trim()
+        : "application/octet-stream";
+    const size = Number(msg.size) || 0;
+    const ext = extensionForMime(mime);
+    const fallbackName = `Telegram_File_${msgId}.${ext}`;
+    const rawName =
+      typeof msg.fileName === "string" && msg.fileName.trim()
+        ? msg.fileName
+        : fallbackName;
+    return {
+      id: `tg_${msgId}`,
+      name: sanitizeFileName(rawName, fallbackName),
+      size,
+      mime,
+      folderPath: TELEGRAM_INBOX_FOLDER,
+      messageId: msgId,
+      channelId,
+      uploadedAt,
+      starred: false,
+      trashed: false,
+      archived: false,
+    };
+  }
+
+  if (!media && msg.mediaKind === "photo") {
+    const name = dateTag
+      ? `Photo_${dateTag}_${msgId}.jpg`
+      : `Photo_${msgId}.jpg`;
+    return {
+      id: `tg_${msgId}`,
+      name,
+      size: Number(msg.size) || 0,
+      mime: "image/jpeg",
+      folderPath: TELEGRAM_INBOX_FOLDER,
+      messageId: msgId,
+      channelId,
+      uploadedAt,
+      starred: false,
+      trashed: false,
+      archived: false,
+    };
+  }
+
+  if (!media) return null;
 
   if (media.document) {
     const doc = media.document;

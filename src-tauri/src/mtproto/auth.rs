@@ -46,6 +46,7 @@ pub enum AuthOutcome {
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum QrLoginStep {
     Token { url: String, expires: i32 },
+    PasswordRequired { hint: Option<String> },
     Authorized { profile: AuthUserProfile },
 }
 
@@ -305,7 +306,7 @@ pub async fn export_qr_login(
     }
     let pending = slot.as_mut().unwrap();
 
-    let mut res = pending
+    let mut res = match pending
         .client
         .invoke(&tl::functions::auth::ExportLoginToken {
             api_id: pending.api_id,
@@ -313,17 +314,45 @@ pub async fn export_qr_login(
             except_ids,
         })
         .await
-        .map_err(|e| format!("auth.ExportLoginToken failed: {e}"))?;
+    {
+        Ok(r) => r,
+        Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
+            let tl::enums::account::Password::Password(pw) = pending
+                .client
+                .invoke(&tl::functions::account::GetPassword {})
+                .await
+                .map_err(|pe| format!("account.GetPassword failed after QR scan: {pe}"))?;
+            let pw_token = PasswordToken::new(pw);
+            let hint = pw_token.hint().map(str::to_string);
+            pending.password_token = Some(pw_token);
+            return Ok(QrLoginStep::PasswordRequired { hint });
+        }
+        Err(e) => return Err(format!("auth.ExportLoginToken failed: {e}")),
+    };
 
     if let tl::enums::auth::LoginToken::MigrateTo(mig) = res {
         let old_dc = pending.session.home_dc_id().unwrap_or(2);
         pending.handle.disconnect_from_dc(old_dc);
         let _ = pending.session.set_home_dc_id(mig.dc_id).await;
-        res = pending
+        res = match pending
             .client
             .invoke(&tl::functions::auth::ImportLoginToken { token: mig.token })
             .await
-            .map_err(|e| format!("auth.ImportLoginToken failed: {e}"))?;
+        {
+            Ok(r) => r,
+            Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
+                let tl::enums::account::Password::Password(pw) = pending
+                    .client
+                    .invoke(&tl::functions::account::GetPassword {})
+                    .await
+                    .map_err(|pe| format!("account.GetPassword failed after QR migrate: {pe}"))?;
+                let pw_token = PasswordToken::new(pw);
+                let hint = pw_token.hint().map(str::to_string);
+                pending.password_token = Some(pw_token);
+                return Ok(QrLoginStep::PasswordRequired { hint });
+            }
+            Err(e) => return Err(format!("auth.ImportLoginToken failed: {e}")),
+        };
     }
 
     match res {

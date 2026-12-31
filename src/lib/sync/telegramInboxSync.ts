@@ -7,7 +7,6 @@ import { hasUncommittedIndexWork } from "../storage/indexQueue";
 import {
   addFilesBatch,
   reconstructMissingFolders,
-  resolveChannelInputPeer,
   withTimeout,
 } from "../storage/metadataStore";
 import { readPendingMarker } from "../storage/pendingIndex";
@@ -16,9 +15,9 @@ import {
   TELEGRAM_INBOX_FOLDER,
 } from "../storage/telegramInboxParser";
 import { getDeletedMessageIds } from "../storage/tombstones";
-import { getClient } from "../telegram/client";
 import { isIndexReady } from "../telegram/indexReadiness";
 import { canonicalChannelId } from "../telegram/peerId";
+import { rpcGetHistory } from "../telegram/rpcClient";
 
 const PAGE_SIZE = 100;
 const FIRST_RUN_MANUAL_PAGES = 3;
@@ -130,23 +129,8 @@ export async function syncTelegramInbox(
     return { imported: 0, skipped: true };
   }
 
-  let client: any;
-  try {
-    client = getClient();
-  } catch {
-    return { imported: 0, skipped: true };
-  }
-  if (!client?.connected) {
-    return { imported: 0, skipped: true };
-  }
-
   inFlightChannels.add(channelId);
   try {
-    const peer = await withTimeout(
-      resolveChannelInputPeer(channelId),
-      FETCH_TIMEOUT_MS,
-      "telegramInboxSync.resolvePeer"
-    );
     const cursor = readInboxCursor(channelId);
     const maxPages =
       cursor > 0
@@ -162,14 +146,14 @@ export async function syncTelegramInbox(
 
     for (let page = 0; page < maxPages; page++) {
       if (signal?.aborted) break;
-      const params: Record<string, any> = { limit: PAGE_SIZE };
-      if (cursor > 0) params.minId = cursor;
-      if (offsetId > 0) params.offsetId = offsetId;
-
       const batch = await withTimeout(
-        client.getMessages(peer, params),
+        rpcGetHistory(channelId, {
+          limit: PAGE_SIZE,
+          ...(cursor > 0 ? { minId: cursor } : {}),
+          ...(offsetId > 0 ? { offsetId } : {}),
+        }),
         FETCH_TIMEOUT_MS,
-        "telegramInboxSync.getMessages"
+        "telegramInboxSync.rpcGetHistory"
       );
       const list = Array.isArray(batch) ? batch : [];
       if (list.length === 0) break;
