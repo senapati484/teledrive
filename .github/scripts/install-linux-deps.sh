@@ -50,8 +50,8 @@ sudo dpkg --configure -a || true
 
 # Attempt 1: Try default runner repositories first (fastest, Azure-internal Gigabit link)
 echo "Attempting to install Linux dependencies via default runner repositories..."
-if timeout 600 sudo apt-get "${APT_UPDATE_OPTS[@]}" update && \
-   timeout 600 sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"; then
+if timeout 90 sudo apt-get "${APT_UPDATE_OPTS[@]}" update && \
+   timeout 180 sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"; then
   echo "Linux dependencies installed cleanly via default runner repositories."
   exit 0
 fi
@@ -84,12 +84,13 @@ rewrite_apt_mirrors() {
   done
 }
 
+# Prefer non-Azure mirrors first on fallback since default runner repos already tried Azure.
 CANDIDATE_MIRRORS=(
-  "http://azure.archive.ubuntu.com/ubuntu"
   "http://us.archive.ubuntu.com/ubuntu"
-  "http://archive.ubuntu.com/ubuntu"
   "http://mirrors.kernel.org/ubuntu"
+  "http://archive.ubuntu.com/ubuntu"
   "http://mirror.math.princeton.edu/pub/ubuntu"
+  "http://azure.archive.ubuntu.com/ubuntu"
 )
 
 WORKING_MIRRORS=()
@@ -113,8 +114,8 @@ for mirror in "${WORKING_MIRRORS[@]}"; do
   echo "Installing Linux dependencies (attempt ${attempt}/${#WORKING_MIRRORS[@]} via ${mirror})..."
   sudo dpkg --configure -a || true
   rewrite_apt_mirrors "$mirror" "true"
-  if timeout 600 sudo apt-get "${APT_UPDATE_OPTS[@]}" update && \
-     timeout 600 sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"; then
+  if timeout 60 sudo apt-get "${APT_UPDATE_OPTS[@]}" update && \
+     timeout 180 sudo apt-get "${APT_OPTS[@]}" install -y --no-install-recommends "${PACKAGES[@]}"; then
     echo "Linux dependencies installed cleanly via ${mirror}."
     exit 0
   fi
