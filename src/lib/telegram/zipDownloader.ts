@@ -16,8 +16,10 @@ import { normalizeFolderPath } from "../utils";
 import type { TeleFile } from "../types";
 import { getActiveNativeCredentials } from "./sessionState";
 import {
+  cancelNativeDownload,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
+  listenNativeDownloadProgress,
   zipDownloadNative,
   type NativeChannelRef,
   type NativeZipEntrySpec,
@@ -337,7 +339,41 @@ export async function downloadSelectionAsZip(
       if (nativeEntries.length === 0) {
         throw new Error("No files selected for ZIP export.");
       }
-      const bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries);
+      const onZipAbort = () => {
+        void cancelNativeDownload(jobId).catch(() => {});
+      };
+      zipAbortController.signal.addEventListener("abort", onZipAbort, { once: true });
+      const unlistenZip = await listenNativeDownloadProgress((p) => {
+        if (p.transferId !== jobId || (state as string) === "cancelling") return;
+        receivedBytes = p.bytesReceived;
+        const now = Date.now();
+        const dt = (now - lastTickAt) / 1000;
+        const denom = p.totalBytes > 0 ? p.totalBytes : totalBytes;
+        const pct = denom > 0 ? Math.min(99, Math.round((p.bytesReceived / denom) * 100)) : 0;
+        const speed = dt >= 0.25 ? (p.bytesReceived - lastTickBytes) / dt : undefined;
+        if (dt >= 0.25) {
+          lastTickAt = now;
+          lastTickBytes = p.bytesReceived;
+        }
+        const eta =
+          speed && speed > 0 && denom > p.bytesReceived
+            ? Math.round((denom - p.bytesReceived) / speed)
+            : undefined;
+        useTransferStore.getState().updateDownload(jobId, {
+          progress: pct,
+          receivedBytes: p.bytesReceived,
+          ...(speed !== undefined ? { speed } : {}),
+          ...(eta !== undefined ? { eta } : {}),
+        });
+      });
+      let bytesWritten: number;
+      try {
+        bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries, jobId);
+      } finally {
+        zipAbortController.signal.removeEventListener("abort", onZipAbort);
+        unlistenZip();
+      }
+      if ((state as string) === "cancelling") return;
       unregisterExternalTransferControl(jobId);
       useTransferStore.getState().updateDownload(jobId, {
         status: "done",

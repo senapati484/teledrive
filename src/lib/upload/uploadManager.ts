@@ -874,6 +874,7 @@ export async function processQueue(): Promise<void> {
                   isPremium: Boolean(useAuthStore.getState().isPremium),
                   sourceKey: String(sourceKey ?? ""),
                   concurrency: Math.min(preset.partConcurrency, 4),
+                  maxFloodWaitSeconds: 60,
                 });
                 const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
                 const firstSeg = orderedSegs[0];

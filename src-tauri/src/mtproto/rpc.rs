@@ -73,6 +73,13 @@ pub struct NativeSentMessage {
     pub date: i32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeClonedSegment {
+    pub message_id: i32,
+    pub size: u64,
+}
+
 fn input_channel(ch: &ChannelRef) -> tl::enums::InputChannel {
     tl::enums::InputChannel::Channel(tl::types::InputChannel {
         channel_id: ch.channel_id,
@@ -446,6 +453,152 @@ pub async fn resolve_channel(
         .iter()
         .find_map(extract_channel_info)
         .ok_or_else(|| format!("Channel {} not found or inaccessible.", channel.channel_id))
+}
+
+pub async fn resolve_username(
+    runtime: &MtprotoRuntime,
+    username: &str,
+) -> Result<NativeChannelInfo, String> {
+    let cleaned = username.trim().trim_start_matches('@');
+    if cleaned.is_empty() {
+        return Err("Username cannot be empty.".to_string());
+    }
+    let tl::enums::contacts::ResolvedPeer::Peer(resolved) = runtime
+        .client
+        .invoke(&tl::functions::contacts::ResolveUsername {
+            username: cleaned.to_string(),
+            referer: None,
+        })
+        .await
+        .map_err(|e| record_and_format_error("contacts.ResolveUsername", e))?;
+    resolved
+        .chats
+        .iter()
+        .find_map(extract_channel_info)
+        .ok_or_else(|| format!("Channel @{cleaned} not found or inaccessible."))
+}
+
+/// Zero-byte server clone: creates fresh channel message(s) referencing existing
+/// MTProto `Document` handles without re-uploading any bytes.
+pub async fn clone_messages(
+    runtime: &MtprotoRuntime,
+    channel: &ChannelRef,
+    source_message_ids: &[i32],
+    folder_path: &str,
+    file_name: &str,
+) -> Result<Vec<NativeClonedSegment>, String> {
+    if source_message_ids.is_empty() {
+        return Err("Source file has no live Telegram messages to clone.".to_string());
+    }
+    check_cooldown("channels.GetMessages")?;
+    let ic = input_channel(channel);
+    let mut docs_by_id: std::collections::HashMap<i32, (tl::enums::InputDocument, u64)> =
+        std::collections::HashMap::with_capacity(source_message_ids.len());
+
+    for batch in source_message_ids.chunks(GET_MESSAGES_BATCH) {
+        let res = runtime
+            .client
+            .invoke(&tl::functions::channels::GetMessages {
+                channel: ic.clone(),
+                id: batch
+                    .iter()
+                    .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
+                    .collect(),
+            })
+            .await
+            .map_err(|e| record_and_format_error("channels.GetMessages", e))?;
+        let msgs = match res {
+            tl::enums::messages::Messages::Messages(m) => m.messages,
+            tl::enums::messages::Messages::Slice(m) => m.messages,
+            tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        for m in msgs {
+            let tl::enums::Message::Message(msg) = m else {
+                continue;
+            };
+            let Some(tl::enums::MessageMedia::Document(doc_media)) = msg.media else {
+                continue;
+            };
+            let Some(tl::enums::Document::Document(doc)) = doc_media.document else {
+                continue;
+            };
+            docs_by_id.insert(
+                msg.id,
+                (
+                    tl::enums::InputDocument::Document(tl::types::InputDocument {
+                        id: doc.id,
+                        access_hash: doc.access_hash,
+                        file_reference: doc.file_reference,
+                    }),
+                    doc.size.max(0) as u64,
+                ),
+            );
+        }
+    }
+
+    let peer = input_peer_channel(channel);
+    let total_segs = source_message_ids.len() as u32;
+    let mut cloned = Vec::with_capacity(source_message_ids.len());
+    for (idx, &src_id) in source_message_ids.iter().enumerate() {
+        let (input_doc, size) = docs_by_id
+            .remove(&src_id)
+            .ok_or_else(|| "Source document missing on Telegram; falling back to upload.".to_string())?;
+        let fallback_caption = format!(
+            "teledrive_file:{}",
+            serde_json::json!({ "folder": folder_path })
+        );
+        let caption = crate::mtproto::upload::build_segment_caption(
+            &fallback_caption,
+            folder_path,
+            file_name,
+            idx as u32,
+            total_segs,
+        );
+        let random_id = random_i64()?;
+        check_cooldown("messages.SendMedia")?;
+        let updates = runtime
+            .client
+            .invoke(&tl::functions::messages::SendMedia {
+                silent: true,
+                background: false,
+                clear_draft: false,
+                noforwards: false,
+                update_stickersets_order: false,
+                invert_media: false,
+                allow_paid_floodskip: false,
+                peer: peer.clone(),
+                reply_to: None,
+                media: tl::enums::InputMedia::Document(tl::types::InputMediaDocument {
+                    spoiler: false,
+                    id: input_doc,
+                    video_cover: None,
+                    video_timestamp: None,
+                    ttl_seconds: None,
+                    query: None,
+                }),
+                message: caption,
+                random_id,
+                reply_markup: None,
+                entities: None,
+                schedule_date: None,
+                schedule_repeat_period: None,
+                send_as: None,
+                quick_reply_shortcut: None,
+                effect: None,
+                allow_paid_stars: None,
+                suggested_post: None,
+            })
+            .await
+            .map_err(|e| record_and_format_error("messages.SendMedia", e))?;
+        let sent = extract_sent_message(&updates, Some(random_id))
+            .ok_or_else(|| "messages.SendMedia returned no message ID during clone.".to_string())?;
+        cloned.push(NativeClonedSegment {
+            message_id: sent.id,
+            size,
+        });
+    }
+    Ok(cloned)
 }
 
 pub async fn get_messages_by_ids(

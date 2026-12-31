@@ -106,7 +106,10 @@ export interface NativeUploadRequest {
   isPremium: boolean;
   e2eeKeyB64?: string | null;
   sourceKey?: string | null;
+  /** Optional max concurrent part RPCs (`1..=4`, default `4`). */
   concurrency?: number;
+  /** Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`. */
+  maxFloodWaitSeconds?: number;
 }
 
 export interface NativeUploadResult {
@@ -200,10 +203,17 @@ export async function runNativeSmokeTest(
   });
 }
 
+export interface NativeDownloadProgress {
+  transferId: string;
+  bytesReceived: number;
+  totalBytes: number;
+}
+
 export async function downloadFileNative(
   creds: NativeCredentials,
   spec: NativeFileSpec,
-  destPath: string
+  destPath: string,
+  transferId?: string
 ): Promise<number> {
   return invoke<number>("mtproto_download_to_path", {
     apiId: creds.apiId,
@@ -211,6 +221,7 @@ export async function downloadFileNative(
     proxySettings: creds.proxySettings,
     spec,
     destPath,
+    ...(transferId ? { transferId } : {}),
   });
 }
 
@@ -219,7 +230,8 @@ export async function downloadRangeNative(
   spec: NativeFileSpec,
   rangeStart: number,
   rangeEnd: number,
-  destPath: string
+  destPath: string,
+  transferId?: string
 ): Promise<number> {
   return invoke<number>("mtproto_download_range_to_path", {
     apiId: creds.apiId,
@@ -229,6 +241,19 @@ export async function downloadRangeNative(
     rangeStart,
     rangeEnd,
     destPath,
+    ...(transferId ? { transferId } : {}),
+  });
+}
+
+export async function cancelNativeDownload(transferId: string): Promise<boolean> {
+  return invoke<boolean>("mtproto_download_cancel", { transferId });
+}
+
+export async function listenNativeDownloadProgress(
+  handler: (progress: NativeDownloadProgress) => void
+): Promise<UnlistenFn> {
+  return listen<NativeDownloadProgress>("mtproto-download-progress", (event) => {
+    handler(event.payload);
   });
 }
 
@@ -250,7 +275,8 @@ export async function downloadPrefixNative(
 export async function zipDownloadNative(
   creds: NativeCredentials,
   destZipPath: string,
-  entries: NativeZipEntrySpec[]
+  entries: NativeZipEntrySpec[],
+  transferId?: string
 ): Promise<number> {
   return invoke<number>("mtproto_zip_download", {
     apiId: creds.apiId,
@@ -258,6 +284,7 @@ export async function zipDownloadNative(
     proxySettings: creds.proxySettings,
     destZipPath,
     entries,
+    ...(transferId ? { transferId } : {}),
   });
 }
 
@@ -470,6 +497,41 @@ export async function resolveChannelNative(
     sessionString: creds.sessionString,
     proxySettings: creds.proxySettings,
     channel,
+  });
+}
+
+export async function resolveUsernameNative(
+  creds: NativeCredentials,
+  username: string
+): Promise<NativeChannelInfo> {
+  return invoke<NativeChannelInfo>("mtproto_resolve_username", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    username,
+  });
+}
+
+export interface NativeClonedSegment {
+  messageId: number;
+  size: number;
+}
+
+export async function cloneMessagesNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  sourceMessageIds: number[],
+  folderPath: string,
+  fileName: string
+): Promise<NativeClonedSegment[]> {
+  return invoke<NativeClonedSegment[]>("mtproto_clone_messages", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    sourceMessageIds,
+    folderPath,
+    fileName,
   });
 }
 

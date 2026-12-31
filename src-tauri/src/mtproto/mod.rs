@@ -160,18 +160,22 @@ pub async fn mtproto_m0_smoke_test(
 
 #[tauri::command]
 pub async fn mtproto_download_to_path(
+    app: tauri::AppHandle,
     api_id: i32,
     session_string: String,
     proxy_settings: ProxySettings,
     spec: download::NativeFileSpec,
     dest_path: String,
+    transfer_id: Option<String>,
 ) -> Result<u64, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
-    download::download_to_path(&rt, &spec, &dest_path).await
+    download::download_to_path_tracked(&rt, &spec, &dest_path, Some(&app), transfer_id.as_deref())
+        .await
 }
 
 #[tauri::command]
 pub async fn mtproto_download_range_to_path(
+    app: tauri::AppHandle,
     api_id: i32,
     session_string: String,
     proxy_settings: ProxySettings,
@@ -179,9 +183,24 @@ pub async fn mtproto_download_range_to_path(
     range_start: u64,
     range_end: u64,
     dest_path: String,
+    transfer_id: Option<String>,
 ) -> Result<u64, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
-    download::download_range_to_path(&rt, &spec, range_start, range_end, &dest_path).await
+    download::download_range_to_path_tracked(
+        &rt,
+        &spec,
+        range_start,
+        range_end,
+        &dest_path,
+        Some(&app),
+        transfer_id.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn mtproto_download_cancel(transfer_id: String) -> bool {
+    download::cancel_download(&transfer_id)
 }
 
 #[tauri::command]
@@ -211,14 +230,23 @@ pub async fn mtproto_fetch_thumbnails(
 
 #[tauri::command]
 pub async fn mtproto_zip_download(
+    app: tauri::AppHandle,
     api_id: i32,
     session_string: String,
     proxy_settings: ProxySettings,
     dest_zip_path: String,
     entries: Vec<download::ZipEntrySpec>,
+    transfer_id: Option<String>,
 ) -> Result<u64, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
-    download::zip_download_entries(&rt, &dest_zip_path, &entries).await
+    download::zip_download_entries_tracked(
+        &rt,
+        &dest_zip_path,
+        &entries,
+        Some(&app),
+        transfer_id.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -340,6 +368,31 @@ pub async fn mtproto_resolve_channel(
 ) -> Result<rpc::NativeChannelInfo, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     rpc::resolve_channel(&rt, &channel).await
+}
+
+#[tauri::command]
+pub async fn mtproto_resolve_username(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    username: String,
+) -> Result<rpc::NativeChannelInfo, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::resolve_username(&rt, &username).await
+}
+
+#[tauri::command]
+pub async fn mtproto_clone_messages(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    source_message_ids: Vec<i32>,
+    folder_path: String,
+    file_name: String,
+) -> Result<Vec<rpc::NativeClonedSegment>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::clone_messages(&rt, &channel, &source_message_ids, &folder_path, &file_name).await
 }
 
 #[tauri::command]

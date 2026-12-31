@@ -3,7 +3,12 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { getActiveNativeCredentials } from "../telegram/sessionState";
-import { getMtprotoBackendMode } from "../telegram/nativeBackend";
+import {
+  cloneMessagesNative,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+} from "../telegram/nativeBackend";
+import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { canonicalChannelId } from "../telegram/peerId";
 import { resolveFileSegments } from "../files/segmentHelpers";
 import { buildUploadCaption } from "../storage/channelFileParser";
@@ -131,19 +136,45 @@ export async function cloneTelegramFileMessages(
   destinationFolder: string,
   fileName: string
 ): Promise<{ message: any; segments?: TeleFileSegment[] }> {
-  if (getMtprotoBackendMode() === "rust" && Boolean(getActiveNativeCredentials())) {
-    throw new Error(
-      "Zero-byte message cloning is not yet implemented on the native Rust engine."
-    );
-  }
-  const { getClient } = await import("../telegram/client");
-  const client = getClient();
-  const peer = await client.getInputEntity(canonicalChannelId(channelId));
   const segs = resolveFileSegments(existing);
   if (segs.length === 0) {
     throw new Error("Source file has no live Telegram messages to clone.");
   }
 
+  if (getMtprotoBackendMode() === "rust") {
+    if (!(await isNativeMtprotoAvailable())) {
+      throw new Error(
+        "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+      );
+    }
+    const creds = getActiveNativeCredentials();
+    if (!creds) {
+      throw new Error("Native Rust session credentials are unavailable for cloning.");
+    }
+    const nativeChannel = await resolveNativeChannelRef(creds, channelId);
+    const cloned = await cloneMessagesNative(
+      creds,
+      nativeChannel,
+      segs.map((s) => Number(s.messageId)),
+      destinationFolder,
+      fileName
+    );
+    const primary = cloned[0];
+    if (!primary) {
+      throw new Error("Native clone returned no message ID.");
+    }
+    return {
+      message: { id: primary.messageId },
+      segments:
+        cloned.length > 1
+          ? cloned.map((s) => ({ messageId: s.messageId, size: s.size }))
+          : undefined,
+    };
+  }
+  const { getClient } = await import("../telegram/client");
+  const client = getClient();
+
+  const peer = await client.getInputEntity(canonicalChannelId(channelId));
   const msgs = await client.getMessages(peer, {
     ids: segs.map((s) => s.messageId),
   });
