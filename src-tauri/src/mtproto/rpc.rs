@@ -468,28 +468,64 @@ pub async fn get_history(
     limit: i32,
     min_id: Option<i32>,
 ) -> Result<Vec<NativeMessageMeta>, String> {
-    let req = tl::functions::messages::GetHistory {
-        peer: input_peer_channel(channel),
-        offset_id,
-        offset_date: 0,
-        add_offset: 0,
-        limit: limit.clamp(1, 100),
-        max_id: 0,
-        min_id: min_id.unwrap_or(0),
-        hash: 0,
-    };
-    let res = runtime
-        .client
-        .invoke(&req)
-        .await
-        .map_err(|e| record_and_format_error("messages.GetHistory", e))?;
-    let msgs = match res {
-        tl::enums::messages::Messages::Messages(m) => m.messages,
-        tl::enums::messages::Messages::Slice(m) => m.messages,
-        tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
-        tl::enums::messages::Messages::NotModified(_) => Vec::new(),
-    };
-    Ok(msgs.iter().filter_map(extract_message_meta).collect())
+    let target = limit.clamp(1, 500) as usize;
+    let peer = input_peer_channel(channel);
+    let min_id_val = min_id.unwrap_or(0);
+    let mut cursor = offset_id;
+    let mut out = Vec::with_capacity(target.min(100));
+    while out.len() < target {
+        let batch_limit = (target - out.len()).min(100) as i32;
+        let req = tl::functions::messages::GetHistory {
+            peer: peer.clone(),
+            offset_id: cursor,
+            offset_date: 0,
+            add_offset: 0,
+            limit: batch_limit,
+            max_id: 0,
+            min_id: min_id_val,
+            hash: 0,
+        };
+        let res = runtime
+            .client
+            .invoke(&req)
+            .await
+            .map_err(|e| record_and_format_error("messages.GetHistory", e))?;
+        let msgs = match res {
+            tl::enums::messages::Messages::Messages(m) => m.messages,
+            tl::enums::messages::Messages::Slice(m) => m.messages,
+            tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        let batch_len = msgs.len();
+        if batch_len == 0 {
+            break;
+        }
+        let mut lowest_id = i32::MAX;
+        for m in &msgs {
+            let id = match m {
+                tl::enums::Message::Message(mm) => mm.id,
+                tl::enums::Message::Service(ms) => ms.id,
+                tl::enums::Message::Empty(me) => me.id,
+            };
+            if id > 0 && id < lowest_id {
+                lowest_id = id;
+            }
+            if let Some(meta) = extract_message_meta(m) {
+                out.push(meta);
+            }
+        }
+        if batch_len < batch_limit as usize || lowest_id == i32::MAX {
+            break;
+        }
+        if min_id_val > 0 && lowest_id <= min_id_val {
+            break;
+        }
+        if cursor > 0 && lowest_id >= cursor {
+            break;
+        }
+        cursor = lowest_id;
+    }
+    Ok(out)
 }
 
 pub fn parse_message_filter(filter: Option<&str>) -> tl::enums::MessagesFilter {
@@ -511,35 +547,72 @@ pub async fn search_messages(
     limit: i32,
     min_id: Option<i32>,
 ) -> Result<Vec<NativeMessageMeta>, String> {
-    let req = tl::functions::messages::Search {
-        peer: input_peer_channel(channel),
-        q: query,
-        from_id: None,
-        saved_peer_id: None,
-        saved_reaction: None,
-        top_msg_id: None,
-        filter: parse_message_filter(filter),
-        min_date: 0,
-        max_date: 0,
-        offset_id,
-        add_offset: 0,
-        limit: limit.clamp(1, 100),
-        max_id: 0,
-        min_id: min_id.unwrap_or(0),
-        hash: 0,
-    };
-    let res = runtime
-        .client
-        .invoke(&req)
-        .await
-        .map_err(|e| record_and_format_error("messages.Search", e))?;
-    let msgs = match res {
-        tl::enums::messages::Messages::Messages(m) => m.messages,
-        tl::enums::messages::Messages::Slice(m) => m.messages,
-        tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
-        tl::enums::messages::Messages::NotModified(_) => Vec::new(),
-    };
-    Ok(msgs.iter().filter_map(extract_message_meta).collect())
+    let target = limit.clamp(1, 500) as usize;
+    let peer = input_peer_channel(channel);
+    let msg_filter = parse_message_filter(filter);
+    let min_id_val = min_id.unwrap_or(0);
+    let mut cursor = offset_id;
+    let mut out = Vec::with_capacity(target.min(100));
+    while out.len() < target {
+        let batch_limit = (target - out.len()).min(100) as i32;
+        let req = tl::functions::messages::Search {
+            peer: peer.clone(),
+            q: query.clone(),
+            from_id: None,
+            saved_peer_id: None,
+            saved_reaction: None,
+            top_msg_id: None,
+            filter: msg_filter.clone(),
+            min_date: 0,
+            max_date: 0,
+            offset_id: cursor,
+            add_offset: 0,
+            limit: batch_limit,
+            max_id: 0,
+            min_id: min_id_val,
+            hash: 0,
+        };
+        let res = runtime
+            .client
+            .invoke(&req)
+            .await
+            .map_err(|e| record_and_format_error("messages.Search", e))?;
+        let msgs = match res {
+            tl::enums::messages::Messages::Messages(m) => m.messages,
+            tl::enums::messages::Messages::Slice(m) => m.messages,
+            tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+            tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+        };
+        let batch_len = msgs.len();
+        if batch_len == 0 {
+            break;
+        }
+        let mut lowest_id = i32::MAX;
+        for m in &msgs {
+            let id = match m {
+                tl::enums::Message::Message(mm) => mm.id,
+                tl::enums::Message::Service(ms) => ms.id,
+                tl::enums::Message::Empty(me) => me.id,
+            };
+            if id > 0 && id < lowest_id {
+                lowest_id = id;
+            }
+            if let Some(meta) = extract_message_meta(m) {
+                out.push(meta);
+            }
+        }
+        if batch_len < batch_limit as usize || lowest_id == i32::MAX {
+            break;
+        }
+        if min_id_val > 0 && lowest_id <= min_id_val {
+            break;
+        }
+        if cursor > 0 && lowest_id >= cursor {
+            break;
+        }
+        cursor = lowest_id;
+    }
+    Ok(out)
 }
 
 pub async fn send_text_message(

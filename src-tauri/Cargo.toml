@@ -29,7 +29,7 @@ tauri-build = { version = "2", features = [] }
 cc = "1.0"
 
 [features]
-default = []
+default = ["native-mtproto"]
 native-mtproto = [
     "dep:aes-gcm",
     "dep:flate2",
@@ -58,7 +58,7 @@ aes = "0.9"
 ctr = "0.10"
 getrandom = "0.4"
 tokio = { version = "1", features = ["sync", "time", "net", "io-util"] }
-# Optional Phase 2 native Rust MTProto stack (disabled by default; enable via --features native-mtproto)
+# Phase 2 native Rust MTProto stack (compiled by default; runtime opt-in via Settings -> Network)
 aes-gcm = { version = "0.10", optional = true }
 flate2 = { version = "1.2", optional = true }
 md5 = { version = "0.8", optional = true }

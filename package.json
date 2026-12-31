@@ -17,6 +17,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "tauri:dev:native": "tauri dev --features native-mtproto",
     "build:dmg": "bash release-dist/build_dmg.sh",
     "build:exe": "node scripts/build-exe.cjs",
     "build:linux": "tauri build --bundles deb,appimage,rpm",
