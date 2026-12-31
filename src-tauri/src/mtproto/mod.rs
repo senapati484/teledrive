@@ -174,6 +174,7 @@ pub async fn mtproto_download_to_path(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mtproto_download_range_to_path(
     app: tauri::AppHandle,
     api_id: i32,
@@ -480,6 +481,7 @@ pub async fn mtproto_pin_message(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mtproto_search_messages(
     api_id: i32,
     session_string: String,
@@ -517,6 +519,7 @@ pub async fn mtproto_auth_log_out(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mtproto_generate_thumbnail_to_cache(
     app: tauri::AppHandle,
     api_id: i32,

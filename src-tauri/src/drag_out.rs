@@ -236,7 +236,7 @@ mod tests {
         std::fs::write(&bad_file, b"nope").unwrap();
 
         let canon_allowed = std::fs::canonicalize(&allowed).unwrap();
-        assert!(validate_allowed_file(&ok_file, &[canon_allowed.clone()]).is_ok());
+        assert!(validate_allowed_file(&ok_file, std::slice::from_ref(&canon_allowed)).is_ok());
         assert!(validate_allowed_file(&bad_file, &[canon_allowed]).is_err());
 
         std::fs::remove_dir_all(&allowed).unwrap();

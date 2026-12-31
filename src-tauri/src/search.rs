@@ -219,10 +219,8 @@ fn matches_filters(
                     return false;
                 }
             }
-            "large" => {
-                if file.is_dir || file.size <= HUNDRED_MB {
-                    return false;
-                }
+            "large" if file.is_dir || file.size <= HUNDRED_MB => {
+                return false;
             }
             _ => {}
         }

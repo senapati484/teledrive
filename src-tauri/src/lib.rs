@@ -284,12 +284,11 @@ fn remove_account_at(path: &Path, account_id: &str) -> Result<SessionStoreState,
 
     state.accounts.retain(|a| {
         let remove = a.id == trimmed || (!a.phone.trim().is_empty() && a.phone.trim() == trimmed);
-        if remove {
-            if active_id == Some(a.id.as_str())
-                || (active_id.is_none() && active_phone == Some(a.phone.trim()))
-            {
-                was_active = true;
-            }
+        if remove
+            && (active_id == Some(a.id.as_str())
+                || (active_id.is_none() && active_phone == Some(a.phone.trim())))
+        {
+            was_active = true;
         }
         !remove
     });
@@ -1801,8 +1800,8 @@ fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// Reads `length` bytes from `path` starting at `offset`. Returns the bytes
 /// as a Vec<u8>; the JS side wraps them in a Uint8Array for upload chunks.
 ///
-/// This is the Rust-side replacement for `@tauri-apps/plugin-fs`'s `open()`
-/// + `seek()` + `read()`. The JS plugin-fs is constrained by capability
+/// This is the Rust-side replacement for `@tauri-apps/plugin-fs`'s `open()`,
+/// `seek()`, and `read()`. The JS plugin-fs is constrained by capability
 /// scopes (`fs:allow-open` etc.) — for backup source folders the user picks
 /// arbitrary paths that are NOT in any scope, so the plugin denies every
 /// read. The Rust side runs with full filesystem access (Tauri's Rust
@@ -1810,14 +1809,14 @@ fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// works for any path the OS can read.
 const MAX_OPEN_READ_HANDLES: usize = 16;
 
+type LocalStreamReaderMap =
+    std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>;
+
 /// Bounded LRU pool of open local reader handles for `read_file_chunk` so
 /// sequential 512 KiB upload reads reuse the OS FD instead of paying
 /// open/stat/seek/close on every chunk.
-fn local_stream_readers(
-) -> &'static Mutex<std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>> {
-    static READERS: OnceLock<
-        Mutex<std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>>,
-    > = OnceLock::new();
+fn local_stream_readers() -> &'static Mutex<LocalStreamReaderMap> {
+    static READERS: OnceLock<Mutex<LocalStreamReaderMap>> = OnceLock::new();
     READERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -2306,7 +2305,6 @@ fn write_file_chunk_sync(
             }
             std::fs::OpenOptions::new()
                 .create(true)
-                .write(true)
                 .append(true)
                 .open(&tmp)
                 .map_err(|e| format!("Failed to open temp file {}: {e}", tmp.display()))?
@@ -2661,7 +2659,7 @@ async fn convert_image_for_preview(
         .await
         .map_err(|e| format!("convert_image_for_preview join error: {e}"))??;
 
-        return Ok(res);
+        Ok(res)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -2944,13 +2942,12 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
                     let _ = handle.emit("teledrive://window-visibility", true);
                 }
             }
-            tauri::WindowEvent::Focused(true) => {
+            tauri::WindowEvent::Focused(true)
                 if handle.is_visible().unwrap_or(true)
                     && !handle.is_minimized().unwrap_or(false)
-                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed)
-                {
-                    let _ = handle.emit("teledrive://window-visibility", true);
-                }
+                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed) =>
+            {
+                let _ = handle.emit("teledrive://window-visibility", true);
             }
             _ => {}
         });

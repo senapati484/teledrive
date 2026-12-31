@@ -628,7 +628,7 @@ where
             }
         };
 
-        for (sl, res) in slices.into_iter().zip(results.into_iter()) {
+        for (sl, res) in slices.into_iter().zip(results) {
             if cancel_rx.is_some_and(|rx| *rx.borrow()) {
                 return Err("Transfer cancelled.".to_string());
             }
@@ -691,6 +691,7 @@ where
 
 /// Streams plaintext bytes `[range_start, range_end]` (inclusive) for either a
 /// plain or `TDE1` AES-256-GCM encrypted single- or multi-segment Telegram file.
+#[allow(clippy::too_many_arguments)]
 pub async fn stream_plaintext_range<F, Fut>(
     runtime: &MtprotoRuntime,
     segments: &[ResolvedSegment],

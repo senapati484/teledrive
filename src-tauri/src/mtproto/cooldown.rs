@@ -30,7 +30,7 @@ pub fn parse_flood_wait_message(msg: &str) -> Option<u64> {
     let upper = msg.to_ascii_uppercase();
     if let Some(idx) = upper.find("FLOOD_WAIT") {
         let rest = &upper[idx + "FLOOD_WAIT".len()..];
-        let trimmed = rest.trim_start_matches(|c: char| c == '_' || c == ' ' || c == '(');
+        let trimmed = rest.trim_start_matches(['_', ' ', '(']);
         let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
         if let Ok(secs) = digits.parse::<u64>() {
             return Some(secs.max(1));

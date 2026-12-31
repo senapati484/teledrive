@@ -385,7 +385,7 @@ pub(crate) fn parse_mtproxy_secret(raw: &str) -> Result<ParsedMtproxySecret, Str
     }
 
     let bytes = if trimmed.len() >= 32
-        && trimmed.len() % 2 == 0
+        && trimmed.len().is_multiple_of(2)
         && trimmed.bytes().all(|b| b.is_ascii_hexdigit())
     {
         decode_hex(trimmed)?
@@ -445,7 +445,7 @@ pub(crate) fn parse_mtproxy_secret(raw: &str) -> Result<ParsedMtproxySecret, Str
 fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);
@@ -1335,7 +1335,7 @@ async fn probe_telegram_mtproto(
         u32::from_le_bytes([ext[0], ext[1], ext[2], 0]) as usize
     };
     let byte_len = word_len * 4;
-    if byte_len < 40 || byte_len > 4096 {
+    if !(40..=4096).contains(&byte_len) {
         return Err("Unexpected MTProto handshake response length from Telegram DC.".to_string());
     }
 
@@ -1345,7 +1345,7 @@ async fn probe_telegram_mtproto(
 
     // resPQ#05162463 starts at offset 20 (after auth_key_id[8] + msg_id[8] + len[4])
     // followed by our exact 16-byte nonce at offset 24..40
-    if &resp[20..24] != &0x0516_2463u32.to_le_bytes() || &resp[24..40] != &nonce {
+    if resp[20..24] != 0x0516_2463u32.to_le_bytes() || resp[24..40] != nonce {
         return Err("Telegram MTProto handshake verification failed (unexpected resPQ nonce).".to_string());
     }
 
