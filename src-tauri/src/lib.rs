@@ -3081,6 +3081,28 @@ pub fn run() {
             mtproto::mtproto_auth_cancel,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_start_realtime_sync,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_list_channels,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_create_channel,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_resolve_channel,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_get_messages,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_get_history,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_send_text_message,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_edit_text_message,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_delete_messages,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_pin_message,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_log_out,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_generate_thumbnail_to_cache,
             hash_file,
             write_file_binary,
             write_file_chunk,
