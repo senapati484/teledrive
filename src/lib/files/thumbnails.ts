@@ -2,10 +2,8 @@ import { loadPdfJs } from "./pdfjsLoader";
 import { logger } from "../logger";
 import {
   getActiveNativeCredentials,
-  getClient,
   isTlLayerMismatchError,
-  reassertGramJsLayer,
-} from "../telegram/client";
+} from "../telegram/sessionState";
 import { useFileStore } from "../../stores/fileStore";
 import {
   cacheNativeChannelRef,
@@ -987,6 +985,7 @@ export function requestFileThumbnails(
         }
       }
 
+      const { getClient, reassertGramJsLayer } = await import("../telegram/client");
       const client = getClient();
       if (!client.connected) {
         await client.connect().catch(() => {});
@@ -1227,7 +1226,7 @@ export function requestFileThumbnails(
                     markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
                   } catch (err) {
                     if (isTlLayerMismatchError(err)) {
-                      void reassertGramJsLayer();
+                      void import("../telegram/client").then((m) => m.reassertGramJsLayer());
                     }
                     warnThumbOnce(`legacy thumb failed for ${file.name}`, err);
                     markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);

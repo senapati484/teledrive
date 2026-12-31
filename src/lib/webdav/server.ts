@@ -1,6 +1,5 @@
 import { logger } from "../logger";
 import { isTauriRuntime } from "../runtime/bridge";
-import { getWebdavHandler } from "./defaultDeps";
 import { normalizeBridgeResponse, parseBridgeRequest } from "./types";
 
 /**
@@ -20,9 +19,10 @@ export async function startWebdavBridge(): Promise<void> {
   started = true;
   const gen = ++bridgeGen;
   try {
-    const [{ listen }, { invoke }] = await Promise.all([
+    const [{ listen }, { invoke }, { getWebdavHandler }] = await Promise.all([
       import("@tauri-apps/api/event"),
       import("@tauri-apps/api/core"),
+      import("./defaultDeps"),
     ]);
     if (gen !== bridgeGen) return;
     const handler = getWebdavHandler();

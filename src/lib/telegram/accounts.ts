@@ -13,12 +13,10 @@ import {
 import { DEFAULT_API_HASH, DEFAULT_API_ID } from "@/lib/telegram/config";
 import {
   clearNativeSessionCredentials,
-  disconnectClient,
   getActiveNativeCredentials,
-  getClient,
-  initClient,
+  resetCachedPremiumStatus,
   setNativeSessionCredentials,
-} from "@/lib/telegram/client";
+} from "@/lib/telegram/sessionState";
 import {
   isNativeMtprotoAvailable,
   isPureRustBootEnabled,
@@ -31,7 +29,6 @@ import {
 } from "@/lib/telegram/channelManager";
 import { bootstrapTeleDrive, stopIndexRetries } from "@/lib/telegram/bootstrap";
 import { logoutTelegram } from "@/lib/telegram/logout";
-import { resetCachedPremiumStatus } from "@/lib/telegram/uploader";
 import { clearThumbnailMemoryCache } from "@/lib/files/thumbnails";
 import { stopRemoteSync } from "@/lib/sync/remoteSync";
 import { flushAllQueues } from "@/lib/storage/indexQueue";
@@ -355,6 +352,7 @@ export async function syncActiveAccountProfile(
         isPremium: smoke.isPremium,
       };
     } else {
+      const { getClient } = await import("@/lib/telegram/client");
       const client = getClient() as any;
       if (!client?.connected || typeof client.getMe !== "function") return null;
       const me = await client.getMe();
@@ -425,12 +423,17 @@ export async function switchToAccount(
   useEncryptionStore.getState().resetSessionOnLogout();
   useFileStore.getState().resetForAccountSwitch();
 
-  await disconnectClient();
+  const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
+  if (!usePureRust) {
+    const { disconnectClient } = await import("@/lib/telegram/client");
+    await disconnectClient();
+  } else {
+    clearNativeSessionCredentials();
+  }
 
   try {
     const { apiId, apiHash } = await resolveApiCredentials(target);
     useAuthStore.getState().setCredentials(apiId, apiHash);
-    const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
 
     let resolvedProfile: ReturnType<typeof extractAccountProfile> = {
       phone: target.phone,
@@ -463,6 +466,7 @@ export async function switchToAccount(
       };
     } else {
       clearNativeSessionCredentials();
+      const { initClient, getClient } = await import("@/lib/telegram/client");
       await initClient(apiId, apiHash, target.session, true);
       const client = getClient();
       const isAuthorized = await client.isUserAuthorized();
@@ -532,6 +536,7 @@ export async function switchToAccount(
             });
           } else {
             clearNativeSessionCredentials();
+            const { initClient } = await import("@/lib/telegram/client");
             await initClient(apiId, apiHash, rollback.session, true);
           }
           useAuthStore.getState().setCredentials(apiId, apiHash);
@@ -716,6 +721,7 @@ export async function reconnectActiveAccountIfNeeded(): Promise<void> {
     return;
   }
 
+  const { getClient, initClient } = await import("@/lib/telegram/client");
   try {
     const client = getClient();
     if (client?.connected && (await client.isUserAuthorized())) {

@@ -5,13 +5,16 @@
  */
 
 import { logger } from "@/lib/logger";
-import { disconnectClient } from "./client";
 import { clearRpcPeerCache, rpcLogOut } from "./rpcClient";
 import { saveFutureAuthToken } from "./futureAuth";
 import { clearPendingLogin } from "./loginStorage";
-import { resetCachedPremiumStatus } from "./uploader";
+import {
+  clearNativeSessionCredentials,
+  resetCachedPremiumStatus,
+} from "./sessionState";
 import { clearThumbnailMemoryCache } from "../files/thumbnails";
 import { useEncryptionStore } from "../secure/e2ee";
+import { isPureRustBootEnabled } from "./nativeBackend";
 
 const LOGOUT_TIMEOUT_MS = 6000;
 
@@ -44,6 +47,11 @@ export async function logoutTelegram(): Promise<void> {
     clearRpcPeerCache();
     useEncryptionStore.getState().resetSessionOnLogout();
     await clearPendingLogin();
-    await disconnectClient();
+    if (isPureRustBootEnabled()) {
+      clearNativeSessionCredentials();
+    } else {
+      const { disconnectClient } = await import("./client");
+      await disconnectClient();
+    }
   }
 }

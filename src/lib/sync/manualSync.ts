@@ -13,11 +13,7 @@ import {
   ensureStorageChannel,
   getStorageChannelId,
 } from "../telegram/channelManager";
-import {
-  ensureConnected,
-  getActiveNativeCredentials,
-  getClient,
-} from "../telegram/client";
+import { getActiveNativeCredentials } from "../telegram/sessionState";
 import { isIndexReady } from "../telegram/indexReadiness";
 import { isPureRustBootEnabled } from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
@@ -110,6 +106,7 @@ async function ensureTelegramReady(): Promise<void> {
     return;
   }
 
+  const { ensureConnected, getClient } = await import("../telegram/client");
   let hasClient = false;
   try {
     getClient();

@@ -1,9 +1,7 @@
 import {
   clearNativeSessionCredentials,
-  initClient,
-  getClient,
   setNativeSessionCredentials,
-} from "./client";
+} from "./sessionState";
 import {
   isNativeMtprotoAvailable,
   isPureRustBootEnabled,
@@ -140,6 +138,7 @@ export async function restoreSession(): Promise<boolean> {
     }
 
     clearNativeSessionCredentials();
+    const { initClient, getClient } = await import("./client");
     await initClient(apiId, apiHash, sessionString);
     const client = getClient();
 

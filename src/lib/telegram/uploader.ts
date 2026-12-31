@@ -1,6 +1,7 @@
 import { Api } from "telegram";
 import { logger } from "@/lib/logger";
 import { getClient } from "./client";
+import { registerPremiumCacheResetListener } from "./sessionState";
 import { canonicalChannelId } from "./peerId";
 import {
   acquireUploadWorkerPool,
@@ -120,6 +121,8 @@ let cachedPremium: { isPremium: boolean | null; checkedAt: number } | null = nul
 export function resetCachedPremiumStatus(): void {
   cachedPremium = null;
 }
+
+registerPremiumCacheResetListener(resetCachedPremiumStatus);
 
 export type UploadSizeValidation =
   | { ok: true; totalParts: number; isBig: boolean }
