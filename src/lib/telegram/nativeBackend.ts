@@ -348,3 +348,254 @@ export async function listenNativeUploadProgress(
     onProgress(event.payload);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Phase 2 M4a: High-level channel/history/message/logout/thumbnail RPCs
+// (all 64-bit IDs serialized as decimal strings to prevent float53 loss)
+// ---------------------------------------------------------------------------
+
+export interface NativeChannelInfo {
+  channelId: string;
+  accessHash: string;
+  title: string;
+  username?: string | null;
+  isCreator: boolean;
+  isBroadcast: boolean;
+  isMegagroup: boolean;
+}
+
+export interface NativeMessageMeta {
+  id: number;
+  date: number;
+  text: string;
+  groupedId?: string | null;
+  hasMedia: boolean;
+  mediaKind?: string | null;
+  fileName?: string | null;
+  mimeType?: string | null;
+  size?: number | null;
+  hasThumb: boolean;
+}
+
+export interface NativeSentMessage {
+  id: number;
+  date: number;
+}
+
+export async function listChannelsNative(
+  creds: NativeCredentials,
+  limit = 100,
+  folderId?: number
+): Promise<NativeChannelInfo[]> {
+  return invoke<NativeChannelInfo[]>("mtproto_list_channels", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    limit,
+    folderId,
+  });
+}
+
+export async function createChannelNative(
+  creds: NativeCredentials,
+  title: string,
+  about: string,
+  megagroup = false
+): Promise<NativeChannelInfo> {
+  return invoke<NativeChannelInfo>("mtproto_create_channel", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    title,
+    about,
+    megagroup,
+  });
+}
+
+export async function resolveChannelNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef
+): Promise<NativeChannelInfo> {
+  return invoke<NativeChannelInfo>("mtproto_resolve_channel", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+  });
+}
+
+export async function getMessagesNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageIds: number[]
+): Promise<NativeMessageMeta[]> {
+  return invoke<NativeMessageMeta[]>("mtproto_get_messages", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageIds,
+  });
+}
+
+export async function getHistoryNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  offsetId = 0,
+  limit = 100,
+  minId?: number
+): Promise<NativeMessageMeta[]> {
+  return invoke<NativeMessageMeta[]>("mtproto_get_history", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    offsetId,
+    limit,
+    minId,
+  });
+}
+
+export async function sendTextMessageNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  text: string,
+  silent = true
+): Promise<NativeSentMessage> {
+  return invoke<NativeSentMessage>("mtproto_send_text_message", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    text,
+    silent,
+  });
+}
+
+export async function editTextMessageNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageId: number,
+  text: string
+): Promise<NativeSentMessage> {
+  return invoke<NativeSentMessage>("mtproto_edit_text_message", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageId,
+    text,
+  });
+}
+
+export async function deleteMessagesNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageIds: number[]
+): Promise<number> {
+  return invoke<number>("mtproto_delete_messages", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageIds,
+  });
+}
+
+export async function pinMessageNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageId: number,
+  unpin = false
+): Promise<void> {
+  await invoke("mtproto_pin_message", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageId,
+    unpin,
+  });
+}
+
+export type NativeMessageFilter = "empty" | "pinned" | "document";
+
+export async function searchMessagesNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  options: {
+    query?: string;
+    filter?: NativeMessageFilter;
+    offsetId?: number;
+    limit?: number;
+    minId?: number;
+  } = {}
+): Promise<NativeMessageMeta[]> {
+  return invoke<NativeMessageMeta[]>("mtproto_search_messages", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    query: options.query ?? "",
+    filter: options.filter ?? "empty",
+    offsetId: options.offsetId ?? 0,
+    limit: options.limit ?? 100,
+    minId: options.minId,
+  });
+}
+
+/**
+ * In-memory cache of canonical channel IDs (`-100...`) -> exact stringified
+ * `NativeChannelRef` (`channelId`, `accessHash`) so M4b callers never lose
+ * 64-bit precision across JS float53 boundaries.
+ */
+const channelRefCache = new Map<string, NativeChannelRef>();
+
+function canonicalizeKey(channelId: string | number): string {
+  const raw = String(channelId).trim();
+  if (raw.startsWith("-100")) return raw;
+  const stripped = raw.replace(/^-/, "");
+  return `-100${stripped}`;
+}
+
+export function cacheNativeChannelRef(info: Pick<NativeChannelInfo, "channelId" | "accessHash">): void {
+  const key = canonicalizeKey(info.channelId);
+  channelRefCache.set(key, {
+    channelId: String(info.channelId),
+    accessHash: String(info.accessHash),
+  });
+}
+
+export function getCachedNativeChannelRef(channelId: string | number): NativeChannelRef | null {
+  return channelRefCache.get(canonicalizeKey(channelId)) ?? null;
+}
+
+export async function authLogOutNative(
+  creds: NativeCredentials
+): Promise<string | null> {
+  return invoke<string | null>("mtproto_auth_log_out", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+  });
+}
+
+export async function generateThumbnailToCacheNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  messageId: number,
+  fileName: string,
+  destFileName?: string,
+  maxDimension?: number
+): Promise<string | null> {
+  return invoke<string | null>("mtproto_generate_thumbnail_to_cache", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    messageId,
+    fileName,
+    destFileName,
+    maxDimension,
+  });
+}

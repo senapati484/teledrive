@@ -4,6 +4,7 @@ pub mod cooldown;
 pub mod download;
 pub mod gzip_index;
 pub mod proxy_bridge;
+pub mod rpc;
 pub mod runtime;
 pub mod session;
 pub mod tde1;
@@ -273,6 +274,188 @@ pub async fn mtproto_start_realtime_sync(
 ) -> Result<(), String> {
     let _ = runtime::get_or_connect_with_app(api_id, &session_string, proxy_settings, Some(app)).await?;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn mtproto_list_channels(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    limit: Option<usize>,
+    folder_id: Option<i32>,
+) -> Result<Vec<rpc::NativeChannelInfo>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::list_channels(&rt, limit.unwrap_or(100), folder_id).await
+}
+
+#[tauri::command]
+pub async fn mtproto_create_channel(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    title: String,
+    about: String,
+    megagroup: Option<bool>,
+) -> Result<rpc::NativeChannelInfo, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::create_channel(&rt, title, about, megagroup.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn mtproto_resolve_channel(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+) -> Result<rpc::NativeChannelInfo, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::resolve_channel(&rt, &channel).await
+}
+
+#[tauri::command]
+pub async fn mtproto_get_messages(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_ids: Vec<i32>,
+) -> Result<Vec<rpc::NativeMessageMeta>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::get_messages_by_ids(&rt, &channel, &message_ids).await
+}
+
+#[tauri::command]
+pub async fn mtproto_get_history(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    offset_id: Option<i32>,
+    limit: Option<i32>,
+    min_id: Option<i32>,
+) -> Result<Vec<rpc::NativeMessageMeta>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::get_history(
+        &rt,
+        &channel,
+        offset_id.unwrap_or(0),
+        limit.unwrap_or(100),
+        min_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn mtproto_send_text_message(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    text: String,
+    silent: Option<bool>,
+) -> Result<rpc::NativeSentMessage, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::send_text_message(&rt, &channel, text, silent.unwrap_or(true)).await
+}
+
+#[tauri::command]
+pub async fn mtproto_edit_text_message(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_id: i32,
+    text: String,
+) -> Result<rpc::NativeSentMessage, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::edit_text_message(&rt, &channel, message_id, text).await
+}
+
+#[tauri::command]
+pub async fn mtproto_delete_messages(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_ids: Vec<i32>,
+) -> Result<i32, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::delete_messages(&rt, &channel, &message_ids).await
+}
+
+#[tauri::command]
+pub async fn mtproto_pin_message(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_id: i32,
+    unpin: Option<bool>,
+) -> Result<(), String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::pin_message(&rt, &channel, message_id, unpin.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn mtproto_search_messages(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    query: Option<String>,
+    filter: Option<String>,
+    offset_id: Option<i32>,
+    limit: Option<i32>,
+    min_id: Option<i32>,
+) -> Result<Vec<rpc::NativeMessageMeta>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::search_messages(
+        &rt,
+        &channel,
+        query.unwrap_or_default(),
+        filter.as_deref(),
+        offset_id.unwrap_or(0),
+        limit.unwrap_or(100),
+        min_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_log_out(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+) -> Result<Option<String>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    let res = rpc::auth_log_out(&rt).await;
+    runtime::shutdown_shared().await;
+    res
+}
+
+#[tauri::command]
+pub async fn mtproto_generate_thumbnail_to_cache(
+    app: tauri::AppHandle,
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    message_id: i32,
+    file_name: String,
+    dest_file_name: Option<String>,
+    max_dimension: Option<u32>,
+) -> Result<Option<String>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::generate_thumbnail_to_cache(
+        app,
+        rt,
+        channel,
+        message_id,
+        file_name,
+        dest_file_name,
+        max_dimension,
+    )
+    .await
 }
 
 #[tauri::command]

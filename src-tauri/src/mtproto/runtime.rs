@@ -271,6 +271,17 @@ pub async fn get_or_connect_with_app(
     Ok(rt)
 }
 
+/// Tears down the shared native runtime cleanly (called on `auth.LogOut`).
+pub async fn shutdown_shared() {
+    let prev = {
+        let mut slot = shared_slot().lock().await;
+        slot.take()
+    };
+    if let Some(state) = prev {
+        state.runtime.shutdown().await;
+    }
+}
+
 /// Tears down the shared native runtime on app exit (called from `RunEvent::Exit`).
 pub fn shutdown_shared_sync() {
     if let Some(slot) = SHARED.get() {
