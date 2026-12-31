@@ -104,6 +104,7 @@ Gate behind Cargo feature / runtime setting `mtproto_backend = "gramjs" | "rust"
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Mobile cross-compilation (`android`/`ios` targets) | Build breaks on CI runners | Compile `native-mtproto` across all 5 CI targets in M0 before moving features |
+| TL Layer mismatch (`grammers` Layer 233 vs GramJS Layer 198) | Running both engines on the same `auth_key` upgrades it to Layer 233 and breaks GramJS (`message#7600b9d3` / ID `1979759059`) on index saves & `getMessages` | Keep hybrid mode disabled (`HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH = true` in PR #327); cut over **all** RPCs together in M4 (including `indexQueue` & `bootstrap`) so only one TL Layer ever touches the `auth_key` |
 | Subtle `grammers` vs GramJS `FLOOD_WAIT` / DC-migrate behavior | Stuck transfers or bans | Configure `flood_sleep_threshold = 0`, centralize cooldown gate, port PR #309/#310 regression suite to Rust |
 | `TDE1` E2EE incompatibility | Unreadable existing encrypted files | Golden-vector cross-test: encrypt in JS → decrypt in Rust, encrypt in Rust → decrypt in JS |
 | Session corruption during migration | Users logged out | Read-only import from GramJS `StringSession` in M0–M3; keep backup key until M4 |
