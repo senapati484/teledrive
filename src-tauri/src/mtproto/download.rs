@@ -139,7 +139,7 @@ pub struct NativeStreamSource {
     pub runtime: Arc<MtprotoRuntime>,
     pub spec: NativeFileSpec,
     pub key: Option<[u8; 32]>,
-    resolved: Arc<tokio::sync::OnceCell<Vec<ResolvedSegment>>>,
+    resolved: Arc<tokio::sync::RwLock<Option<Vec<ResolvedSegment>>>>,
 }
 
 impl NativeStreamSource {
@@ -149,20 +149,25 @@ impl NativeStreamSource {
             runtime,
             spec,
             key,
-            resolved: Arc::new(tokio::sync::OnceCell::new()),
+            resolved: Arc::new(tokio::sync::RwLock::new(None)),
         })
     }
 
-    pub async fn segments(&self) -> Result<&[ResolvedSegment], String> {
-        self.resolved
-            .get_or_try_init(|| {
-                let rt = Arc::clone(&self.runtime);
-                let ch = self.spec.channel.clone();
-                let ids = self.spec.message_ids.clone();
-                async move { resolve_segment_locations(&rt, &ch, &ids).await }
-            })
-            .await
-            .map(|v| v.as_slice())
+    pub async fn segments(&self) -> Result<Vec<ResolvedSegment>, String> {
+        if let Some(cached) = self.resolved.read().await.clone() {
+            return Ok(cached);
+        }
+        self.refresh_segments().await
+    }
+
+    /// Re-fetches Telegram message locations (refreshes expired `file_reference`
+    /// tokens during long paused video playback).
+    pub async fn refresh_segments(&self) -> Result<Vec<ResolvedSegment>, String> {
+        let fresh =
+            resolve_segment_locations(&self.runtime, &self.spec.channel, &self.spec.message_ids)
+                .await?;
+        *self.resolved.write().await = Some(fresh.clone());
+        Ok(fresh)
     }
 }
 

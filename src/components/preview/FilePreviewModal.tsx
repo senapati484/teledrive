@@ -86,6 +86,7 @@ import {
 } from "@/lib/storage/offlineStorage";
 import { saveBinaryFile } from "@/lib/storage/safeFileWriter";
 import { useFileStore } from "@/stores/fileStore";
+import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import {
@@ -1743,7 +1744,12 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         if (!creds) throw new Error("Native Rust session unavailable.");
         const nativeChannel = await resolveNativeChannelRef(creds, currentFile.channelId);
         let e2eeKeyB64: string | undefined;
-        if (encryptionKey && typeof crypto !== "undefined" && crypto.subtle) {
+        if (encryptionKey) {
+          if (typeof crypto === "undefined" || !crypto.subtle) {
+            throw new Error(
+              "WebCrypto SubtleCrypto is required to export the active encryption key."
+            );
+          }
           const raw = new Uint8Array(await crypto.subtle.exportKey("raw", encryptionKey));
           let bin = "";
           for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
@@ -1767,14 +1773,15 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               seg: 0,
               totalSegs: 1,
             }),
-            isPremium: false,
+            isPremium: Boolean(useAuthStore.getState().isPremium),
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           });
-          newMessage = { id: nativeRes.segments[0]?.messageId ?? 0 };
+          const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
+          newMessage = { id: orderedSegs[0]?.messageId ?? 0 };
           newHash = nativeRes.plainSha256Hex;
           newSegments =
-            nativeRes.segments.length > 1
-              ? nativeRes.segments.map((s) => ({
+            orderedSegs.length > 1
+              ? orderedSegs.map((s) => ({
                   messageId: s.messageId,
                   size: s.size,
                 }))

@@ -525,7 +525,7 @@ async fn serve_native_stream_range(
     let (cancel_tx, cancel_rx) = watch::channel(false);
 
     let producer = tokio::spawn(async move {
-        let segments = match source.segments().await {
+        let mut segments = match source.segments().await {
             Ok(s) => s,
             Err(err) => {
                 eprintln!("[media_stream] native resolve segments failed ({start}-{end}): {err}");
@@ -533,33 +533,57 @@ async fn serve_native_stream_range(
                 return;
             }
         };
-        let tx_sink = tx.clone();
-        let cancel_sink = cancel_rx.clone();
-        let res = crate::mtproto::download::stream_plaintext_range(
-            &source.runtime,
-            segments,
-            source.spec.plain_size,
-            source.key.as_ref(),
-            start,
-            end,
-            Some(&cancel_rx),
-            |chunk| {
-                let tx_inner = tx_sink.clone();
-                let mut cancel_inner = cancel_sink.clone();
-                async move {
-                    tokio::select! {
-                        biased;
-                        _ = cancel_inner.changed() => Err("cancelled".to_string()),
-                        res = tx_inner.send(StreamChunk::Data(chunk)) => {
-                            res.map_err(|_| "closed".to_string())
+        let mut refreshed_once = false;
+        let final_res = loop {
+            let mut emitted_any = false;
+            let tx_sink = tx.clone();
+            let cancel_sink = cancel_rx.clone();
+            let attempt_res = crate::mtproto::download::stream_plaintext_range(
+                &source.runtime,
+                &segments,
+                source.spec.plain_size,
+                source.key.as_ref(),
+                start,
+                end,
+                Some(&cancel_rx),
+                |chunk| {
+                    emitted_any = true;
+                    let tx_inner = tx_sink.clone();
+                    let mut cancel_inner = cancel_sink.clone();
+                    async move {
+                        tokio::select! {
+                            biased;
+                            _ = cancel_inner.changed() => Err("cancelled".to_string()),
+                            res = tx_inner.send(StreamChunk::Data(chunk)) => {
+                                res.map_err(|_| "closed".to_string())
+                            }
                         }
                     }
+                },
+            )
+            .await;
+            drop(cancel_sink);
+
+            let is_stale_ref = attempt_res.as_ref().err().is_some_and(|e| {
+                e.contains("FILE_REFERENCE_EXPIRED")
+                    || e.contains("FILE_REFERENCE_EMPTY")
+                    || e.contains("FILEREF_UPGRADE_NEEDED")
+            });
+            if is_stale_ref && !refreshed_once && !emitted_any {
+                refreshed_once = true;
+                match source.refresh_segments().await {
+                    Ok(fresh) => {
+                        segments = fresh;
+                        continue;
+                    }
+                    Err(refresh_err) => {
+                        break Err(refresh_err);
+                    }
                 }
-            },
-        )
-        .await;
-        drop(cancel_sink);
-        match res {
+            }
+            break attempt_res;
+        };
+        match final_res {
             Ok(()) => {
                 let _ = tx.send(StreamChunk::Done).await;
             }

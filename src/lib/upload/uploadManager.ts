@@ -25,6 +25,7 @@ import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
   listenNativeUploadProgress,
+  listenNativeUploadRetry,
   uploadFileNative,
 } from "../telegram/nativeBackend";
 import { resolveNativeChannelRef } from "../telegram/rpcClient";
@@ -848,6 +849,21 @@ export async function processQueue(): Promise<void> {
                   });
                 }
               });
+              const unlistenRetry = await listenNativeUploadRetry((ev) => {
+                if (ev.transferId !== item.id || control.reason !== null) return;
+                if (ev.floodSeconds && ev.floodSeconds >= 10) {
+                  floodBackoffUntilMs = Math.max(
+                    floodBackoffUntilMs,
+                    Date.now() + Math.max(ev.waitMs, 30_000)
+                  );
+                }
+                const sec = ev.floodSeconds ?? Math.ceil(ev.waitMs / 1000);
+                updateQueueItem(item.id, {
+                  error: ev.floodSeconds
+                    ? `Telegram rate limit: pausing for ${sec}s...`
+                    : `Network retry ${ev.attempt}/${ev.maxAttempts} in ${sec}s...`,
+                });
+              });
               const onNativeAbort = () => {
                 void cancelNativeUpload(item.id).catch(() => {});
               };
@@ -891,6 +907,7 @@ export async function processQueue(): Promise<void> {
               } finally {
                 control.controller.signal.removeEventListener("abort", onNativeAbort);
                 unlisten();
+                unlistenRetry();
               }
             }
 
