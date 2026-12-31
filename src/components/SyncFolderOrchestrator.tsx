@@ -79,13 +79,17 @@ export default function SyncFolderOrchestrator(): null {
 
     void listen<string[]>(SYNC_FOLDER_CHANGE_EVENT, () => {
       if (!disposed) scheduleSync(WATCH_DEBOUNCE_MS);
-    }).then((dispose) => {
-      if (disposed) {
-        dispose();
-      } else {
-        unlistenFs = dispose;
-      }
-    });
+    })
+      .then((dispose) => {
+        if (disposed) {
+          dispose();
+        } else {
+          unlistenFs = dispose;
+        }
+      })
+      .catch((err) => {
+        logger.warn("[SyncFolderOrchestrator] Failed to subscribe to watch events:", err);
+      });
 
     const handleConfigUpdate = (ev: Event) => {
       const detail = (ev as CustomEvent<SyncFolderConfig>).detail;
@@ -99,6 +103,9 @@ export default function SyncFolderOrchestrator(): null {
       if (remoteTimerRef.current) clearTimeout(remoteTimerRef.current);
       unlistenFs?.();
       window.removeEventListener("teledrive:sync-folder-config", handleConfigUpdate);
+      if (ready) {
+        void stopSyncFolderWatch().catch(() => {});
+      }
     };
   }, [ready, supported]);
 

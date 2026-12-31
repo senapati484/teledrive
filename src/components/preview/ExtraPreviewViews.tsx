@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import {
   Buildings,
@@ -230,11 +230,22 @@ export function EmailPreviewView({ data }: { data: EmailPreviewData }) {
 
 export function VCardPreviewView({ data }: { data: VCardPreviewData }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const copyText = (key: string, value: string) => {
     void navigator.clipboard?.writeText(value).then(() => {
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 1600);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKey(null);
+      }, 1600);
     });
   };
 

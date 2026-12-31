@@ -9,6 +9,7 @@ import {
   saveCachedFilesSnapshot,
   setActiveCacheChannelId,
 } from "../lib/storage/localIndexCache";
+import { useTransferStore } from "./transferStore";
 
 export type IndexQueueState =
   | "idle"
@@ -321,7 +322,11 @@ export const useFileStore = create<FileState>((set, get) => ({
   setIndexQueueError: (indexQueueError) => set({ indexQueueError }),
   setBootstrapComplete: (bootstrapComplete) => {
     if (bootstrapComplete && typeof sessionStorage !== "undefined") {
-      sessionStorage.setItem("teledrive_bootstrap_done", "true");
+      try {
+        sessionStorage.setItem("teledrive_bootstrap_done", "true");
+      } catch {
+        // ignore storage restrictions
+      }
     }
     set({ bootstrapComplete });
   },
@@ -337,6 +342,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   resetForAccountSwitch: () => {
     clearScheduledCacheWrite();
     setActiveCacheChannelId(null);
+    useTransferStore.getState().clearAllDownloads();
     if (typeof sessionStorage !== "undefined") {
       try {
         sessionStorage.removeItem("teledrive_bootstrap_done");
@@ -349,16 +355,21 @@ export const useFileStore = create<FileState>((set, get) => ({
       selectedIds: [],
       selectedIdsSet: new Set<string>(),
       draggedItemIds: [],
+      uploadQueue: [],
       currentFolder: "/",
       snapshots: [],
       isLoading: false,
       isSyncing: false,
       isOperating: false,
+      indexQueueState: "idle",
+      indexQueueRetryInSec: 0,
+      indexQueueError: null,
       bootstrapComplete: false,
       indexLoadState: "loading",
       indexLoadError: null,
       lastIndexMsgId: 0,
       lastRemoteSyncAt: null,
+      lastBackupAt: null,
     });
   },
   hydrateCachedFiles: (rawFiles) => {

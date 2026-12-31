@@ -906,7 +906,9 @@ export default function AuthPage() {
             try {
               const me: any = await client.getMe();
               if (me?.phone) authPhone = `+${me.phone}`;
-            } catch {}
+            } catch {
+              // Optional phone lookup during manual channel selection.
+            }
           }
           sessionString = client.session.save() as unknown as string;
           const me: any = await client.getMe().catch(() => null);
