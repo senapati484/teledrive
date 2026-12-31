@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   ArrowSquareOut as ExternalLink,
@@ -13,9 +13,13 @@ import { save as tauriSaveDialog } from "@tauri-apps/plugin-dialog";
 import { toast } from "sonner";
 import { FileIcon } from "@/components/files/FileIcon";
 import { CsvTableViewer } from "./CsvTableViewer";
-import { PdfViewer } from "./PdfViewer";
 import { RichDocumentSheet } from "./RichDocumentSheet";
-import { SyntaxHighlighter } from "./SyntaxHighlighter";
+const PdfViewer = lazy(() =>
+  import("./PdfViewer").then((m) => ({ default: m.PdfViewer }))
+);
+const SyntaxHighlighter = lazy(() =>
+  import("./SyntaxHighlighter").then((m) => ({ default: m.SyntaxHighlighter }))
+);
 import {
   AUDIO_EXTS,
   IMAGE_EXTS,
@@ -297,11 +301,13 @@ export function ArchiveExplorer({
       <div className="flex-1 min-h-0 relative overflow-hidden">
         {innerPreview ? (
           innerPreview.kind === "text" ? (
-            <SyntaxHighlighter
-              code={innerPreview.text}
-              fileName={innerPreview.name}
-              className="absolute inset-0"
-            />
+            <Suspense fallback={null}>
+              <SyntaxHighlighter
+                code={innerPreview.text}
+                fileName={innerPreview.name}
+                className="absolute inset-0"
+              />
+            </Suspense>
           ) : innerPreview.kind === "table" ? (
             <div className="absolute inset-0">
               <CsvTableViewer
@@ -314,11 +320,13 @@ export function ArchiveExplorer({
             <RichDocumentSheet htmlContent={innerPreview.html} isDark={isDark} />
           ) : innerPreview.kind === "pdf" ? (
             <div className="absolute inset-0">
-              <PdfViewer
-                data={innerPreview.bytes}
-                fileName={innerPreview.name}
-                onOpenSystemApp={onOpenSystemApp}
-              />
+              <Suspense fallback={null}>
+                <PdfViewer
+                  data={innerPreview.bytes}
+                  fileName={innerPreview.name}
+                  onOpenSystemApp={onOpenSystemApp}
+                />
+              </Suspense>
             </div>
           ) : innerPreview.kind === "image" ? (
             <div className="w-full h-full flex items-center justify-center p-6 overflow-auto">

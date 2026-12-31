@@ -67,10 +67,6 @@ import {
 } from "@/lib/telegram/downloader";
 import { updateFileLocal, deleteTelegramMessage } from "@/lib/storage/metadataStore";
 import {
-  isHashedUploadResult,
-  uploadFileToTelegram,
-} from "@/lib/telegram/uploader";
-import {
   canUseLoopbackMediaStream,
   startLoopbackMediaStream,
 } from "@/lib/telegram/mediaStreamBridge";
@@ -91,7 +87,6 @@ import {
 import { saveBinaryFile } from "@/lib/storage/safeFileWriter";
 import { useFileStore } from "@/stores/fileStore";
 import { Button } from "@/components/ui/button";
-import { marked } from "marked";
 import { isEditableFile } from "@/lib/files/editableTypes";
 import {
   IMAGE_EXTS,
@@ -135,14 +130,22 @@ import {
   type ExtractedSpreadsheetSheet,
 } from "@/lib/files/richPreviewExtractors";
 import { sanitizePreviewHtml } from "@/lib/files/sanitizeHtml";
-import { detectLang } from "@/lib/files/langDetect";
+import { detectLangMeta } from "@/lib/files/langMeta";
 import { useDarkMode } from "@/hooks/useDarkMode";
-import { SyntaxHighlighter } from "./SyntaxHighlighter";
-import { CodeEditor } from "./CodeEditor";
 import { CsvTableViewer } from "./CsvTableViewer";
-import { PdfViewer } from "./PdfViewer";
 import { RichDocumentSheet } from "./RichDocumentSheet";
-import { ArchiveExplorer } from "./ArchiveExplorer";
+const ArchiveExplorer = lazy(() =>
+  import("./ArchiveExplorer").then((m) => ({ default: m.ArchiveExplorer }))
+);
+const SyntaxHighlighter = lazy(() =>
+  import("./SyntaxHighlighter").then((m) => ({ default: m.SyntaxHighlighter }))
+);
+const CodeEditor = lazy(() =>
+  import("./CodeEditor").then((m) => ({ default: m.CodeEditor }))
+);
+const PdfViewer = lazy(() =>
+  import("./PdfViewer").then((m) => ({ default: m.PdfViewer }))
+);
 const HexBinaryViewer = lazy(() => import("./HexBinaryViewer"));
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -1465,6 +1468,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           setTextContent(text);
 
           if (mimeLower === "text/markdown" || file.name.toLowerCase().endsWith(".md") || file.name.toLowerCase().endsWith(".markdown")) {
+            const { marked } = await import("marked");
             const html = await marked.parse(text);
             if (current) setMarkdownHtml(sanitizePreviewHtml(html));
           }
@@ -1716,6 +1720,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       }
 
       // 1) Upload the updated bytes to Telegram, preserving encryption if enabled.
+      const { isHashedUploadResult, uploadFileToTelegram } = await import(
+        "@/lib/telegram/uploader"
+      );
       const uploadRes = await uploadFileToTelegram(
         currentFile.channelId,
         currentFile.name,
@@ -1794,6 +1801,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         (currentFile.mime || "").toLowerCase() === "text/markdown" ||
         /\.(md|markdown)$/i.test(currentFile.name);
       if (isMd) {
+        const { marked } = await import("marked");
         setMarkdownHtml(sanitizePreviewHtml(await marked.parse(editContent)));
       } else {
         setMarkdownHtml(null);
@@ -1850,7 +1858,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   // ── O2 Code Editor integration ──────────────────────────────────────────
   const handleOpenInO2 = useCallback(async () => {
     const code = isEditMode ? editContent : (textContent ?? "");
-    const lInfo = detectLang(file?.name ?? "");
+    const lInfo = detectLangMeta(file?.name ?? "");
     const o2Lang = O2_LANG_MAP[lInfo.hljsLang];
     if (!o2Lang) return;
     // Encode code as UTF-8 base64 for URL transport
@@ -1904,7 +1912,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   }, [isEditMode, editContent, textContent, t]);
 
   // ── Derived state ─────────────────────────────────────────────────────────
-  const langInfo        = detectLang(currentFile?.name ?? "");
+  const langInfo        = detectLangMeta(currentFile?.name ?? "");
   const ext             = currentFile?.name.split(".").pop()?.toLowerCase() ?? "";
   const mimeLower       = (currentFile?.mime || "").toLowerCase();
   const isSvg           = ext === "svg" || (mimeLower === "image/svg+xml");
@@ -3405,12 +3413,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             {isPdf && (
               <div className="absolute inset-0 w-full h-full flex flex-col">
                 <PdfErrorBoundary onRetry={() => setPdfData(pdfBufferRef.current ? new Uint8Array(pdfBufferRef.current) : null)}>
-                  <PdfViewer
-                    data={pdfData || pdfBufferRef.current}
-                    url={pdfUrl}
-                    fileName={file.name}
-                    onOpenSystemApp={handleOpenInSystemApp}
-                  />
+                  <Suspense fallback={null}>
+                    <PdfViewer
+                      data={pdfData || pdfBufferRef.current}
+                      url={pdfUrl}
+                      fileName={file.name}
+                      onOpenSystemApp={handleOpenInSystemApp}
+                    />
+                  </Suspense>
                 </PdfErrorBoundary>
               </div>
             )}
@@ -3472,26 +3482,30 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
             {/* CODE — Edit Mode */}
             {isCode && isEditMode && (
-              <CodeEditor
-                value={editContent}
-                onChange={setEditContent}
-                fileName={file.name}
-                wrapLines={wrapLines}
-                fontSize={codeFontSize}
-                onCursorChange={setCursorPos}
-                className="absolute inset-0"
-              />
+              <Suspense fallback={null}>
+                <CodeEditor
+                  value={editContent}
+                  onChange={setEditContent}
+                  fileName={file.name}
+                  wrapLines={wrapLines}
+                  fontSize={codeFontSize}
+                  onCursorChange={setCursorPos}
+                  className="absolute inset-0"
+                />
+              </Suspense>
             )}
 
             {/* CODE / SOURCE — Read Mode */}
             {isCode && !isEditMode && (
-              <SyntaxHighlighter
-                code={activeTableContent ?? textContent ?? ""}
-                fileName={isWorkbookFile ? `${file.name}.csv` : file.name}
-                wrapLines={wrapLines}
-                fontSize={codeFontSize}
-                className="absolute inset-0"
-              />
+              <Suspense fallback={null}>
+                <SyntaxHighlighter
+                  code={activeTableContent ?? textContent ?? ""}
+                  fileName={isWorkbookFile ? `${file.name}.csv` : file.name}
+                  wrapLines={wrapLines}
+                  fontSize={codeFontSize}
+                  className="absolute inset-0"
+                />
+              </Suspense>
             )}
 
             {/* EXTRA BUILT-IN PREVIEWERS (Font, Email, vCard, Calendar) */}
@@ -3510,14 +3524,16 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
 
             {/* INSPECTABLE ARCHIVE EXPLORER */}
             {isArchiveExplorer && (
-              <ArchiveExplorer
-                fileName={currentFile.name}
-                archiveSize={currentFile.size}
-                entries={archiveEntries!}
-                isDark={isDark}
-                onOpenSystemApp={handleOpenInSystemApp}
-                onDownloadArchive={handleDownload}
-              />
+              <Suspense fallback={null}>
+                <ArchiveExplorer
+                  fileName={currentFile.name}
+                  archiveSize={currentFile.size}
+                  entries={archiveEntries!}
+                  isDark={isDark}
+                  onOpenSystemApp={handleOpenInSystemApp}
+                  onDownloadArchive={handleDownload}
+                />
+              </Suspense>
             )}
 
             {/* ARCHIVE PREVIEW CARD (non-inspectable / oversized) */}

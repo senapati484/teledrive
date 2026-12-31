@@ -11,7 +11,7 @@ import { logger } from "@/lib/logger";
 import { useTranslation } from "react-i18next";
 import hljs from "highlight.js";
 import { useDarkMode } from "@/hooks/useDarkMode";
-import { detectLang } from "@/lib/files/langDetect";
+import { detectLangMeta } from "@/lib/files/langMeta";
 
 /**
  * Robust hljs resolver handling ESM default export, CJS export, and Vite bundling.
@@ -57,7 +57,7 @@ export const SyntaxHighlighter = memo(function SyntaxHighlighter({
 }: Props) {
   const { t } = useTranslation("preview");
   const isDark = useDarkMode();
-  const langInfo = useMemo(() => detectLang(fileName), [fileName]);
+  const langInfo = useMemo(() => detectLangMeta(fileName), [fileName]);
 
   const lineCount = useMemo(() => countLines(code), [code]);
   const isTooLarge = lineCount > MAX_HIGHLIGHT_LINES;
