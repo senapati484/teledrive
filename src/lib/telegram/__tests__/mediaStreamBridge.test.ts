@@ -92,6 +92,23 @@ describe("mediaStreamBridge", () => {
         true
       )
     ).toBe(false);
+    // Pure-Rust native engine supports both TDE1 E2EE and multi-segment HTTP 206 seeking.
+    expect(
+      canUseLoopbackMediaStream({ ...plain, enc: { v: 1, s: "abc", plainSize: 100 } }, true, true)
+    ).toBe(true);
+    expect(
+      canUseLoopbackMediaStream(
+        {
+          ...plain,
+          segments: [
+            { messageId: 77, size: 500 },
+            { messageId: 78, size: 500 },
+          ],
+        },
+        true,
+        true
+      )
+    ).toBe(true);
   });
 
   it("registers stream, forwards range chunks with done marker, and unregisters on dispose", async () => {

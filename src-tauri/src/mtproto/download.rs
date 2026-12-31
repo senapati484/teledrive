@@ -24,6 +24,7 @@ use crate::{normalize_local_file_path, temp_sibling};
 
 const MIN_ALIGN_BYTES: u64 = 4 * 1024;
 const MAX_UPLOAD_CHUNK_BYTES: u64 = 512 * 1024;
+const STREAM_PREFETCH_CONCURRENCY: usize = 4;
 const MAX_PREFIX_BYTES: usize = 8 * 1024 * 1024;
 const DISK_BUF_BYTES: usize = 256 * 1024;
 const THUMB_CONCURRENCY: usize = 4;
@@ -364,8 +365,89 @@ pub async fn resolve_segment_locations(
     Ok(ordered)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PrefetchSlice {
+    pub aligned_offset: u64,
+    pub limit: i32,
+    pub skip: usize,
+    pub take: usize,
+    pub end_pos: u64,
+}
+
+/// Plans up to `max_chunks` contiguous 4 KiB-aligned `upload.GetFile` slices
+/// covering `[start_pos, range_end]` (inclusive).
+pub(crate) fn plan_prefetch_slices(
+    start_pos: u64,
+    range_end: u64,
+    max_chunks: usize,
+) -> Vec<PrefetchSlice> {
+    let mut slices = Vec::with_capacity(max_chunks);
+    let mut pos = start_pos;
+    while pos <= range_end && slices.len() < max_chunks {
+        let aligned_offset = (pos / MIN_ALIGN_BYTES) * MIN_ALIGN_BYTES;
+        let skip = (pos - aligned_offset) as usize;
+        let remaining = range_end - pos + 1;
+        let limit = aligned_chunk_limit(remaining + (skip as u64));
+        let max_payload = (limit as usize).saturating_sub(skip);
+        if max_payload == 0 {
+            break;
+        }
+        let take = (remaining as usize).min(max_payload);
+        slices.push(PrefetchSlice {
+            aligned_offset,
+            limit,
+            skip,
+            take,
+            end_pos: pos.saturating_add(take as u64),
+        });
+        pos = pos.saturating_add(take as u64);
+    }
+    slices
+}
+
+async fn fetch_single_aligned_bytes(
+    runtime: &MtprotoRuntime,
+    location: &tl::enums::InputFileLocation,
+    mut dc: i32,
+    offset: u64,
+    limit: i32,
+) -> Result<(Vec<u8>, i32), String> {
+    let mut auth_exported = false;
+    loop {
+        let req = tl::functions::upload::GetFile {
+            precise: true,
+            cdn_supported: false,
+            location: location.clone(),
+            offset: offset as i64,
+            limit,
+        };
+        match runtime.client.invoke_in_dc(dc, &req).await {
+            Ok(tl::enums::upload::File::File(f)) => return Ok((f.bytes, dc)),
+            Ok(tl::enums::upload::File::CdnRedirect(_)) => {
+                return Err("Unexpected Telegram CDN redirect (cdn_supported = false).".to_string());
+            }
+            Err(InvocationError::Rpc(err)) if err.code == FILE_MIGRATE_CODE => {
+                dc = err.value.unwrap_or(dc as u32) as i32;
+                continue;
+            }
+            Err(InvocationError::Rpc(err))
+                if err.name == "AUTH_KEY_UNREGISTERED" && !auth_exported =>
+            {
+                runtime.ensure_auth_for_dc(dc).await?;
+                auth_exported = true;
+                continue;
+            }
+            Err(e) => return Err(format!("upload.GetFile failed: {e}")),
+        }
+    }
+}
+
 /// Streams wire bytes `[range_start, range_end]` (inclusive) from a single Telegram
 /// location using 4 KiB-aligned `precise: true` `upload.GetFile` calls.
+///
+/// First chunk runs immediately for low time-to-first-frame; remaining bytes > 512 KiB
+/// pipeline in bounded batches of `STREAM_PREFETCH_CONCURRENCY` (4 × 512 KiB = 2 MiB max)
+/// and deliver strictly in order while honoring `cancel_rx` between batches.
 /// Surfaces `FLOOD_WAIT` immediately (zero silent sleep) and handles `FILE_MIGRATE_X`
 /// and one-shot DC auth export.
 pub async fn fetch_location_range<F, Fut>(
@@ -385,60 +467,133 @@ where
         return Ok(());
     }
     let mut dc = initial_dc;
-    let mut auth_exported = false;
     let mut current_pos = range_start;
+    let mut first_chunk = true;
 
     while current_pos <= range_end {
         if cancel_rx.is_some_and(|rx| *rx.borrow()) {
             return Err("Transfer cancelled.".to_string());
         }
-        let aligned_offset = (current_pos / MIN_ALIGN_BYTES) * MIN_ALIGN_BYTES;
-        let skip = (current_pos - aligned_offset) as usize;
-        let remaining = range_end - current_pos + 1;
-        let limit = aligned_chunk_limit(remaining + (skip as u64));
-
-        let req = tl::functions::upload::GetFile {
-            precise: true,
-            cdn_supported: false,
-            location: location.clone(),
-            offset: aligned_offset as i64,
-            limit,
-        };
-
-        let bytes = match runtime.client.invoke_in_dc(dc, &req).await {
-            Ok(tl::enums::upload::File::File(f)) => f.bytes,
-            Ok(tl::enums::upload::File::CdnRedirect(_)) => {
-                return Err("Unexpected Telegram CDN redirect (cdn_supported = false).".to_string());
-            }
-            Err(InvocationError::Rpc(err)) if err.code == FILE_MIGRATE_CODE => {
-                dc = err.value.unwrap_or(dc as u32) as i32;
-                continue;
-            }
-            Err(InvocationError::Rpc(err))
-                if err.name == "AUTH_KEY_UNREGISTERED" && !auth_exported =>
-            {
-                runtime.ensure_auth_for_dc(dc).await?;
-                auth_exported = true;
-                continue;
-            }
-            Err(e) => return Err(format!("upload.GetFile failed: {e}")),
-        };
-
-        if bytes.len() <= skip {
-            return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
+        let batch_size = if first_chunk { 1 } else { STREAM_PREFETCH_CONCURRENCY };
+        first_chunk = false;
+        let slices = plan_prefetch_slices(current_pos, range_end, batch_size);
+        if slices.is_empty() {
+            break;
         }
-        let bytes_len = bytes.len();
-        let take = (remaining as usize).min(bytes_len - skip);
-        let chunk = if skip == 0 && take == bytes_len {
-            bytes
-        } else {
-            bytes[skip..skip + take].to_vec()
-        };
-        sink(chunk).await?;
-        current_pos = current_pos.saturating_add(take as u64);
 
-        if bytes_len < (limit as usize) && current_pos <= range_end {
-            return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
+        let results: Vec<Result<(Vec<u8>, i32), String>> = match slices.len() {
+            1 => vec![
+                fetch_single_aligned_bytes(
+                    runtime,
+                    location,
+                    dc,
+                    slices[0].aligned_offset,
+                    slices[0].limit,
+                )
+                .await,
+            ],
+            2 => {
+                let (r0, r1) = tokio::join!(
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[0].aligned_offset,
+                        slices[0].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[1].aligned_offset,
+                        slices[1].limit,
+                    ),
+                );
+                vec![r0, r1]
+            }
+            3 => {
+                let (r0, r1, r2) = tokio::join!(
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[0].aligned_offset,
+                        slices[0].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[1].aligned_offset,
+                        slices[1].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[2].aligned_offset,
+                        slices[2].limit,
+                    ),
+                );
+                vec![r0, r1, r2]
+            }
+            _ => {
+                let (r0, r1, r2, r3) = tokio::join!(
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[0].aligned_offset,
+                        slices[0].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[1].aligned_offset,
+                        slices[1].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[2].aligned_offset,
+                        slices[2].limit,
+                    ),
+                    fetch_single_aligned_bytes(
+                        runtime,
+                        location,
+                        dc,
+                        slices[3].aligned_offset,
+                        slices[3].limit,
+                    ),
+                );
+                vec![r0, r1, r2, r3]
+            }
+        };
+
+        for (sl, res) in slices.into_iter().zip(results.into_iter()) {
+            if cancel_rx.is_some_and(|rx| *rx.borrow()) {
+                return Err("Transfer cancelled.".to_string());
+            }
+            let (bytes, resolved_dc) = res?;
+            dc = resolved_dc;
+            if bytes.len() <= sl.skip {
+                return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
+            }
+            let bytes_len = bytes.len();
+            let take = sl.take.min(bytes_len - sl.skip);
+            let chunk = if sl.skip == 0 && take == bytes_len {
+                bytes
+            } else {
+                bytes[sl.skip..sl.skip + take].to_vec()
+            };
+            sink(chunk).await?;
+            current_pos = current_pos.saturating_add(take as u64);
+
+            if bytes_len < (sl.limit as usize) && current_pos <= range_end {
+                return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
+            }
         }
     }
     Ok(())
@@ -889,6 +1044,26 @@ mod tests {
             }),
         ];
         assert_eq!(select_best_thumb_size(&sizes).as_deref(), Some("s"));
+    }
+
+    #[test]
+    fn plans_aligned_prefetch_slices_accurately() {
+        // Tiny 2-byte HTTP probe: single 4 KiB-aligned fetch taking 2 bytes.
+        let probe = plan_prefetch_slices(0, 1, 4);
+        assert_eq!(probe.len(), 1);
+        assert_eq!(probe[0].aligned_offset, 0);
+        assert_eq!(probe[0].skip, 0);
+        assert_eq!(probe[0].take, 2);
+
+        // Unaligned 1.2 MiB range splits into 3 aligned 512 KiB slices.
+        let range = plan_prefetch_slices(100, 100 + 1_200_000 - 1, 4);
+        assert_eq!(range.len(), 3);
+        assert_eq!(range[0].aligned_offset, 0);
+        assert_eq!(range[0].skip, 100);
+        let total: usize = range.iter().map(|s| s.take).sum();
+        assert_eq!(total, 1_200_000);
+        assert_eq!(range[1].aligned_offset % MIN_ALIGN_BYTES, 0);
+        assert_eq!(range[2].aligned_offset % MIN_ALIGN_BYTES, 0);
     }
 
     #[test]

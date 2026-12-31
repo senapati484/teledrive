@@ -228,7 +228,13 @@ pub async fn mtproto_register_native_stream(
 ) -> Result<crate::media_stream::RegisteredMediaStream, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     let total_size = spec.plain_size;
-    let source = Arc::new(download::NativeStreamSource::new(rt, spec)?);
+    let source = Arc::new(download::NativeStreamSource::new(Arc::clone(&rt), spec)?);
+    // Pre-resolve segment locations so the first AVPlayer Range probe responds instantly
+    // (and surface missing/inaccessible media errors before returning a dead stream URL).
+    let segments = source.segments().await?;
+    if let Some(first) = segments.first() {
+        let _ = rt.ensure_auth_for_dc(first.dc_id).await;
+    }
     crate::media_stream::register_native_media_stream(&app, total_size, mime, file_name, source).await
 }
 

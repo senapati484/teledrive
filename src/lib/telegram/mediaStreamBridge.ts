@@ -78,11 +78,14 @@ function abortAllMediaStreamRequests(): void {
  */
 export function canUseLoopbackMediaStream(
   file: Pick<TeleFile, "size" | "messageId" | "enc" | "segments">,
-  isTauri = isTauriRuntime()
+  isTauri = isTauriRuntime(),
+  nativeRust = getMtprotoBackendMode() === "rust"
 ): boolean {
   if (!isTauri) return false;
   if (!Number.isFinite(file.size) || file.size <= 0) return false;
   if (!Number.isFinite(file.messageId) || file.messageId <= 0) return false;
+  // Native Rust `stream_plaintext_range` supports both multi-segment and TDE1 E2EE HTTP 206 seeking.
+  if (nativeRust) return true;
   if (file.enc) return false;
   if (Array.isArray(file.segments) && file.segments.length > 1) return false;
   return true;
@@ -225,15 +228,31 @@ export async function startLoopbackMediaStream(
   file: TeleFile,
   mime: string
 ): Promise<LoopbackMediaStreamHandle> {
-  // Zero-JS native Rust loopback HTTP 206 streaming (survives WebView throttling).
+  // Zero-JS native Rust loopback HTTP 206 streaming (plain, multi-segment, and TDE1 E2EE).
   if (
-    !file.enc &&
     getMtprotoBackendMode() === "rust" &&
     (await isNativeMtprotoAvailable())
   ) {
     const creds = getActiveNativeCredentials();
     if (creds) {
       try {
+        let e2eeKeyB64: string | undefined;
+        if (file.enc && file.enc.v === 1) {
+          const { EncryptionError, useEncryptionStore } = await import("../secure/e2ee");
+          const key = useEncryptionStore.getState().masterKey;
+          if (!key) {
+            throw new EncryptionError(
+              "locked",
+              "Encryption key is locked; unlock TeleDrive before streaming encrypted media."
+            );
+          }
+          if (typeof crypto !== "undefined" && crypto.subtle) {
+            const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+            let bin = "";
+            for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+            e2eeKeyB64 = btoa(bin);
+          }
+        }
         const nativeChannel = await resolveNativeChannelRef(
           creds,
           file.channelId
@@ -246,7 +265,8 @@ export async function startLoopbackMediaStream(
               file.segments && file.segments.length > 0
                 ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
                 : [Number(file.messageId)],
-            plainSize: file.size,
+            plainSize: file.enc?.plainSize ?? file.size,
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
           mime,
           file.name
