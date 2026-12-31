@@ -793,10 +793,9 @@ fn try_handle_get_without_body(
     let Some(node) = node_for_path(&snapshot.files, &path) else {
         return Some(text_response(404, "Not found", &[]));
     };
-    if node.is_folder || node.file.is_none() {
+    let Some(file) = node.file.filter(|_| !node.is_folder) else {
         return Some(handle_get_or_head(snapshot, request, true));
-    }
-    let file = node.file.unwrap();
+    };
     if file.size == 0
         || parse_range_header(request.range.as_deref(), file.size) == ParsedRange::Unsatisfiable
     {

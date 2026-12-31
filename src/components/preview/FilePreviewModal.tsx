@@ -1789,10 +1789,10 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 }))
               : undefined;
           newEnc =
-            nativeRes.encrypted && (nativeRes.fileSaltB64 ?? encryptionSaltB64)
+            nativeRes.encrypted && (encryptionSaltB64 ?? nativeRes.fileSaltB64)
               ? {
                   v: 1,
-                  s: (nativeRes.fileSaltB64 ?? encryptionSaltB64)!,
+                  s: (encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
                   plainSize: nativeRes.plainSize,
                 }
               : undefined;

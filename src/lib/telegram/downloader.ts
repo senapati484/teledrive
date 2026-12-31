@@ -904,7 +904,7 @@ export async function streamFileToLocalPath(
       const isContentUri = targetPath.startsWith("content://");
       const downloadDest = isContentUri
         ? await (await import("@tauri-apps/api/core")).invoke<string>("get_preview_cache_path", {
-            fileName: `dl_stage_${Date.now()}_${messageId}.bin`,
+            fileName: `dl_stage_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${messageId}.bin`,
           })
         : targetPath;
       const transferId = `stream:${Date.now()}:${messageId}`;
@@ -1066,14 +1066,18 @@ export async function streamTeleFileRangeToLocalPath(
     throw new RangeError("Invalid byte range");
   }
 
-  // Zero-JS native Rust range streaming for WebDAV GET/Range (plain + TDE1 E2EE).
-  if (!targetPath.startsWith("content://") && getMtprotoBackendMode() === "rust") {
+  // Zero-JS native Rust range streaming for WebDAV GET/Range (plain + TDE1 E2EE),
+  // including Android SAF `content://` staging via a temp file.
+  if (getMtprotoBackendMode() === "rust") {
     const nativeCtx = await tryResolveNativeChannel(channelId);
     if (nativeCtx) {
       const encrypted = Boolean(file.enc && file.enc.v === 1);
       let key: CryptoKey | null = options.encryptionKey ?? null;
       if (encrypted && !key) {
-        key = useEncryptionStore.getState().masterKey;
+        const encState = useEncryptionStore.getState();
+        key = file.enc?.s
+          ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+          : encState.masterKey;
       }
       if (encrypted && !key) {
         throw new EncryptionError(
@@ -1086,25 +1090,41 @@ export async function streamTeleFileRangeToLocalPath(
         file.segments && file.segments.length > 0
           ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(file.messageId)];
+      const isContentUri = targetPath.startsWith("content://");
+      const rangeDest = isContentUri
+        ? await (await import("@tauri-apps/api/core")).invoke<string>("get_preview_cache_path", {
+            fileName: `dl_stage_r_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${file.messageId}.bin`,
+          })
+        : targetPath;
       const transferId = `range:${Date.now()}:${file.messageId}`;
       const onAbort = () => {
         void cancelNativeDownload(transferId).catch(() => {});
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        return await downloadRangeNative(
+        const written = await downloadRangeNative(
           nativeCtx.creds,
           {
             channel: nativeCtx.channel,
             messageIds: msgIds,
-            plainSize: totalSize,
+            plainSize: file.enc?.plainSize ?? totalSize,
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
           start,
           end,
-          targetPath,
+          rangeDest,
           transferId
         );
+        if (isContentUri) {
+          await copyLocalFileToContentUri(rangeDest, targetPath, written, signal);
+        }
+        return written;
+      } catch (err) {
+        if (isContentUri) {
+          const { remove } = await import("@tauri-apps/plugin-fs");
+          await remove(rangeDest).catch(() => {});
+        }
+        throw err;
       } finally {
         signal?.removeEventListener("abort", onAbort);
       }
@@ -1551,7 +1571,9 @@ export async function downloadFileToBuffer(
       const plainSize =
         options?.plainSize ??
         options?.enc?.plainSize ??
-        (options?.segments?.reduce((sum, s) => sum + (Number(s.size) || 0), 0) ?? 0);
+        (!options?.enc
+          ? options?.segments?.reduce((sum, s) => sum + (Number(s.size) || 0), 0) ?? 0
+          : 0);
       const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
       const spec = {
         channel: nativeCtx.channel,
@@ -1567,10 +1589,15 @@ export async function downloadFileToBuffer(
       const { invoke } = await import("@tauri-apps/api/core");
       const { readFile, remove } = await import("@tauri-apps/plugin-fs");
       const tmpPath = await invoke<string>("get_preview_cache_path", {
-        fileName: `buf_${Date.now()}_${messageId}.bin`,
+        fileName: `buf_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${messageId}.bin`,
       });
+      const transferId = `buf:${Date.now()}:${Math.random().toString(36).slice(2, 8)}:${messageId}`;
+      const onAbort = () => {
+        void cancelNativeDownload(transferId).catch(() => {});
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        await downloadFileNative(nativeCtx.creds, spec, tmpPath);
+        await downloadFileNative(nativeCtx.creds, spec, tmpPath, transferId);
         if (signal?.aborted) {
           throw new DOMException("Download aborted", "AbortError");
         }
@@ -1578,6 +1605,7 @@ export async function downloadFileToBuffer(
         onProgress?.(100);
         return bytes;
       } finally {
+        signal?.removeEventListener("abort", onAbort);
         await remove(tmpPath).catch(() => {});
       }
     }

@@ -9,6 +9,7 @@ import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import {
   getActiveNativeCredentials,
   registerClientTeardownListener,
+  registerNativeCredentialsChangeListener,
 } from "../telegram/sessionState";
 import type { TeleFile } from "../types";
 import { useAuthStore } from "../../stores/authStore";
@@ -299,11 +300,20 @@ export function startNativeWebdavCatalogSync(): () => void {
     void clearNativeWebdavCatalog();
   });
 
+  const unsubCreds = registerNativeCredentialsChangeListener(() => {
+    if (!getActiveNativeCredentials()) {
+      void clearNativeWebdavCatalog();
+    } else {
+      scheduleSync();
+    }
+  });
+
   stopSubscriptions = () => {
     unsubFiles();
     unsubAuth();
     unsubEnc();
     unsubTeardown();
+    unsubCreds();
     stopSubscriptions = null;
     if (debounceTimer) {
       clearTimeout(debounceTimer);

@@ -615,21 +615,24 @@ pub async fn upload_file_native(
             .as_ref()
             .filter(|cp| cp.segment_index == seg.index && cp.total_parts == total_parts);
 
-        let file_id = resume_cp
-            .and_then(|cp| cp.file_id_str.parse::<i64>().ok())
-            .unwrap_or(random_i64()?);
+        let file_id = match resume_cp.and_then(|cp| cp.file_id_str.parse::<i64>().ok()) {
+            Some(id) => id,
+            None => random_i64()?,
+        };
         let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0).max(0);
 
         let mut encryptor = if let Some(key) = e2ee_key.as_ref() {
-            let salt = file_salt_b64
+            let salt = match file_salt_b64
                 .as_deref()
                 .and_then(decode_salt_b64)
                 .or_else(|| {
                     resume_cp
                         .and_then(|cp| cp.file_salt_b64.as_deref())
                         .and_then(decode_salt_b64)
-                })
-                .unwrap_or(random_salt()?);
+                }) {
+                Some(s) => s,
+                None => random_salt()?,
+            };
             file_salt_b64 = Some(encode_base64_small(&salt));
             let mut enc = Tde1StreamEncryptor::new(key, E2EE_DEFAULT_BLOCK_SIZE, salt)?;
             if !include_e2ee_header {

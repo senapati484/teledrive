@@ -304,7 +304,9 @@ pub async fn export_qr_login(
         let pending = start_pending_auth(api_id, api_hash, proxy_settings).await?;
         *slot = Some(pending);
     }
-    let pending = slot.as_mut().unwrap();
+    let Some(pending) = slot.as_mut() else {
+        return Err("Failed to initialize QR login state.".to_string());
+    };
 
     let mut res = match pending
         .client

@@ -286,7 +286,7 @@ export async function downloadSelectionAsZip(
     const isContentUri = targetPath.startsWith("content://");
     const zipDest = isContentUri
       ? await invoke<string>("get_preview_cache_path", {
-          fileName: `zip_stage_${Date.now()}.zip`,
+          fileName: `zip_stage_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.zip`,
         })
       : targetPath;
     try {
