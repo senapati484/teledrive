@@ -8,9 +8,13 @@ import {
 } from "../telegram/client";
 import { useFileStore } from "../../stores/fileStore";
 import {
+  cacheNativeChannelRef,
   fetchThumbnailsNative,
+  generateThumbnailToCacheNative,
+  getCachedNativeChannelRef,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
+  listChannelsNative,
 } from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
 import { finalizeDownloadFile, writeDownloadChunk } from "../storage/downloadStreamWriter";
@@ -911,6 +915,77 @@ export function requestFileThumbnails(
       }
 
       if (cancelled || uncachedByChannel.size === 0) return;
+
+      // Pure native Rust path (zero GramJS, zero JS chunk IPC, pure TL Layer 233).
+      if (
+        getMtprotoBackendMode() === "rust" &&
+        (await isNativeMtprotoAvailable())
+      ) {
+        const creds = getActiveNativeCredentials();
+        if (creds) {
+          for (const [channelId, channelFiles] of uncachedByChannel.entries()) {
+            if (cancelled) break;
+            let ref = getCachedNativeChannelRef(channelId);
+            if (!ref) {
+              for (const folder of [0, 1]) {
+                const channels = await listChannelsNative(creds, 200, folder).catch(() => []);
+                for (const info of channels) {
+                  cacheNativeChannelRef(info);
+                  if (canonicalChannelId(info.channelId) === canonicalChannelId(channelId)) {
+                    ref = { channelId: info.channelId, accessHash: info.accessHash };
+                  }
+                }
+                if (ref) break;
+              }
+            }
+            if (!ref) {
+              for (const f of channelFiles) {
+                inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
+              }
+              continue;
+            }
+            for (const file of channelFiles) {
+              const key = thumbCacheKey(file.channelId, file.messageId);
+              if (cancelled) {
+                if (!activeThumbKeys.has(key)) inflightThumbKeys.delete(key);
+                continue;
+              }
+              const canProceed = await yieldIfMtprotoBusy(() => cancelled);
+              if (!canProceed) {
+                inflightThumbKeys.delete(key);
+                continue;
+              }
+              activeThumbKeys.add(key);
+              try {
+                const path = await generateThumbnailToCacheNative(
+                  creds,
+                  ref,
+                  file.messageId,
+                  file.name,
+                  thumbnailCacheFilename(file.channelId, file.messageId),
+                  THUMB_MAX_DIMENSION
+                );
+                if (path) {
+                  const url = convertFileSrc(path);
+                  setThumbCacheEntry(key, url);
+                  failedThumbRetryAt.delete(key);
+                  notifyThumbnailResolved(file.channelId, file.messageId, url);
+                  if (!cancelled) onResolved(file.id, url);
+                } else {
+                  markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
+                }
+              } catch (err) {
+                warnThumbOnce(`native rust thumb failed for ${file.name}`, err);
+                markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
+              } finally {
+                activeThumbKeys.delete(key);
+                inflightThumbKeys.delete(key);
+              }
+            }
+          }
+          return;
+        }
+      }
 
       const client = getClient();
       if (!client.connected) {

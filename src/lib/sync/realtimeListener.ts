@@ -1,5 +1,3 @@
-import { Api, type TelegramClient } from "telegram";
-import { Raw } from "telegram/events";
 import { logger } from "@/lib/logger";
 import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "../telegram/client";
 import {
@@ -18,9 +16,9 @@ const MIN_TICK_GAP_MS = 2_500;
 interface RealtimeState {
   channelId: string | null;
   targetRawId: string | null;
-  client: TelegramClient | null;
+  client: any | null;
   handler: ((update: unknown) => void) | null;
-  eventBuilder: Raw | null;
+  eventBuilder: any | null;
   teardownUnsub: (() => void) | null;
   nativeUnlisten: (() => void) | null;
   debounceTimer: ReturnType<typeof setTimeout> | null;
@@ -154,59 +152,19 @@ export function startRealtimeChannelSync(channelId: string): void {
   const rawId = rawChannelId(canonical);
   if (!rawId) return;
 
-  if (state.channelId === canonical && state.client) {
+  if (state.channelId === canonical && (state.client || state.nativeUnlisten)) {
     return;
   }
 
   stopRealtimeChannelSync();
 
-  let client: TelegramClient;
-  try {
-    client = getClient();
-  } catch {
-    return;
-  }
-  if (
-    !client ||
-    typeof client.addEventHandler !== "function" ||
-    typeof client.removeEventHandler !== "function"
-  ) {
-    return;
-  }
-
-  const eventBuilder = new Raw({
-    types: [
-      Api.UpdateNewChannelMessage,
-      Api.UpdateEditChannelMessage,
-      Api.UpdateDeleteChannelMessages,
-      Api.UpdateChannelTooLong,
-    ],
-  });
-
-  const handler = (update: unknown) => {
-    const updatedRawId = extractChannelIdFromUpdate(update);
-    if (!updatedRawId || updatedRawId !== state.targetRawId) return;
-    scheduleRealtimeTick();
-  };
-
-  try {
-    client.addEventHandler(handler, eventBuilder);
-  } catch (err) {
-    logger.warn("[realtimeSync] failed to attach MTProto listener:", err);
-    return;
-  }
-
-  state.channelId = canonical;
-  state.targetRawId = rawId;
-  state.client = client;
-  state.handler = handler;
-  state.eventBuilder = eventBuilder;
-  state.teardownUnsub = registerClientTeardownListener(() => {
-    stopRealtimeChannelSync();
-  });
-
-  // Also pump updates from the native Rust MTProto runtime when enabled.
+  // Pure native Rust mode: never attach a GramJS handler on the same auth_key.
   if (getMtprotoBackendMode() === "rust") {
+    state.channelId = canonical;
+    state.targetRawId = rawId;
+    state.teardownUnsub = registerClientTeardownListener(() => {
+      stopRealtimeChannelSync();
+    });
     void (async () => {
       if (!(await isNativeMtprotoAvailable())) return;
       const creds = getActiveNativeCredentials();
@@ -227,5 +185,55 @@ export function startRealtimeChannelSync(channelId: string): void {
         logger.debug("[realtimeSync] native Rust update pump unavailable:", err);
       }
     })();
+    return;
   }
+
+  let client: any;
+  try {
+    client = getClient();
+  } catch {
+    return;
+  }
+  if (
+    !client ||
+    typeof client.addEventHandler !== "function" ||
+    typeof client.removeEventHandler !== "function"
+  ) {
+    return;
+  }
+
+  state.channelId = canonical;
+  state.targetRawId = rawId;
+  state.client = client;
+  state.teardownUnsub = registerClientTeardownListener(() => {
+    stopRealtimeChannelSync();
+  });
+
+  void (async () => {
+    try {
+      const [{ Api }, { Raw }] = await Promise.all([
+        import("telegram"),
+        import("telegram/events"),
+      ]);
+      if (state.channelId !== canonical || state.client !== client) return;
+      const eventBuilder = new Raw({
+        types: [
+          Api.UpdateNewChannelMessage,
+          Api.UpdateEditChannelMessage,
+          Api.UpdateDeleteChannelMessages,
+          Api.UpdateChannelTooLong,
+        ],
+      });
+      const handler = (update: unknown) => {
+        const updatedRawId = extractChannelIdFromUpdate(update);
+        if (!updatedRawId || updatedRawId !== state.targetRawId) return;
+        scheduleRealtimeTick();
+      };
+      client.addEventHandler(handler, eventBuilder);
+      state.handler = handler;
+      state.eventBuilder = eventBuilder;
+    } catch (err) {
+      logger.warn("[realtimeSync] failed to attach MTProto listener:", err);
+    }
+  })();
 }
