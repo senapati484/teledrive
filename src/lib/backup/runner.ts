@@ -45,7 +45,17 @@ import { useFileStore } from "@/stores/fileStore";
 import { useLicenseStore } from "@/stores/licenseStore";
 import { useAuthStore } from "@/stores/authStore";
 import { useBackupProgressStore } from "@/stores/backupProgressStore";
-import { getClient } from "../telegram/client";
+import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import {
+  cancelNativeUpload,
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
+  listenNativeUploadProgress,
+  uploadFileNative,
+} from "../telegram/nativeBackend";
+import { resolveNativeChannelRef, rpcGetMessages } from "../telegram/rpcClient";
+import { buildUploadCaption } from "../storage/channelFileParser";
 import { getSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "../secure/vault";
 import { logEvent } from "../events";
 import {
@@ -361,30 +371,34 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     };
   }
 
-  try {
-    const client = getClient();
-    if (!client.connected) {
-      let timeout: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          client.connect(),
-          new Promise<never>((_, reject) => {
-            timeout = setTimeout(() => reject(new Error("Telegram connection timed out")), 15_000);
-          }),
-        ]);
-      } finally {
-        clearTimeout(timeout);
+  const usingPureRustSession =
+    isPureRustBootEnabled() && Boolean(getActiveNativeCredentials());
+  if (!usingPureRustSession) {
+    try {
+      const client = getClient();
+      if (!client.connected) {
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            client.connect(),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(() => reject(new Error("Telegram connection timed out")), 15_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ...baseResult,
+        error: i18n.t("messages:backup.errors.clientUnreachable", { message: msg }),
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        finishedAt: Date.now(),
+      };
     }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      ...baseResult,
-      error: i18n.t("messages:backup.errors.clientUnreachable", { message: msg }),
-      status: "failed",
-      durationMs: Date.now() - startedAt,
-      finishedAt: Date.now(),
-    };
   }
 
   useBackupProgressStore.getState().setWalking();
@@ -424,25 +438,10 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     );
 
   const verifyMessageIds = async (ids: number[]): Promise<Set<number>> => {
-    const client = getClient();
-    const messages = await client.getMessages(channelId, { ids });
+    const messages = await rpcGetMessages(channelId, ids);
     const live = new Set<number>();
     for (const message of messages ?? []) {
-      const m = message as {
-        id?: unknown;
-        className?: string;
-        _?: string;
-        empty?: boolean;
-      };
-      if (
-        !m ||
-        m.className === "MessageEmpty" ||
-        m._ === "messageEmpty" ||
-        m.empty === true
-      ) {
-        continue;
-      }
-      const id = Number(m.id);
+      const id = Number(message?.id);
       if (Number.isFinite(id) && id > 0) live.add(id);
     }
     return live;
@@ -769,34 +768,91 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         total: totalToUpload,
         currentFile: target.fileName,
       });
-      const upload = await uploadFileToTelegram(
-        channelId,
-        target.fileName,
-        file.size,
-        file.absPath,
-        target.folderPath,
-        (sent, total) => useBackupProgressStore.getState().setTransfer(sent, total),
-        (e) => {
-          useBackupProgressStore.getState().setRetry({
-            attempt: e.attempt,
-            maxAttempts: e.maxAttempts,
-            waitMs: e.waitMs,
-            floodSeconds: e.floodSeconds,
+      let upload: unknown;
+      if (
+        getMtprotoBackendMode() === "rust" &&
+        (await isNativeMtprotoAvailable())
+      ) {
+        const creds = getActiveNativeCredentials();
+        const nativeChannel = creds
+          ? await resolveNativeChannelRef(creds, channelId).catch(() => null)
+          : null;
+        if (creds && nativeChannel) {
+          const transferId = `backup:${file.absPath}:${file.mtimeMs}`;
+          const unlisten = await listenNativeUploadProgress((p) => {
+            if (p.transferId !== transferId) return;
+            useBackupProgressStore.getState().setTransfer(p.bytesSent, p.totalBytes);
           });
-        },
-        hashUpload,
-        undefined,
-        {
-          signal: opts.signal,
-          checkpointKey: buildUploadCheckpointKey({
-            channelId,
-            folderPath: target.folderPath,
-            name: target.fileName,
-            size: file.size,
-            sourceKey: `backup:${file.absPath}:${file.mtimeMs}`,
-          }),
-        },
-      );
+          const onAbort = () => {
+            void cancelNativeUpload(transferId).catch(() => {});
+          };
+          opts.signal?.addEventListener("abort", onAbort, { once: true });
+          try {
+            const nativeRes = await uploadFileNative(creds, {
+              transferId,
+              channel: nativeChannel,
+              folderPath: target.folderPath,
+              filePath: file.absPath,
+              fileName: target.fileName,
+              mimeType: guessMimeFromName(target.fileName),
+              caption: buildUploadCaption({
+                folderPath: target.folderPath,
+                fileName: target.fileName,
+                seg: 0,
+                totalSegs: 1,
+              }),
+              isPremium: Boolean(useAuthStore.getState().isPremium),
+              sourceKey: transferId,
+            });
+            const firstSeg = nativeRes.segments[0];
+            upload = {
+              message: { id: firstSeg?.messageId ?? 0 },
+              hash: nativeRes.plainSha256Hex,
+              ...(nativeRes.segments.length > 1
+                ? {
+                    segments: nativeRes.segments.map((s) => ({
+                      messageId: s.messageId,
+                      size: s.size,
+                    })),
+                  }
+                : {}),
+            };
+          } finally {
+            opts.signal?.removeEventListener("abort", onAbort);
+            unlisten();
+          }
+        }
+      }
+      if (!upload) {
+        upload = await uploadFileToTelegram(
+          channelId,
+          target.fileName,
+          file.size,
+          file.absPath,
+          target.folderPath,
+          (sent, total) => useBackupProgressStore.getState().setTransfer(sent, total),
+          (e) => {
+            useBackupProgressStore.getState().setRetry({
+              attempt: e.attempt,
+              maxAttempts: e.maxAttempts,
+              waitMs: e.waitMs,
+              floodSeconds: e.floodSeconds,
+            });
+          },
+          hashUpload,
+          undefined,
+          {
+            signal: opts.signal,
+            checkpointKey: buildUploadCheckpointKey({
+              channelId,
+              folderPath: target.folderPath,
+              name: target.fileName,
+              size: file.size,
+              sourceKey: `backup:${file.absPath}:${file.mtimeMs}`,
+            }),
+          },
+        );
+      }
       const wrapped = isHashedUploadResult(upload) ? upload : null;
       const message = wrapped ? wrapped.message : upload;
       const contentHash = wrapped?.hash ?? null;

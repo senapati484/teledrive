@@ -1,5 +1,4 @@
-import { getClient } from "../telegram/client";
-import { resolveChannelInputPeer } from "../storage/metadataStore";
+import { rpcDeleteMessages } from "../telegram/rpcClient";
 
 /** Delete a set of messages from the storage channel (best-effort caller). */
 export async function deleteMessages(
@@ -8,7 +7,5 @@ export async function deleteMessages(
 ): Promise<void> {
   const unique = [...new Set(ids.map(Number).filter((id) => id > 0))];
   if (unique.length === 0) return;
-  const client = getClient();
-  const peer = await resolveChannelInputPeer(channelId);
-  await client.deleteMessages(peer, unique, { revoke: true });
+  await rpcDeleteMessages(channelId, unique);
 }

@@ -36,6 +36,7 @@ vi.mock("../../telegram/uploader", () => ({
     "hash" in value,
 }));
 vi.mock("../../telegram/client", () => ({
+  getActiveNativeCredentials: () => null,
   getClient: () => ({
     connected: true,
     connect: vi.fn(async () => {}),

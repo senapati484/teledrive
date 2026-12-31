@@ -26,7 +26,25 @@ import {
 } from "@phosphor-icons/react";
 import { Api, TelegramClient } from "telegram";
 import { useAuthStore } from "@/stores/authStore";
-import { initClient, getClient, disconnectClient } from "@/lib/telegram/client";
+import {
+  clearNativeSessionCredentials,
+  disconnectClient,
+  getActiveNativeCredentials,
+  getClient,
+  initClient,
+  setNativeSessionCredentials,
+} from "@/lib/telegram/client";
+import {
+  isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
+  nativeAuthCancel,
+  nativeAuthCheckPassword,
+  nativeAuthExportQr,
+  nativeAuthSendCode,
+  nativeAuthSignIn,
+  runNativeSmokeTest,
+  type NativeAuthUserProfile,
+} from "@/lib/telegram/nativeBackend";
 import {
   saveSecret,
   getSecret,
@@ -531,6 +549,7 @@ export default function AuthPage() {
   const [qrRetryNonce, setQrRetryNonce] = useState(0);
   const proxySupported = isProxySupported();
   const qrCleanupRef = useRef<(() => void) | null>(null);
+  const nativeAuthActiveRef = useRef(false);
 
   useEffect(() => {
     if (!proxySupported) return;
@@ -685,6 +704,116 @@ export default function AuthPage() {
     }
   }, [navigate]);
 
+  const finalizeAuthorizedSession = useCallback(
+    async (opts: {
+      sessionString: string;
+      authPhone: string;
+      extracted: ReturnType<typeof extractAccountProfile>;
+      isNativeRust: boolean;
+    }) => {
+      const { sessionString, extracted, isNativeRust } = opts;
+      const authPhone = extracted.phone || opts.authPhone;
+      const accountId = canonicalAccountId(authPhone, extracted.userId);
+
+      // If adding/switching from another signed-in account, cleanly tear down prior in-memory file/cache state first
+      if (isCurrentlyAuthenticated) {
+        stopRemoteSync();
+        stopIndexRetries();
+        resetCachedPremiumStatus();
+        clearThumbnailMemoryCache();
+        useEncryptionStore.getState().resetSessionOnLogout();
+        useFileStore.getState().resetForAccountSwitch();
+      }
+
+      if (isNativeRust && configApiId) {
+        const activeProxy = await getProxySettings().catch(() => ({
+          ...DEFAULT_PROXY_SETTINGS,
+          enabled: false,
+          proxyType: "direct" as const,
+        }));
+        setNativeSessionCredentials({
+          apiId: configApiId,
+          sessionString,
+          proxySettings: activeProxy,
+        });
+      }
+
+      try {
+        await saveAccountRecord({
+          id: accountId,
+          phone: authPhone,
+          session: sessionString,
+          displayName: extracted.displayName,
+          username: extracted.username,
+          userId: extracted.userId,
+          isPremium: extracted.isPremium,
+          apiId: configApiId ?? undefined,
+          apiHash: configApiHash ?? undefined,
+        });
+      } catch (saveErr) {
+        logger.error("saveAccountRecord failed:", saveErr);
+      }
+
+      try {
+        await saveSecret(VAULT_KEY_SESSION, sessionString);
+        await saveSecret(VAULT_KEY_PHONE, authPhone);
+      } catch (vaultErr) {
+        logger.warn("Stronghold saveSecret failed (non-fatal):", vaultErr);
+      }
+
+      nativeAuthActiveRef.current = false;
+      applyPending(null);
+      setStep("bootstrap");
+      try {
+        await bootstrapTeleDrive(
+          (status) => {
+            setBootstrapStatus(status);
+          },
+          authPhone
+        );
+        toast.success(t("toasts.ready"));
+        setSession(sessionString, authPhone, {
+          accountId,
+          displayName: extracted.displayName ?? null,
+          username: extracted.username ?? null,
+          isPremium: extracted.isPremium,
+        });
+        navigate("/drive/my-drive");
+      } catch (err: unknown) {
+        logger.error("Bootstrap failed:", err);
+        setBootstrapError(getErrorMessage(err, t("errors.bootstrapFailed")));
+      }
+    },
+    [applyPending, configApiHash, configApiId, isCurrentlyAuthenticated, navigate, setSession, t]
+  );
+
+  const completeNativeAuthentication = useCallback(
+    async (profile: NativeAuthUserProfile) => {
+      const rawPhone =
+        profile.phone?.trim() ||
+        pendingRef.current?.phone ||
+        (phone.trim() ? sanitizePhone(phone) : "");
+      const formattedPhone = rawPhone
+        ? rawPhone.startsWith("+")
+          ? rawPhone
+          : `+${rawPhone}`
+        : "";
+      await finalizeAuthorizedSession({
+        sessionString: profile.sessionString,
+        authPhone: formattedPhone,
+        extracted: {
+          phone: formattedPhone,
+          displayName: profile.displayName || undefined,
+          username: profile.username ?? undefined,
+          userId: profile.userId,
+          isPremium: profile.isPremium,
+        },
+        isNativeRust: true,
+      });
+    },
+    [finalizeAuthorizedSession, phone]
+  );
+
   const completeAuthentication = useCallback(
     async (client: TelegramClient, authorization?: any) => {
       if (authorization?.futureAuthToken) {
@@ -715,65 +844,14 @@ export default function AuthPage() {
       }
 
       const extracted = extractAccountProfile(profileUser, authPhone);
-      authPhone = extracted.phone || authPhone;
-      const accountId = canonicalAccountId(authPhone, extracted.userId);
-
-      // If adding/switching from another signed-in account, cleanly tear down prior in-memory file/cache state first
-      if (isCurrentlyAuthenticated) {
-        stopRemoteSync();
-        stopIndexRetries();
-        resetCachedPremiumStatus();
-        clearThumbnailMemoryCache();
-        useEncryptionStore.getState().resetSessionOnLogout();
-        useFileStore.getState().resetForAccountSwitch();
-      }
-
-      try {
-        await saveAccountRecord({
-          id: accountId,
-          phone: authPhone,
-          session: sessionString,
-          displayName: extracted.displayName,
-          username: extracted.username,
-          userId: extracted.userId,
-          isPremium: extracted.isPremium,
-          apiId: configApiId ?? undefined,
-          apiHash: configApiHash ?? undefined,
-        });
-      } catch (saveErr) {
-        logger.error("saveAccountRecord failed:", saveErr);
-      }
-
-      try {
-        await saveSecret(VAULT_KEY_SESSION, sessionString);
-        await saveSecret(VAULT_KEY_PHONE, authPhone);
-      } catch (vaultErr) {
-        logger.warn("Stronghold saveSecret failed (non-fatal):", vaultErr);
-      }
-
-      applyPending(null);
-      setStep("bootstrap");
-      try {
-        await bootstrapTeleDrive(
-          (status) => {
-            setBootstrapStatus(status);
-          },
-          authPhone
-        );
-        toast.success(t("toasts.ready"));
-        setSession(sessionString, authPhone, {
-          accountId,
-          displayName: extracted.displayName ?? null,
-          username: extracted.username ?? null,
-          isPremium: extracted.isPremium,
-        });
-        navigate("/drive/my-drive");
-      } catch (err: unknown) {
-        logger.error("Bootstrap failed:", err);
-        setBootstrapError(getErrorMessage(err, t("errors.bootstrapFailed")));
-      }
+      await finalizeAuthorizedSession({
+        sessionString,
+        authPhone,
+        extracted,
+        isNativeRust: false,
+      });
     },
-    [applyPending, configApiHash, configApiId, isCurrentlyAuthenticated, navigate, phone, setSession, t]
+    [finalizeAuthorizedSession, phone]
   );
 
   const handleLoadChannels = useCallback(async () => {
@@ -795,23 +873,39 @@ export default function AuthPage() {
       setBootstrapError(null);
       setBootstrapStatus(t("bootstrap.restriction.linking"));
       try {
-        const client = getClient();
+        const nativeCreds = isPureRustBootEnabled() ? getActiveNativeCredentials() : null;
         let authPhone =
           pendingRef.current?.phone || (phone.trim() ? sanitizePhone(phone) : "");
-        if (!authPhone) {
-          try {
-            const me: any = await client.getMe();
-            if (me?.phone) authPhone = `+${me.phone}`;
-          } catch {}
+        let sessionString: string;
+        let extracted: ReturnType<typeof extractAccountProfile>;
+
+        if (nativeCreds) {
+          sessionString = nativeCreds.sessionString;
+          const smoke = await runNativeSmokeTest(nativeCreds);
+          extracted = {
+            phone: authPhone,
+            username: smoke.username ?? undefined,
+            userId: String(smoke.userId),
+            isPremium: smoke.isPremium,
+          };
+        } else {
+          const client = getClient();
+          if (!authPhone) {
+            try {
+              const me: any = await client.getMe();
+              if (me?.phone) authPhone = `+${me.phone}`;
+            } catch {}
+          }
+          sessionString = client.session.save() as unknown as string;
+          const me: any = await client.getMe().catch(() => null);
+          extracted = extractAccountProfile(me, authPhone);
         }
+
         await setCustomStorageChannel(authPhone, channelIdOrInput);
         await bootstrapTeleDrive(
           (status) => setBootstrapStatus(status),
           authPhone
         );
-        const sessionString = client.session.save() as unknown as string;
-        const me: any = await client.getMe().catch(() => null);
-        const extracted = extractAccountProfile(me, authPhone);
         const finalPhone = extracted.phone || authPhone;
         const accountId = canonicalAccountId(finalPhone, extracted.userId);
         await saveAccountRecord({
@@ -908,6 +1002,70 @@ export default function AuthPage() {
 
     (async () => {
       try {
+        if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+          nativeAuthActiveRef.current = true;
+          const activeProxy = await getProxySettings().catch(() => ({
+            ...DEFAULT_PROXY_SETTINGS,
+            enabled: false,
+            proxyType: "direct" as const,
+          }));
+          let stopped = false;
+          let lastTgUrl = "";
+          let pollTimer: number | null = null;
+          qrCleanupRef.current = () => {
+            stopped = true;
+            if (pollTimer !== null) {
+              window.clearTimeout(pollTimer);
+              pollTimer = null;
+            }
+            void nativeAuthCancel().catch(() => {});
+          };
+
+          const pollQr = async () => {
+            if (stopped || !isSubscribed) return;
+            try {
+              const res = await nativeAuthExportQr(
+                configApiId,
+                configApiHash,
+                [],
+                activeProxy
+              );
+              if (stopped || !isSubscribed) return;
+              if (res.status === "authorized") {
+                stopped = true;
+                await completeNativeAuthentication(res.profile);
+                return;
+              }
+              if (res.url !== lastTgUrl) {
+                lastTgUrl = res.url;
+                const qrcode = await import("qrcode");
+                const dataUrl = await qrcode.toDataURL(res.url, {
+                  width: 280,
+                  margin: 1,
+                  color: { dark: "#000000", light: "#FFFFFF" },
+                });
+                if (!stopped && isSubscribed) {
+                  setQrDataUrl(dataUrl);
+                  setQrTgUrl(res.url);
+                  setQrLoading(false);
+                  setError(null);
+                  setLastError(null);
+                }
+              }
+              pollTimer = window.setTimeout(() => void pollQr(), 2000);
+            } catch (err: any) {
+              if (stopped || !isSubscribed) return;
+              logger.error("Native QR Login error:", err);
+              showError(err);
+              setQrLoading(false);
+            }
+          };
+
+          void pollQr();
+          return;
+        }
+
+        clearNativeSessionCredentials();
         await initClient(configApiId, configApiHash);
         const client = getClient();
         if (!isSubscribed) return;
@@ -962,7 +1120,7 @@ export default function AuthPage() {
         qrCleanupRef.current = null;
       }
     };
-  }, [step, configApiId, configApiHash, qrRetryNonce, completeAuthentication, showError]);
+  }, [step, configApiId, configApiHash, qrRetryNonce, completeAuthentication, completeNativeAuthentication, showError]);
 
   const handleOpenTelegram = useCallback(
     async (url: string, oneTap = false) => {
@@ -1015,6 +1173,10 @@ export default function AuthPage() {
 
   const openQrStep = () => {
     if (step === "qr") return;
+    if (nativeAuthActiveRef.current) {
+      nativeAuthActiveRef.current = false;
+      void nativeAuthCancel().catch(() => {});
+    }
     applyPending(null);
     void disconnectClient();
     setPhone("");
@@ -1108,6 +1270,49 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+        const activeProxy = await getProxySettings().catch(() => ({
+          ...DEFAULT_PROXY_SETTINGS,
+          enabled: false,
+          proxyType: "direct" as const,
+        }));
+        await nativeAuthSendCode(
+          configApiId,
+          configApiHash,
+          formattedPhone,
+          activeProxy
+        );
+        nativeAuthActiveRef.current = true;
+        recordCodeRequest(formattedPhone, Date.now());
+        const nowMs = Date.now();
+        const nativePending: PendingLogin = {
+          phone: formattedPhone,
+          tempSession: "",
+          phoneCodeHash: "native-rust",
+          delivery: "unknown",
+          typeName: "",
+          codeLength: DEFAULT_CODE_LENGTH,
+          nextDelivery: null,
+          nextTypeName: null,
+          timeoutSeconds: 0,
+          emailPattern: null,
+          resetAvailablePeriod: null,
+          resetPendingDate: null,
+          fragmentUrl: null,
+          sentAt: nowMs,
+          resendAt: 0,
+          expiresAt: nowMs + PENDING_CODE_TTL_MS,
+          floodUntil: 0,
+          requiresPassword: false,
+        };
+        pendingRef.current = nativePending;
+        setPending(nativePending);
+        setOtp(Array.from({ length: DEFAULT_CODE_LENGTH }, () => ""));
+        setStep("otp");
+        return;
+      }
+
+      clearNativeSessionCredentials();
       const [, logoutTokens] = await Promise.all([
         initClient(configApiId, configApiHash, "", true),
         loadLogoutTokens(),
@@ -1293,6 +1498,32 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        const res = await nativeAuthSignIn(codeToVerify);
+        if (res.status === "authorized") {
+          await completeNativeAuthentication(res.profile);
+          return;
+        }
+        if (res.status === "passwordRequired") {
+          const updated = { ...stored, requiresPassword: true };
+          pendingRef.current = updated;
+          setPending(updated);
+          setStep("password");
+          return;
+        }
+        if (res.status === "signUpRequired") {
+          nativeAuthActiveRef.current = false;
+          applyPending(null);
+          setStep("phone");
+          setError(t("errors.signUpRequired"));
+          return;
+        }
+        setOtp(Array.from({ length: codeLength }, () => ""));
+        otpRefs.current[0]?.focus();
+        setError(t("errors.phoneCodeInvalid", "Invalid verification code."));
+        return;
+      }
+
       const client = await ensureClient();
       const result: any = await client.invoke(
         new Api.auth.SignIn({
@@ -1459,6 +1690,19 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        const res = await nativeAuthCheckPassword(password);
+        if (res.status === "authorized") {
+          await completeNativeAuthentication(res.profile);
+          return;
+        }
+        if (res.status === "passwordRequired") {
+          setError(t("errors.passwordInvalid", "Invalid 2FA password."));
+          return;
+        }
+        throw new Error(t("errors.passwordFailed", "Two-factor verification failed."));
+      }
+
       const client = await ensureClient();
       const pwdInfo = await client.invoke(new Api.account.GetPassword());
       const srpResult = await safeComputeCheck(pwdInfo as any, password);
