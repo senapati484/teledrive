@@ -7,6 +7,7 @@ import { useFileStore } from "@/stores/fileStore";
 import { fuzzySearch } from "@/lib/search/searchEngine";
 import { queryNativeSearchIndex, syncNativeSearchIndex } from "@/lib/search/nativeSearch";
 import { isTauriRuntime } from "@/lib/runtime/bridge";
+import { isBackupItem } from "@/lib/backup/visibility";
 import { FileIcon } from "../files/FileIcon";
 import { TeleFile } from "@/lib/types";
 import { buildDriveFolderRoute, normalizeFolderFullPath } from "@/lib/utils";
@@ -19,13 +20,25 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
   
   const files = useFileStore((state) => state.files);
 
+  const searchableFiles = useMemo(
+    () => files.filter((f) => !f.trashed && !f.archived && !isBackupItem(f)),
+    [files]
+  );
+
   const inTauri = isTauriRuntime();
   const [nativeResults, setNativeResults] = useState<TeleFile[] | null>(null);
+  const blurTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!inTauri) return;
-    void syncNativeSearchIndex(files);
-  }, [inTauri, files]);
+    void syncNativeSearchIndex(searchableFiles);
+  }, [inTauri, searchableFiles]);
 
   // Defer the fuzzy-search computation so the input stays responsive
   const deferredQuery = useDeferredValue(query);
@@ -37,7 +50,7 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
       return;
     }
     let cancelled = false;
-    void queryNativeSearchIndex(files, deferredQuery, { limit: 5 }).then((res) => {
+    void queryNativeSearchIndex(searchableFiles, deferredQuery, { limit: 5 }).then((res) => {
       if (!cancelled && res !== null) {
         setNativeResults(res);
       }
@@ -45,20 +58,14 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
     return () => {
       cancelled = true;
     };
-  }, [inTauri, files, deferredQuery]);
+  }, [inTauri, searchableFiles, deferredQuery]);
 
-  // Memoize non-trashed files for web / initial fallback before native index syncs.
-  const nonTrashedFiles = useMemo(
-    () => (inTauri && nativeResults !== null ? [] : files.filter((f) => !f.trashed)),
-    [inTauri, nativeResults, files]
-  );
-
-  // Get top 5 fuzzy match quick results for non-trashed files
+  // Get top 5 fuzzy match quick results for visible non-trashed/non-archived/non-backup files
   const quickResults = useMemo(() => {
     if (!deferredQuery.trim()) return [];
     if (inTauri && nativeResults !== null) return nativeResults;
-    return fuzzySearch(nonTrashedFiles, deferredQuery).slice(0, 5);
-  }, [inTauri, nativeResults, nonTrashedFiles, deferredQuery]);
+    return fuzzySearch(searchableFiles, deferredQuery).slice(0, 5);
+  }, [inTauri, nativeResults, searchableFiles, deferredQuery]);
 
   // Whether search results are stale (input faster than search)
   const isStale = deferredQuery !== query;
@@ -112,7 +119,9 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setIsFocused(true)}
           onBlur={() => {
-            setTimeout(() => {
+            if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+            blurTimerRef.current = setTimeout(() => {
+              blurTimerRef.current = null;
               setIsFocused(false);
               onBlur?.();
             }, 200);

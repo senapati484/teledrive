@@ -384,8 +384,8 @@ export function useFileActions() {
         trashed: false,
       };
 
-      toast.success(t("actions.folder.created", { name: cleanName }));
       await applyOptimistic(channelId, [...files, newFolder], { eventType: "folder.created", eventPayload: { name: cleanName } });
+      toast.success(t("actions.folder.created", { name: cleanName }));
       return newFolder;
     } catch (err: unknown) {
       logger.error("Failed to create folder:", err);
@@ -417,11 +417,11 @@ export function useFileActions() {
         throw new Error(t("actions.fileNotFound"));
       }
 
-      toast.success(t("actions.rename.success"));
       await applyOptimistic(channelId, result.files, {
         eventType: "file.renamed",
         eventPayload: { name: result.renamedFrom },
       });
+      toast.success(t("actions.rename.success"));
     } catch (err: unknown) {
       logger.error("Failed to rename:", err);
       toast.error(getErrorMessage(err, t("actions.rename.failed")));
@@ -439,7 +439,6 @@ export function useFileActions() {
         f.id === file.id ? { ...f, starred: nextStarred } : f
       );
 
-      toast.success(nextStarred ? t("actions.star.added") : t("actions.star.removed"));
       // skipRollbackOnHardError: star is a low-stakes metadata toggle. If the index
       // queue hits a transient error it retries automatically; we never want the
       // star to snap back on a timeout — the queue will eventually persist it.
@@ -448,6 +447,7 @@ export function useFileActions() {
         eventPayload: { name: file.name },
         skipRollbackOnHardError: true,
       });
+      toast.success(nextStarred ? t("actions.star.added") : t("actions.star.removed"));
     } catch (err: unknown) {
       logger.error("Failed to toggle star:", err);
       toast.error(getErrorMessage(err, t("actions.star.failed")));
@@ -462,8 +462,8 @@ export function useFileActions() {
         matchesSingleFileOrSubtree(f, file) ? { ...f, trashed: true } : f
       );
 
-      toast.success(t("actions.trash.moved", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.trashed", eventPayload: { name: file.name } });
+      toast.success(t("actions.trash.moved", { name: file.name }));
     } catch (err: unknown) {
       logger.error("Failed to move to trash:", err);
       toast.error(getErrorMessage(err, t("actions.trash.moveFailed")));
@@ -478,8 +478,8 @@ export function useFileActions() {
         matchesSingleFileOrSubtree(f, file) ? { ...f, trashed: false } : f
       );
 
-      toast.success(t("actions.trash.restored", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.restored", eventPayload: { name: file.name } });
+      toast.success(t("actions.trash.restored", { name: file.name }));
     } catch (err: unknown) {
       logger.error("Failed to restore from trash:", err);
       toast.error(getErrorMessage(err, t("actions.trash.restoreFailed")));
@@ -494,8 +494,8 @@ export function useFileActions() {
         matchesSingleFileOrSubtree(f, file) ? { ...f, archived: true, starred: false } : f
       );
 
-      toast.success(t("actions.archive.archived", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.archived", eventPayload: { name: file.name } });
+      toast.success(t("actions.archive.archived", { name: file.name }));
     } catch (err: unknown) {
       logger.error("Failed to archive:", err);
       toast.error(getErrorMessage(err, t("actions.archive.archiveFailed")));
@@ -510,8 +510,8 @@ export function useFileActions() {
         matchesSingleFileOrSubtree(f, file) ? { ...f, archived: false } : f
       );
 
-      toast.success(t("actions.archive.unarchived", { name: file.name }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "file.unarchived", eventPayload: { name: file.name } });
+      toast.success(t("actions.archive.unarchived", { name: file.name }));
     } catch (err: unknown) {
       logger.error("Failed to unarchive:", err);
       toast.error(getErrorMessage(err, t("actions.archive.unarchiveFailed")));
@@ -528,11 +528,11 @@ export function useFileActions() {
       const targets = allFiles.filter((f) => matchesSingleFileOrSubtree(f, fileToDelete));
       const active = allFiles.filter((f) => !matchesSingleFileOrSubtree(f, fileToDelete));
 
-      toast.success(t("actions.delete.success"));
       await applyDeletion(channelId, active, targets, {
         eventType: "file.deleted",
         eventPayload: { fileId },
       });
+      toast.success(t("actions.delete.success"));
       void forgetDeletedBackupEntries(channelId, targets);
 
       // After the index commits, asynchronously delete offline caches and
@@ -564,11 +564,11 @@ export function useFileActions() {
         return;
       }
 
-      toast.success(t("actions.emptyTrash.success", { count: trashed.length }));
       await applyDeletion(channelId, active, trashed, {
         eventType: "files.deleted",
         eventPayload: { count: trashed.length },
       });
+      toast.success(t("actions.emptyTrash.success", { count: trashed.length }));
       void forgetDeletedBackupEntries(channelId, trashed);
 
       // After the index commits, asynchronously clear cache & delete telegram messages in background
@@ -601,8 +601,8 @@ export function useFileActions() {
         matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, trashed: true } : f
       );
 
-      toast.success(t("actions.bulk.trashed", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.trashed", eventPayload: { count: fileIds.length } });
+      toast.success(t("actions.bulk.trashed", { count: fileIds.length }));
     } catch (err: unknown) {
       logger.error("Failed to move multiple to trash:", err);
       toast.error(getErrorMessage(err, t("actions.bulk.trashFailed")));
@@ -625,8 +625,8 @@ export function useFileActions() {
         matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, trashed: false } : f
       );
 
-      toast.success(t("actions.bulk.restored", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.restored", eventPayload: { count: fileIds.length } });
+      toast.success(t("actions.bulk.restored", { count: fileIds.length }));
     } catch (err: unknown) {
       logger.error("Failed to restore multiple from trash:", err);
       toast.error(getErrorMessage(err, t("actions.bulk.restoreFailed")));
@@ -652,11 +652,11 @@ export function useFileActions() {
         (f) => !matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes)
       );
 
-      toast.success(t("actions.bulk.deleted", { count: fileIds.length }));
       await applyDeletion(channelId, active, targets, {
         eventType: "files.deleted",
         eventPayload: { count: fileIds.length },
       });
+      toast.success(t("actions.bulk.deleted", { count: fileIds.length }));
       void forgetDeletedBackupEntries(channelId, targets);
 
       // After the index commits, asynchronously clear cache & delete telegram messages in background
@@ -691,8 +691,8 @@ export function useFileActions() {
           : f
       );
 
-      toast.success(t("actions.bulk.archived", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.archived", eventPayload: { count: fileIds.length } });
+      toast.success(t("actions.bulk.archived", { count: fileIds.length }));
     } catch (err: unknown) {
       logger.error("Failed to archive multiple:", err);
       toast.error(getErrorMessage(err, t("actions.bulk.archiveFailed")));
@@ -717,13 +717,13 @@ export function useFileActions() {
           : f
       );
 
-      toast.success(t("actions.bulk.starred", { count: fileIds.length }));
       // skipRollbackOnHardError: same rationale as toggleStar — queue retries automatically.
       await applyOptimistic(channelId, updatedFiles, {
         eventType: "files.starred",
         eventPayload: { count: fileIds.length },
         skipRollbackOnHardError: true,
       });
+      toast.success(t("actions.bulk.starred", { count: fileIds.length }));
     } catch (err: unknown) {
       logger.error("Failed to star multiple:", err);
       toast.error(getErrorMessage(err, t("actions.bulk.starFailed")));
@@ -746,8 +746,8 @@ export function useFileActions() {
         matchesBulkFilesOrSubtree(f, fileIdSet, folderPrefixes) ? { ...f, archived: false } : f
       );
 
-      toast.success(t("actions.bulk.unarchived", { count: fileIds.length }));
       await applyOptimistic(channelId, updatedFiles, { eventType: "files.unarchived", eventPayload: { count: fileIds.length } });
+      toast.success(t("actions.bulk.unarchived", { count: fileIds.length }));
     } catch (err: unknown) {
       logger.error("Failed to unarchive multiple:", err);
       toast.error(getErrorMessage(err, t("actions.bulk.unarchiveFailed")));
@@ -820,11 +820,11 @@ export function useFileActions() {
         }
       }
 
-      toast.success(t("actions.move.success", { count: result.movedCount }));
       await applyOptimistic(channelId, result.files, {
         eventType: "files.moved",
         eventPayload: { count: result.movedCount, target: result.targetPath },
       });
+      toast.success(t("actions.move.success", { count: result.movedCount }));
       return true;
     } catch (err: unknown) {
       logger.error("Failed to move items:", err);

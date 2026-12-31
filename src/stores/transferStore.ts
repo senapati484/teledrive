@@ -32,6 +32,8 @@ interface TransferState {
   removeDownload: (id: string) => void;
   /** Drop completed/failed/cancelled entries so the panel can be dismissed. */
   clearFinishedDownloads: () => void;
+  /** Clear all downloads (e.g. when switching or signing out of an account). */
+  clearAllDownloads: () => void;
 }
 
 export const useTransferStore = create<TransferState>((set) => ({
@@ -57,4 +59,5 @@ export const useTransferStore = create<TransferState>((set) => ({
           item.status === "saving"
       ),
     })),
+  clearAllDownloads: () => set({ downloads: [] }),
 }));

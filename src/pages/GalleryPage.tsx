@@ -42,6 +42,8 @@ import {
 } from "@/hooks/useVirtualWindow";
 import { useFileActions } from "@/hooks/useFileActions";
 import { downloadSelectionAsZip } from "@/lib/telegram/zipDownloader";
+import { logger } from "@/lib/logger";
+import { toast } from "sonner";
 import { useFileStore } from "@/stores/fileStore";
 import { useFileThumbnails } from "@/hooks/useFileThumbnails";
 import {
@@ -346,7 +348,12 @@ export default function GalleryPage() {
     }
     const itemsToDownload = [...selectedItems];
     clearSelection();
-    await downloadSelectionAsZip(files, itemsToDownload);
+    try {
+      await downloadSelectionAsZip(files, itemsToDownload);
+    } catch (err) {
+      logger.error("[GalleryPage] Bulk ZIP download failed:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to download selected files.");
+    }
   };
 
   const handleBulkStar = async () => {
