@@ -26,6 +26,7 @@ import {
 } from "./nativeBackend";
 import { resolveNativeChannelRef } from "./rpcClient";
 import {
+  copyLocalFileToContentUri,
   getWriteBatchBytes,
   iterateTelegramPlainChunks,
   registerExternalTransferControl,
@@ -275,13 +276,19 @@ export async function downloadSelectionAsZip(
   const BROWSER_ZIP_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
   const zipAbortController = new AbortController();
 
-  // Zero-JS native Rust ZIP pipeline (Telegram -> grammers -> TDE1 decrypt -> ZipSession -> disk).
+  // Zero-JS native Rust ZIP pipeline (Telegram -> grammers -> TDE1 decrypt -> ZipSession -> disk),
+  // including Android SAF `content://` staging via a temp archive path.
   if (
     inTauri &&
     targetPath &&
-    !targetPath.startsWith("content://") &&
     getMtprotoBackendMode() === "rust"
   ) {
+    const isContentUri = targetPath.startsWith("content://");
+    const zipDest = isContentUri
+      ? await invoke<string>("get_preview_cache_path", {
+          fileName: `zip_stage_${Date.now()}.zip`,
+        })
+      : targetPath;
     try {
       if (!(await isNativeMtprotoAvailable())) {
         throw new Error(
@@ -368,7 +375,21 @@ export async function downloadSelectionAsZip(
       });
       let bytesWritten: number;
       try {
-        bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries, jobId);
+        bytesWritten = await zipDownloadNative(creds, zipDest, nativeEntries, jobId);
+        if (isContentUri) {
+          await copyLocalFileToContentUri(
+            zipDest,
+            targetPath,
+            bytesWritten,
+            zipAbortController.signal
+          );
+        }
+      } catch (innerErr) {
+        if (isContentUri) {
+          const { remove } = await import("@tauri-apps/plugin-fs");
+          await remove(zipDest).catch(() => {});
+        }
+        throw innerErr;
       } finally {
         zipAbortController.signal.removeEventListener("abort", onZipAbort);
         unlistenZip();

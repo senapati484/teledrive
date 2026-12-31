@@ -2,7 +2,9 @@
  * Typed TypeScript bridge and runtime backend selector for Phase 2 native Rust
  * MTProto (`src-tauri/src/mtproto/*`, behind Cargo feature `native-mtproto`).
  *
- * Defaults to `"gramjs"` until live soak tests complete and M4 flips the default.
+ * Defaults to pure-Rust (`"rust"`) inside Tauri desktop/mobile builds (with an
+ * explicit `"gramjs"` rollback override via Settings -> Network) and stays on
+ * `"gramjs"` for browser-only web builds (`teledrive.space`).
  */
 
 import { invoke } from "@tauri-apps/api/core";
@@ -20,28 +22,26 @@ const PURE_RUST_BOOT_KEY = "teledrive_mtproto_engine";
  * / Constructor ID 1979759059). Telegram binds the negotiated TL Layer per
  * `auth_key`, so running both engines concurrently on the same session upgrades
  * the `auth_key` to Layer 233 and breaks GramJS RPCs that return a `Message`
- * (index saves, `getMessages` thumbnails). Hybrid mode stays disabled; opt into
- * full-session pure-Rust boot via `setPureRustBootEnabled(true)` instead.
+ * (index saves, `getMessages` thumbnails). Hybrid mode stays disabled; switch
+ * cleanly between full-session pure-Rust and legacy GramJS via
+ * `setPureRustBootEnabled(boolean)` instead.
  */
 export const HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH = true;
 
 export function isPureRustBootEnabled(): boolean {
+  if (!isTauriRuntime()) return false;
   if (typeof localStorage === "undefined") return false;
   try {
-    return localStorage.getItem(PURE_RUST_BOOT_KEY) === "pure-rust";
+    return localStorage.getItem(PURE_RUST_BOOT_KEY) !== "gramjs";
   } catch {
-    return false;
+    return true;
   }
 }
 
 export function setPureRustBootEnabled(enabled: boolean): void {
   if (typeof localStorage === "undefined") return;
   try {
-    if (enabled) {
-      localStorage.setItem(PURE_RUST_BOOT_KEY, "pure-rust");
-    } else {
-      localStorage.removeItem(PURE_RUST_BOOT_KEY);
-    }
+    localStorage.setItem(PURE_RUST_BOOT_KEY, enabled ? "pure-rust" : "gramjs");
   } catch {
     /* ignore quota / privacy errors */
   }

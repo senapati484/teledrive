@@ -198,7 +198,7 @@ export default function NetworkSection() {
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-semibold text-foreground">
-                  {t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine (Preview)")}
+                  {t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine")}
                 </h3>
                 <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground">
                   {nativeAvailable === false
@@ -208,19 +208,19 @@ export default function NetworkSection() {
                       : restartPending
                         ? "Reload Required"
                         : activePureRustSession
-                          ? "Active · Layer 233"
-                          : "Available · Layer 233"}
+                          ? "Default · Layer 233"
+                          : "Legacy · Layer 198"}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {nativeAvailable === false
                   ? t(
                       "network.nativeEngine.unavailable",
-                      "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
+                      "Launch with `npm run tauri:dev:native` to enable the native Rust MTProto engine."
                     )
                   : t(
                       "network.nativeEngine.pureRustDesc",
-                      "Runs the entire session on native Rust (grammers, Layer 233) with zero GramJS loaded after reload, avoiding Layer 233 vs 198 auth key conflicts."
+                      "Enabled by default in native builds (grammers, Layer 233) with zero GramJS loaded. Turn off and reload only if you need the legacy GramJS fallback."
                     )}
                 {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && nativeAvailable && (
                   <span className="block mt-1 text-[11px] text-muted-foreground/85">
