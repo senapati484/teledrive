@@ -1,0 +1,359 @@
+{
+  "menu": {
+    "preview": "معاينة",
+    "openInSystemApp": "فتح في تطبيق النظام",
+    "edit": "تعديل",
+    "download": "تنزيل",
+    "availableOffline": "متاح دون اتصال",
+    "rename": "إعادة تسمية",
+    "moveTo": "نقل إلى",
+    "addStar": "إضافة نجمة",
+    "removeStar": "إزالة النجمة",
+    "archive": "أرشفة",
+    "unarchive": "إلغاء الأرشفة",
+    "restore": "استعادة",
+    "deletePermanently": "حذف نهائي",
+    "moveToTrash": "النقل إلى المهملات",
+    "downloadAsZip": "تنزيل بصيغة ZIP"
+  },
+  "browser": {
+    "fileType": {
+      "folder": "مجلد",
+      "pdf": "مستند PDF",
+      "image": "صورة",
+      "video": "فيديو",
+      "audio": "صوت",
+      "text": "مستند نصي",
+      "archive": "أرشيف",
+      "word": "مستند Word",
+      "spreadsheet": "جدول بيانات",
+      "presentation": "عرض تقديمي",
+      "sourceCode": "شيفرة مصدرية",
+      "generic": "ملف {{ext}}",
+      "file": "ملف"
+    },
+    "sort": {
+      "label": "الترتيب: {{sort}}",
+      "short": {
+        "nameAsc": "الاسم (أ-ي)",
+        "nameDesc": "الاسم (ي-أ)",
+        "newest": "الأحدث",
+        "oldest": "الأقدم",
+        "largest": "الأكبر",
+        "smallest": "الأصغر"
+      },
+      "options": {
+        "nameAsc": "الاسم (من أ إلى ي)",
+        "nameDesc": "الاسم (من ي إلى أ)",
+        "dateDesc": "آخر تعديل",
+        "dateAsc": "أقدم تعديل",
+        "sizeDesc": "حجم الملف (الأكبر)",
+        "sizeAsc": "حجم الملف (الأصغر)"
+      }
+    },
+    "header": {
+      "starred": "المميزة بنجمة",
+      "recent": "الأحدث",
+      "trash": "المهملات",
+      "archived": "المؤرشفة",
+      "backups": "النسخ الاحتياطي",
+      "myDrive": "مشغّلي",
+      "searchResults": "نتائج البحث عن \"{{query}}\""
+    },
+    "systemApp": {
+      "preparing": "جارٍ تجهيز \"{{name}}\" لتطبيق النظام...",
+      "opened": "تم فتح \"{{name}}\" في عارض النظام.",
+      "failed": "تعذر الفتح في عارض النظام: {{error}}",
+      "unknownError": "خطأ غير معروف"
+    },
+    "emptyState": {
+      "drive": {
+        "title": "مشغّلك فارغ",
+        "subtitle": "ارفع ملفات أو أنشئ مجلدات للبدء."
+      },
+      "starred": {
+        "title": "لا ملفات مميزة بنجمة",
+        "subtitle": "أضف نجومًا إلى الملفات التي تريد العثور عليها بسهولة لاحقًا."
+      },
+      "recent": {
+        "title": "لا ملفات حديثة",
+        "subtitle": "ستظهر هنا الملفات التي عرضتها أو رفعتها مؤخرًا."
+      },
+      "trash": {
+        "title": "المهملات فارغة",
+        "subtitle": "ستظهر هنا العناصر المنقولة إلى المهملات."
+      },
+      "archived": {
+        "title": "لا ملفات مؤرشفة",
+        "subtitle": "أرشف الملفات التي تريد الاحتفاظ بها دون الحاجة إليها في مشغّلك الأساسي."
+      },
+      "search": {
+        "title": "لا نتائج بحث",
+        "subtitle": "لم نعثر على أي عناصر تطابق \"{{query}}\"."
+      },
+      "backups": {
+        "title": "لا نسخ احتياطي بعد",
+        "subtitle": "اختر مجلدًا على هذا الجهاز من الإعدادات ← النسخ الاحتياطي للجهاز، ثم شغّل نسخًا احتياطيًا. ستظهر الملفات المنسوخة هنا."
+      },
+      "folder": {
+        "title": "هذا المجلد فارغ",
+        "subtitle": "ارفع ملفات أو أنشئ مجلدات داخل هذا المجلد."
+      },
+      "uploadFiles": "رفع ملفات",
+      "newFolder": "مجلد جديد",
+      "uploadFolder": "رفع مجلد"
+    },
+    "emptyTrashButton": "إفراغ المهملات",
+    "switchToListView": "التبديل إلى عرض القائمة",
+    "switchToGridView": "التبديل إلى عرض الشبكة",
+    "switchToTreeView": "التبديل إلى عرض الشجرة",
+    "trashTree": {
+      "originalLocation": "المجلد الأصلي",
+      "backupBadge": "نسخة احتياطية",
+      "expandAll": "توسيع الكل",
+      "collapseAll": "طيّ الكل",
+      "expandFolder": "توسيع {{name}}",
+      "collapseFolder": "طيّ {{name}}",
+      "itemCount_zero": "لا عناصر",
+      "itemCount_one": "عنصر واحد",
+      "itemCount_two": "عنصران",
+      "itemCount_few": "{{count}} عناصر",
+      "itemCount_many": "{{count}} عنصرًا",
+      "itemCount_other": "{{count}} عنصر",
+      "restoreAll": "استعادة الكل",
+      "deleteAll": "حذف الكل نهائيًا",
+      "emptyFolder": "لا عناصر في المهملات"
+    },
+    "backupsBanner": {
+      "title": "النسخ الاحتياطي للقراءة فقط.",
+      "description": "لتغيير المجلدات المنسوخة احتياطيًا، افتح <settingsPath>الإعدادات ← النسخ الاحتياطي للجهاز</settingsPath>."
+    },
+    "filters": {
+      "all": "الكل",
+      "documents": "المستندات",
+      "images": "الصور",
+      "videos": "مقاطع الفيديو",
+      "audio": "الصوتيات"
+    },
+    "sections": {
+      "folders": "المجلدات",
+      "foldersPartial": "المجلدات ({{shown}} من {{total}})",
+      "files": "الملفات",
+      "filesPartial": "الملفات ({{shown}} من {{total}})",
+      "loadMore": "عرض {{remaining}} أخرى ({{shown}} من {{total}})"
+    },
+    "columns": {
+      "name": "الاسم",
+      "type": "النوع",
+      "fileSize": "حجم الملف",
+      "lastModified": "آخر تعديل"
+    },
+    "dragPreview": {
+      "items_zero": "لا عناصر",
+      "items_one": "عنصر واحد",
+      "items_two": "عنصران",
+      "items_few": "{{count}} عناصر",
+      "items_many": "{{count}} عنصرًا",
+      "items_other": "{{count}} عنصر"
+    },
+    "bulkBar": {
+      "selected_zero": "محدد",
+      "selected_one": "محدد",
+      "selected_two": "محدد",
+      "selected_few": "محدد",
+      "selected_many": "محدد",
+      "selected_other": "محدد",
+      "restoreSelected": "استعادة المحدد",
+      "deletePermanently": "حذف نهائي",
+      "moveSelectedToTrash": "نقل المحدد إلى المهملات",
+      "clearSelection": "إلغاء التحديد",
+      "downloadSelected": "تنزيل المحدد",
+      "moveSelected": "نقل المحدد"
+    },
+    "mobileMenu": {
+      "addToStarred": "إضافة إلى المميزة بنجمة",
+      "removeFromStarred": "إزالة من المميزة بنجمة"
+    },
+    "dialogs": {
+      "cancel": "إلغاء",
+      "deleting": "جارٍ الحذف…",
+      "deleteForever": "حذف نهائي",
+      "createFolder": {
+        "title": "مجلد جديد",
+        "placeholder": "مجلد بلا عنوان",
+        "submit": "إنشاء"
+      },
+      "rename": {
+        "title": "إعادة تسمية",
+        "placeholder": "الاسم الجديد",
+        "submit": "موافق"
+      },
+      "moveTo": {
+        "titleSingle": "نقل \"{{name}}\"",
+        "titleMultiple": "نقل {{count}} عناصر",
+        "searchPlaceholder": "البحث في المجلدات...",
+        "clearSearch": "مسح البحث",
+        "noMatchingFolders": "لا مجلدات مطابقة",
+        "noSubfolders": "لا مجلدات فرعية بعد",
+        "current": "الحالي",
+        "movingTo": "جارٍ النقل إلى {{destination}}",
+        "alreadyHere": "موجود بالفعل في {{destination}}",
+        "cannotMoveIntoSelf": "لا يمكن نقل مجلد إلى داخل نفسه",
+        "newFolder": "مجلد جديد",
+        "newFolderPlaceholder": "مجلد جديد في {{parent}}",
+        "submit": "النقل إلى هنا",
+        "moving": "جارٍ النقل..."
+      },
+      "emptyTrash": {
+        "title": "إفراغ المهملات؟",
+        "description_zero": "سيؤدي هذا إلى حذف <strong>لا عناصر</strong> نهائيًا من قناة التخزين في تيليجرام.",
+        "description_one": "سيؤدي هذا إلى حذف <strong>عنصر واحد</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_two": "سيؤدي هذا إلى حذف <strong>عنصرين</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_few": "سيؤدي هذا إلى حذف <strong>{{count}} عناصر</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_many": "سيؤدي هذا إلى حذف <strong>{{count}} عنصرًا</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_other": "سيؤدي هذا إلى حذف <strong>{{count}} عنصر</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "confirm": "إفراغ المهملات"
+      },
+      "deleteItem": {
+        "title": "حذف نهائي؟",
+        "descriptionFile": "هل أنت متأكد من حذف <strong>{{name}}</strong> نهائيًا؟ سيؤدي هذا إلى حذف الملف نفسه من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "descriptionFolder": "هل أنت متأكد من حذف <strong>{{name}}</strong> نهائيًا؟ لا يمكن التراجع عن هذا الإجراء."
+      },
+      "bulkDelete": {
+        "title": "حذف نهائي؟",
+        "description_zero": "سيؤدي هذا إلى حذف <strong>لا عناصر محددة</strong> نهائيًا من قناة التخزين في تيليجرام.",
+        "description_one": "سيؤدي هذا إلى حذف <strong>عنصر واحد محدد</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_two": "سيؤدي هذا إلى حذف <strong>عنصرين محددين</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_few": "سيؤدي هذا إلى حذف <strong>{{count}} عناصر محددة</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_many": "سيؤدي هذا إلى حذف <strong>{{count}} عنصرًا محددًا</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء.",
+        "description_other": "سيؤدي هذا إلى حذف <strong>{{count}} عنصر محدد</strong> نهائيًا من قناة التخزين في تيليجرام. لا يمكن التراجع عن هذا الإجراء."
+      }
+    },
+    "dragOut": {
+      "preparing": "جارٍ تجهيز \"{{name}}\" للسحب خارج التطبيق…",
+      "ready": "\"{{name}}\" جاهز — اسحبه مرة أخرى لإفلاته على سطح المكتب.",
+      "failed": "تعذر تجهيز \"{{name}}\" للسحب."
+    }
+  },
+  "actions": {
+    "bootstrapPending": "لا يزال مشغّلك قيد التحميل — يرجى إعادة المحاولة بعد لحظات.",
+    "indexStuck": "تعذر حفظ التغييرات بعد. تغييراتك محفوظة محليًا وستُعاد المحاولة تلقائيًا — أو استخدم إعادة المحاولة في الشريط.",
+    "saveFailed": "فشل الحفظ وتم التراجع عنه: {{error}}",
+    "unknownError": "خطأ غير معروف",
+    "channelNotInitialized": "قناة التخزين في تيليجرام غير مهيأة",
+    "fileNotFound": "الملف غير موجود",
+    "folder": {
+      "alreadyExists": "المجلد \"{{name}}\" موجود بالفعل",
+      "created": "تم إنشاء المجلد \"{{name}}\" بنجاح",
+      "createFailed": "فشل إنشاء المجلد",
+      "invalidSlash": "لا يمكن أن تحتوي أسماء المجلدات على '/'"
+    },
+    "rename": {
+      "success": "تمت إعادة التسمية بنجاح",
+      "failed": "فشلت إعادة التسمية"
+    },
+    "star": {
+      "added": "أُضيف إلى المميزة بنجمة",
+      "removed": "أُزيل من المميزة بنجمة",
+      "failed": "فشل تحديث النجمة"
+    },
+    "trash": {
+      "moved": "تم نقل \"{{name}}\" إلى المهملات",
+      "moveFailed": "فشل النقل إلى المهملات",
+      "restored": "تمت استعادة \"{{name}}\"",
+      "restoreFailed": "فشلت الاستعادة"
+    },
+    "archive": {
+      "archived": "تمت أرشفة \"{{name}}\"",
+      "archiveFailed": "فشلت الأرشفة",
+      "unarchived": "أُعيد \"{{name}}\" إلى مشغّلي",
+      "unarchiveFailed": "فشل إلغاء الأرشفة"
+    },
+    "delete": {
+      "success": "تم الحذف نهائيًا",
+      "failed": "فشل الحذف"
+    },
+    "emptyTrash": {
+      "alreadyEmpty": "المهملات فارغة بالفعل",
+      "success_zero": "لم يُحذف أي عنصر",
+      "success_one": "تم حذف عنصر واحد نهائيًا",
+      "success_two": "تم حذف عنصرين نهائيًا",
+      "success_few": "تم حذف {{count}} عناصر نهائيًا",
+      "success_many": "تم حذف {{count}} عنصرًا نهائيًا",
+      "success_other": "تم حذف {{count}} عنصر نهائيًا",
+      "failed": "فشل إفراغ المهملات"
+    },
+    "bulk": {
+      "trashed_zero": "لم يُنقل أي عنصر إلى المهملات",
+      "trashed_one": "تم نقل عنصر واحد إلى المهملات",
+      "trashed_two": "تم نقل عنصرين إلى المهملات",
+      "trashed_few": "تم نقل {{count}} عناصر إلى المهملات",
+      "trashed_many": "تم نقل {{count}} عنصرًا إلى المهملات",
+      "trashed_other": "تم نقل {{count}} عنصر إلى المهملات",
+      "trashFailed": "فشل نقل العناصر إلى المهملات",
+      "restored_zero": "لم تُستعد أي عناصر",
+      "restored_one": "تمت استعادة عنصر واحد",
+      "restored_two": "تمت استعادة عنصرين",
+      "restored_few": "تمت استعادة {{count}} عناصر",
+      "restored_many": "تمت استعادة {{count}} عنصرًا",
+      "restored_other": "تمت استعادة {{count}} عنصر",
+      "restoreFailed": "فشلت استعادة العناصر",
+      "deleted_zero": "لم يُحذف أي عنصر",
+      "deleted_one": "تم حذف عنصر واحد نهائيًا",
+      "deleted_two": "تم حذف عنصرين نهائيًا",
+      "deleted_few": "تم حذف {{count}} عناصر نهائيًا",
+      "deleted_many": "تم حذف {{count}} عنصرًا نهائيًا",
+      "deleted_other": "تم حذف {{count}} عنصر نهائيًا",
+      "deleteFailed": "فشل حذف العناصر",
+      "archived_zero": "لم تتم أرشفة أي عناصر",
+      "archived_one": "تمت أرشفة عنصر واحد",
+      "archived_two": "تمت أرشفة عنصرين",
+      "archived_few": "تمت أرشفة {{count}} عناصر",
+      "archived_many": "تمت أرشفة {{count}} عنصرًا",
+      "archived_other": "تمت أرشفة {{count}} عنصر",
+      "archiveFailed": "فشلت أرشفة العناصر",
+      "starred_zero": "لم يتم تمييز أي عناصر بنجمة",
+      "starred_one": "تم تمييز عنصر واحد بنجمة",
+      "starred_two": "تم تمييز عنصرين بنجمة",
+      "starred_few": "تم تمييز {{count}} عناصر بنجمة",
+      "starred_many": "تم تمييز {{count}} عنصرًا بنجمة",
+      "starred_other": "تم تمييز {{count}} عنصر بنجمة",
+      "starFailed": "فشل تمييز العناصر بنجمة",
+      "unarchived_zero": "لم تُعد أي عناصر إلى مشغّلي",
+      "unarchived_one": "تمت إعادة عنصر واحد إلى مشغّلي",
+      "unarchived_two": "تمت إعادة عنصرين إلى مشغّلي",
+      "unarchived_few": "تمت إعادة {{count}} عناصر إلى مشغّلي",
+      "unarchived_many": "تمت إعادة {{count}} عنصرًا إلى مشغّلي",
+      "unarchived_other": "تمت إعادة {{count}} عنصر إلى مشغّلي",
+      "unarchiveFailed": "فشل إلغاء أرشفة العناصر"
+    },
+    "offline": {
+      "downloading": "جارٍ تنزيل \"{{name}}\" للاستخدام دون اتصال...",
+      "available": "\"{{name}}\" متاح الآن دون اتصال",
+      "unavailable": "\"{{name}}\" لم يعد متاحًا دون اتصال",
+      "failed": "فشل تحديث حالة الاتصال"
+    },
+    "move": {
+      "nothingToMove": "لا شيء لنقله",
+      "destinationMissing": "مجلد الوجهة لم يعد موجودًا.",
+      "intoItself": "لا يمكن نقل المجلد \"{{name}}\" إلى داخله أو إلى مجلداته الفرعية.",
+      "folderExists": "المجلد \"{{name}}\" موجود بالفعل في الوجهة.",
+      "backupReadonly": "النسخ الاحتياطي للقراءة فقط ولا يمكن نقله.",
+      "alreadyInFolder": "العناصر موجودة بالفعل في ذلك المجلد",
+      "success_zero": "لم يُنقل أي عنصر",
+      "success_one": "تم نقل عنصر واحد بنجاح",
+      "success_two": "تم نقل عنصرين بنجاح",
+      "success_few": "تم نقل {{count}} عناصر بنجاح",
+      "success_many": "تم نقل {{count}} عنصرًا بنجاح",
+      "success_other": "تم نقل {{count}} عنصر بنجاح",
+      "failed": "فشل نقل العناصر"
+    }
+  },
+  "info": {
+    "versions": {
+      "title": "الإصدارات السابقة",
+      "none": "لا توجد إصدارات سابقة محفوظة لهذا الملف.",
+      "download": "تنزيل"
+    }
+  }
+}
