@@ -245,8 +245,14 @@ export function LockScreen() {
   const handleForgotConfirm = async () => {
     setForgotDialogOpen(false);
     await resetAppLockOnLogout();
-    const { logoutTelegram } = await import("@/lib/telegram/logout");
+    const [{ logoutTelegram }, { useFileStore }, { invoke }] = await Promise.all([
+      import("@/lib/telegram/logout"),
+      import("@/stores/fileStore"),
+      import("@tauri-apps/api/core"),
+    ]);
     await logoutTelegram().catch(() => {});
+    await invoke("clear_session").catch(() => {});
+    useFileStore.getState().resetForAccountSwitch();
     logout();
   };
 
@@ -257,6 +263,8 @@ export function LockScreen() {
       ? t("security.lockScreen.touchId", "Unlock with Touch ID")
       : biometricsType === "face_id"
       ? t("security.lockScreen.faceId", "Unlock with Face ID")
+      : biometricsType === "optic_id"
+      ? t("security.lockScreen.opticId", "Unlock with Optic ID")
       : biometricsType === "windows_hello"
       ? t("security.lockScreen.windowsHello", "Unlock with Windows Hello")
       : t("security.lockScreen.deviceCreds", "Unlock with Device Password");
