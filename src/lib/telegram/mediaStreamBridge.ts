@@ -4,7 +4,10 @@ import { logger } from "@/lib/logger";
 import { isTauriRuntime } from "../runtime/bridge";
 import { resolveChannelInputPeer } from "../storage/metadataStore";
 import type { TeleFile } from "../types";
-import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "./client";
+import {
+  getActiveNativeCredentials,
+  registerClientTeardownListener,
+} from "./sessionState";
 import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
@@ -129,6 +132,7 @@ async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
   activeRequests.set(requestId, { streamId, controller });
 
   try {
+    const { getClient } = await import("./client");
     const client = getClient();
     if (!meta.cachedPeer || !meta.cachedMedia) {
       const peer = await resolveChannelInputPeer(meta.file.channelId);
@@ -233,34 +237,35 @@ export async function startLoopbackMediaStream(
         const nativeChannel = await resolveNativeChannelRef(
           creds,
           file.channelId
-        ).catch(() => null);
-        if (nativeChannel) {
-          const reg = await registerNativeMediaStream(
-            creds,
-            {
-              channel: nativeChannel,
-              messageIds:
-                file.segments && file.segments.length > 0
-                  ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
-                  : [Number(file.messageId)],
-              plainSize: file.size,
-            },
-            mime,
-            file.name
-          );
-          let disposed = false;
-          const dispose = async () => {
-            if (disposed) return;
-            disposed = true;
-            try {
-              await invoke("unregister_media_stream", { streamId: reg.streamId });
-            } catch {
-              // Best-effort cleanup during unmount.
-            }
-          };
-          return { streamId: reg.streamId, url: reg.url, dispose };
-        }
+        );
+        const reg = await registerNativeMediaStream(
+          creds,
+          {
+            channel: nativeChannel,
+            messageIds:
+              file.segments && file.segments.length > 0
+                ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+                : [Number(file.messageId)],
+            plainSize: file.size,
+          },
+          mime,
+          file.name
+        );
+        let disposed = false;
+        const dispose = async () => {
+          if (disposed) return;
+          disposed = true;
+          try {
+            await invoke("unregister_media_stream", { streamId: reg.streamId });
+          } catch {
+            // Best-effort cleanup during unmount.
+          }
+        };
+        return { streamId: reg.streamId, url: reg.url, dispose };
       } catch (nativeErr) {
+        if (getMtprotoBackendMode() === "rust") {
+          throw nativeErr;
+        }
         logger.warn("[mediaStreamBridge] native Rust stream failed, falling back:", nativeErr);
       }
     }
