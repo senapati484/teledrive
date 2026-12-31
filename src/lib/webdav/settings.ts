@@ -38,15 +38,21 @@ export async function setWebdavSettings(input: {
   password: string;
 }): Promise<WebdavSettingsStatus> {
   if (!isWebdavSupported()) return { ...UNSUPPORTED };
-  return invoke<WebdavSettingsStatus>("set_webdav_settings", {
+  const status = await invoke<WebdavSettingsStatus>("set_webdav_settings", {
     enabled: input.enabled,
     port: input.port,
     username: input.username,
     password: input.password,
   });
+  const { setWebdavCatalogSyncActive } = await import("./nativeCatalogSync");
+  setWebdavCatalogSyncActive(Boolean(status?.running));
+  return status;
 }
 
 export async function regenerateWebdavPassword(): Promise<WebdavSettingsStatus> {
   if (!isWebdavSupported()) return { ...UNSUPPORTED };
-  return invoke<WebdavSettingsStatus>("regenerate_webdav_password");
+  const status = await invoke<WebdavSettingsStatus>("regenerate_webdav_password");
+  const { setWebdavCatalogSyncActive } = await import("./nativeCatalogSync");
+  setWebdavCatalogSyncActive(Boolean(status?.running));
+  return status;
 }
