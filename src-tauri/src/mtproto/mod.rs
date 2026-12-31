@@ -166,6 +166,20 @@ pub async fn mtproto_download_to_path(
 }
 
 #[tauri::command]
+pub async fn mtproto_download_range_to_path(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    spec: download::NativeFileSpec,
+    range_start: u64,
+    range_end: u64,
+    dest_path: String,
+) -> Result<u64, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    download::download_range_to_path(&rt, &spec, range_start, range_end, &dest_path).await
+}
+
+#[tauri::command]
 pub async fn mtproto_download_prefix(
     api_id: i32,
     session_string: String,

@@ -2,6 +2,7 @@ import { getActiveNativeCredentials, getClient } from "./client";
 import {
   downloadFileNative,
   downloadPrefixNative,
+  downloadRangeNative,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
   type NativeChannelRef,
@@ -927,6 +928,41 @@ export async function streamTeleFileRangeToLocalPath(
   const end = Math.min(totalSize - 1, Math.floor(rangeEnd));
   if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
     throw new RangeError("Invalid byte range");
+  }
+
+  // Zero-JS native Rust range streaming for WebDAV GET/Range (plain + TDE1 E2EE).
+  if (!targetPath.startsWith("content://") && getMtprotoBackendMode() === "rust") {
+    const nativeCtx = await tryResolveNativeChannel(channelId);
+    if (nativeCtx) {
+      const encrypted = Boolean(file.enc && file.enc.v === 1);
+      let key: CryptoKey | null = options.encryptionKey ?? null;
+      if (encrypted && !key) {
+        key = useEncryptionStore.getState().masterKey;
+      }
+      if (encrypted && !key) {
+        throw new EncryptionError(
+          "locked",
+          "Encryption key is locked; unlock TeleDrive before reading encrypted files."
+        );
+      }
+      const e2eeKeyB64 = await exportKeyToBase64(key);
+      const msgIds =
+        file.segments && file.segments.length > 0
+          ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+          : [Number(file.messageId)];
+      return downloadRangeNative(
+        nativeCtx.creds,
+        {
+          channel: nativeCtx.channel,
+          messageIds: msgIds,
+          plainSize: totalSize,
+          ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+        },
+        start,
+        end,
+        targetPath
+      );
+    }
   }
   const needed = end - start + 1;
 

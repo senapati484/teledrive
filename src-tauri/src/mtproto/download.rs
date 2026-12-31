@@ -583,10 +583,13 @@ where
     Ok(())
 }
 
-/// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
-pub async fn download_to_path(
+/// Downloads an inclusive plaintext byte range `[range_start, range_end]` directly
+/// to disk via a `.part` sibling + atomic rename (used by `download_to_path` and WebDAV `Range` GETs).
+pub async fn download_range_to_path(
     runtime: &MtprotoRuntime,
     spec: &NativeFileSpec,
+    range_start: u64,
+    range_end: u64,
     dest_path: &str,
 ) -> Result<u64, String> {
     let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
@@ -606,26 +609,31 @@ pub async fn download_to_path(
     let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
     let mut written = 0u64;
 
-    let res = if spec.plain_size > 0 {
-        stream_plaintext_range(
-            runtime,
-            &segments,
-            spec.plain_size,
-            key.as_ref(),
-            0,
-            spec.plain_size - 1,
-            None,
-            |chunk| {
-                let res = writer
-                    .write_all(&chunk)
-                    .map_err(|e| format!("Disk write failed: {e}"));
-                if res.is_ok() {
-                    written = written.saturating_add(chunk.len() as u64);
-                }
-                async move { res }
-            },
-        )
-        .await
+    let res = if spec.plain_size > 0 && range_start <= range_end {
+        let clamped_end = range_end.min(spec.plain_size - 1);
+        if range_start > clamped_end {
+            Err("Requested byte range exceeds file size.".to_string())
+        } else {
+            stream_plaintext_range(
+                runtime,
+                &segments,
+                spec.plain_size,
+                key.as_ref(),
+                range_start,
+                clamped_end,
+                None,
+                |chunk| {
+                    let res = writer
+                        .write_all(&chunk)
+                        .map_err(|e| format!("Disk write failed: {e}"));
+                    if res.is_ok() {
+                        written = written.saturating_add(chunk.len() as u64);
+                    }
+                    async move { res }
+                },
+            )
+            .await
+        }
     } else {
         Ok(())
     };
@@ -646,6 +654,16 @@ pub async fn download_to_path(
         format!("Failed to finalize downloaded file: {e}")
     })?;
     Ok(written)
+}
+
+/// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
+pub async fn download_to_path(
+    runtime: &MtprotoRuntime,
+    spec: &NativeFileSpec,
+    dest_path: &str,
+) -> Result<u64, String> {
+    let end = spec.plain_size.saturating_sub(1);
+    download_range_to_path(runtime, spec, 0, end, dest_path).await
 }
 
 /// Fetches up to `max_bytes` (capped at 8 MiB) from offset 0 straight into memory.

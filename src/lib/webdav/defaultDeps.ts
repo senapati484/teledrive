@@ -18,7 +18,15 @@ import {
   getChannelQueueBackoffMs,
   IndexRetryExhaustedError,
 } from "../storage/indexQueue";
+import { buildUploadCaption } from "../storage/channelFileParser";
 import { streamTeleFileRangeToLocalPath } from "../telegram/downloader";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  uploadFileNative,
+} from "../telegram/nativeBackend";
+import { resolveNativeChannelRef } from "../telegram/rpcClient";
+import { getActiveNativeCredentials } from "../telegram/sessionState";
 import {
   isHashedUploadResult,
   uploadFileToTelegram,
@@ -76,6 +84,67 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
     },
     isDeferredError: (err) => err instanceof IndexRetryExhaustedError,
     uploadFile: async (args) => {
+      if (
+        getMtprotoBackendMode() === "rust" &&
+        typeof args.sourcePath === "string" &&
+        (await isNativeMtprotoAvailable())
+      ) {
+        const creds = getActiveNativeCredentials();
+        if (creds) {
+          const nativeChannel = await resolveNativeChannelRef(creds, args.channelId);
+          let e2eeKeyB64: string | undefined;
+          if (args.encryptionKey && typeof crypto !== "undefined" && crypto.subtle) {
+            const raw = new Uint8Array(
+              await crypto.subtle.exportKey("raw", args.encryptionKey)
+            );
+            let bin = "";
+            for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+            e2eeKeyB64 = btoa(bin);
+          }
+          const nativeRes = await uploadFileNative(creds, {
+            transferId: `webdav:${args.checkpointKey ?? newId()}`,
+            channel: nativeChannel,
+            folderPath: args.folderPath,
+            filePath: args.sourcePath,
+            fileName: args.anonymizedFileName ?? args.name,
+            mimeType: getMimeFromExtension(args.name),
+            caption: buildUploadCaption({
+              folderPath: args.folderPath,
+              fileName: args.name,
+              seg: 0,
+              totalSegs: 1,
+            }),
+            isPremium: Boolean(useAuthStore.getState().isPremium),
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+            sourceKey: args.checkpointKey,
+          });
+          const firstSeg = nativeRes.segments[0];
+          return {
+            message: { id: firstSeg?.messageId ?? 0 },
+            hash: nativeRes.plainSha256Hex,
+            ...(nativeRes.segments.length > 1
+              ? {
+                  segments: nativeRes.segments.map((s) => ({
+                    messageId: s.messageId,
+                    size: s.size,
+                  })),
+                }
+              : {}),
+            ...(nativeRes.encrypted && (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)
+              ? {
+                  enc: {
+                    v: 1 as const,
+                    a: "AES-256-GCM" as const,
+                    s: (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)!,
+                    plainSize: nativeRes.plainSize,
+                    blockSize: 512 * 1024,
+                  },
+                }
+              : {}),
+          };
+        }
+      }
+
       const result = await uploadFileToTelegram(
         args.channelId,
         args.name,
