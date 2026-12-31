@@ -4,9 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
 import { Button } from "@/components/ui/button";
-import {
-  getActiveNativeCredentials,
-} from "@/lib/telegram/client";
+import { getActiveNativeCredentials } from "@/lib/telegram/sessionState";
 import {
   HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH,
   isNativeMtprotoAvailable,

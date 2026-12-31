@@ -24,16 +24,14 @@ import {
   Translate as Languages,
   Warning as AlertTriangle,
 } from "@phosphor-icons/react";
-import { Api, TelegramClient } from "telegram";
+import type { TelegramClient } from "telegram";
 import { useAuthStore } from "@/stores/authStore";
 import {
   clearNativeSessionCredentials,
-  disconnectClient,
   getActiveNativeCredentials,
-  getClient,
-  initClient,
+  resetCachedPremiumStatus,
   setNativeSessionCredentials,
-} from "@/lib/telegram/client";
+} from "@/lib/telegram/sessionState";
 import {
   isNativeMtprotoAvailable,
   isPureRustBootEnabled,
@@ -62,14 +60,25 @@ import {
   reconnectActiveAccountIfNeeded,
   saveAccountRecord,
 } from "@/lib/telegram/accounts";
-import { resetCachedPremiumStatus } from "@/lib/telegram/uploader";
-import { clearThumbnailMemoryCache } from "@/lib/files/thumbnails";
 import { useEncryptionStore } from "@/lib/secure/e2ee";
 import { useFileStore } from "@/stores/fileStore";
 import { APP_VERSION, DEFAULT_API_ID, DEFAULT_API_HASH } from "@/lib/telegram/config";
-import { safeComputeCheck, toBuffer } from "@/lib/telegram/srp-helper";
-import { startQrLogin } from "@/lib/telegram/qr-helper";
+import { clearThumbnailMemoryCache } from "@/lib/files/thumbnails";
 import { saveFutureAuthToken, loadLogoutTokens } from "@/lib/telegram/futureAuth";
+
+let gramJsInitialized = false;
+async function loadGramJsClientModule() {
+  gramJsInitialized = true;
+  return import("@/lib/telegram/client");
+}
+function disconnectGramJsIfLoaded(): Promise<void> {
+  clearNativeSessionCredentials();
+  if (!gramJsInitialized) return Promise.resolve();
+  gramJsInitialized = false;
+  return loadGramJsClientModule()
+    .then((m) => m.disconnectClient())
+    .catch(() => {});
+}
 import {
   PendingLogin,
   PENDING_CODE_TTL_MS,
@@ -889,6 +898,7 @@ export default function AuthPage() {
             isPremium: smoke.isPremium,
           };
         } else {
+          const { getClient } = await loadGramJsClientModule();
           const client = getClient();
           if (!authPhone) {
             try {
@@ -962,6 +972,7 @@ export default function AuthPage() {
 
       if (stored.tempSession) {
         try {
+          const { initClient } = await loadGramJsClientModule();
           await initClient(configApiId, configApiHash, stored.tempSession);
         } catch (err) {
           logger.warn("Could not restore pending Telegram auth key:", err);
@@ -1079,6 +1090,10 @@ export default function AuthPage() {
         }
 
         clearNativeSessionCredentials();
+        const [{ initClient, getClient }, { startQrLogin }] = await Promise.all([
+          loadGramJsClientModule(),
+          import("@/lib/telegram/qr-helper"),
+        ]);
         await initClient(configApiId, configApiHash);
         const client = getClient();
         if (!isSubscribed) return;
@@ -1191,7 +1206,7 @@ export default function AuthPage() {
       void nativeAuthCancel().catch(() => {});
     }
     applyPending(null);
-    void disconnectClient();
+    void disconnectGramJsIfLoaded();
     setPhone("");
     setOtp([]);
     setPassword("");
@@ -1205,6 +1220,7 @@ export default function AuthPage() {
       throw new Error("Telegram API credentials missing.");
     }
     const stored = pendingRef.current;
+    const { initClient, getClient } = await loadGramJsClientModule();
     await initClient(
       configApiId,
       configApiHash,
@@ -1326,11 +1342,13 @@ export default function AuthPage() {
       }
 
       clearNativeSessionCredentials();
-      const [, logoutTokens] = await Promise.all([
-        initClient(configApiId, configApiHash, "", true),
+      const [{ Api }, clientMod, logoutTokens] = await Promise.all([
+        import("telegram"),
+        loadGramJsClientModule(),
         loadLogoutTokens(),
       ]);
-      const client = getClient();
+      await clientMod.initClient(configApiId, configApiHash, "", true);
+      const client = clientMod.getClient();
 
       let result: any = null;
       let lastErr: any = null;
@@ -1384,6 +1402,7 @@ export default function AuthPage() {
       applySentCode(info, formattedPhone, client.session.save() as unknown as string);
     } catch (err: any) {
       if (getErrorCode(err) === "SESSION_PASSWORD_NEEDED") {
+        const { getClient } = await loadGramJsClientModule();
         const client = getClient();
         const nowMs = Date.now();
         const passwordPending: PendingLogin = {
@@ -1453,7 +1472,10 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
-      const client = await ensureClient();
+      const [{ Api }, client] = await Promise.all([
+        import("telegram"),
+        ensureClient(),
+      ]);
       const resendResult: any = await client.invoke(
         new Api.auth.ResendCode({
           phoneNumber: stored.phone,
@@ -1537,7 +1559,10 @@ export default function AuthPage() {
         return;
       }
 
-      const client = await ensureClient();
+      const [{ Api }, client] = await Promise.all([
+        import("telegram"),
+        ensureClient(),
+      ]);
       const result: any = await client.invoke(
         new Api.auth.SignIn({
           phoneNumber: stored.phone,
@@ -1716,7 +1741,11 @@ export default function AuthPage() {
         throw new Error(t("errors.passwordFailed", "Two-factor verification failed."));
       }
 
-      const client = await ensureClient();
+      const [{ Api }, { safeComputeCheck, toBuffer }, client] = await Promise.all([
+        import("telegram"),
+        import("@/lib/telegram/srp-helper"),
+        ensureClient(),
+      ]);
       const pwdInfo = await client.invoke(new Api.account.GetPassword());
       const srpResult = await safeComputeCheck(pwdInfo as any, password);
       const srpId =
@@ -1742,7 +1771,8 @@ export default function AuthPage() {
     }
   };
 
-  const buildEmailPurpose = () => {
+  const buildEmailPurpose = async () => {
+    const { Api } = await import("telegram");
     const stored = pendingRef.current;
     return new Api.EmailVerifyPurposeLoginSetup({
       phoneNumber: stored?.phone || sanitizePhone(phone),
@@ -1765,10 +1795,14 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
-      const client = await ensureClient();
+      const [{ Api }, client, purpose] = await Promise.all([
+        import("telegram"),
+        ensureClient(),
+        buildEmailPurpose(),
+      ]);
       const result: any = await client.invoke(
         new Api.account.SendVerifyEmailCode({
-          purpose: buildEmailPurpose(),
+          purpose,
           email,
         })
       );
@@ -1806,10 +1840,14 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
-      const client = await ensureClient();
+      const [{ Api }, client, purpose] = await Promise.all([
+        import("telegram"),
+        ensureClient(),
+        buildEmailPurpose(),
+      ]);
       const result: any = await client.invoke(
         new Api.account.VerifyEmail({
-          purpose: buildEmailPurpose(),
+          purpose,
           verification: new Api.EmailVerificationCode({ code: emailCode.trim() }),
         })
       );
@@ -1843,7 +1881,10 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
-      const client = await ensureClient();
+      const [{ Api }, client] = await Promise.all([
+        import("telegram"),
+        ensureClient(),
+      ]);
       const result: any = await client.invoke(
         new Api.auth.ResetLoginEmail({
           phoneNumber: stored.phone,
@@ -2657,11 +2698,13 @@ export default function AuthPage() {
                               setBootstrapError(null);
                               setBootstrapStatus(t("bootstrap.reconnecting"));
                               try {
-                                void completeAuthentication(getClient()).catch((err: unknown) => {
-                                  setBootstrapError(
-                                    getErrorMessage(err, t("errors.bootstrapFailed"))
-                                  );
-                                });
+                                void loadGramJsClientModule()
+                                  .then(({ getClient }) => completeAuthentication(getClient()))
+                                  .catch((err: unknown) => {
+                                    setBootstrapError(
+                                      getErrorMessage(err, t("errors.bootstrapFailed"))
+                                    );
+                                  });
                               } catch {
                                 setStep("phone");
                               }
@@ -2757,11 +2800,13 @@ export default function AuthPage() {
                           setBootstrapError(null);
                           setBootstrapStatus(t("bootstrap.reconnecting"));
                           try {
-                            void completeAuthentication(getClient()).catch((err: unknown) => {
-                              setBootstrapError(
-                                getErrorMessage(err, t("errors.bootstrapFailed"))
-                              );
-                            });
+                            void loadGramJsClientModule()
+                              .then(({ getClient }) => completeAuthentication(getClient()))
+                              .catch((err: unknown) => {
+                                setBootstrapError(
+                                  getErrorMessage(err, t("errors.bootstrapFailed"))
+                                );
+                              });
                           } catch {
                             setStep("phone");
                           }
@@ -2834,7 +2879,7 @@ export default function AuthPage() {
             setProxySettings(next);
             setError(null);
             setLastError(null);
-            void disconnectClient().catch(() => {});
+            void disconnectGramJsIfLoaded();
             if (step === "qr") {
               setQrRetryNonce((n) => n + 1);
             }

@@ -14,7 +14,7 @@ import {
 import { concatChunks, downloadEta, downloadPercent, downloadSpeed } from "../transfer/downloadMath";
 import { normalizeFolderPath } from "../utils";
 import type { TeleFile } from "../types";
-import { getActiveNativeCredentials, getClient } from "./client";
+import { getActiveNativeCredentials } from "./sessionState";
 import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
@@ -413,6 +413,7 @@ export async function downloadSelectionAsZip(
   };
 
   try {
+    const { getClient } = await import("./client");
     const client = getClient();
     if (!client.connected) {
       await client.connect();

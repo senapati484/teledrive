@@ -19,7 +19,7 @@ import {
   reconstructMissingFolders,
 } from "../storage/metadataStore";
 import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
-import { getActiveNativeCredentials, getClient } from "../telegram/client";
+import { getActiveNativeCredentials } from "../telegram/sessionState";
 import {
   cancelNativeUpload,
   getMtprotoBackendMode,
@@ -33,9 +33,8 @@ import { shouldThrottleOnRetry } from "../telegram/rateLimit";
 import {
   isHashedUploadResult,
   UploadCancelledError,
-  uploadFileToTelegram,
   UploadPausedError,
-} from "../telegram/uploader";
+} from "../telegram/uploadMeta";
 import { TeleFile, UploadItem } from "../types";
 import {
   joinVirtualFolderPath,
@@ -659,6 +658,7 @@ export async function processQueue(): Promise<void> {
           const usingPureRustSession =
             getMtprotoBackendMode() === "rust" && Boolean(getActiveNativeCredentials());
           if (!usingPureRustSession) {
+            const { getClient } = await import("../telegram/client");
             const client = getClient();
             if (!client.connected) {
               await invoke("log_vault_state", {
@@ -890,6 +890,7 @@ export async function processQueue(): Promise<void> {
             }
 
             if (!usedNativeRust) {
+            const { uploadFileToTelegram } = await import("../telegram/uploader");
             const uploadResult = await uploadFileToTelegram(
               activeChannelId,
               resolvedName,

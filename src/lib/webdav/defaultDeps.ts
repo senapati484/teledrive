@@ -27,10 +27,7 @@ import {
 } from "../telegram/nativeBackend";
 import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { getActiveNativeCredentials } from "../telegram/sessionState";
-import {
-  isHashedUploadResult,
-  uploadFileToTelegram,
-} from "../telegram/uploader";
+import { isHashedUploadResult } from "../telegram/uploadMeta";
 import { cloneTelegramFileMessages } from "../upload/dedupeCheck";
 import { getMimeFromExtension } from "../upload/uploadManager";
 import {
@@ -143,6 +140,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
         }
       }
 
+      const { uploadFileToTelegram } = await import("../telegram/uploader");
       const result = await uploadFileToTelegram(
         args.channelId,
         args.name,

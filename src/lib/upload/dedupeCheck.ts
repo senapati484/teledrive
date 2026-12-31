@@ -2,7 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
-import { getClient } from "../telegram/client";
+import { getActiveNativeCredentials } from "../telegram/sessionState";
+import { getMtprotoBackendMode } from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
 import { resolveFileSegments } from "../files/segmentHelpers";
 import { buildUploadCaption } from "../storage/channelFileParser";
@@ -130,6 +131,12 @@ export async function cloneTelegramFileMessages(
   destinationFolder: string,
   fileName: string
 ): Promise<{ message: any; segments?: TeleFileSegment[] }> {
+  if (getMtprotoBackendMode() === "rust" && Boolean(getActiveNativeCredentials())) {
+    throw new Error(
+      "Zero-byte message cloning is not yet implemented on the native Rust engine."
+    );
+  }
+  const { getClient } = await import("../telegram/client");
   const client = getClient();
   const peer = await client.getInputEntity(canonicalChannelId(channelId));
   const segs = resolveFileSegments(existing);
