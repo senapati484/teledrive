@@ -3054,6 +3054,8 @@ pub fn run() {
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_download_to_path,
             #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_download_range_to_path,
+            #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_download_prefix,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_fetch_thumbnails,

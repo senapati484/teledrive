@@ -213,6 +213,24 @@ export async function downloadFileNative(
   });
 }
 
+export async function downloadRangeNative(
+  creds: NativeCredentials,
+  spec: NativeFileSpec,
+  rangeStart: number,
+  rangeEnd: number,
+  destPath: string
+): Promise<number> {
+  return invoke<number>("mtproto_download_range_to_path", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    spec,
+    rangeStart,
+    rangeEnd,
+    destPath,
+  });
+}
+
 export async function downloadPrefixNative(
   creds: NativeCredentials,
   spec: NativeFileSpec,
