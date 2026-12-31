@@ -20,7 +20,6 @@ import {
 } from "../storage/metadataStore";
 import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
 import { getActiveNativeCredentials, getClient } from "../telegram/client";
-import { canonicalChannelId } from "../telegram/peerId";
 import {
   cancelNativeUpload,
   getMtprotoBackendMode,
@@ -28,6 +27,7 @@ import {
   listenNativeUploadProgress,
   uploadFileNative,
 } from "../telegram/nativeBackend";
+import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { buildUploadCaption } from "../storage/channelFileParser";
 import { shouldThrottleOnRetry } from "../telegram/rateLimit";
 import {
@@ -655,12 +655,17 @@ export async function processQueue(): Promise<void> {
           const destinationFolder = normalizeFolderPath(item.folderPath);
 
           // Ensure Telegram client is connected before starting the upload
-          const client = getClient();
-          if (!client.connected) {
-            await invoke("log_vault_state", {
-              state: `UPLOAD_RECONNECT: Client disconnected for item "${item.name}". Reconnecting...`
-            }).catch(() => {});
-            await client.connect();
+          // (skipped in pure-Rust mode where no GramJS client is instantiated).
+          const usingPureRustSession =
+            getMtprotoBackendMode() === "rust" && Boolean(getActiveNativeCredentials());
+          if (!usingPureRustSession) {
+            const client = getClient();
+            if (!client.connected) {
+              await invoke("log_vault_state", {
+                state: `UPLOAD_RECONNECT: Client disconnected for item "${item.name}". Reconnecting...`
+              }).catch(() => {});
+              await client.connect();
+            }
           }
           throwIfControlAborted();
 
@@ -804,10 +809,10 @@ export async function processQueue(): Promise<void> {
               (await isNativeMtprotoAvailable())
             ) {
               const creds = getActiveNativeCredentials();
-              const inputPeer: any = creds
-                ? await client.getInputEntity(canonicalChannelId(activeChannelId)).catch(() => null)
+              const nativeChannel = creds
+                ? await resolveNativeChannelRef(creds, activeChannelId).catch(() => null)
                 : null;
-              if (creds && inputPeer?.channelId != null && inputPeer?.accessHash != null) {
+              if (creds && nativeChannel) {
                 const unlisten = await listenNativeUploadProgress((p) => {
                   if (p.transferId !== item.id || control.reason !== null) return;
                   const now = Date.now();
@@ -851,10 +856,7 @@ export async function processQueue(): Promise<void> {
                 try {
                   const nativeRes = await uploadFileNative(creds, {
                     transferId: item.id,
-                    channel: {
-                      channelId: inputPeer.channelId.toString(),
-                      accessHash: inputPeer.accessHash.toString(),
-                    },
+                    channel: nativeChannel,
                     folderPath: destinationFolder,
                     filePath: fileSource,
                     fileName: resolvedName,

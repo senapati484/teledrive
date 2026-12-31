@@ -158,6 +158,13 @@ function fromNativeChannel(ch: NativeChannelInfo): TelegramChannelRecord {
   };
 }
 
+export async function resolveNativeChannelRef(
+  creds: NativeCredentials,
+  channelIdOrUsername: string
+): Promise<NativeChannelRef> {
+  return resolveNativeRef(creds, channelIdOrUsername);
+}
+
 async function resolveNativeRef(
   creds: NativeCredentials,
   channelIdOrUsername: string

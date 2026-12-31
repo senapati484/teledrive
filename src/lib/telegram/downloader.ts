@@ -7,6 +7,7 @@ import {
   type NativeChannelRef,
   type NativeCredentials,
 } from "./nativeBackend";
+import { resolveNativeChannelRef } from "./rpcClient";
 import { logger } from "@/lib/logger";
 import { canonicalChannelId } from "./peerId";
 import { getPlatform } from "../platform";
@@ -688,16 +689,8 @@ async function tryResolveNativeChannel(
   const creds = getActiveNativeCredentials();
   if (!creds) return null;
   try {
-    const client = getClient();
-    const peer: any = await client.getInputEntity(canonicalChannelId(channelId));
-    if (peer?.channelId == null || peer?.accessHash == null) return null;
-    return {
-      creds,
-      channel: {
-        channelId: peer.channelId.toString(),
-        accessHash: peer.accessHash.toString(),
-      },
-    };
+    const channel = await resolveNativeChannelRef(creds, channelId);
+    return { creds, channel };
   } catch {
     return null;
   }

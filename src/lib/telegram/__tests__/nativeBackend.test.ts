@@ -15,7 +15,9 @@ import {
   getMtprotoBackendMode,
   HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH,
   isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
   setMtprotoBackendMode,
+  setPureRustBootEnabled,
 } from "../nativeBackend";
 
 describe("nativeBackend", () => {
@@ -44,6 +46,29 @@ describe("nativeBackend", () => {
 
     setMtprotoBackendMode("rust");
     expect(store.has("teledrive_mtproto_backend")).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("enables rust backend mode only when pure-Rust boot is explicitly opted in", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+
+    expect(isPureRustBootEnabled()).toBe(false);
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+
+    setPureRustBootEnabled(true);
+    expect(isPureRustBootEnabled()).toBe(true);
+    expect(getMtprotoBackendMode()).toBe("rust");
+    expect(store.get("teledrive_mtproto_engine")).toBe("pure-rust");
+
+    setPureRustBootEnabled(false);
+    expect(isPureRustBootEnabled()).toBe(false);
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+    expect(store.has("teledrive_mtproto_engine")).toBe(false);
     vi.unstubAllGlobals();
   });
 

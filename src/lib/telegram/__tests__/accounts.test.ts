@@ -41,6 +41,9 @@ vi.mock("@/lib/runtime/bridge", () => ({
 vi.mock("@/lib/telegram/client", () => ({
   initClient: h.initClient,
   disconnectClient: h.disconnectClient,
+  clearNativeSessionCredentials: vi.fn(),
+  setNativeSessionCredentials: vi.fn(),
+  getActiveNativeCredentials: vi.fn(() => null),
   getClient: () => ({
     connected: true,
     isUserAuthorized: h.isUserAuthorized,

@@ -5,12 +5,12 @@ import { isTauriRuntime } from "../runtime/bridge";
 import { resolveChannelInputPeer } from "../storage/metadataStore";
 import type { TeleFile } from "../types";
 import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "./client";
-import { canonicalChannelId } from "./peerId";
 import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
   registerNativeMediaStream,
 } from "./nativeBackend";
+import { resolveNativeChannelRef } from "./rpcClient";
 import { iteratePipelinedDownloadParts } from "./pipelinedDownload";
 
 export interface RegisteredMediaStream {
@@ -230,18 +230,15 @@ export async function startLoopbackMediaStream(
     const creds = getActiveNativeCredentials();
     if (creds) {
       try {
-        const client = getClient();
-        const peer: any = await client
-          .getInputEntity(canonicalChannelId(file.channelId))
-          .catch(() => null);
-        if (peer?.channelId != null && peer?.accessHash != null) {
+        const nativeChannel = await resolveNativeChannelRef(
+          creds,
+          file.channelId
+        ).catch(() => null);
+        if (nativeChannel) {
           const reg = await registerNativeMediaStream(
             creds,
             {
-              channel: {
-                channelId: peer.channelId.toString(),
-                accessHash: peer.accessHash.toString(),
-              },
+              channel: nativeChannel,
               messageIds:
                 file.segments && file.segments.length > 0
                   ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
