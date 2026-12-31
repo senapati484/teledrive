@@ -4,9 +4,9 @@
  * without another SMS/app code (Telegram may ask only for the 2FA password).
  */
 
-import { Api } from "telegram";
 import { logger } from "@/lib/logger";
-import { disconnectClient, getClient } from "./client";
+import { disconnectClient } from "./client";
+import { clearRpcPeerCache, rpcLogOut } from "./rpcClient";
 import { saveFutureAuthToken } from "./futureAuth";
 import { clearPendingLogin } from "./loginStorage";
 import { resetCachedPremiumStatus } from "./uploader";
@@ -32,21 +32,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 
 export async function logoutTelegram(): Promise<void> {
   try {
-    const client = getClient();
-    if (client?.connected) {
-      const result: any = await withTimeout(
-        client.invoke(new Api.auth.LogOut()),
-        LOGOUT_TIMEOUT_MS
-      );
-      if (result?.futureAuthToken) {
-        await saveFutureAuthToken(result.futureAuthToken);
-      }
+    const futureAuthToken = await withTimeout(rpcLogOut(), LOGOUT_TIMEOUT_MS);
+    if (futureAuthToken) {
+      await saveFutureAuthToken(futureAuthToken);
     }
   } catch (err) {
     logger.warn("[logout] auth.logOut failed (non-fatal):", err);
   } finally {
     resetCachedPremiumStatus();
     clearThumbnailMemoryCache();
+    clearRpcPeerCache();
     useEncryptionStore.getState().resetSessionOnLogout();
     await clearPendingLogin();
     await disconnectClient();

@@ -570,6 +570,10 @@ export function getCachedNativeChannelRef(channelId: string | number): NativeCha
   return channelRefCache.get(canonicalizeKey(channelId)) ?? null;
 }
 
+export function clearNativeChannelRefCache(): void {
+  channelRefCache.clear();
+}
+
 export async function authLogOutNative(
   creds: NativeCredentials
 ): Promise<string | null> {

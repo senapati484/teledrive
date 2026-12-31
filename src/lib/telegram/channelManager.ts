@@ -1,6 +1,11 @@
-import { Api, utils } from "telegram";
 import { logger } from "@/lib/logger";
-import { getClient } from "./client";
+import {
+  rpcCreateChannel,
+  rpcGetHistory,
+  rpcListChannels,
+  rpcResolveChannel,
+  rpcSearchMessages,
+} from "./rpcClient";
 import { getSecret, saveSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "../secure/vault";
 import { canonicalChannelId } from "./peerId";
 
@@ -44,20 +49,16 @@ interface DialogSearchResult {
 
 async function scoreStorageChannelCandidate(
   id: string,
-  entity: any,
   isCreator: boolean
 ): Promise<number> {
-  const client = getClient();
   let score = isCreator ? 1 : 0;
-  const target = entity ?? id;
 
   try {
-    const recent = await client.getMessages(target, { limit: 20 });
-    const list = Array.isArray(recent) ? recent : [];
-    if (list.length > 0) score += 5;
+    const recent = await rpcGetHistory(id, { limit: 20 });
+    if (recent.length > 0) score += 5;
     let sawIndex = false;
-    for (const msg of list) {
-      const text = String((msg as any)?.text ?? (msg as any)?.message ?? "");
+    for (const msg of recent) {
+      const text = msg.text;
       if (text.includes("teledrive_index")) {
         score += 100;
         sawIndex = true;
@@ -68,31 +69,21 @@ async function scoreStorageChannelCandidate(
       }
     }
     if (!sawIndex) {
-      const searched = await client.getMessages(target, {
-        search: "teledrive_index",
+      const searched = await rpcSearchMessages(id, {
+        query: "teledrive_index",
         limit: 5,
       });
-      if (
-        Array.isArray(searched) &&
-        searched.some((m: any) =>
-          String(m?.text ?? m?.message ?? "").includes("teledrive_index")
-        )
-      ) {
+      if (searched.some((m) => m.text.includes("teledrive_index"))) {
         score += 100;
         sawIndex = true;
       }
     }
     if (!sawIndex) {
-      const pinned = await client.getMessages(target, {
-        filter: new Api.InputMessagesFilterPinned(),
+      const pinned = await rpcSearchMessages(id, {
+        filter: "pinned",
         limit: 10,
       });
-      if (
-        Array.isArray(pinned) &&
-        pinned.some((m: any) =>
-          String(m?.text ?? m?.message ?? "").includes("teledrive_index")
-        )
-      ) {
+      if (pinned.some((m) => m.text.includes("teledrive_index"))) {
         score += 100;
       }
     }
@@ -110,29 +101,20 @@ async function scoreStorageChannelCandidate(
  * If multiple matching channels exist, prefer the one holding a TeleDrive index.
  */
 async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
-  const client = getClient();
   let complete = true;
-  const matches: Array<{ id: string; entity: any; isCreator: boolean }> = [];
+  const matches: Array<{ id: string; isCreator: boolean }> = [];
   const seenIds = new Set<string>();
 
   // 0 = main folder, 1 = archive. Scan both before concluding it's absent.
   for (const folder of [0, 1]) {
     try {
-      const dialogs = await client.getDialogs({ folder });
-      for (const dialog of dialogs) {
-        if (
-          matchesStorageChannelTitle(dialog.title) &&
-          (dialog.isChannel || dialog.isGroup || dialog.entity?.className === "Channel" || dialog.entity?.className === "Chat") &&
-          dialog.id
-        ) {
-          const id = canonicalChannelId(String(dialog.id));
+      const channels = await rpcListChannels(folder);
+      for (const ch of channels) {
+        if (matchesStorageChannelTitle(ch.title) && ch.channelId) {
+          const id = canonicalChannelId(ch.channelId);
           if (seenIds.has(id)) continue;
           seenIds.add(id);
-          matches.push({
-            id,
-            entity: dialog.entity,
-            isCreator: Boolean((dialog.entity as any)?.creator),
-          });
+          matches.push({ id, isCreator: ch.isCreator });
         }
       }
     } catch (err) {
@@ -151,7 +133,7 @@ async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
   const scored = await Promise.all(
     matches.map(async (candidate) => ({
       id: candidate.id,
-      score: await scoreStorageChannelCandidate(candidate.id, candidate.entity, candidate.isCreator),
+      score: await scoreStorageChannelCandidate(candidate.id, candidate.isCreator),
     }))
   );
   scored.sort((a, b) => b.score - a.score);
@@ -159,7 +141,6 @@ async function searchStorageChannelInDialogs(): Promise<DialogSearchResult> {
 }
 
 export async function ensureStorageChannel(phone: string): Promise<string> {
-  const client = getClient();
   const phoneKey = channelIdKey(phone);
 
   // ── 1. Phone-specific vault key (fast path) ──────────────────────────────
@@ -168,8 +149,8 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
   if (channelId) {
     const canonical = canonicalChannelId(channelId);
     try {
-      const peer = await client.getEntity(canonical);
-      if (peer) {
+      const resolved = await rpcResolveChannel(canonical);
+      if (resolved) {
         if (canonical !== channelId) {
           await saveSecret(phoneKey, canonical);
           logger.info(
@@ -190,8 +171,8 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
     if (legacyId) {
       const canonical = canonicalChannelId(legacyId);
       try {
-        const peer = await client.getEntity(canonical);
-        if (peer) {
+        const resolved = await rpcResolveChannel(canonical);
+        if (resolved) {
           // Migrate: write under the phone-specific key so future lookups are fast
           await saveSecret(phoneKey, canonical);
           if (canonical !== legacyId) {
@@ -226,25 +207,12 @@ export async function ensureStorageChannel(phone: string): Promise<string> {
 
   // ── 4. Create a new private channel (first-ever login for this account) ──
   try {
-    const result = await client.invoke(
-      new Api.channels.CreateChannel({
-        title: STORAGE_CHANNEL_TITLE,
-        about: "Private storage channel managed by TeleDrive. Do not delete or modify pinned messages.",
-        broadcast: true,
-      })
+    const created = await rpcCreateChannel(
+      STORAGE_CHANNEL_TITLE,
+      "Private storage channel managed by TeleDrive. Do not delete or modify pinned messages.",
+      false
     );
-
-    const chats = (result as any).chats || [];
-    const channel = chats[0];
-    if (!channel) {
-      throw new Error("Failed to create storage channel: channel info missing in updates");
-    }
-
-    // `channel.id` is the raw positive id. GramJS resolves a bare positive id
-    // as a *user*, so storing it makes every later getEntity/getMessages call
-    // fail (or hit the wrong peer). Use the marked channel id (-100…) that
-    // Telegram and `dialog.id` use.
-    const idStr = canonicalChannelId(utils.getPeerId(channel));
+    const idStr = canonicalChannelId(created.channelId);
     await saveSecret(phoneKey, idStr);
     logger.info(`[channelManager] Created new channel: ${idStr} for ${phoneKey}`);
     return idStr;
@@ -311,31 +279,23 @@ export interface EligibleChannel {
  * Lists existing channels/groups in the user's account where they have permission to post.
  */
 export async function listEligibleStorageChannels(): Promise<EligibleChannel[]> {
-  const client = getClient();
   const eligible: EligibleChannel[] = [];
   const seenIds = new Set<string>();
 
   for (const folder of [0, 1]) {
     try {
-      const dialogs = await client.getDialogs({ folder });
-      for (const dialog of dialogs) {
-        if (!dialog.isChannel && !dialog.isGroup && dialog.entity?.className !== "Channel" && dialog.entity?.className !== "Chat") {
-          continue;
-        }
-        const idStr = canonicalChannelId(String(dialog.id));
+      const channels = await rpcListChannels(folder);
+      for (const ch of channels) {
+        const idStr = canonicalChannelId(ch.channelId);
         if (seenIds.has(idStr)) continue;
         seenIds.add(idStr);
 
-        const entity = dialog.entity as any;
-        const isCreator = Boolean(entity?.creator);
-        const canPost = isCreator || Boolean(entity?.adminRights?.postMessages) || Boolean(dialog.isGroup);
-
-        if (canPost) {
+        if (ch.canPost) {
           eligible.push({
             id: idStr,
-            title: dialog.title || "Untitled Chat",
-            isCreator,
-            canPost,
+            title: ch.title || "Untitled Chat",
+            isCreator: ch.isCreator,
+            canPost: ch.canPost,
           });
         }
       }
@@ -354,22 +314,14 @@ export async function setCustomStorageChannel(
   phone: string,
   channelInput: string
 ): Promise<string> {
-  const client = getClient();
   const target = parseChannelInput(channelInput);
-
-  const peer = await client.getEntity(target);
-  if (!peer) {
+  const resolved = await rpcResolveChannel(target);
+  if (!resolved) {
     throw new Error("Channel not found. Make sure the channel exists and you have access.");
   }
 
   const phoneKey = channelIdKey(phone);
-  let peerId: string;
-  try {
-    peerId = String(utils.getPeerId(peer));
-  } catch {
-    peerId = String((peer as any)?.id || target);
-  }
-  const resolvedId = canonicalChannelId(peerId);
+  const resolvedId = canonicalChannelId(resolved.channelId);
   await saveSecret(phoneKey, resolvedId);
   logger.info(`[channelManager] Bound custom storage channel: ${resolvedId} for ${phoneKey}`);
   return resolvedId;

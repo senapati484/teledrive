@@ -18,10 +18,9 @@
  * work (would require snapshots to embed the file array, bloating each
  * Telegram text message).
  */
-import { Api } from "telegram";
 import { logger } from "@/lib/logger";
-import { getClient } from "../telegram/client";
-import { resolveChannelInputPeer, withTimeout } from "../storage/metadataStore";
+import { withTimeout } from "../storage/metadataStore";
+import { rpcGetHistory, rpcSearchMessages } from "../telegram/rpcClient";
 import { withTelegramRetry } from "../telegram/rateLimit";
 
 /** Single parsed snapshot row, ready for the UI. */
@@ -101,16 +100,10 @@ export async function loadSnapshotHistory(
 ): Promise<SnapshotHistoryEntry[]> {
   return withTelegramRetry(
     async () => {
-      const client = getClient();
-      const peer = await resolveChannelInputPeer(channelId);
-
       let allMsgs: any[] = [];
       try {
         const pinned = await withTimeout(
-          client.getMessages(peer, {
-            filter: new Api.InputMessagesFilterPinned(),
-            limit: 100,
-          }),
+          rpcSearchMessages(channelId, { filter: "pinned", limit: 100 }),
           5000,
           "loadSnapshotHistory.getMessages(pinned)",
         );
@@ -124,7 +117,7 @@ export async function loadSnapshotHistory(
 
       try {
         const recent = await withTimeout(
-          client.getMessages(peer, { limit: 200 }),
+          rpcGetHistory(channelId, { limit: 200 }),
           5000,
           "loadSnapshotHistory.getMessages(recent)",
         );
