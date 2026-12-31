@@ -7,8 +7,16 @@ import { useEncryptionStore } from "@/lib/secure/e2ee";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "@/lib/secure/vault";
 import { enqueueSave } from "@/lib/storage/indexQueue";
 import { reconstructMissingFolders } from "@/lib/storage/metadataStore";
+import { buildUploadCaption } from "@/lib/storage/channelFileParser";
 import { streamFileToLocalPath } from "@/lib/telegram/downloader";
+import {
+  getMtprotoBackendMode,
+  isNativeMtprotoAvailable,
+  uploadFileNative,
+} from "@/lib/telegram/nativeBackend";
 import { canonicalChannelId } from "@/lib/telegram/peerId";
+import { resolveNativeChannelRef } from "@/lib/telegram/rpcClient";
+import { getActiveNativeCredentials } from "@/lib/telegram/sessionState";
 import { isHashedUploadResult, uploadFileToTelegram } from "@/lib/telegram/uploader";
 import { getMimeFromExtension } from "@/lib/upload/uploadManager";
 import type { TeleFile } from "@/lib/types";
@@ -252,31 +260,89 @@ async function executeSyncPass(): Promise<void> {
         if (activeNow !== channelId) break;
         store.setState({ currentFile: upload.fileName });
         try {
-          const result = await uploadFileToTelegram(
-            channelId,
-            upload.fileName,
-            upload.localFile.size,
-            upload.localFile.absPath,
-            upload.folderPath,
-            undefined,
-            undefined,
-            true,
-            null,
-            {
-              allowMultiSegment: true,
-              encryptionKey: shouldEncrypt ? encState.masterKey : null,
-              encryptionSaltB64: shouldEncrypt ? encState.config?.saltB64 ?? null : null,
-              floodWaitAbortSeconds: 30,
+          let message: any;
+          let hash: string | undefined;
+          let segments: TeleFile["segments"] | undefined;
+          let enc: TeleFile["enc"] | undefined;
+
+          if (
+            getMtprotoBackendMode() === "rust" &&
+            (await isNativeMtprotoAvailable())
+          ) {
+            const creds = getActiveNativeCredentials();
+            if (!creds) {
+              throw new Error("Native Rust session unavailable for sync upload.");
             }
-          );
+            const nativeChannel = await resolveNativeChannelRef(creds, channelId);
+            let e2eeKeyB64: string | undefined;
+            if (shouldEncrypt && encState.masterKey && typeof crypto !== "undefined" && crypto.subtle) {
+              const raw = new Uint8Array(
+                await crypto.subtle.exportKey("raw", encState.masterKey)
+              );
+              let bin = "";
+              for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+              e2eeKeyB64 = btoa(bin);
+            }
+            const nativeRes = await uploadFileNative(creds, {
+              transferId: `sync:${Date.now()}:${upload.fileName}`,
+              channel: nativeChannel,
+              folderPath: upload.folderPath,
+              filePath: upload.localFile.absPath,
+              fileName: upload.fileName,
+              mimeType: getMimeFromExtension(upload.fileName),
+              caption: buildUploadCaption({
+                folderPath: upload.folderPath,
+                fileName: upload.fileName,
+                seg: 0,
+                totalSegs: 1,
+              }),
+              isPremium: Boolean(useAuthStore.getState().isPremium),
+              ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+            });
+            message = { id: nativeRes.segments[0]?.messageId ?? 0 };
+            hash = nativeRes.plainSha256Hex;
+            segments =
+              nativeRes.segments.length > 1
+                ? nativeRes.segments.map((s) => ({
+                    messageId: s.messageId,
+                    size: s.size,
+                  }))
+                : undefined;
+            enc =
+              nativeRes.encrypted && (nativeRes.fileSaltB64 ?? encState.config?.saltB64)
+                ? {
+                    v: 1,
+                    s: (nativeRes.fileSaltB64 ?? encState.config?.saltB64)!,
+                    plainSize: nativeRes.plainSize,
+                  }
+                : undefined;
+          } else {
+            const result = await uploadFileToTelegram(
+              channelId,
+              upload.fileName,
+              upload.localFile.size,
+              upload.localFile.absPath,
+              upload.folderPath,
+              undefined,
+              undefined,
+              true,
+              null,
+              {
+                allowMultiSegment: true,
+                encryptionKey: shouldEncrypt ? encState.masterKey : null,
+                encryptionSaltB64: shouldEncrypt ? encState.config?.saltB64 ?? null : null,
+                floodWaitAbortSeconds: 30,
+              }
+            );
+            message = isHashedUploadResult(result) ? result.message : result;
+            hash = (isHashedUploadResult(result) ? result.hash : undefined) ?? undefined;
+            segments = isHashedUploadResult(result) ? result.segments : undefined;
+            enc = isHashedUploadResult(result) ? result.enc : undefined;
+          }
 
           // Re-verify active account/channel after async upload before mutating store.
           if ((await resolveChannelId()) !== channelId || !isReadyToSync()) break;
 
-          const message = isHashedUploadResult(result) ? result.message : result;
-          const hash = (isHashedUploadResult(result) ? result.hash : undefined) ?? undefined;
-          const segments = isHashedUploadResult(result) ? result.segments : undefined;
-          const enc = isHashedUploadResult(result) ? result.enc : undefined;
           const now = Date.now();
 
           const currentFiles = [...useFileStore.getState().files];

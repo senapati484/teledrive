@@ -1265,41 +1265,38 @@ export async function downloadFilePrefixToBuffer(
 
   onProgress?.(10);
 
-  if (!options?.enc) {
+  let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
+  if (options?.enc && options.enc.v === 1 && !decryptionKey) {
+    decryptionKey = await requireEncryptionKey(options.enc.s);
+  }
+
+  // Zero-JS native Rust prefix read (plain + TDE1 E2EE).
+  if (getMtprotoBackendMode() === "rust") {
     const nativeCtx = await tryResolveNativeChannel(channelId);
     if (nativeCtx) {
       const msgIds =
         options?.segments && options.segments.length > 0
           ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(messageId)];
-      const plainSize = options?.plainSize ?? maxBytes;
+      const plainSize = options?.plainSize ?? options?.enc?.plainSize ?? maxBytes;
       if (plainSize > 0) {
-        try {
-          const data = await downloadPrefixNative(
-            nativeCtx.creds,
-            {
-              channel: nativeCtx.channel,
-              messageIds: msgIds,
-              plainSize,
-            },
-            maxBytes
-          );
-          if (data.length > 0) {
-            onProgress?.(100);
-            const totalSize = options?.plainSize ?? 0;
-            const truncated = totalSize > 0 ? totalSize > data.length : data.length >= maxBytes;
-            return { data, truncated, totalSize };
-          }
-        } catch (err) {
-          logger.warn("[downloader] native Rust prefix read failed, falling back to GramJS:", err);
-        }
+        const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
+        const data = await downloadPrefixNative(
+          nativeCtx.creds,
+          {
+            channel: nativeCtx.channel,
+            messageIds: msgIds,
+            plainSize,
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+          },
+          maxBytes
+        );
+        onProgress?.(100);
+        const totalSize = options?.plainSize ?? options?.enc?.plainSize ?? 0;
+        const truncated = totalSize > 0 ? totalSize > data.length : data.length >= maxBytes;
+        return { data, truncated, totalSize };
       }
     }
-  }
-
-  let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
-  if (options?.enc && options.enc.v === 1 && !decryptionKey) {
-    decryptionKey = await requireEncryptionKey(options.enc.s);
   }
 
   const { peer, segments, totalSize } = await resolveDownloadSegments(
@@ -1390,6 +1387,49 @@ export async function downloadFileToBuffer(
   let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
   if (options?.enc && options.enc.v === 1 && !decryptionKey) {
     decryptionKey = await requireEncryptionKey(options.enc.s);
+  }
+
+  // Zero-JS native Rust preview/buffer download (plain + multi-segment + TDE1 E2EE).
+  if (!isWebRuntime() && getMtprotoBackendMode() === "rust") {
+    const nativeCtx = await tryResolveNativeChannel(channelId);
+    if (nativeCtx) {
+      const msgIds =
+        options?.segments && options.segments.length > 0
+          ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+          : [Number(messageId)];
+      const plainSize =
+        options?.plainSize ??
+        options?.enc?.plainSize ??
+        (options?.segments?.reduce((sum, s) => sum + (Number(s.size) || 0), 0) ?? 0);
+      const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
+      const spec = {
+        channel: nativeCtx.channel,
+        messageIds: msgIds,
+        plainSize,
+        ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+      };
+      if (plainSize > 0 && plainSize <= 8 * 1024 * 1024) {
+        const data = await downloadPrefixNative(nativeCtx.creds, spec, plainSize);
+        onProgress?.(100);
+        return data;
+      }
+      const { invoke } = await import("@tauri-apps/api/core");
+      const { readFile, remove } = await import("@tauri-apps/plugin-fs");
+      const tmpPath = await invoke<string>("get_preview_cache_path", {
+        fileName: `buf_${Date.now()}_${messageId}.bin`,
+      });
+      try {
+        await downloadFileNative(nativeCtx.creds, spec, tmpPath);
+        if (signal?.aborted) {
+          throw new DOMException("Download aborted", "AbortError");
+        }
+        const bytes = await readFile(tmpPath);
+        onProgress?.(100);
+        return bytes;
+      } finally {
+        await remove(tmpPath).catch(() => {});
+      }
+    }
   }
   const chunks: Uint8Array[] = [];
   try {
