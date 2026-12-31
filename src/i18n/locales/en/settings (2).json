@@ -1,0 +1,751 @@
+{
+  "page": {
+    "title": "Settings",
+    "backToDrive": "Back to Drive"
+  },
+  "nav": {
+    "account": "Telegram Account",
+    "backup": "Device Backup",
+    "appearance": "Appearance",
+    "language": "Language",
+    "storage": "Storage",
+    "about": "About",
+    "people": "People (Local)",
+    "encryption": "Encryption",
+    "security": "Security & App Lock",
+    "general": "General",
+    "network": "Network & Proxy",
+    "webdav": "Network Drive"
+  },
+  "navSub": {
+    "account": "Telegram session, sync, accounts",
+    "backup": "Folders, schedule, rules",
+    "people": "On-device face grouping",
+    "security": "App lock, biometrics, encryption",
+    "general": "Notifications, transfers, startup",
+    "network": "MTProxy, SOCKS5, routing",
+    "webdav": "Mount local WebDAV drive",
+    "appearance": "Theme, dark mode, layout",
+    "language": "13 built-in app languages",
+    "storage": "Cache, recalculation, usage",
+    "about": "Version, updates, license"
+  },
+  "groups": {
+    "accountVault": "Account & Vault",
+    "securityNetwork": "Security & Connectivity",
+    "preferences": "Preferences",
+    "info": "About"
+  },
+  "language": {
+    "title": "Language",
+    "description": "Choose the language used across the TeleDrive interface, menus, and notifications.",
+    "activeLanguage": "Active Language",
+    "cardDescription": "Select your preferred language. Changes apply immediately across the application.",
+    "callout": "<strong>Instant Sync:</strong> TeleDrive preserves your language choice locally and automatically applies it across all windows and sessions."
+  },
+  "logout": {
+    "button": "Log Out",
+    "title": "Log Out",
+    "description": "You will be signed out of your Telegram account. Your files will remain safe in your storage channel.",
+    "cancel": "Cancel",
+    "confirm": "Log Out",
+    "loggingOut": "Logging out…"
+  },
+  "account": {
+    "title": "Telegram Account",
+    "description": "Manage your connected Telegram credentials and cloud storage channel.",
+    "notConnected": {
+      "title": "Not connected",
+      "description": "Connect your Telegram account to start storing unlimited files in your private storage channel.",
+      "connect": "Connect Telegram Account"
+    },
+    "activeSession": "Active Session",
+    "connectedVia": "Connected via Telegram MTProto client",
+    "disconnect": "Disconnect Account",
+    "channel": {
+      "title": "Active Storage Channel",
+      "description": "Your files, folders, and metadata are persisted securely in this private channel.",
+      "name": "Channel Name",
+      "id": "Telegram Channel ID",
+      "loading": "Loading...",
+      "copyId": "Copy Channel ID"
+    },
+    "syncing": "Syncing...",
+    "syncNow": "Sync Now",
+    "switchChannel": "Switch Channel",
+    "architecture": "<strong>Decentralized cloud storage:</strong> Your files are uploaded as message documents directly to your private Telegram channel. TeleDrive maintains an indexed manifest pinned in this channel so your folders and files stay synchronized automatically.",
+    "switchDialog": {
+      "title": "Switch Storage Channel",
+      "description": "Select a different private Telegram channel to use for TeleDrive files.",
+      "warning": "<strong>Warning:</strong> Switching storage channels resets the local cache. TeleDrive will look for an existing manifest in the selected channel or create a new one.",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "selectDescription": "Pick one of your Telegram admin channels or enter a channel ID to share files across accounts."
+    },
+    "toasts": {
+      "channelIdCopied": "Channel ID copied to clipboard",
+      "syncSuccess": "Files synchronized successfully!",
+      "alreadyUpToDate": "Your drive is already up to date.",
+      "syncBusyTransfers": "Sync deferred while active uploads or a backup are in progress.",
+      "syncBusySaving": "Another sync or save is already running. Try again in a moment.",
+      "syncIncomplete": "Couldn't load the full index from Telegram. Check your connection and try again.",
+      "syncFailed": "Sync failed",
+      "disconnected": "Disconnected Telegram account successfully.",
+      "disconnectFailed": "Failed to disconnect account.",
+      "channelReset": "Storage channel reset. Restart the app to re-map it.",
+      "channelResetFailed": "Failed to reset storage channel.",
+      "transfersInProgress": "Wait for active uploads, downloads, or backups to finish before switching accounts.",
+      "switchedAccount": "Switched to {{account}}",
+      "switchFailed": "Could not switch Telegram account.",
+      "switchedAfterSignOut": "Signed out and switched to {{account}}",
+      "removedAccount": "Removed {{account}}"
+    },
+    "accounts": {
+      "title": "Signed-In Accounts",
+      "description": "Add multiple Telegram accounts and switch between their storage channels with one click.",
+      "add": "Add Account",
+      "switch": "Switch",
+      "switching": "Switching…",
+      "remove": "Remove account",
+      "removeShort": "Remove",
+      "sharedChannelTip": "To share one drive across two accounts (e.g. using a Premium account for 4 GB uploads and another account for browsing), make both accounts administrators of the same Telegram channel and bind it via Switch Channel."
+    }
+  },
+  "backup": {
+    "title": "Device Backup",
+    "description": "Pick folders on this computer to automatically mirror to your private Telegram storage channel.",
+    "descriptionMobile": "Pick folders on this phone to back up to your private Telegram storage channel.",
+    "explainer": {
+      "title": "Backup vs. Drive Sync",
+      "body": "<strong>Device Backup</strong> creates a one-way copy from this device into <code>/TeleDrive Backups</code>. <strong>My Drive</strong> stays synced both ways across all your devices."
+    },
+    "androidReadiness": {
+      "title": "Android permissions & background setup",
+      "description": "Allow storage access and unrestricted battery so TeleDrive can read folders and keep backups running reliably.",
+      "storage": "Storage access",
+      "battery": "Unrestricted battery",
+      "notifications": "Notifications",
+      "grant": "Enable",
+      "ready": "Ready"
+    },
+    "rules": {
+      "title": "Backup rules",
+      "description": "Choose which file types to back up and when automatic runs are allowed.",
+      "filterLabel": "Content to back up",
+      "all": "All files",
+      "media": "Photos & Videos",
+      "documents": "Documents",
+      "wifiOnly": "Wi-Fi only (automatic runs)",
+      "wifiOnlyHint": "Skip scheduled backups while on metered mobile data.",
+      "chargingOnly": "Charging only (automatic runs)",
+      "chargingOnlyHint": "Wait until the device is plugged in before automatic backups start."
+    },
+    "preview": {
+      "button": "Check missing & duplicates",
+      "scanning": "Checking…",
+      "summary": "{{count}} matching files ({{size}})",
+      "folderCount": "{{count}} files · {{size}}",
+      "folderMissing": "{{count}} missing",
+      "backedUpPill": "{{count}} backed up",
+      "duplicatesPill": "{{count}} duplicates skipped",
+      "missingPill": "{{count}} not backed up",
+      "missingListTitle": "Missing / not backed up yet ({{count}})",
+      "duplicateListTitle": "Already in Drive — will link without duplicating ({{count}})",
+      "removedListTitle": "Removed from device, safe in Telegram ({{count}})",
+      "backupMissingNow": "Back up missing now",
+      "moreItems": "+{{count}} more",
+      "missing": "Unavailable",
+      "failed": "Could not scan selected folders."
+    },
+    "mobileScheduleHint": "On mobile, scheduled backups run when you open TeleDrive after the selected interval has passed.",
+    "folders": {
+      "title": "Source folders",
+      "saving": "saving…",
+      "description": "Folders are mirrored under your device backup root and kept in sync. Saves automatically.",
+      "empty": "No folders added yet. Click “Add folder” below.",
+      "add": "Add folder",
+      "enterManually": "Enter path manually",
+      "pickerTitle": "Pick a folder to back up",
+      "dialog": {
+        "title": "Select Source Folder",
+        "description": "Choose a preset folder on your device or enter an absolute folder path manually.",
+        "presets": "Common Device Folders",
+        "camera": "Camera (DCIM)",
+        "downloads": "Downloads",
+        "pictures": "Pictures",
+        "documents": "Documents",
+        "music": "Music",
+        "movies": "Movies",
+        "whatsapp": "WhatsApp Media",
+        "telegram": "Telegram Downloads",
+        "customPath": "Folder Path",
+        "pathPlaceholder": "/storage/emulated/0/Download",
+        "add": "Add Folder",
+        "cancel": "Cancel",
+        "invalidPath": "Please provide a valid folder path"
+      }
+    },
+    "excludes": {
+      "title": "Exclude patterns",
+      "advanced": "Advanced: exclude patterns",
+      "description": "Glob patterns relative to a source folder. Supports <code>*</code>, <code>**</code>, and <code>?</code>. Examples: <code>node_modules</code>, <code>*.tmp</code>.",
+      "empty": "No excludes. Everything matching your backup rule will be backed up.",
+      "placeholder": "e.g. *.tmp or node_modules",
+      "add": "Add"
+    },
+    "remove": "Remove {{item}}",
+    "cadence": {
+      "title": "Backup cadence",
+      "active": "Active",
+      "description": "How often TeleDrive should re-scan your source folders. Only changed files are re-uploaded.",
+      "off": "Off",
+      "onChange": "When files change",
+      "every6h": "Every 6 hours",
+      "every12h": "Every 12 hours",
+      "every24h": "Every 24 hours"
+    },
+    "lastBackup": "Last backup:",
+    "lastBackupAgo": "{{time}} ago",
+    "lastAttempt": "Last attempt:",
+    "lastAttemptAgo": "{{time}} ago",
+    "runStatus": {
+      "success": "Succeeded",
+      "partial": "Completed with warnings",
+      "failed": "Failed",
+      "cancelled": "Cancelled — will resume next run"
+    },
+    "missingRoots_one": "{{count}} source folder is unavailable. Other folders were backed up.",
+    "missingRoots_other": "{{count}} source folders are unavailable. Other folders were backed up.",
+    "editFolders": "Edit folders",
+    "never": "Never",
+    "lastResult": {
+      "uploaded_one": "{{count}} uploaded, ",
+      "uploaded_other": "{{count}} uploaded, ",
+      "unchanged_one": "{{count}} unchanged, ",
+      "unchanged_other": "{{count}} unchanged, ",
+      "failed_one": "{{count}} failed",
+      "failed_other": "{{count}} failed",
+      "deleted_one": "{{count}} removed from disk",
+      "deleted_other": "{{count}} removed from disk"
+    },
+    "progressHint": "See the progress panel in the bottom-right corner.",
+    "autoDelete": {
+      "title": "Delete from disk after backup",
+      "description": "After each backup, files from your backup folders that are safely in Telegram are deleted from this computer. Only files inside the folders listed above are affected, and a file edited after its upload is kept until it is backed up again.",
+      "activeWarning": "On: backed-up files are being removed from this computer. Restore them from TeleDrive when needed.",
+      "confirmTitle": "Delete backed-up files from this computer?",
+      "confirmBody": "From the next backup on, every file in these folders that is already in Telegram will be deleted from your disk. This cannot be undone from TeleDrive's side: the only copy left will be the one in Telegram.",
+      "confirm": "Turn on and delete",
+      "cancel": "Cancel"
+    },
+    "waitingTelegram": "Waiting for Telegram until {{time}} ({{remaining}} left). The backup resumes on its own.",
+    "manifestCorrupt": "This device's backup record is damaged, so backups are paused.",
+    "rebuildManifest": "Rebuild from Telegram",
+    "rebuildManifestDone": "Backup record rebuilt. Files already in Telegram will be re-linked, not uploaded again.",
+    "rebuildManifestFailed": "Could not rebuild the backup record.",
+    "watch": {
+      "error": "Folder monitoring is not working. Changes will be picked up by the periodic scan.",
+      "degraded_one": "{{count}} folder is not being monitored (missing or inaccessible). Trying again every 5 minutes.",
+      "degraded_other": "{{count}} folders are not being monitored (missing or inaccessible). Trying again every 5 minutes.",
+      "nextRetry": "Some files failed. Next automatic retry at {{time}}."
+    },
+    "cancel": "Cancel",
+    "running": "Backing up…",
+    "runNow": "Run backup now",
+    "howItWorks": "<strong>How backup works:</strong> TeleDrive walks the folders you pick, diffs against a local manifest, and uploads only new or changed files.",
+    "viewBackups": "View Backups",
+    "toasts": {
+      "maxFolders_one": "At most {{count}} source folder.",
+      "maxFolders_other": "At most {{count}} source folders.",
+      "maxExcludes_one": "At most {{count}} exclude pattern.",
+      "maxExcludes_other": "At most {{count}} exclude patterns.",
+      "pickerFailed": "Could not open folder picker",
+      "noFolders": "Pick at least one source folder first",
+      "appRequired": "Local folder backups require the desktop or mobile app.",
+      "folderOverlap": "This folder overlaps with \"{{path}}\". Remove the overlapping entry to avoid duplicate backups."
+    },
+    "androidPermission": {
+      "title": "Android storage access required",
+      "description": "Allow TeleDrive to read shared device folders (Photos, Downloads, Documents) before running backup sync.",
+      "grant": "Grant storage access",
+      "settingsOpened": "Enable 'All files access' for TeleDrive, then return to start sync.",
+      "prompted": "Allow storage access when prompted to start syncing your folders."
+    }
+  },
+  "appearance": {
+    "title": "Appearance",
+    "description": "Customize the layout appearance and color theme of TeleDrive.",
+    "themeMode": {
+      "title": "Theme Mode",
+      "description": "Choose whether TeleDrive uses light, dark, or system-adaptive appearance."
+    },
+    "themes": {
+      "light": {
+        "label": "Light",
+        "description": "Clean, high-contrast light theme with Google Drive canvas"
+      },
+      "dark": {
+        "label": "Dark",
+        "description": "Sleek dark theme optimized for low-light environments"
+      },
+      "system": {
+        "label": "System",
+        "description": "Automatically syncs with your operating system appearance"
+      }
+    },
+    "callout": "<strong>Theme Synchronization:</strong> TeleDrive uses Google Drive's curated HSL color tokens across both light (`#F8FAFD`) and dark (`#000000`) surfaces, ensuring high contrast and reduced eye strain."
+  },
+  "storage": {
+    "title": "Storage",
+    "description": "Monitor your Telegram cloud storage space, active files, and trash retention.",
+    "totalUsed": "Total Storage Used",
+    "calculating": "Calculating…",
+    "ofUnlimited": "of Unlimited",
+    "unlimitedBadge": "Unlimited Cloud Storage",
+    "meterLabel": "Telegram Channel Storage (Unlimited)",
+    "stats": {
+      "files": "Files Stored",
+      "folders": "Folders Created",
+      "trash": "Items in Trash"
+    },
+    "recalculating": "Recalculating…",
+    "recalculate": "Recalculate Storage",
+    "indexSave": {
+      "saving": "Saving the updated file list to Telegram…",
+      "retrying": "Telegram is rate limiting the file-list save. Retrying automatically in {{seconds}}s. Your files are safe."
+    },
+    "info": {
+      "noLimit": "Telegram does not impose any limit on the cumulative volume of data stored in private channels.",
+      "fileLimits": "Individual file limits: up to <strong>2 GB</strong> per single file for standard accounts, and up to <strong>4 GB</strong> for Telegram Premium subscribers."
+    },
+    "toasts": {
+      "channelNotInitialised": "Storage channel not initialised yet.",
+      "refreshed": "Storage refreshed from Telegram.",
+      "refreshFailed": "Failed to refresh storage data.",
+      "indexIncomplete": "Couldn't verify a complete index. Cached files are still shown; changes stay paused until the index is repaired."
+    },
+    "recovery": {
+      "button": "Restore missing files",
+      "title": "Recover files",
+      "description": "Find files missing from your drive by checking older index snapshots and the uploaded files in your channel. Your current files stay exactly as they are; recovered files are added alongside them.",
+      "warning": "Recovered files are added to your current drive — nothing is removed. Older snapshots may include files you later deleted or renamed. Files whose Telegram message is missing will be skipped.",
+      "scanning": "Scanning channel history…",
+      "empty": "No recoverable files were found.",
+      "epochUnknown": "Unknown date",
+      "channelFiles": "Files found in channel history",
+      "selectAll": "Select all",
+      "selectNone": "Deselect all",
+      "selectedCount": "{{selected}} of {{total}} selected",
+      "filesCount_one": "{{count}} file",
+      "filesCount_other": "{{count}} files",
+      "restore": "Add selected ({{count}})",
+      "restoring": "Adding files…",
+      "restored_one": "Added {{count}} file to your drive",
+      "restored_other": "Added {{count}} files to your drive",
+      "restoredPartial_one": "Added {{count}} file; {{skipped}} missing message was skipped",
+      "restoredPartial_other": "Added {{count}} files; {{skipped}} missing messages were skipped",
+      "nothingNew": "Nothing new to add — those files are already in your drive.",
+      "failed": "Could not restore files",
+      "cancel": "Cancel",
+      "scanningHint": "Looking for unindexed files and older catalog snapshots in your storage channel…",
+      "rateLimited": "Telegram rate limit reached — retrying in {{seconds}}s…"
+    },
+    "sync": {
+      "title": "Multi-Device Sync Frequency",
+      "description": "How often TeleDrive checks your Telegram channel for updates from other devices.",
+      "syncNow": "Sync now",
+      "syncedChanges": "Synced remote changes",
+      "upToDate": "Already up to date",
+      "busyTransfers": "Sync deferred while active uploads or a backup are in progress.",
+      "busySaving": "Another sync or save is already running. Try again in a moment.",
+      "incomplete": "Couldn't load the full index from Telegram. Check your connection and try again.",
+      "importTelegramTitle": "Show files uploaded via Telegram",
+      "importTelegramDescription": "Automatically import files, videos, and photos sent directly to your storage channel from Telegram into a From Telegram folder.",
+      "justNow": "just now",
+      "minutesAgo": "{{count}}m ago",
+      "lastSynced": "Last checked {{time}}",
+      "manualHint": "Automatic polling is paused. Use Sync now to pull changes from other devices.",
+      "importEnabledToast": "Automatic Telegram imports enabled — checking for new files.",
+      "importPausedToast": "Automatic imports from Telegram paused."
+    },
+    "channel": {
+      "title": "Telegram Storage Channel",
+      "connectedId": "Connected channel ID: {{id}}",
+      "switchButton": "Switch Channel",
+      "switchHint": "If your files live in another TeleDrive Storage channel or custom channel, select it below or paste its channel link, @username, or -100 ID.",
+      "inputPlaceholder": "Paste link, @username, or -100 ID",
+      "connectButton": "Connect",
+      "loadingList": "Loading your Telegram channels…",
+      "activeBadge": "Active",
+      "ownerBadge": "Owner",
+      "adminBadge": "Admin",
+      "switchedToast": "Switched storage channel and synced files.",
+      "switchFailed": "Could not switch storage channel.",
+      "retry": "Retry",
+      "loadFailed": "Couldn't load your Telegram channels. Paste an ID or link above.",
+      "emptyList": "No eligible admin channels found. Paste a channel link, @username, or -100 ID above."
+    }
+  },
+  "about": {
+    "title": "About TeleDrive",
+    "description": "Learn more about the application, updates, and open-source project.",
+    "logoAlt": "TeleDrive Logo",
+    "tagline": "Virtual cloud storage client backed by Telegram",
+    "summary": "TeleDrive is an open-source, cross-platform cloud drive client powered by Telegram. It maps your file storage to a private Telegram channel and organizes your files into a virtual hierarchical drive with fast search, preview, and real-time synchronization.",
+    "starOnGithub": "Star on GitHub",
+    "githubRepository": "GitHub Repository",
+    "reportIssue": "Report an Issue",
+    "watchDemo": "Watch the Demo",
+    "joinBeta": "Join Beta Testing",
+    "website": "Official Website",
+    "architecture": "Channel-based cloud storage architecture",
+    "checkingUpdates": "Checking for updates...",
+    "checkUpdates": "Check for Updates",
+    "disclaimer": {
+      "title": "Disclaimer",
+      "body": "TeleDrive is an independent open-source client application and is not affiliated with, authorized, maintained, sponsored or endorsed by Telegram FZ-LLC or any of its affiliates."
+    },
+    "updateDialog": {
+      "readyBadge": "Update Available",
+      "releaseNotesTitle": "What's in this version",
+      "description": "A newer version of TeleDrive is ready to download.",
+      "later": "Remind me later",
+      "downloadPlatform": "Download {{platform}}"
+    },
+    "toasts": {
+      "openLinkFailed": "Failed to open link.",
+      "upToDate": "You're up to date!",
+      "latestVersion": "TeleDrive v{{version}} is the latest version.",
+      "updateAvailable": "Update Available!",
+      "updateAvailableDesc": "TeleDrive v{{version}} is available for download.",
+      "checkFailed": "Unable to check for updates.",
+      "checkFailedDesc": "Please check your connection or visit GitHub releases."
+    }
+  },
+  "encryption": {
+    "title": "Zero-Knowledge Encryption (E2EE)",
+    "description": "Encrypt files locally using AES-256-GCM before any bytes leave your device. Files appear unreadable inside Telegram.",
+    "setupTitle": "Set Your Encryption Passphrase",
+    "setupHint": "TeleDrive never sends or stores your passphrase remotely. Keep a backup — lost passphrases cannot be recovered.",
+    "newPassphrasePlaceholder": "Create passphrase (min. 6 characters)",
+    "confirmPassphrasePlaceholder": "Confirm passphrase",
+    "passphrasePlaceholder": "Enter encryption passphrase",
+    "encryptNewByDefault": "Encrypt all newly uploaded files automatically",
+    "rememberOnDevice": "Remember key securely on this device",
+    "enableButton": "Enable Encryption",
+    "statusUnlocked": "Encryption Vault Unlocked",
+    "statusLocked": "Encryption Vault Locked",
+    "unlockedSubtitle": "Encrypted files decrypt transparently on preview and download.",
+    "lockedSubtitle": "Enter your passphrase to unlock or upload encrypted files.",
+    "lockButton": "Lock Vault",
+    "unlockButton": "Unlock",
+    "encryptNewTitle": "Encrypt new uploads",
+    "encryptNewHelp": "New files upload inside an AES-256-GCM envelope with anonymized channel names.",
+    "rememberTitle": "Remember key on this device",
+    "rememberHelp": "Auto-unlocks your vault when opening TeleDrive on this device.",
+    "on": "Enabled",
+    "off": "Disabled",
+    "disableButton": "Disable Encryption Setup",
+    "disableConfirm": "Disable",
+    "unlockDialog": {
+      "title": "Unlock Encrypted Files",
+      "description": "Enter your Zero-Knowledge E2EE passphrase to decrypt this file locally on your device."
+    },
+    "disableDialog": {
+      "title": "Disable Local Encryption Vault?",
+      "description": "Existing encrypted files in Telegram remain encrypted and will ask for your original passphrase whenever opened."
+    },
+    "errors": {
+      "tooShort": "Passphrase must be at least 6 characters long.",
+      "mismatch": "Passphrases do not match.",
+      "wrongPassphrase": "Incorrect passphrase. Please try again.",
+      "setupFailed": "Failed to set up encryption.",
+      "unlockFailed": "Unable to unlock vault."
+    },
+    "toasts": {
+      "enabled": "Zero-Knowledge Encryption enabled for uploads.",
+      "unlocked": "Encryption vault unlocked.",
+      "locked": "Encryption vault locked.",
+      "disabled": "Local encryption setup cleared."
+    }
+  },
+  "security": {
+    "title": "Security & App Lock",
+    "description": "Protect TeleDrive on this device when you step away.",
+    "enableLock": "Enable App Lock",
+    "enableLockDesc": "Require authentication whenever TeleDrive is opened or idle.",
+    "methodHeader": "Unlock Method",
+    "methods": {
+      "biometricTitle": "Device Password & Biometrics",
+      "biometricDesc": "Unlock using Touch ID, Face ID, Windows Hello, or your computer login password. No new password to memorize.",
+      "biometricRecommended": "Recommended",
+      "customTitle": "Custom TeleDrive Passcode",
+      "customDesc": "Set a dedicated 4–6 digit numeric PIN or alphanumeric password specifically for TeleDrive.",
+      "changePasscode": "Change Passcode"
+    },
+    "cadenceHeader": "Locking Cadence",
+    "cadence": {
+      "title": "Auto-Lock Timeout",
+      "desc": "Automatically lock after a period of inactivity.",
+      "immediate": "Immediately when minimized",
+      "1m": "After 1 minute of inactivity",
+      "5m": "After 5 minutes of inactivity (Recommended)",
+      "15m": "After 15 minutes of inactivity",
+      "1h": "After 1 hour of inactivity",
+      "never": "Never (Only manual lock)"
+    },
+    "options": {
+      "lockOnMinimize": "Lock on Minimize",
+      "lockOnMinimizeDesc": "Lock immediately when the application window is minimized or hidden.",
+      "privacyShield": "Window Privacy Shield",
+      "privacyShieldDesc": "Obfuscate content preview in Mission Control, Alt-Tab, and mobile recents."
+    },
+    "shortcutHint": "Tip: You can quickly lock TeleDrive at any time by pressing Cmd+L (macOS) or Ctrl+L (Windows/Linux).",
+    "toasts": {
+      "enabled": "App lock enabled!",
+      "disabled": "App lock disabled.",
+      "switchedBio": "Using device credentials & biometrics.",
+      "passcodeSaved": "App lock passcode updated successfully!"
+    },
+    "dialog": {
+      "setTitle": "Set App Lock Passcode",
+      "changeTitle": "Change Passcode",
+      "pinHint": "Enter a 4-to-6 digit numeric PIN.",
+      "passphraseHint": "Enter a master passphrase.",
+      "currentPass": "Current Passcode",
+      "newPass": "New Passcode",
+      "confirmPass": "Confirm New Passcode",
+      "cancel": "Cancel",
+      "save": "Save Passcode"
+    },
+    "errors": {
+      "wrongCurrentPass": "Current passcode is incorrect.",
+      "pinFormat": "PIN must be between 4 and 6 digits.",
+      "passphraseLength": "Passphrase must be at least 6 characters.",
+      "mismatch": "Passcodes do not match.",
+      "saveFailed": "Failed to save new passcode."
+    },
+    "lockScreen": {
+      "title": "TeleDrive is Locked",
+      "lockedBadge": "Locked",
+      "touchId": "Unlock with Touch ID",
+      "faceId": "Unlock with Face ID",
+      "windowsHello": "Unlock with Windows Hello",
+      "deviceCreds": "Unlock with Device Password",
+      "biometricHint": "Touch your fingerprint sensor or enter your device password.",
+      "enterPassphrase": "Enter master passphrase",
+      "unlockBtn": "Unlock",
+      "wrongPin": "Incorrect PIN. Please try again.",
+      "wrongPasscode": "Incorrect passcode. Please try again.",
+      "cooldown": "Too many failed attempts. Try again in {{seconds}}s.",
+      "forgot": "Forgot passcode?",
+      "forgotTitle": "Forgot Your Passcode?",
+      "forgotDescription": "To protect your privacy, TeleDrive cannot recover a forgotten passcode. Resetting it will sign you out of this device and remove the lock. All your files and backups remain completely safe and untouched in your Telegram cloud.",
+      "cancel": "Cancel",
+      "resetAndLogout": "Sign Out & Reset Lock"
+    }
+  },
+  "general": {
+    "title": "General",
+    "description": "Configure how TeleDrive starts with your computer and runs in the system tray.",
+    "startup": {
+      "title": "Startup & System Tray",
+      "description": "Control login autostart and background tray behavior independently.",
+      "launchAtLogin": {
+        "title": "Launch at login",
+        "description": "Automatically start TeleDrive when you sign in so scheduled device backups and folder sync stay active."
+      },
+      "startMinimized": {
+        "title": "Start minimized to tray",
+        "description": "Keep the main window hidden in the system tray when TeleDrive launches instead of interrupting your desktop."
+      }
+    },
+    "callout": "<strong>Background Tray Operation:</strong> When TeleDrive starts silently, it remains active in your system tray with scheduled backups and sync running. Click the tray icon or launch TeleDrive again to bring the window forward.",
+    "toasts": {
+      "launchAtLoginEnabled": "TeleDrive will launch automatically at login.",
+      "launchAtLoginDisabled": "Removed TeleDrive from login startup.",
+      "launchAtLoginFailed": "Could not update launch at login setting.",
+      "startMinimizedEnabled": "TeleDrive will start minimized in the system tray.",
+      "startMinimizedDisabled": "TeleDrive will open the main window on startup.",
+      "startMinimizedFailed": "Could not update startup window setting."
+    },
+    "android": {
+      "description": "Keep uploads, downloads, and device backups running reliably in the background.",
+      "cardTitle": "Background Transfers & Battery",
+      "cardDescription": "Android may pause network transfers when switching apps or locking the screen unless unrestricted battery mode is enabled.",
+      "batteryTitle": "Unrestricted background activity",
+      "batteryDescription": "Exempt TeleDrive from Android Doze so large uploads, downloads, and backups continue while the screen is off.",
+      "statusUnrestricted": "Unrestricted",
+      "statusOptimized": "Battery optimized",
+      "allowUnrestricted": "Allow unrestricted",
+      "notificationsTitle": "System transfer notifications",
+      "notificationsDescription": "Show live upload and download progress in the Android notification bar and keep background sync active.",
+      "enableNotifications": "Enable notifications",
+      "batteryGrantedToast": "Unrestricted background execution is already enabled.",
+      "batterySettingsOpened": "Allow TeleDrive to run in the background without battery restrictions.",
+      "callout": "<strong>Foreground Transfer Service:</strong> Active uploads, downloads, and backups run inside a native Android foreground service with Wi-Fi and CPU locks so transfers keep going even when you switch apps or lock your phone."
+    },
+    "notifications": {
+      "title": "System Notifications",
+      "sectionDescription": "Configure system notifications for transfers and device backups.",
+      "description": "Receive native OS notifications across Windows, macOS, Linux, Android, and iOS when transfers or backups finish.",
+      "statusAllowed": "Allowed",
+      "statusBlocked": "Blocked",
+      "statusUnsupported": "Unavailable",
+      "statusPrompt": "Permission needed",
+      "allowBtn": "Allow notifications",
+      "testBtn": "Test notification",
+      "enabledTitle": "Transfer & backup alerts",
+      "enabledDescription": "Send a native OS alert when uploads, downloads, or scheduled backups finish or encounter errors.",
+      "backgroundOnlyTitle": "Only notify when in background",
+      "backgroundOnlyDescription": "Skip system banners while TeleDrive is open and focused so in-app progress stays quiet.",
+      "testBody": "System notifications are active on this device.",
+      "testSent": "Test notification sent to your device.",
+      "testFailed": "Could not send test notification. Check system notification permissions.",
+      "permissionDeniedToast": "Notifications are blocked in your system settings."
+    }
+  },
+  "network": {
+    "title": "Network & Proxy",
+    "dialogTitle": "Telegram Proxy Setup",
+    "description": "Configure an MTProto, SOCKS5, or HTTP proxy when Telegram direct connections are restricted in your region.",
+    "autoFallbackNote": "When no custom proxy is set, TeleDrive automatically falls back between Telegram WebSocket, direct MTProto TCP, and system SOCKS5/HTTP proxies.",
+    "parallelUploads": {
+      "title": "Parallel Uploads",
+      "description": "Balance upload speed against Telegram rate limits. Adaptive FLOOD_WAIT backoff stays active in all modes.",
+      "conservative": {
+        "label": "Conservative",
+        "description": "1 large / 2 small · 2 chunks · 1 connection"
+      },
+      "balanced": {
+        "label": "Balanced",
+        "description": "1 large / 4 small · 4 chunks · 2 connections (Default)"
+      },
+      "fast": {
+        "label": "Fast",
+        "description": "2 large / 6 small · 8 chunks · 4 connections"
+      }
+    },
+    "desktopOnlyHint": "Custom MTProto / SOCKS5 proxy tunnels require the native TeleDrive app (Desktop, Android, or iOS).",
+    "status": {
+      "direct": "Direct / Automatic Route",
+      "testing": "Testing proxy connection…",
+      "connected": "{{protocol}} Proxy Active"
+    },
+    "linkInput": {
+      "label": "Quick Connect with Proxy Link",
+      "placeholder": "tg://proxy?server=...&port=...&secret=... or t.me/proxy...",
+      "hint": "Supports tg://proxy, t.me/proxy (MTProto incl. Fake-TLS), tg://socks, socks5://, and http:// links."
+    },
+    "manual": {
+      "toggle": "Manual server configuration",
+      "protocol": "Proxy type",
+      "host": "Server / Hostname",
+      "port": "Port",
+      "secret": "MTProto Secret",
+      "username": "Username (optional)",
+      "password": "Password (optional)"
+    },
+    "actions": {
+      "paste": "Paste proxy link",
+      "connect": "Test & Connect",
+      "testAndSave": "Test & Save Proxy",
+      "useDirect": "Use Direct",
+      "saveAnyway": "Save anyway"
+    },
+    "toasts": {
+      "connectedWithLatency": "Proxy connected ({{ms}} ms)",
+      "saved": "Proxy settings saved",
+      "clipboardEmpty": "Paste a proxy link into the field.",
+      "directRestored": "Switched back to direct connection"
+    },
+    "errors": {
+      "linkRequired": "Paste a Telegram or proxy link first.",
+      "invalidLink": "Invalid proxy link.",
+      "invalidFields": "Check host, port, and secret.",
+      "saveFailed": "Could not apply proxy settings.",
+      "clearFailed": "Could not disable proxy."
+    }
+  },
+  "people": {
+    "title": "People & Local Faces",
+    "description": "Lightweight on-device face detection with zero cloud uploads and zero extra app bloat.",
+    "privacyTitle": "100% On-Device & Lightweight",
+    "privacyBody": "Face detections, tiny 96×96 WebP crops, and person groups stay exclusively in local IndexedDB on this device. Nothing is ever sent to Telegram or any server.",
+    "stats": {
+      "photos": "Photos indexed",
+      "faces": "Faces found",
+      "people": "People groups"
+    },
+    "engineLabel": "Built-in local detector",
+    "engineReady": "Ready on this device (no background model download)",
+    "engineUnavailable": "Use the Android app (or Chromium Shape Detection) for local scanning",
+    "chargingOnly": "Scan only while charging",
+    "chargingOnlyHint": "Prevents battery drain during background thumbnail indexing.",
+    "modelHint": "No heavy model is bundled or downloaded automatically. Future ~5 MB int8 recognition packs remain strictly opt-in.",
+    "clearIndex": "Clear face index",
+    "clustersTitle": "Local people groups",
+    "clustersEmpty": "No local people groups yet. Detected faces appear here once your photos are scanned.",
+    "unnamed": "Unnamed person",
+    "namePlaceholder": "Enter name",
+    "clusterMeta": "{{count}} faces · {{kernels}} angle/lighting kernels",
+    "rename": "Rename person",
+    "merge": "Merge with another group",
+    "mergeHere": "Merge here",
+    "toasts": {
+      "cleared": "Local face index cleared.",
+      "merged": "Merged people groups locally.",
+      "mergeBlocked": "Cannot merge: these two faces appeared together in the same photo."
+    }
+  },
+  "webdav": {
+    "title": "Network Drive (WebDAV)",
+    "description": "Expose your TeleDrive as a local WebDAV drive you can mount in Finder, File Explorer, Nautilus, or VLC.",
+    "enable": {
+      "title": "Enable local WebDAV server",
+      "description": "Runs only while TeleDrive is open. Binds to 127.0.0.1 and requires HTTP Basic auth."
+    },
+    "fields": {
+      "port": "Port",
+      "username": "Username",
+      "password": "Password",
+      "togglePassword": "Show or hide password",
+      "regenerate": "Generate a new password",
+      "passwordHint": "An empty password is replaced with a random 24-character password the first time the server starts."
+    },
+    "actions": {
+      "apply": "Apply",
+      "copyUrl": "Copy URL",
+      "copyUsername": "Copy username",
+      "copyPassword": "Copy password",
+      "applyAndRestart": "Apply & restart"
+    },
+    "status": {
+      "running": "Running",
+      "stopped": "Stopped",
+      "unsaved": "Unsaved changes"
+    },
+    "mountUrl": "Mount URL",
+    "mountHint": "Use this URL with RaiDrive or NetDrive on Windows, or rclone mount with WinFsp. See docs/WEBDAV.md for exact steps.",
+    "security": {
+      "title": "Security notes",
+      "body": "The server listens on 127.0.0.1 only and rejects browser-originated requests. Traffic between the mount client and TeleDrive is plain HTTP on the loopback interface; do not forward the port or bind it to a LAN address."
+    },
+    "toasts": {
+      "invalidPort": "Port must be between 1 and 65535.",
+      "started": "WebDAV server is running at {{url}}",
+      "stopped": "WebDAV server stopped.",
+      "saveFailed": "Could not update the WebDAV server.",
+      "passwordRegenerated": "New WebDAV password generated.",
+      "passwordFailed": "Could not generate a new password."
+    },
+    "guide": {
+      "title": "How to connect",
+      "macos": "In Finder, press Cmd+K (Connect to Server), paste the Mount URL above, and sign in with your username and password.",
+      "windows": "Use RaiDrive, NetDrive, or rclone mount with WinFsp, then enter the Mount URL, username, and password.",
+      "linux": "Open the dav:// address in Files/Nautilus or Dolphin, or mount it from a terminal:",
+      "vlc": "Open Network Stream (Cmd+N or Ctrl+N) in VLC, paste the Mount URL (or open any mounted file), and enter your username and password.",
+      "copyCommand": "Copy command"
+    }
+  }
+}
