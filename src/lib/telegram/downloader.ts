@@ -490,6 +490,14 @@ export async function* iterateTelegramPlainChunks(params: {
   }
 }
 
+async function exportKeyToBase64(key: CryptoKey | null): Promise<string | null> {
+  if (!key || typeof crypto === "undefined" || !crypto.subtle) return null;
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+  let bin = "";
+  for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+  return btoa(bin);
+}
+
 /**
  * Downloads a file from the Telegram channel and saves it to disk using Tauri file dialog.
  */
@@ -507,15 +515,77 @@ export async function downloadFileFromTelegram(
       decryptionKey = await requireEncryptionKey(options.enc.s);
     }
 
+    const safeFileName =
+      fileName.replace(/[/\\?%*:|"<>]/g, "_").trim() || "download";
+
+    // Pure-Rust zero-JS download path (supports single, multi-segment, and TDE1 E2EE).
+    if (!isWebRuntime() && getMtprotoBackendMode() === "rust") {
+      const nativeCtx = await tryResolveNativeChannel(channelId);
+      if (nativeCtx) {
+        const targetPath = await tauriSaveDialog({ defaultPath: safeFileName });
+        if (!targetPath) {
+          toast.info(i18n.t("messages:download.cancelled"));
+          return;
+        }
+        const msgIds =
+          options?.segments && options.segments.length > 0
+            ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+            : [Number(messageId)];
+        const expectedSize =
+          options?.plainSize ??
+          options?.enc?.plainSize ??
+          (options?.segments?.reduce((sum, s) => sum + (Number(s.size) || 0), 0) ?? 0);
+        const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
+        const id = `${channelId}:${messageId}:${Date.now()}`;
+        useTransferStore.getState().addDownload({
+          id,
+          name: fileName,
+          size: expectedSize,
+          progress: 5,
+          receivedBytes: 0,
+          status: "downloading",
+          channelId,
+          messageId,
+        });
+        onProgress?.(5);
+        try {
+          const bytes = await downloadFileNative(
+            nativeCtx.creds,
+            {
+              channel: nativeCtx.channel,
+              messageIds: msgIds,
+              plainSize: expectedSize,
+              ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+            },
+            targetPath
+          );
+          onProgress?.(100);
+          useTransferStore.getState().updateDownload(id, {
+            status: "done",
+            progress: 100,
+            receivedBytes: bytes,
+            speed: undefined,
+            eta: undefined,
+          });
+          toast.success(i18n.t("messages:download.success", { defaultValue: `Saved "${fileName}"` }));
+          return;
+        } catch (err: any) {
+          useTransferStore.getState().updateDownload(id, {
+            status: "error",
+            error: err?.message || String(err),
+            speed: undefined,
+            eta: undefined,
+          });
+          throw err;
+        }
+      }
+    }
+
     const { peer, segments, totalSize } = await resolveDownloadSegments(
       channelId,
       messageId,
       options
     );
-
-    // Ask where to save before burning bandwidth.
-    const safeFileName =
-      fileName.replace(/[/\\?%*:|"<>]/g, "_").trim() || "download";
 
     if (isWebRuntime()) {
       const BROWSER_DOWNLOAD_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
@@ -711,14 +781,20 @@ export async function streamFileToLocalPath(
 
   onProgress?.(5);
 
-  // Zero-JS native Rust download path when the experimental Rust engine is active.
-  if (!options?.enc && !targetPath.startsWith("content://") && expectedSize > 0) {
+  let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
+  if (options?.enc && options.enc.v === 1 && !decryptionKey) {
+    decryptionKey = await requireEncryptionKey(options.enc.s);
+  }
+
+  // Zero-JS native Rust download path (plain + TDE1 E2EE).
+  if (!targetPath.startsWith("content://") && expectedSize > 0) {
     const nativeCtx = await tryResolveNativeChannel(channelId);
     if (nativeCtx) {
       const msgIds =
         options?.segments && options.segments.length > 0
           ? options.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(messageId)];
+      const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
       try {
         const bytes = await downloadFileNative(
           nativeCtx.creds,
@@ -726,20 +802,19 @@ export async function streamFileToLocalPath(
             channel: nativeCtx.channel,
             messageIds: msgIds,
             plainSize: expectedSize,
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
           targetPath
         );
         onProgress?.(100);
         return bytes;
       } catch (err) {
+        if (getMtprotoBackendMode() === "rust") {
+          throw err;
+        }
         logger.warn("[downloader] native Rust download failed, falling back to GramJS:", err);
       }
     }
-  }
-
-  let decryptionKey: CryptoKey | null = options?.encryptionKey ?? null;
-  if (options?.enc && options.enc.v === 1 && !decryptionKey) {
-    decryptionKey = await requireEncryptionKey(options.enc.s);
   }
 
   const { peer, segments, totalSize } = await resolveDownloadSegments(

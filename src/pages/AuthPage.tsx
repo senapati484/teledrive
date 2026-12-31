@@ -1010,6 +1010,7 @@ export default function AuthPage() {
             proxyType: "direct" as const,
           }));
           let stopped = false;
+          let preservePendingFor2FA = false;
           let lastTgUrl = "";
           let pollTimer: number | null = null;
           qrCleanupRef.current = () => {
@@ -1018,7 +1019,9 @@ export default function AuthPage() {
               window.clearTimeout(pollTimer);
               pollTimer = null;
             }
-            void nativeAuthCancel().catch(() => {});
+            if (!preservePendingFor2FA) {
+              void nativeAuthCancel().catch(() => {});
+            }
           };
 
           const pollQr = async () => {
@@ -1033,7 +1036,17 @@ export default function AuthPage() {
               if (stopped || !isSubscribed) return;
               if (res.status === "authorized") {
                 stopped = true;
+                preservePendingFor2FA = true;
                 await completeNativeAuthentication(res.profile);
+                return;
+              }
+              if (res.status === "passwordRequired") {
+                stopped = true;
+                preservePendingFor2FA = true;
+                setQrLoading(false);
+                setError(null);
+                setLastError(null);
+                setStep("password");
                 return;
               }
               if (res.url !== lastTgUrl) {

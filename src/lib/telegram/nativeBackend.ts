@@ -144,6 +144,7 @@ export type NativeAuthOutcome =
 
 export type NativeQrLoginStep =
   | { status: "token"; url: string; expires: number }
+  | { status: "passwordRequired"; hint?: string | null }
   | { status: "authorized"; profile: NativeAuthUserProfile };
 
 export interface NativeSmokeResult {
