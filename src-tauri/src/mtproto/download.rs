@@ -10,11 +10,13 @@ use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use grammers_mtsender::InvocationError;
 use grammers_tl_types as tl;
 use serde::{Deserialize, Deserializer, Serialize};
+use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Semaphore};
 
 use crate::mtproto::runtime::MtprotoRuntime;
@@ -30,6 +32,55 @@ const DISK_BUF_BYTES: usize = 256 * 1024;
 const THUMB_CONCURRENCY: usize = 4;
 const FILE_MIGRATE_CODE: i32 = 303;
 const GET_MESSAGES_BATCH: usize = 100;
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeDownloadProgress {
+    pub transfer_id: String,
+    pub bytes_received: u64,
+    pub total_bytes: u64,
+}
+
+static ACTIVE_DOWNLOADS: OnceLock<Mutex<HashMap<String, watch::Sender<bool>>>> = OnceLock::new();
+
+fn active_downloads() -> &'static Mutex<HashMap<String, watch::Sender<bool>>> {
+    ACTIVE_DOWNLOADS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ActiveDownloadGuard {
+    id: String,
+}
+
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = active_downloads().lock() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+pub fn cancel_download(transfer_id: &str) -> bool {
+    let Ok(map) = active_downloads().lock() else {
+        return false;
+    };
+    if let Some(tx) = map.get(transfer_id) {
+        let _ = tx.send(true);
+        return true;
+    }
+    false
+}
+
+fn register_download_cancel(transfer_id: Option<&str>) -> (Option<ActiveDownloadGuard>, Option<watch::Receiver<bool>>) {
+    let Some(id) = transfer_id.filter(|s| !s.is_empty()) else {
+        return (None, None);
+    };
+    let (tx, rx) = watch::channel(false);
+    if let Ok(mut map) = active_downloads().lock() {
+        map.insert(id.to_string(), tx);
+    }
+    (Some(ActiveDownloadGuard { id: id.to_string() }), Some(rx))
+}
 
 fn de_i64_str_or_num<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where
@@ -739,14 +790,18 @@ where
 }
 
 /// Downloads an inclusive plaintext byte range `[range_start, range_end]` directly
-/// to disk via a `.part` sibling + atomic rename (used by `download_to_path` and WebDAV `Range` GETs).
-pub async fn download_range_to_path(
+/// to disk via a `.part` sibling + atomic rename, with optional cancellation and
+/// throttled progress events (`mtproto-download-progress`).
+pub async fn download_range_to_path_tracked(
     runtime: &MtprotoRuntime,
     spec: &NativeFileSpec,
     range_start: u64,
     range_end: u64,
     dest_path: &str,
+    app: Option<&AppHandle>,
+    transfer_id: Option<&str>,
 ) -> Result<u64, String> {
+    let (_guard, cancel_rx) = register_download_cancel(transfer_id);
     let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
     let segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
     let final_path = normalize_local_file_path(dest_path)?;
@@ -763,6 +818,7 @@ pub async fn download_range_to_path(
         .map_err(|e| format!("Failed to create download temp file: {e}"))?;
     let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
     let mut written = 0u64;
+    let mut last_emit = Instant::now();
 
     let effective_plain_size = if spec.plain_size > 0 {
         spec.plain_size
@@ -774,6 +830,7 @@ pub async fn download_range_to_path(
 
     let res = if effective_plain_size > 0 && range_start <= range_end {
         let clamped_end = range_end.min(effective_plain_size - 1);
+        let expected_total = clamped_end.saturating_sub(range_start).saturating_add(1);
         if range_start > clamped_end {
             Err("Requested byte range exceeds file size.".to_string())
         } else {
@@ -784,13 +841,28 @@ pub async fn download_range_to_path(
                 key.as_ref(),
                 range_start,
                 clamped_end,
-                None,
+                cancel_rx.as_ref(),
                 |chunk| {
                     let res = writer
                         .write_all(&chunk)
                         .map_err(|e| format!("Disk write failed: {e}"));
                     if res.is_ok() {
                         written = written.saturating_add(chunk.len() as u64);
+                        if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
+                            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+                                || written >= expected_total
+                            {
+                                last_emit = Instant::now();
+                                let _ = app_handle.emit(
+                                    "mtproto-download-progress",
+                                    NativeDownloadProgress {
+                                        transfer_id: tid.to_string(),
+                                        bytes_received: written,
+                                        total_bytes: expected_total,
+                                    },
+                                );
+                            }
+                        }
                     }
                     async move { res }
                 },
@@ -819,18 +891,43 @@ pub async fn download_range_to_path(
     Ok(written)
 }
 
+/// Downloads an inclusive plaintext byte range `[range_start, range_end]` directly
+/// to disk via a `.part` sibling + atomic rename (used by `download_to_path` and WebDAV `Range` GETs).
+#[allow(dead_code)]
+pub async fn download_range_to_path(
+    runtime: &MtprotoRuntime,
+    spec: &NativeFileSpec,
+    range_start: u64,
+    range_end: u64,
+    dest_path: &str,
+) -> Result<u64, String> {
+    download_range_to_path_tracked(runtime, spec, range_start, range_end, dest_path, None, None)
+        .await
+}
+
 /// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
-pub async fn download_to_path(
+pub async fn download_to_path_tracked(
     runtime: &MtprotoRuntime,
     spec: &NativeFileSpec,
     dest_path: &str,
+    app: Option<&AppHandle>,
+    transfer_id: Option<&str>,
 ) -> Result<u64, String> {
     let end = if spec.plain_size > 0 {
         spec.plain_size - 1
     } else {
         u64::MAX
     };
-    download_range_to_path(runtime, spec, 0, end, dest_path).await
+    download_range_to_path_tracked(runtime, spec, 0, end, dest_path, app, transfer_id).await
+}
+
+/// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
+pub async fn download_to_path(
+    runtime: &MtprotoRuntime,
+    spec: &NativeFileSpec,
+    dest_path: &str,
+) -> Result<u64, String> {
+    download_to_path_tracked(runtime, spec, dest_path, None, None).await
 }
 
 /// Fetches up to `max_bytes` (capped at 8 MiB) from offset 0 straight into memory.
@@ -936,16 +1033,25 @@ pub async fn fetch_thumbnail_batch(
 
 /// Streams multiple Telegram files straight into a local STORE-mode ZIP32/ZIP64
 /// archive via `zip_writer::ZipSession` with zero JS chunk IPC traffic.
-pub async fn zip_download_entries(
+pub async fn zip_download_entries_tracked(
     runtime: &MtprotoRuntime,
     dest_zip_path: &str,
     entries: &[ZipEntrySpec],
+    app: Option<&AppHandle>,
+    transfer_id: Option<&str>,
 ) -> Result<u64, String> {
+    let (_guard, cancel_rx) = register_download_cancel(transfer_id);
     let dest = normalize_local_file_path(dest_zip_path)?;
     let mut zip = ZipSession::open(dest)?;
     let mut total_bytes = 0u64;
+    let grand_total: u64 = entries.iter().map(|e| e.file.plain_size).sum();
+    let mut last_emit = Instant::now();
 
     for entry in entries {
+        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            zip.abort();
+            return Err("Transfer cancelled.".to_string());
+        }
         let key = match decode_optional_key(entry.file.e2ee_key_b64.as_deref()) {
             Ok(k) => k,
             Err(e) => {
@@ -982,11 +1088,26 @@ pub async fn zip_download_entries(
                 key.as_ref(),
                 0,
                 entry.file.plain_size - 1,
-                None,
+                cancel_rx.as_ref(),
                 |chunk| {
                     let res = zip.write_chunk(&chunk);
                     if res.is_ok() {
                         total_bytes = total_bytes.saturating_add(chunk.len() as u64);
+                        if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
+                            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+                                || total_bytes >= grand_total
+                            {
+                                last_emit = Instant::now();
+                                let _ = app_handle.emit(
+                                    "mtproto-download-progress",
+                                    NativeDownloadProgress {
+                                        transfer_id: tid.to_string(),
+                                        bytes_received: total_bytes,
+                                        total_bytes: grand_total,
+                                    },
+                                );
+                            }
+                        }
                     }
                     async move { res }
                 },
@@ -1005,6 +1126,15 @@ pub async fn zip_download_entries(
 
     zip.finish()?;
     Ok(total_bytes)
+}
+
+#[allow(dead_code)]
+pub async fn zip_download_entries(
+    runtime: &MtprotoRuntime,
+    dest_zip_path: &str,
+    entries: &[ZipEntrySpec],
+) -> Result<u64, String> {
+    zip_download_entries_tracked(runtime, dest_zip_path, entries, None, None).await
 }
 
 #[cfg(test)]

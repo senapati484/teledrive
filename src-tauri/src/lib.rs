@@ -3056,6 +3056,8 @@ pub fn run() {
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_download_range_to_path,
             #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_download_cancel,
+            #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_download_prefix,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_fetch_thumbnails,
@@ -3091,6 +3093,10 @@ pub fn run() {
             mtproto::mtproto_create_channel,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_resolve_channel,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_resolve_username,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_clone_messages,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_get_messages,
             #[cfg(feature = "native-mtproto")]

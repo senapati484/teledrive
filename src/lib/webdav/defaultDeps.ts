@@ -127,6 +127,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
           isPremium: Boolean(useAuthStore.getState().isPremium),
           ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           sourceKey: args.checkpointKey,
+          maxFloodWaitSeconds: 30,
         });
         const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
         const firstSeg = orderedSegs[0];

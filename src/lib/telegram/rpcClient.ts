@@ -27,6 +27,7 @@ import {
   listChannelsNative,
   pinMessageNative,
   resolveChannelNative,
+  resolveUsernameNative,
   searchMessagesNative,
   sendTextMessageNative,
   type NativeChannelInfo,
@@ -199,6 +200,11 @@ async function resolveNativeRef(
         return { channelId: info.channelId, accessHash: info.accessHash };
       }
     }
+  }
+  if (!isNumeric && lower) {
+    const info = await resolveUsernameNative(creds, lower);
+    cacheNativeChannelRef(info);
+    return { channelId: info.channelId, accessHash: info.accessHash };
   }
   throw new Error(`Channel ${channelIdOrUsername} not found or inaccessible.`);
 }

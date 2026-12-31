@@ -305,6 +305,7 @@ async function executeSyncPass(): Promise<void> {
               }),
               isPremium: Boolean(useAuthStore.getState().isPremium),
               ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+              maxFloodWaitSeconds: 30,
             });
             const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
             message = { id: orderedSegs[0]?.messageId ?? 0 };

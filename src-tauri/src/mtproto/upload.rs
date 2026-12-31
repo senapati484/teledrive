@@ -67,6 +67,8 @@ pub struct NativeUploadRequest {
     pub source_key: Option<String>,
     /// Optional max concurrent part RPCs (`1..=4`, default `4`).
     pub concurrency: Option<usize>,
+    /// Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`.
+    pub max_flood_wait_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,7 +201,7 @@ fn build_segment_file_name(base_name: &str, seg_index: u32, total_segments: u32)
     format!("{base_name}.part{:03}", seg_index + 1)
 }
 
-fn build_segment_caption(
+pub(crate) fn build_segment_caption(
     fallback_caption: &str,
     folder_path: &str,
     file_name: &str,
@@ -312,6 +314,7 @@ async fn upload_part_with_retry(
     runtime: &MtprotoRuntime,
     cooldown: &CooldownGate,
     cancel_rx: &watch::Receiver<bool>,
+    max_flood_wait: Duration,
     is_big: bool,
     file_id: i64,
     part_index: i32,
@@ -321,7 +324,7 @@ async fn upload_part_with_retry(
     let mut hit_throttle = false;
     for attempt in 0..MAX_PART_RETRIES {
         cooldown
-            .wait_abortable(Some(MAX_FLOOD_WAIT_FOR_RETRY), Some(cancel_rx))
+            .wait_abortable(Some(max_flood_wait), Some(cancel_rx))
             .await?;
         if *cancel_rx.borrow() {
             return Err("Upload cancelled.".to_string());
@@ -360,8 +363,15 @@ async fn upload_part_with_retry(
             Err(err) => {
                 let msg = err.to_string();
                 if let Some(secs) = parse_flood_wait_error(&err).or_else(|| parse_flood_wait_message(&msg)) {
+                    let clamped = clamp_flood_wait(secs);
                     hit_throttle = true;
-                    cooldown.record_flood_wait(clamp_flood_wait(secs));
+                    cooldown.record_flood_wait(clamped);
+                    if clamped > max_flood_wait.as_secs() {
+                        return Err(format!(
+                            "FLOOD_WAIT_ABORT: Telegram requested a {clamped}s cooldown (exceeds {}s cap)",
+                            max_flood_wait.as_secs()
+                        ));
+                    }
                     if attempt + 1 >= MAX_PART_RETRIES {
                         return Err(format!("FLOOD_WAIT_{secs} exhausted retries on part {part_index}."));
                     }
@@ -413,6 +423,10 @@ pub async fn upload_file_native(
         .concurrency
         .unwrap_or(DEFAULT_BIG_PART_CONCURRENCY)
         .clamp(1, DEFAULT_BIG_PART_CONCURRENCY);
+    let max_flood_wait = req
+        .max_flood_wait_seconds
+        .map(|s| Duration::from_secs(s.clamp(1, MAX_FLOOD_WAIT_FOR_RETRY.as_secs())))
+        .unwrap_or(MAX_FLOOD_WAIT_FOR_RETRY);
 
     let (cancel_tx, cancel_rx) = watch::channel(false);
     {
@@ -681,6 +695,7 @@ pub async fn upload_file_native(
                     &rt_clone,
                     &cd_clone,
                     &cancel_clone,
+                    max_flood_wait,
                     is_big,
                     file_id,
                     part_idx,

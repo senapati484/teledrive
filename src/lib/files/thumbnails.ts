@@ -942,42 +942,58 @@ export function requestFileThumbnails(
               }
               continue;
             }
-            for (const file of channelFiles) {
-              const key = thumbCacheKey(file.channelId, file.messageId);
-              if (cancelled) {
-                if (!activeThumbKeys.has(key)) inflightThumbKeys.delete(key);
-                continue;
-              }
-              const canProceed = await yieldIfMtprotoBusy(() => cancelled);
-              if (!canProceed) {
-                inflightThumbKeys.delete(key);
-                continue;
-              }
-              activeThumbKeys.add(key);
-              try {
-                const path = await generateThumbnailToCacheNative(
-                  creds,
-                  ref,
-                  file.messageId,
-                  file.name,
-                  thumbnailCacheFilename(file.channelId, file.messageId),
-                  THUMB_MAX_DIMENSION
-                );
-                if (path) {
-                  const url = convertFileSrc(path);
-                  setThumbCacheEntry(key, url);
-                  failedThumbRetryAt.delete(key);
-                  notifyThumbnailResolved(file.channelId, file.messageId, url);
-                  if (!cancelled) onResolved(file.id, url);
-                } else {
-                  markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
+            let cursor = 0;
+            const workers = Array.from(
+              { length: Math.min(3, channelFiles.length) },
+              async () => {
+                while (!cancelled) {
+                  const idx = cursor++;
+                  if (idx >= channelFiles.length) break;
+                  const file = channelFiles[idx];
+                  const key = thumbCacheKey(file.channelId, file.messageId);
+                  if (cancelled) {
+                    if (!activeThumbKeys.has(key)) inflightThumbKeys.delete(key);
+                    break;
+                  }
+                  const canProceed = await yieldIfMtprotoBusy(() => cancelled);
+                  if (!canProceed) {
+                    inflightThumbKeys.delete(key);
+                    continue;
+                  }
+                  activeThumbKeys.add(key);
+                  try {
+                    const path = await generateThumbnailToCacheNative(
+                      creds,
+                      ref,
+                      file.messageId,
+                      file.name,
+                      thumbnailCacheFilename(file.channelId, file.messageId),
+                      THUMB_MAX_DIMENSION
+                    );
+                    if (path) {
+                      const url = convertFileSrc(path);
+                      setThumbCacheEntry(key, url);
+                      failedThumbRetryAt.delete(key);
+                      notifyThumbnailResolved(file.channelId, file.messageId, url);
+                      if (!cancelled) onResolved(file.id, url);
+                    } else {
+                      markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
+                    }
+                  } catch (err) {
+                    warnThumbOnce(`native rust thumb failed for ${file.name}`, err);
+                    markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
+                  } finally {
+                    activeThumbKeys.delete(key);
+                    inflightThumbKeys.delete(key);
+                  }
                 }
-              } catch (err) {
-                warnThumbOnce(`native rust thumb failed for ${file.name}`, err);
-                markThumbRetryBackoff(key, TRANSIENT_RETRY_BACKOFF_MS);
-              } finally {
-                activeThumbKeys.delete(key);
-                inflightThumbKeys.delete(key);
+              }
+            );
+            await Promise.all(workers);
+            if (cancelled) {
+              for (let idx = cursor; idx < channelFiles.length; idx++) {
+                const f = channelFiles[idx];
+                inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
               }
             }
           }

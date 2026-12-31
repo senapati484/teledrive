@@ -1,10 +1,12 @@
 import { getActiveNativeCredentials } from "./sessionState";
 import {
+  cancelNativeDownload,
   downloadFileNative,
   downloadPrefixNative,
   downloadRangeNative,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
+  listenNativeDownloadProgress,
   type NativeChannelRef,
   type NativeCredentials,
 } from "./nativeBackend";
@@ -560,6 +562,44 @@ export async function downloadFileFromTelegram(
           messageId,
         });
         onProgress?.(5);
+        let cancelled = false;
+        let lastTickAt = Date.now();
+        let lastTickBytes = 0;
+        registerExternalTransferControl(id, {
+          cancel: () => {
+            cancelled = true;
+            void cancelNativeDownload(id).catch(() => {});
+            unregisterExternalTransferControl(id);
+            useTransferStore.getState().updateDownload(id, {
+              status: "cancelled",
+              speed: undefined,
+              eta: undefined,
+            });
+          },
+        });
+        const unlisten = await listenNativeDownloadProgress((p) => {
+          if (p.transferId !== id || cancelled) return;
+          const now = Date.now();
+          const dt = (now - lastTickAt) / 1000;
+          const denom = p.totalBytes > 0 ? p.totalBytes : expectedSize;
+          const pct = denom > 0 ? Math.min(99, Math.round((p.bytesReceived / denom) * 100)) : 5;
+          const speed = dt >= 0.25 ? (p.bytesReceived - lastTickBytes) / dt : undefined;
+          if (dt >= 0.25) {
+            lastTickAt = now;
+            lastTickBytes = p.bytesReceived;
+          }
+          const eta =
+            speed && speed > 0 && denom > p.bytesReceived
+              ? Math.round((denom - p.bytesReceived) / speed)
+              : undefined;
+          onProgress?.(pct);
+          useTransferStore.getState().updateDownload(id, {
+            progress: pct,
+            receivedBytes: p.bytesReceived,
+            ...(speed !== undefined ? { speed } : {}),
+            ...(eta !== undefined ? { eta } : {}),
+          });
+        });
         try {
           const bytes = await downloadFileNative(
             nativeCtx.creds,
@@ -569,8 +609,10 @@ export async function downloadFileFromTelegram(
               plainSize: expectedSize,
               ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
             },
-            targetPath
+            targetPath,
+            id
           );
+          if (cancelled) return;
           onProgress?.(100);
           useTransferStore.getState().updateDownload(id, {
             status: "done",
@@ -582,6 +624,7 @@ export async function downloadFileFromTelegram(
           toast.success(i18n.t("messages:download.success", { defaultValue: `Saved "${fileName}"` }));
           return;
         } catch (err: any) {
+          if (cancelled) return;
           useTransferStore.getState().updateDownload(id, {
             status: "error",
             error: err?.message || String(err),
@@ -589,6 +632,9 @@ export async function downloadFileFromTelegram(
             eta: undefined,
           });
           throw err;
+        } finally {
+          unregisterExternalTransferControl(id);
+          unlisten();
         }
       }
     }
@@ -813,6 +859,19 @@ export async function streamFileToLocalPath(
           ? expectedSize
           : options?.plainSize ?? options?.enc?.plainSize ?? 0;
       const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
+      const transferId = `stream:${Date.now()}:${messageId}`;
+      const onAbort = () => {
+        void cancelNativeDownload(transferId).catch(() => {});
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const unlisten = onProgress
+        ? await listenNativeDownloadProgress((p) => {
+            if (p.transferId !== transferId) return;
+            if (p.totalBytes > 0) {
+              onProgress(Math.min(99, Math.round((p.bytesReceived / p.totalBytes) * 100)));
+            }
+          })
+        : null;
       try {
         const bytes = await downloadFileNative(
           nativeCtx.creds,
@@ -822,7 +881,8 @@ export async function streamFileToLocalPath(
             plainSize: nativePlainSize,
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
-          targetPath
+          targetPath,
+          transferId
         );
         onProgress?.(100);
         return bytes;
@@ -831,6 +891,9 @@ export async function streamFileToLocalPath(
           throw err;
         }
         logger.warn("[downloader] native Rust download failed, falling back to GramJS:", err);
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+        unlisten?.();
       }
     }
   }
@@ -967,18 +1030,28 @@ export async function streamTeleFileRangeToLocalPath(
         file.segments && file.segments.length > 0
           ? file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
           : [Number(file.messageId)];
-      return downloadRangeNative(
-        nativeCtx.creds,
-        {
-          channel: nativeCtx.channel,
-          messageIds: msgIds,
-          plainSize: totalSize,
-          ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
-        },
-        start,
-        end,
-        targetPath
-      );
+      const transferId = `range:${Date.now()}:${file.messageId}`;
+      const onAbort = () => {
+        void cancelNativeDownload(transferId).catch(() => {});
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        return await downloadRangeNative(
+          nativeCtx.creds,
+          {
+            channel: nativeCtx.channel,
+            messageIds: msgIds,
+            plainSize: totalSize,
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+          },
+          start,
+          end,
+          targetPath,
+          transferId
+        );
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
     }
   }
   const needed = end - start + 1;
