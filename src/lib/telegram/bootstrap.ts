@@ -1,6 +1,6 @@
-import { getClient } from "./client";
 import { logger } from "@/lib/logger";
 import { ensureStorageChannel } from "./channelManager";
+import { rpcGetHistory, rpcGetMessages } from "./rpcClient";
 import {
   loadIndexOutcome,
   saveIndex,
@@ -50,16 +50,15 @@ import i18n from "@/i18n";
 const GET_MESSAGES_ID_BATCH = 100;
 
 async function fetchLiveMessageIds(
-  client: ReturnType<typeof getClient>,
   channelId: string,
   ids: number[],
 ): Promise<Set<number>> {
   const live = new Set<number>();
   for (let i = 0; i < ids.length; i += GET_MESSAGES_ID_BATCH) {
     const batch = ids.slice(i, i + GET_MESSAGES_ID_BATCH);
-    const messages = await client.getMessages(channelId, { ids: batch });
+    const messages = await rpcGetMessages(channelId, batch);
     for (const message of messages ?? []) {
-      const id = Number((message as { id?: unknown })?.id);
+      const id = Number(message?.id);
       if (Number.isFinite(id) && id > 0) live.add(id);
     }
   }
@@ -139,7 +138,6 @@ async function bootstrapTeleDriveInner(
   phone: string
 ): Promise<string> {
   onStatusChange?.(i18n.t("messages:bootstrap.status.connecting"));
-  const client = getClient();
 
   onStatusChange?.(i18n.t("messages:bootstrap.status.verifyingChannel"));
   const channelId = await ensureStorageChannel(phone);
@@ -357,17 +355,17 @@ async function bootstrapTeleDriveInner(
     let recentMessages: any[] = [];
     try {
       recentMessages = await withTimeout(
-        client.getMessages(channelId, { limit: 400 }),
+        rpcGetHistory(channelId, { limit: 400 }),
         12000,
-        "client.getMessages(orphan scan)"
+        "rpcGetHistory(orphan scan)"
       );
     } catch (fetchErr: any) {
       logger.warn("[bootstrap] Standard orphan scan timed out, attempting fast fallback:", fetchErr);
       try {
         recentMessages = await withTimeout(
-          client.getMessages(channelId, { limit: 150 }),
+          rpcGetHistory(channelId, { limit: 150 }),
           5000,
-          "client.getMessages(orphan fallback)"
+          "rpcGetHistory(orphan fallback)"
         );
       } catch {
         recentMessages = [];
@@ -534,7 +532,7 @@ async function bootstrapTeleDriveInner(
     // scan re-add an old id that the manifest already replaced.
     try {
       const manifest = await ensureManifest(channelId, (ids) =>
-        fetchLiveMessageIds(client, channelId, ids),
+        fetchLiveMessageIds(channelId, ids),
       );
       const current = useFileStore.getState().files;
       const reconciled = filterSupersededBackupFiles(manifest, current);
@@ -684,7 +682,7 @@ async function mergeBackupManifestSync(
   let manifest;
   try {
     manifest = await ensureManifest(channelId, (ids) =>
-      fetchLiveMessageIds(getClient(), channelId, ids),
+      fetchLiveMessageIds(channelId, ids),
     );
   } catch (err) {
     logger.warn("[bootstrap] manifest load threw; skipping merge:", err);

@@ -480,6 +480,7 @@ export async function disconnectClient(): Promise<void> {
   activeSessionString = null;
   activeRoute = null;
   activeRouteSignature = null;
+  nativeOverrideCredentials = null;
   if (client) {
     await destroyGramJsClient(client);
   }
@@ -496,6 +497,7 @@ export function resetClient(): void {
   activeSessionString = null;
   activeRoute = null;
   activeRouteSignature = null;
+  nativeOverrideCredentials = null;
   sessionPreferredRoute = undefined;
   if (client) {
     void destroyGramJsClient(client);

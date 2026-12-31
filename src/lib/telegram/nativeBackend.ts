@@ -12,6 +12,7 @@ import type { ProxySettings } from "./proxy";
 export type MtprotoBackendMode = "gramjs" | "rust";
 
 const BACKEND_STORAGE_KEY = "teledrive_mtproto_backend";
+const PURE_RUST_BOOT_KEY = "teledrive_mtproto_engine";
 
 /**
  * Guardrail for Phase 2 M4: GramJS (`telegram@2.26.22`) speaks Telegram TL
@@ -19,9 +20,32 @@ const BACKEND_STORAGE_KEY = "teledrive_mtproto_backend";
  * / Constructor ID 1979759059). Telegram binds the negotiated TL Layer per
  * `auth_key`, so running both engines concurrently on the same session upgrades
  * the `auth_key` to Layer 233 and breaks GramJS RPCs that return a `Message`
- * (index saves, `getMessages` thumbnails). Re-enable only once GramJS is removed in M4.
+ * (index saves, `getMessages` thumbnails). Hybrid mode stays disabled; opt into
+ * full-session pure-Rust boot via `setPureRustBootEnabled(true)` instead.
  */
 export const HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH = true;
+
+export function isPureRustBootEnabled(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    return localStorage.getItem(PURE_RUST_BOOT_KEY) === "pure-rust";
+  } catch {
+    return false;
+  }
+}
+
+export function setPureRustBootEnabled(enabled: boolean): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (enabled) {
+      localStorage.setItem(PURE_RUST_BOOT_KEY, "pure-rust");
+    } else {
+      localStorage.removeItem(PURE_RUST_BOOT_KEY);
+    }
+  } catch {
+    /* ignore quota / privacy errors */
+  }
+}
 
 export function getMtprotoBackendMode(): MtprotoBackendMode {
   if (typeof localStorage === "undefined") return "gramjs";
@@ -30,7 +54,7 @@ export function getMtprotoBackendMode(): MtprotoBackendMode {
       if (localStorage.getItem(BACKEND_STORAGE_KEY) === "rust") {
         localStorage.removeItem(BACKEND_STORAGE_KEY);
       }
-      return "gramjs";
+      return isPureRustBootEnabled() ? "rust" : "gramjs";
     }
     return localStorage.getItem(BACKEND_STORAGE_KEY) === "rust" ? "rust" : "gramjs";
   } catch {

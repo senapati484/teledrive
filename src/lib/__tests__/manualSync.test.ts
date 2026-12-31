@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../telegram/client", () => ({
+  getActiveNativeCredentials: () => null,
   getClient: () => {
     if (!h.clientPresent) throw new Error("TelegramClient not initialized");
     return { connected: h.clientConnected };

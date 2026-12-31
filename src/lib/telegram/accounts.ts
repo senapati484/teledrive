@@ -11,7 +11,20 @@ import {
   VAULT_KEY_SESSION,
 } from "@/lib/secure/vault";
 import { DEFAULT_API_HASH, DEFAULT_API_ID } from "@/lib/telegram/config";
-import { disconnectClient, getClient, initClient } from "@/lib/telegram/client";
+import {
+  clearNativeSessionCredentials,
+  disconnectClient,
+  getActiveNativeCredentials,
+  getClient,
+  initClient,
+  setNativeSessionCredentials,
+} from "@/lib/telegram/client";
+import {
+  isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
+  runNativeSmokeTest,
+} from "@/lib/telegram/nativeBackend";
+import { DEFAULT_PROXY_SETTINGS, getProxySettings } from "@/lib/telegram/proxy";
 import {
   getStorageChannelId,
   setCustomStorageChannel,
@@ -308,24 +321,48 @@ async function resolveApiCredentials(
   return { apiId, apiHash };
 }
 
+async function loadAccountProxySettings() {
+  return getProxySettings().catch(() => ({
+    ...DEFAULT_PROXY_SETTINGS,
+    enabled: false,
+    proxyType: "direct" as const,
+  }));
+}
+
 /**
- * Queries `client.getMe()` best-effort and saves refreshed displayName, username,
- * userId, and isPremium into both the saved accounts store and useAuthStore.
+ * Queries the active account profile (`client.getMe()` on GramJS or the native
+ * Rust smoke test in pure-Rust mode) best-effort and saves refreshed metadata
+ * into both the saved accounts store and useAuthStore.
  */
 export async function syncActiveAccountProfile(
   phoneHint?: string | null,
 ): Promise<SavedTelegramAccount | null> {
   try {
-    const client = getClient() as any;
-    if (!client?.connected || typeof client.getMe !== "function") return null;
-    const me = await client.getMe();
-    const profile = extractAccountProfile(
-      me,
-      phoneHint ?? useAuthStore.getState().phoneNumber ?? "",
-    );
     const auth = useAuthStore.getState();
     const session = auth.sessionString;
     if (!session) return null;
+
+    let profile: ReturnType<typeof extractAccountProfile>;
+    if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+      const creds = getActiveNativeCredentials();
+      if (!creds) return null;
+      const smoke = await runNativeSmokeTest(creds);
+      if (!smoke.ok) return null;
+      profile = {
+        phone: (phoneHint ?? auth.phoneNumber ?? "").trim(),
+        username: smoke.username ?? undefined,
+        userId: String(smoke.userId),
+        isPremium: smoke.isPremium,
+      };
+    } else {
+      const client = getClient() as any;
+      if (!client?.connected || typeof client.getMe !== "function") return null;
+      const me = await client.getMe();
+      profile = extractAccountProfile(
+        me,
+        phoneHint ?? auth.phoneNumber ?? "",
+      );
+    }
 
     useAuthStore.getState().setAccountProfile({
       accountId: canonicalAccountId(profile.phone, profile.userId, auth.activeAccountId),
@@ -393,12 +430,7 @@ export async function switchToAccount(
   try {
     const { apiId, apiHash } = await resolveApiCredentials(target);
     useAuthStore.getState().setCredentials(apiId, apiHash);
-    await initClient(apiId, apiHash, target.session, true);
-    const client = getClient();
-    const isAuthorized = await client.isUserAuthorized();
-    if (!isAuthorized) {
-      throw new Error("Account session has expired. Please sign in again.");
-    }
+    const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
 
     let resolvedProfile: ReturnType<typeof extractAccountProfile> = {
       phone: target.phone,
@@ -407,11 +439,42 @@ export async function switchToAccount(
       userId: target.userId,
       isPremium: Boolean(target.isPremium),
     };
-    try {
-      const me = await (client as any).getMe();
-      resolvedProfile = extractAccountProfile(me, target.phone);
-    } catch {
-      // Keep stored profile if offline/transient
+
+    if (usePureRust) {
+      const proxySettings = await loadAccountProxySettings();
+      const smoke = await runNativeSmokeTest({
+        apiId,
+        sessionString: target.session,
+        proxySettings,
+      });
+      if (!smoke.ok) {
+        throw new Error("Account session has expired. Please sign in again.");
+      }
+      setNativeSessionCredentials({
+        apiId,
+        sessionString: target.session,
+        proxySettings,
+      });
+      resolvedProfile = {
+        ...resolvedProfile,
+        username: smoke.username ?? resolvedProfile.username,
+        userId: String(smoke.userId),
+        isPremium: smoke.isPremium,
+      };
+    } else {
+      clearNativeSessionCredentials();
+      await initClient(apiId, apiHash, target.session, true);
+      const client = getClient();
+      const isAuthorized = await client.isUserAuthorized();
+      if (!isAuthorized) {
+        throw new Error("Account session has expired. Please sign in again.");
+      }
+      try {
+        const me = await (client as any).getMe();
+        resolvedProfile = extractAccountProfile(me, target.phone);
+      } catch {
+        // Keep stored profile if offline/transient
+      }
     }
 
     const activePhone = resolvedProfile.phone || target.phone;
@@ -460,7 +523,17 @@ export async function switchToAccount(
       if (rollback) {
         try {
           const { apiId, apiHash } = await resolveApiCredentials(rollback);
-          await initClient(apiId, apiHash, rollback.session, true);
+          if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+            const proxySettings = await loadAccountProxySettings();
+            setNativeSessionCredentials({
+              apiId,
+              sessionString: rollback.session,
+              proxySettings,
+            });
+          } else {
+            clearNativeSessionCredentials();
+            await initClient(apiId, apiHash, rollback.session, true);
+          }
           useAuthStore.getState().setCredentials(apiId, apiHash);
           useAuthStore.getState().setSession(rollback.session, rollback.phone, {
             accountId: rollback.id,
@@ -608,6 +681,41 @@ export async function signOutAccount(
 export async function reconnectActiveAccountIfNeeded(): Promise<void> {
   const auth = useAuthStore.getState();
   if (!auth.isAuthenticated || !auth.sessionString) return;
+
+  const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
+  if (usePureRust) {
+    const existing = getActiveNativeCredentials();
+    if (existing?.sessionString === auth.sessionString) {
+      try {
+        const smoke = await runNativeSmokeTest(existing);
+        if (smoke.ok) return;
+      } catch {
+        // reconnect below
+      }
+    }
+    const { apiId, apiHash } = await resolveApiCredentials({
+      apiId: auth.apiId ?? undefined,
+      apiHash: auth.apiHash ?? undefined,
+    });
+    const proxySettings = await loadAccountProxySettings();
+    const smoke = await runNativeSmokeTest({
+      apiId,
+      sessionString: auth.sessionString,
+      proxySettings,
+    });
+    if (!smoke.ok) return;
+    setNativeSessionCredentials({
+      apiId,
+      sessionString: auth.sessionString,
+      proxySettings,
+    });
+    useAuthStore.getState().setCredentials(apiId, apiHash);
+    if (auth.phoneNumber) {
+      await bootstrapTeleDrive(undefined, auth.phoneNumber).catch(() => {});
+    }
+    return;
+  }
+
   try {
     const client = getClient();
     if (client?.connected && (await client.isUserAuthorized())) {
@@ -621,6 +729,7 @@ export async function reconnectActiveAccountIfNeeded(): Promise<void> {
     apiId: auth.apiId ?? undefined,
     apiHash: auth.apiHash ?? undefined,
   });
+  clearNativeSessionCredentials();
   await initClient(apiId, apiHash, auth.sessionString, true);
   if (auth.phoneNumber) {
     await bootstrapTeleDrive(undefined, auth.phoneNumber).catch(() => {});

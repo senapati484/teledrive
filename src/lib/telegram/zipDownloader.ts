@@ -15,7 +15,6 @@ import { concatChunks, downloadEta, downloadPercent, downloadSpeed } from "../tr
 import { normalizeFolderPath } from "../utils";
 import type { TeleFile } from "../types";
 import { getActiveNativeCredentials, getClient } from "./client";
-import { canonicalChannelId } from "./peerId";
 import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
@@ -23,6 +22,7 @@ import {
   type NativeChannelRef,
   type NativeZipEntrySpec,
 } from "./nativeBackend";
+import { resolveNativeChannelRef } from "./rpcClient";
 import {
   getWriteBatchBytes,
   iterateTelegramPlainChunks,
@@ -285,24 +285,21 @@ export async function downloadSelectionAsZip(
     const creds = getActiveNativeCredentials();
     if (creds) {
       try {
-        const client = getClient();
         const channelCache = new Map<string, NativeChannelRef>();
         const nativeEntries: NativeZipEntrySpec[] = [];
         let allResolved = true;
         for (const entry of entries) {
           let ch = channelCache.get(entry.file.channelId);
           if (!ch) {
-            const peer: any = await client
-              .getInputEntity(canonicalChannelId(entry.file.channelId))
-              .catch(() => null);
-            if (peer?.channelId == null || peer?.accessHash == null) {
+            const resolved = await resolveNativeChannelRef(
+              creds,
+              entry.file.channelId
+            ).catch(() => null);
+            if (!resolved) {
               allResolved = false;
               break;
             }
-            ch = {
-              channelId: peer.channelId.toString(),
-              accessHash: peer.accessHash.toString(),
-            };
+            ch = resolved;
             channelCache.set(entry.file.channelId, ch);
           }
           const msgIds =

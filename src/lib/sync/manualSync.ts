@@ -13,8 +13,13 @@ import {
   ensureStorageChannel,
   getStorageChannelId,
 } from "../telegram/channelManager";
-import { ensureConnected, getClient } from "../telegram/client";
+import {
+  ensureConnected,
+  getActiveNativeCredentials,
+  getClient,
+} from "../telegram/client";
 import { isIndexReady } from "../telegram/indexReadiness";
+import { isPureRustBootEnabled } from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
 import { restoreSession } from "../telegram/restoreSession";
 import { hasPendingUploadIndexSave } from "../upload/uploadManager";
@@ -101,6 +106,10 @@ function getBusyReason(
 }
 
 async function ensureTelegramReady(): Promise<void> {
+  if (isPureRustBootEnabled() && getActiveNativeCredentials()) {
+    return;
+  }
+
   let hasClient = false;
   try {
     getClient();
@@ -115,6 +124,9 @@ async function ensureTelegramReady(): Promise<void> {
       throw new Error(
         "Unable to connect to Telegram. Check your internet connection or proxy settings and try again.",
       );
+    }
+    if (isPureRustBootEnabled() && getActiveNativeCredentials()) {
+      return;
     }
   }
 

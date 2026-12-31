@@ -1,4 +1,15 @@
-import { initClient, getClient } from "./client";
+import {
+  clearNativeSessionCredentials,
+  initClient,
+  getClient,
+  setNativeSessionCredentials,
+} from "./client";
+import {
+  isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
+  runNativeSmokeTest,
+} from "./nativeBackend";
+import { DEFAULT_PROXY_SETTINGS, getProxySettings } from "./proxy";
 import { logger } from "@/lib/logger";
 import { useAuthStore } from "../../stores/authStore";
 import {
@@ -96,7 +107,39 @@ export async function restoreSession(): Promise<boolean> {
     // Set credentials in Zustand store
     useAuthStore.getState().setCredentials(apiId, apiHash);
 
-    // ── 3. Re-initialise the Telegram client and verify the session ───────────
+    // ── 3. Re-initialise the Telegram engine and verify the session ───────────
+    if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+      const proxySettings = await getProxySettings().catch(() => ({
+        ...DEFAULT_PROXY_SETTINGS,
+        enabled: false,
+        proxyType: "direct" as const,
+      }));
+      const smoke = await runNativeSmokeTest({
+        apiId,
+        sessionString,
+        proxySettings,
+      });
+      if (!smoke.ok) {
+        throw new Error("AUTH_KEY_UNREGISTERED");
+      }
+      setNativeSessionCredentials({ apiId, sessionString, proxySettings });
+      const id = canonicalAccountId(phoneNumber, String(smoke.userId), activeAccountId);
+      useAuthStore.getState().setSession(sessionString, phoneNumber, { accountId: id });
+      await saveAccountRecord({
+        id,
+        phone: phoneNumber,
+        session: sessionString,
+        username: smoke.username ?? undefined,
+        userId: String(smoke.userId),
+        isPremium: smoke.isPremium,
+        apiId,
+        apiHash,
+      }).catch(() => {});
+      await logVaultState(`RESTORE_SUCCESS_NATIVE_RUST: dc=${smoke.dcId} route=${smoke.route}`);
+      return true;
+    }
+
+    clearNativeSessionCredentials();
     await initClient(apiId, apiHash, sessionString);
     const client = getClient();
 
