@@ -25,8 +25,13 @@
  * don't share state.
  */
 
-import { Api } from "telegram";
-import { getClient } from "../telegram/client";
+import {
+  rpcDeleteMessages,
+  rpcEditTextMessage,
+  rpcGetMessages,
+  rpcPinMessage,
+  rpcSendTextMessage,
+} from "../telegram/rpcClient";
 import { canonicalChannelId } from "../telegram/peerId";
 import { withTimeout, discoverIndex } from "./metadataStore";
 import {
@@ -501,9 +506,7 @@ class ChannelQueue {
     const id = this.known.ids[0];
     if (!id || id <= 0) return false;
     try {
-      const client = getClient();
-      const peer = await resolvePeerWithTimeout(client, this.channelId);
-      const ok = await this.pinChunk(client, peer, id);
+      const ok = await this.pinChunk(null, null, id);
       if (ok && this.known && this.known.ids[0] === id) {
         this.known.chunk0Pinned = true;
       }
@@ -944,11 +947,11 @@ class ChannelQueue {
   }
 
   private async hasRemoteChangedSinceKnown(
-    client: any,
-    peer: any,
+    _client: any,
+    _peer: any,
     cache: KnownIndex
   ): Promise<boolean> {
-    if (typeof client?.getMessages !== "function" || cache.ids.length === 0) {
+    if (cache.ids.length === 0) {
       return false;
     }
     const byId = new Map<number, any>();
@@ -956,7 +959,7 @@ class ChannelQueue {
       for (let i = 0; i < cache.ids.length; i += REVISION_CHECK_BATCH) {
         const batch = cache.ids.slice(i, i + REVISION_CHECK_BATCH);
         const messages = await withTimeout<any[]>(
-          client.getMessages(peer, { ids: batch }),
+          rpcGetMessages(this.channelId, batch),
           5000,
           "indexQueue.checkRevision"
         );
@@ -999,7 +1002,7 @@ class ChannelQueue {
     localCompacted: TeleFile[]
   ): Promise<TeleFile[] | null> {
     const cache = this.known;
-    if (!cache || typeof client?.getMessages !== "function") return localCompacted;
+    if (!cache) return localCompacted;
     const diverged = await this.hasRemoteChangedSinceKnown(client, peer, cache);
     if (!diverged) return localCompacted;
 
@@ -1054,8 +1057,8 @@ class ChannelQueue {
     state: TeleFile[],
     allowDiscover = true
   ): Promise<void> {
-    const client = getClient();
-    const peer = await resolvePeerWithTimeout(client, this.channelId);
+    const client: any = null;
+    const peer: any = null;
 
     if (!this.known && allowDiscover) {
       const result = await discoverIndex(this.channelId).catch(() => null);
@@ -1495,16 +1498,15 @@ class ChannelQueue {
 
   /** Fire-and-forget delete of messages no longer part of the live epoch. */
   private deleteUnreferenced(
-    client: any,
-    peer: any,
+    _client: any,
+    _peer: any,
     oldIds: number[],
     newIds: number[]
   ): void {
     const keep = new Set(newIds);
     const toDelete = oldIds.filter((id) => !keep.has(id));
     if (toDelete.length === 0) return;
-    client
-      .deleteMessages(peer, toDelete, { revoke: true })
+    rpcDeleteMessages(this.channelId, toDelete)
       .then(() =>
         this.log(`INDEX_DELETE_OLD_OK count=${toDelete.length}`)
       )
@@ -1514,8 +1516,8 @@ class ChannelQueue {
   }
 
   private async pinChunk(
-    client: any,
-    peer: any,
+    _client: any,
+    _peer: any,
     id: number,
     oldPinId?: number
   ): Promise<boolean> {
@@ -1524,14 +1526,7 @@ class ChannelQueue {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         await withTimeout(
-          client.invoke(
-            new Api.messages.UpdatePinnedMessage({
-              peer,
-              id,
-              unpin: false,
-              silent: true,
-            })
-          ),
+          rpcPinMessage(this.channelId, id, { unpin: false }),
           8_000,
           "UpdatePinnedMessage(pin)"
         );
@@ -1548,14 +1543,7 @@ class ChannelQueue {
     if (pinned && oldPinId && oldPinId > 0 && oldPinId !== id) {
       try {
         await withTimeout(
-          client.invoke(
-            new Api.messages.UpdatePinnedMessage({
-              peer,
-              id: oldPinId,
-              unpin: true,
-              silent: true,
-            })
-          ),
+          rpcPinMessage(this.channelId, oldPinId, { unpin: true }),
           8_000,
           "UpdatePinnedMessage(unpin)"
         );
@@ -1587,8 +1575,8 @@ class ChannelQueue {
   }
 
   private async editChunk(
-    client: any,
-    peer: any,
+    _client: any,
+    _peer: any,
     id: number,
     text: string,
     label: string
@@ -1597,7 +1585,7 @@ class ChannelQueue {
       await this.rpc(
         () =>
           withTimeout(
-            client.editMessage(peer, { message: id, text, parseMode: false } as any),
+            rpcEditTextMessage(this.channelId, id, text),
             EDIT_TIMEOUT_MS,
             `editMessage(${label})`
           ),
@@ -1610,21 +1598,21 @@ class ChannelQueue {
   }
 
   private async sendChunk(
-    client: any,
-    peer: any,
+    _client: any,
+    _peer: any,
     text: string,
     label: string
   ): Promise<number> {
     const result = await this.rpc(
       () =>
         withTimeout(
-          client.sendMessage(peer, { message: text, parseMode: false } as any),
+          rpcSendTextMessage(this.channelId, text, { silent: false }),
           EDIT_TIMEOUT_MS,
           `sendMessage(${label})`
         ),
       label
     );
-    return Number((result as any).id);
+    return Number(result.id);
   }
 
   private async log(state: string): Promise<void> {
@@ -1673,19 +1661,6 @@ function chunkPayload(
     ...(chunkIndex === 0 && e2ee ? { e2ee } : {}),
     files,
   };
-}
-
-async function resolvePeerWithTimeout(client: any, channelId: string): Promise<any> {
-  const id = canonicalChannelId(channelId);
-  try {
-    return await client.getInputEntity(id);
-  } catch {
-    return await withTimeout(
-      client.getEntity(id),
-      5000,
-      "client.getEntity"
-    );
-  }
 }
 
 const queues: Map<string, ChannelQueue> = new Map();

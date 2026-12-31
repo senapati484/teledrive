@@ -7,12 +7,14 @@
  * Telegram message still exists before persisting a fresh v2 generation.
  */
 
-import { Api } from "telegram";
 import { logger } from "@/lib/logger";
-import { getClient } from "../telegram/client";
+import {
+  rpcGetHistory,
+  rpcGetMessages,
+  rpcSearchMessages,
+} from "../telegram/rpcClient";
 import {
   reconstructMissingFolders,
-  resolveChannelInputPeer,
   withTimeout,
 } from "./metadataStore";
 import {
@@ -154,8 +156,7 @@ async function withRecoveryRetry<T>(
 }
 
 async function fetchMessagesByIds(
-  client: any,
-  peer: any,
+  channelId: string,
   ids: number[],
   signal?: AbortSignal
 ): Promise<Map<number, any>> {
@@ -164,7 +165,7 @@ async function fetchMessagesByIds(
     if (signal?.aborted) return found;
     const batch = ids.slice(i, i + PAGE_SIZE);
     const messages = await withRecoveryRetry(
-      () => client.getMessages(peer, { ids: batch }),
+      () => rpcGetMessages(channelId, batch),
       "recovery.getMessages(ids)",
       signal,
       4
@@ -183,8 +184,7 @@ async function fetchMessagesByIds(
  * archives remain recoverable even when index snapshots are missing.
  */
 async function scanChannelFileMessages(
-  client: any,
-  peer: any,
+  channelId: string,
   rawMediaParts: Map<number, ParsedChannelMediaPart>,
   signal: AbortSignal | undefined
 ): Promise<{ scanned: number; truncated: boolean; cancelled: boolean }> {
@@ -207,8 +207,8 @@ async function scanChannelFileMessages(
     try {
       page = await withRecoveryRetry(
         () =>
-          client.getMessages(peer, {
-            filter: new Api.InputMessagesFilterDocument(),
+          rpcSearchMessages(channelId, {
+            filter: "document",
             limit: PAGE_SIZE,
             ...(offsetId > 0 ? { offsetId } : {}),
           }),
@@ -272,8 +272,6 @@ export async function scanIndexHistory(
     };
   }
 
-  const client = getClient();
-  const peer = await resolveChannelInputPeer(channelId);
   const started = Date.now();
 
   const parsed = new Map<number, ParsedIndexChunk>();
@@ -303,11 +301,7 @@ export async function scanIndexHistory(
   // 1. Pinned messages often hold chunk 0 or older epochs regardless of server search.
   try {
     const pinned = await withRecoveryRetry(
-      () =>
-        client.getMessages(peer, {
-          filter: new Api.InputMessagesFilterPinned(),
-          limit: PAGE_SIZE,
-        }),
+      () => rpcSearchMessages(channelId, { filter: "pinned", limit: PAGE_SIZE }),
       "recovery.pinned",
       signal,
       3
@@ -328,8 +322,8 @@ export async function scanIndexHistory(
     try {
       page = await withRecoveryRetry(
         () =>
-          client.getMessages(peer, {
-            search: "teledrive_index",
+          rpcSearchMessages(channelId, {
+            query: "teledrive_index",
             limit: PAGE_SIZE,
             offsetId,
           }),
@@ -368,7 +362,7 @@ export async function scanIndexHistory(
       try {
         page = await withRecoveryRetry(
           () =>
-            client.getMessages(peer, {
+            rpcGetHistory(channelId, {
               limit: PAGE_SIZE,
               ...(historyOffset > 0 ? { offsetId: historyOffset } : {}),
             }),
@@ -405,7 +399,7 @@ export async function scanIndexHistory(
         cancelled = true;
         break;
       }
-      extra = await fetchMessagesByIds(client, peer, missing, signal);
+      extra = await fetchMessagesByIds(channelId, missing, signal);
     }
     const chunks: ParsedIndexChunk[] = [];
     for (const id of ids) {
@@ -451,7 +445,7 @@ export async function scanIndexHistory(
   // Index snapshots can be deleted after a commit. The actual uploaded
   // documents cannot, so scan older document messages as a final safety net
   // and reassemble all discovered single/multi-segment files together.
-  const raw = await scanChannelFileMessages(client, peer, rawMediaParts, signal);
+  const raw = await scanChannelFileMessages(channelId, rawMediaParts, signal);
   const assembledChannelFiles = assembleChannelMediaFiles(
     Array.from(rawMediaParts.values()),
     channelId
@@ -599,10 +593,8 @@ export async function verifyExistingMessages(
   channelId: string,
   files: TeleFile[]
 ): Promise<{ live: TeleFile[]; missing: TeleFile[] }> {
-  const client = getClient();
-  const peer = await resolveChannelInputPeer(channelId);
   const ids = [...new Set(files.flatMap((f) => getFileMessageIds(f)))];
-  const found = await fetchMessagesByIds(client, peer, ids);
+  const found = await fetchMessagesByIds(channelId, ids);
   const live: TeleFile[] = [];
   const missing: TeleFile[] = [];
   for (const file of files) {

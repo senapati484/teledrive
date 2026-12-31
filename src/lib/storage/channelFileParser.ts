@@ -97,9 +97,9 @@ function stripPartSuffix(name: string): string {
  * Returns null for non-TeleDrive messages, index chunks, or malformed captions.
  */
 export function parseChannelMediaMessage(msg: any): ParsedChannelMediaPart | null {
-  const media = msg?.media;
-  const doc = media?.document;
-  if (!doc) return null;
+  const doc = msg?.media?.document;
+  const isNormalizedDoc = !doc && msg?.mediaKind === "document";
+  if (!doc && !isNormalizedDoc) return null;
 
   const msgId = Number(msg?.id);
   if (!Number.isFinite(msgId) || msgId <= 0) return null;
@@ -121,13 +121,18 @@ export function parseChannelMediaMessage(msg: any): ParsedChannelMediaPart | nul
   if (!meta || typeof meta.folder !== "string") return null;
 
   const folderPath = normalizeFolderPath(meta.folder);
-  const size = Number(doc.size) || 0;
+  const size = isNormalizedDoc ? Number(msg.size) || 0 : Number(doc.size) || 0;
+  const rawMime = isNormalizedDoc ? msg.mimeType : doc.mimeType;
   const mime =
-    typeof doc.mimeType === "string" && doc.mimeType.length > 0
-      ? doc.mimeType
+    typeof rawMime === "string" && rawMime.length > 0
+      ? rawMime
       : "application/octet-stream";
   const uploadedAt = (Number(msg.date) || 0) * 1000;
-  const docName = docFilenameOf(doc);
+  const docName = isNormalizedDoc
+    ? typeof msg.fileName === "string" && msg.fileName.trim()
+      ? msg.fileName.trim()
+      : null
+    : docFilenameOf(doc);
 
   const totalSegs = Number(meta.totalSegs);
   const seg = Number(meta.seg);

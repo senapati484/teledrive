@@ -1,6 +1,11 @@
-import { Api } from "telegram";
 import { logger } from "@/lib/logger";
 import { getClient } from "../telegram/client";
+import {
+  rpcDeleteMessages,
+  rpcGetHistory,
+  rpcGetMessages,
+  rpcSearchMessages,
+} from "../telegram/rpcClient";
 import { canonicalChannelId } from "../telegram/peerId";
 import { TeleFile } from "../types";
 import { useFileStore } from "../../stores/fileStore";
@@ -701,16 +706,15 @@ const MAX_MANIFEST_FETCH_ROUNDS = 3;
 const PINNED_MAX_PAGES = 5;
 
 async function fetchPinnedMessagesPaginated(
-  client: ReturnType<typeof getClient>,
-  peer: any
+  channelId: string
 ): Promise<any[]> {
   const all: any[] = [];
   const seen = new Set<number>();
   let offsetId = 0;
   for (let page = 0; page < PINNED_MAX_PAGES; page++) {
     const batch = await withTimeout(
-      client.getMessages(peer, {
-        filter: new Api.InputMessagesFilterPinned(),
+      rpcSearchMessages(channelId, {
+        filter: "pinned",
         limit: 100,
         ...(offsetId > 0 ? { offsetId } : {}),
       }),
@@ -742,14 +746,6 @@ async function fetchPinnedMessagesPaginated(
  */
 export async function discoverIndex(channelId: string): Promise<DiscoveryResult> {
   logger.log("INDEX_DISCOVERY_START");
-  const client = getClient();
-  let peer: any;
-  try {
-    peer = await resolveChannelInputPeer(channelId);
-  } catch (err) {
-    logger.warn("[metadataStore] discoverIndex: resolve failed:", err);
-    return { status: "incomplete", reason: "network" };
-  }
 
   const messagesById = new Map<number, any>();
   const texts = new Map<number, string>();
@@ -775,9 +771,9 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
   };
 
   const [pinnedRes, recentRes] = await Promise.allSettled([
-    fetchPinnedMessagesPaginated(client, peer),
+    fetchPinnedMessagesPaginated(channelId),
     withTimeout(
-      client.getMessages(peer, { limit: 100 }),
+      rpcGetHistory(channelId, { limit: 100 }),
       INITIAL_FETCH_TIMEOUT_MS,
       "client.getMessages(recent)"
     ),
@@ -826,7 +822,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
           for (let attempt = 1; attempt <= 2; attempt++) {
             try {
               const result = await withTimeout(
-                client.getMessages(peer, { ids: batch }),
+                rpcGetMessages(channelId, batch),
                 MANIFEST_FETCH_TIMEOUT_MS,
                 "client.getMessages(ids)"
               );
@@ -920,8 +916,8 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
     let pageMessages: any[] = [];
     try {
       pageMessages = await withTimeout(
-        client.getMessages(peer, {
-          search: "teledrive_index",
+        rpcSearchMessages(channelId, {
+          query: "teledrive_index",
           limit: 100,
           ...(searchOffset > 0 ? { offsetId: searchOffset } : {}),
         }),
@@ -968,7 +964,7 @@ export async function discoverIndex(channelId: string): Promise<DiscoveryResult>
     let pageMessages: any[] = [];
     try {
       pageMessages = await withTimeout(
-        client.getMessages(peer, {
+        rpcGetHistory(channelId, {
           limit: 100,
           ...(historyOffset > 0 ? { offsetId: historyOffset } : {}),
         }),
@@ -1204,15 +1200,6 @@ export async function hasIndexRevisionChanged(
   const known = getIndexQueue(channelId).getKnownIndexMeta();
   if (!known || known.ids.length === 0) return false;
 
-  const client = getClient();
-  let peer: any;
-  try {
-    peer = await resolveChannelInputPeer(channelId);
-  } catch (err) {
-    logger.warn("[metadataStore] index revision: resolve failed:", err);
-    return false;
-  }
-
   const byId = new Map<number, any>();
   try {
     // Telegram caps getMessages({ ids }) calls (~100-200 IDs); batch so large
@@ -1220,7 +1207,7 @@ export async function hasIndexRevisionChanged(
     for (let i = 0; i < known.ids.length; i += REVISION_FETCH_BATCH) {
       const batch = known.ids.slice(i, i + REVISION_FETCH_BATCH);
       const messages = await withTimeout(
-        client.getMessages(peer, { ids: batch }),
+        rpcGetMessages(channelId, batch),
         5000,
         "client.getMessages(index revision)",
       );
@@ -1296,19 +1283,10 @@ export async function loadIndexIncremental(
   channelId: string,
   sinceMsgId: number
 ): Promise<IncrementalIndexResult> {
-  const client = getClient();
-  let peer: any;
-  try {
-    peer = await resolveChannelInputPeer(channelId);
-  } catch (err) {
-    logger.warn("[metadataStore] loadIndexIncremental: resolve failed:", err);
-    return { files: [], highestMsgId: sinceMsgId };
-  }
-
   let msgs: any[] = [];
   try {
     msgs = await withTimeout(
-      client.getMessages(peer, {
+      rpcGetHistory(channelId, {
         minId: sinceMsgId,
         limit: 200,
       }),
@@ -1444,12 +1422,10 @@ export async function deleteTelegramMessage(
   messageId: number
 ): Promise<void> {
   if (!messageId || messageId === 0) return;
-  const client = getClient();
-  const peer = await resolveChannelInputPeer(channelId);
   await withTelegramRetry(
     () =>
       withTimeout(
-        client.deleteMessages(peer, [messageId], { revoke: true }),
+        rpcDeleteMessages(channelId, [messageId]),
         10_000,
         "deleteMessages"
       ),
