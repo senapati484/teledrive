@@ -288,6 +288,7 @@ fn sanitize_thumb_filename(channel_id: i64, message_id: i32) -> String {
 pub async fn list_channels(
     runtime: &MtprotoRuntime,
     limit: usize,
+    folder_id: Option<i32>,
 ) -> Result<Vec<NativeChannelInfo>, String> {
     let target = limit.clamp(1, 500);
     let mut out = Vec::new();
@@ -305,7 +306,7 @@ pub async fn list_channels(
             .client
             .invoke(&tl::functions::messages::GetDialogs {
                 exclude_pinned: false,
-                folder_id: None,
+                folder_id,
                 offset_date,
                 offset_id,
                 offset_peer: offset_peer.clone(),
@@ -491,6 +492,56 @@ pub async fn get_history(
     Ok(msgs.iter().filter_map(extract_message_meta).collect())
 }
 
+pub fn parse_message_filter(filter: Option<&str>) -> tl::enums::MessagesFilter {
+    match filter.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("pinned") => tl::enums::MessagesFilter::InputMessagesFilterPinned,
+        Some("document") | Some("documents") => {
+            tl::enums::MessagesFilter::InputMessagesFilterDocument
+        }
+        _ => tl::enums::MessagesFilter::InputMessagesFilterEmpty,
+    }
+}
+
+pub async fn search_messages(
+    runtime: &MtprotoRuntime,
+    channel: &ChannelRef,
+    query: String,
+    filter: Option<&str>,
+    offset_id: i32,
+    limit: i32,
+    min_id: Option<i32>,
+) -> Result<Vec<NativeMessageMeta>, String> {
+    let req = tl::functions::messages::Search {
+        peer: input_peer_channel(channel),
+        q: query,
+        from_id: None,
+        saved_peer_id: None,
+        saved_reaction: None,
+        top_msg_id: None,
+        filter: parse_message_filter(filter),
+        min_date: 0,
+        max_date: 0,
+        offset_id,
+        add_offset: 0,
+        limit: limit.clamp(1, 100),
+        max_id: 0,
+        min_id: min_id.unwrap_or(0),
+        hash: 0,
+    };
+    let res = runtime
+        .client
+        .invoke(&req)
+        .await
+        .map_err(|e| record_and_format_error("messages.Search", e))?;
+    let msgs = match res {
+        tl::enums::messages::Messages::Messages(m) => m.messages,
+        tl::enums::messages::Messages::Slice(m) => m.messages,
+        tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+        tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+    };
+    Ok(msgs.iter().filter_map(extract_message_meta).collect())
+}
+
 pub async fn send_text_message(
     runtime: &MtprotoRuntime,
     channel: &ChannelRef,
@@ -609,13 +660,41 @@ pub async fn pin_message(
     Ok(())
 }
 
-pub async fn auth_log_out(runtime: &MtprotoRuntime) -> Result<(), String> {
-    let _ = runtime
+fn encode_base64_token(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub async fn auth_log_out(runtime: &MtprotoRuntime) -> Result<Option<String>, String> {
+    let tl::enums::auth::LoggedOut::Out(out) = runtime
         .client
         .invoke(&tl::functions::auth::LogOut {})
         .await
         .map_err(|e| record_and_format_error("auth.LogOut", e))?;
-    Ok(())
+    Ok(out
+        .future_auth_token
+        .filter(|b| !b.is_empty())
+        .map(|b| encode_base64_token(&b)))
 }
 
 /// Pure-Rust zero-JS thumbnail pipeline: reuses existing `preview_cache` hits,
@@ -831,5 +910,23 @@ mod tests {
             })
         );
         assert_eq!(extract_sent_message(&updates, Some(999)), None);
+    }
+
+    #[test]
+    fn parses_message_filters_and_encodes_future_auth_token() {
+        assert!(matches!(
+            parse_message_filter(Some("pinned")),
+            tl::enums::MessagesFilter::InputMessagesFilterPinned
+        ));
+        assert!(matches!(
+            parse_message_filter(Some("document")),
+            tl::enums::MessagesFilter::InputMessagesFilterDocument
+        ));
+        assert!(matches!(
+            parse_message_filter(None),
+            tl::enums::MessagesFilter::InputMessagesFilterEmpty
+        ));
+        assert_eq!(encode_base64_token(b"tok"), "dG9r");
+        assert_eq!(encode_base64_token(b"ab"), "YWI=");
     }
 }

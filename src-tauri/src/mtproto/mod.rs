@@ -282,9 +282,10 @@ pub async fn mtproto_list_channels(
     session_string: String,
     proxy_settings: ProxySettings,
     limit: Option<usize>,
+    folder_id: Option<i32>,
 ) -> Result<Vec<rpc::NativeChannelInfo>, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
-    rpc::list_channels(&rt, limit.unwrap_or(100)).await
+    rpc::list_channels(&rt, limit.unwrap_or(100), folder_id).await
 }
 
 #[tauri::command]
@@ -396,11 +397,36 @@ pub async fn mtproto_pin_message(
 }
 
 #[tauri::command]
+pub async fn mtproto_search_messages(
+    api_id: i32,
+    session_string: String,
+    proxy_settings: ProxySettings,
+    channel: download::ChannelRef,
+    query: Option<String>,
+    filter: Option<String>,
+    offset_id: Option<i32>,
+    limit: Option<i32>,
+    min_id: Option<i32>,
+) -> Result<Vec<rpc::NativeMessageMeta>, String> {
+    let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
+    rpc::search_messages(
+        &rt,
+        &channel,
+        query.unwrap_or_default(),
+        filter.as_deref(),
+        offset_id.unwrap_or(0),
+        limit.unwrap_or(100),
+        min_id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn mtproto_auth_log_out(
     api_id: i32,
     session_string: String,
     proxy_settings: ProxySettings,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     let res = rpc::auth_log_out(&rt).await;
     runtime::shutdown_shared().await;

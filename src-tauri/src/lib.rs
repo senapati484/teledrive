@@ -3092,6 +3092,8 @@ pub fn run() {
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_get_history,
             #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_search_messages,
+            #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_send_text_message,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_edit_text_message,

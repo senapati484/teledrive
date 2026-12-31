@@ -384,13 +384,15 @@ export interface NativeSentMessage {
 
 export async function listChannelsNative(
   creds: NativeCredentials,
-  limit = 100
+  limit = 100,
+  folderId?: number
 ): Promise<NativeChannelInfo[]> {
   return invoke<NativeChannelInfo[]>("mtproto_list_channels", {
     apiId: creds.apiId,
     sessionString: creds.sessionString,
     proxySettings: creds.proxySettings,
     limit,
+    folderId,
   });
 }
 
@@ -516,10 +518,62 @@ export async function pinMessageNative(
   });
 }
 
+export type NativeMessageFilter = "empty" | "pinned" | "document";
+
+export async function searchMessagesNative(
+  creds: NativeCredentials,
+  channel: NativeChannelRef,
+  options: {
+    query?: string;
+    filter?: NativeMessageFilter;
+    offsetId?: number;
+    limit?: number;
+    minId?: number;
+  } = {}
+): Promise<NativeMessageMeta[]> {
+  return invoke<NativeMessageMeta[]>("mtproto_search_messages", {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings,
+    channel,
+    query: options.query ?? "",
+    filter: options.filter ?? "empty",
+    offsetId: options.offsetId ?? 0,
+    limit: options.limit ?? 100,
+    minId: options.minId,
+  });
+}
+
+/**
+ * In-memory cache of canonical channel IDs (`-100...`) -> exact stringified
+ * `NativeChannelRef` (`channelId`, `accessHash`) so M4b callers never lose
+ * 64-bit precision across JS float53 boundaries.
+ */
+const channelRefCache = new Map<string, NativeChannelRef>();
+
+function canonicalizeKey(channelId: string | number): string {
+  const raw = String(channelId).trim();
+  if (raw.startsWith("-100")) return raw;
+  const stripped = raw.replace(/^-/, "");
+  return `-100${stripped}`;
+}
+
+export function cacheNativeChannelRef(info: Pick<NativeChannelInfo, "channelId" | "accessHash">): void {
+  const key = canonicalizeKey(info.channelId);
+  channelRefCache.set(key, {
+    channelId: String(info.channelId),
+    accessHash: String(info.accessHash),
+  });
+}
+
+export function getCachedNativeChannelRef(channelId: string | number): NativeChannelRef | null {
+  return channelRefCache.get(canonicalizeKey(channelId)) ?? null;
+}
+
 export async function authLogOutNative(
   creds: NativeCredentials
-): Promise<void> {
-  await invoke("mtproto_auth_log_out", {
+): Promise<string | null> {
+  return invoke<string | null>("mtproto_auth_log_out", {
     apiId: creds.apiId,
     sessionString: creds.sessionString,
     proxySettings: creds.proxySettings,
