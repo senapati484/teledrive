@@ -2676,6 +2676,12 @@ fn is_temp_preview_cache_filename(name: &str) -> bool {
         || name.contains(".tmp-")
         || name.starts_with("heic_src_")
         || name.starts_with("thumb_src_")
+        || name.starts_with("up_stage_")
+        || name.starts_with("up_thumb_")
+        || name.starts_with("dl_stage_")
+        || name.starts_with("zip_stage_")
+        || name.starts_with("buf_")
+        || name.starts_with("edit_")
 }
 
 #[tauri::command]

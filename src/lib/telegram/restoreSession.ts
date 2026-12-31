@@ -106,12 +106,27 @@ export async function restoreSession(): Promise<boolean> {
     useAuthStore.getState().setCredentials(apiId, apiHash);
 
     // ── 3. Re-initialise the Telegram engine and verify the session ───────────
-    if (isPureRustBootEnabled()) {
-      if (!(await isNativeMtprotoAvailable())) {
+    let explicitEngine: string | null = null;
+    if (typeof localStorage !== "undefined") {
+      try {
+        explicitEngine = localStorage.getItem("teledrive_mtproto_engine");
+      } catch {
+        explicitEngine = null;
+      }
+    }
+    const wantPureRust = isPureRustBootEnabled();
+    const nativeAvailable = wantPureRust ? await isNativeMtprotoAvailable() : false;
+    if (wantPureRust && !nativeAvailable) {
+      if (explicitEngine === "pure-rust") {
         throw new Error(
-          "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+          "Pure-Rust MTProto mode is explicitly enabled, but this binary was built without native-mtproto. Launch with `npm run tauri:dev:native`."
         );
       }
+      logger.warn(
+        "[restoreSession] Binary was built without native-mtproto; falling back to legacy GramJS. Launch with `npm run tauri:dev:native` for Pure-Rust."
+      );
+    }
+    if (wantPureRust && nativeAvailable) {
       const proxySettings = await getProxySettings().catch(() => ({
         ...DEFAULT_PROXY_SETTINGS,
         enabled: false,
@@ -204,7 +219,10 @@ export async function restoreSession(): Promise<boolean> {
       errorMsg.includes("proxy") ||
       errorMsg.includes("unreachable") ||
       errorMsg.includes("socks") ||
-      errorMsg.includes("tls");
+      errorMsg.includes("tls") ||
+      errorMsg.includes("flood_wait") ||
+      errorMsg.includes("rate limit") ||
+      errorMsg.includes("built without native-mtproto");
 
     if (!isNetworkError) {
       logger.warn("restoreSession: Authentication failure or invalid credentials, clearing session...", error);

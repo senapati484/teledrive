@@ -244,7 +244,10 @@ export async function startLoopbackMediaStream(
     let e2eeKeyB64: string | undefined;
     if (file.enc && file.enc.v === 1) {
       const { EncryptionError, useEncryptionStore } = await import("../secure/e2ee");
-      const key = useEncryptionStore.getState().masterKey;
+      const encState = useEncryptionStore.getState();
+      const key = file.enc.s
+        ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+        : encState.masterKey;
       if (!key) {
         throw new EncryptionError(
           "locked",

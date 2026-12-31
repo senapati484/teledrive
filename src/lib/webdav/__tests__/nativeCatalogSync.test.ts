@@ -36,6 +36,7 @@ vi.mock("../../secure/vault", () => ({
 vi.mock("../../telegram/sessionState", () => ({
   getActiveNativeCredentials: () => getActiveNativeCredentialsMock(),
   registerClientTeardownListener: () => () => {},
+  registerNativeCredentialsChangeListener: () => () => {},
 }));
 
 import { useAuthStore } from "../../../stores/authStore";

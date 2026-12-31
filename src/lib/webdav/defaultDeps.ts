@@ -142,11 +142,11 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
                 })),
               }
             : {}),
-          ...(nativeRes.encrypted && (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)
+          ...(nativeRes.encrypted && (args.encryptionSaltB64 ?? nativeRes.fileSaltB64)
             ? {
                 enc: {
                   v: 1 as const,
-                  s: (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)!,
+                  s: (args.encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
                   plainSize: nativeRes.plainSize,
                 },
               }

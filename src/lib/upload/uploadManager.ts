@@ -994,7 +994,7 @@ export async function processQueue(): Promise<void> {
               throw new Error(
                 shouldEncrypt
                   ? "Encrypted upload via uploadManager is not yet wired to native Rust."
-                  : "Pure-Rust uploads require a local file path (staging non-path File sources is not yet enabled)."
+                  : "Pure-Rust upload did not complete."
               );
             }
             const { uploadFileToTelegram } = await import("../telegram/uploader");

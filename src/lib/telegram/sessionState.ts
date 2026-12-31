@@ -17,6 +17,7 @@ export interface ActiveNativeCredentials {
 
 const clientTeardownListeners = new Set<() => void>();
 const premiumCacheResetListeners = new Set<() => void>();
+const nativeCredentialsChangeListeners = new Set<() => void>();
 
 let nativeOverrideCredentials: ActiveNativeCredentials | null = null;
 let gramJsCredentialsProvider: (() => ActiveNativeCredentials | null) | null = null;
@@ -69,6 +70,25 @@ export function registerGramJsCredentialsProvider(
  * Registers active credentials for a pure-Rust MTProto session so callers can
  * use `getActiveNativeCredentials()` without ever constructing a GramJS client.
  */
+export function registerNativeCredentialsChangeListener(
+  listener: () => void
+): () => void {
+  nativeCredentialsChangeListeners.add(listener);
+  return () => {
+    nativeCredentialsChangeListeners.delete(listener);
+  };
+}
+
+function notifyNativeCredentialsChanged(): void {
+  for (const listener of nativeCredentialsChangeListeners) {
+    try {
+      listener();
+    } catch {
+      /* ignore credentials listener errors */
+    }
+  }
+}
+
 export function setNativeSessionCredentials(creds: {
   apiId: number;
   sessionString: string;
@@ -83,10 +103,12 @@ export function setNativeSessionCredentials(creds: {
       proxyType: "direct",
     },
   };
+  notifyNativeCredentialsChanged();
 }
 
 export function clearNativeSessionCredentials(): void {
   nativeOverrideCredentials = null;
+  notifyNativeCredentialsChanged();
 }
 
 /**
@@ -101,6 +123,7 @@ export function updateNativeSessionProxySettings(
     ...nativeOverrideCredentials,
     proxySettings,
   };
+  notifyNativeCredentialsChanged();
 }
 
 /**

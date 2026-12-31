@@ -264,6 +264,7 @@ async function executeSyncPass(): Promise<void> {
           let hash: string | undefined;
           let segments: TeleFile["segments"] | undefined;
           let enc: TeleFile["enc"] | undefined;
+          const uploadFileId = upload.replacesRemoteId ?? newFileId();
 
           if (getMtprotoBackendMode() === "rust") {
             if (!(await isNativeMtprotoAvailable())) {
@@ -295,7 +296,7 @@ async function executeSyncPass(): Promise<void> {
               channel: nativeChannel,
               folderPath: upload.folderPath,
               filePath: upload.localFile.absPath,
-              fileName: upload.fileName,
+              fileName: shouldEncrypt && e2eeKeyB64 ? `${uploadFileId}.tde` : upload.fileName,
               mimeType: getMimeFromExtension(upload.fileName),
               caption: buildUploadCaption({
                 folderPath: upload.folderPath,
@@ -318,10 +319,10 @@ async function executeSyncPass(): Promise<void> {
                   }))
                 : undefined;
             enc =
-              nativeRes.encrypted && (nativeRes.fileSaltB64 ?? encState.config?.saltB64)
+              nativeRes.encrypted && (encState.config?.saltB64 ?? nativeRes.fileSaltB64)
                 ? {
                     v: 1,
-                    s: (nativeRes.fileSaltB64 ?? encState.config?.saltB64)!,
+                    s: (encState.config?.saltB64 ?? nativeRes.fileSaltB64)!,
                     plainSize: nativeRes.plainSize,
                   }
                 : undefined;
@@ -360,7 +361,7 @@ async function executeSyncPass(): Promise<void> {
             ? currentFiles.find((f) => f.id === upload.replacesRemoteId)
             : undefined;
           const newEntry: TeleFile = {
-            id: existing?.id ?? upload.replacesRemoteId ?? newFileId(),
+            id: existing?.id ?? uploadFileId,
             name: upload.fileName,
             size: upload.localFile.size,
             mime: getMimeFromExtension(upload.fileName),
