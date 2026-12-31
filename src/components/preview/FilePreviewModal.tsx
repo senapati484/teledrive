@@ -1720,35 +1720,106 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       }
 
       // 1) Upload the updated bytes to Telegram, preserving encryption if enabled.
-      const { isHashedUploadResult, uploadFileToTelegram } = await import(
-        "@/lib/telegram/uploader"
-      );
-      const uploadRes = await uploadFileToTelegram(
-        currentFile.channelId,
-        currentFile.name,
-        bytes.length,
-        newFile,
-        currentFile.folderPath ?? "/",
-        () => {},
-        undefined,
-        true,
-        null,
-        {
-          allowMultiSegment: true,
-          ...(encryptionKey
-            ? {
-                encryptionKey,
-                encryptionSaltB64,
-                anonymizedFileName: `${currentFile.id}.tde`,
-              }
-            : {}),
-        }
-      );
+      let newMessage: any;
+      let newHash: string | undefined;
+      let newSegments: TeleFile["segments"] | undefined;
+      let newEnc: TeleFile["enc"] | undefined;
 
-      const newMessage = isHashedUploadResult(uploadRes) ? uploadRes.message : uploadRes;
-      const newHash = isHashedUploadResult(uploadRes) ? uploadRes.hash : undefined;
-      const newSegments = isHashedUploadResult(uploadRes) ? uploadRes.segments : undefined;
-      const newEnc = isHashedUploadResult(uploadRes) ? uploadRes.enc : undefined;
+      const { getMtprotoBackendMode, isNativeMtprotoAvailable, uploadFileNative } =
+        await import("@/lib/telegram/nativeBackend");
+      if (
+        getMtprotoBackendMode() === "rust" &&
+        (await isNativeMtprotoAvailable())
+      ) {
+        const [{ getActiveNativeCredentials }, { resolveNativeChannelRef }, { buildUploadCaption }, { writeFile, remove }] =
+          await Promise.all([
+            import("@/lib/telegram/sessionState"),
+            import("@/lib/telegram/rpcClient"),
+            import("@/lib/storage/channelFileParser"),
+            import("@tauri-apps/plugin-fs"),
+          ]);
+        const creds = getActiveNativeCredentials();
+        if (!creds) throw new Error("Native Rust session unavailable.");
+        const nativeChannel = await resolveNativeChannelRef(creds, currentFile.channelId);
+        let e2eeKeyB64: string | undefined;
+        if (encryptionKey && typeof crypto !== "undefined" && crypto.subtle) {
+          const raw = new Uint8Array(await crypto.subtle.exportKey("raw", encryptionKey));
+          let bin = "";
+          for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+          e2eeKeyB64 = btoa(bin);
+        }
+        const tmpPath = await invoke<string>("get_preview_cache_path", {
+          fileName: `edit_${Date.now()}_${currentFile.messageId}.tmp`,
+        });
+        try {
+          await writeFile(tmpPath, bytes);
+          const nativeRes = await uploadFileNative(creds, {
+            transferId: `edit:${Date.now()}:${currentFile.id}`,
+            channel: nativeChannel,
+            folderPath: currentFile.folderPath ?? "/",
+            filePath: tmpPath,
+            fileName: encryptionKey ? `${currentFile.id}.tde` : currentFile.name,
+            mimeType: currentFile.mime || "text/plain",
+            caption: buildUploadCaption({
+              folderPath: currentFile.folderPath ?? "/",
+              fileName: currentFile.name,
+              seg: 0,
+              totalSegs: 1,
+            }),
+            isPremium: false,
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+          });
+          newMessage = { id: nativeRes.segments[0]?.messageId ?? 0 };
+          newHash = nativeRes.plainSha256Hex;
+          newSegments =
+            nativeRes.segments.length > 1
+              ? nativeRes.segments.map((s) => ({
+                  messageId: s.messageId,
+                  size: s.size,
+                }))
+              : undefined;
+          newEnc =
+            nativeRes.encrypted && (nativeRes.fileSaltB64 ?? encryptionSaltB64)
+              ? {
+                  v: 1,
+                  s: (nativeRes.fileSaltB64 ?? encryptionSaltB64)!,
+                  plainSize: nativeRes.plainSize,
+                }
+              : undefined;
+        } finally {
+          await remove(tmpPath).catch(() => {});
+        }
+      } else {
+        const { isHashedUploadResult, uploadFileToTelegram } = await import(
+          "@/lib/telegram/uploader"
+        );
+        const uploadRes = await uploadFileToTelegram(
+          currentFile.channelId,
+          currentFile.name,
+          bytes.length,
+          newFile,
+          currentFile.folderPath ?? "/",
+          () => {},
+          undefined,
+          true,
+          null,
+          {
+            allowMultiSegment: true,
+            ...(encryptionKey
+              ? {
+                  encryptionKey,
+                  encryptionSaltB64,
+                  anonymizedFileName: `${currentFile.id}.tde`,
+                }
+              : {}),
+          }
+        );
+
+        newMessage = isHashedUploadResult(uploadRes) ? uploadRes.message : uploadRes;
+        newHash = (isHashedUploadResult(uploadRes) ? uploadRes.hash : undefined) ?? undefined;
+        newSegments = isHashedUploadResult(uploadRes) ? uploadRes.segments : undefined;
+        newEnc = isHashedUploadResult(uploadRes) ? uploadRes.enc : undefined;
+      }
 
       const updated: TeleFile = {
         ...currentFile,

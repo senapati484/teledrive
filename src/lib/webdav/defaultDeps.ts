@@ -134,10 +134,8 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
               ? {
                   enc: {
                     v: 1 as const,
-                    a: "AES-256-GCM" as const,
                     s: (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)!,
                     plainSize: nativeRes.plainSize,
-                    blockSize: 512 * 1024,
                   },
                 }
               : {}),
