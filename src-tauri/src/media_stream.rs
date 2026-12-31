@@ -217,6 +217,7 @@ async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, Stri
             let Ok((socket, _)) = listener.accept().await else {
                 break;
             };
+            let _ = socket.set_nodelay(true);
             let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
                 drop(socket);
                 continue;
@@ -526,7 +527,8 @@ async fn serve_native_stream_range(
     let producer = tokio::spawn(async move {
         let segments = match source.segments().await {
             Ok(s) => s,
-            Err(_) => {
+            Err(err) => {
+                eprintln!("[media_stream] native resolve segments failed ({start}-{end}): {err}");
                 let _ = tx.send(StreamChunk::Error).await;
                 return;
             }
@@ -557,28 +559,28 @@ async fn serve_native_stream_range(
         )
         .await;
         drop(cancel_sink);
-        if res.is_ok() {
-            let _ = tx.send(StreamChunk::Done).await;
-        } else {
-            let _ = tx.send(StreamChunk::Error).await;
+        match res {
+            Ok(()) => {
+                let _ = tx.send(StreamChunk::Done).await;
+            }
+            Err(err) => {
+                if !matches!(err.as_str(), "cancelled" | "closed" | "Transfer cancelled.") {
+                    eprintln!("[media_stream] native stream range failed ({start}-{end}): {err}");
+                }
+                let _ = tx.send(StreamChunk::Error).await;
+            }
         }
     });
 
-    let mut peek_buf = [0u8; 1];
     let mut last_activity = tokio::time::Instant::now();
     loop {
-        let next_chunk = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
+        let next_chunk = match tokio::time::timeout(Duration::from_millis(500), rx.recv()).await {
             Ok(chunk) => chunk,
             Err(_) => {
+                // Do not abort on socket.peek() == Ok(0): AVPlayer / WKWebView may
+                // half-close the HTTP/1.1 write side while waiting for Content-Length bytes.
                 if last_activity.elapsed() >= CHUNK_IDLE_TIMEOUT {
                     break;
-                }
-                if let Ok(peek_res) =
-                    tokio::time::timeout(Duration::from_millis(1), socket.peek(&mut peek_buf)).await
-                {
-                    if !matches!(peek_res, Ok(n) if n > 0) {
-                        break;
-                    }
                 }
                 continue;
             }

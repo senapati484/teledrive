@@ -318,6 +318,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const videoRef = useRef<HTMLVideoElement>(null);
   const videoContainerRef = useRef<HTMLDivElement>(null);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [isVideoBuffering, setIsVideoBuffering] = useState(false);
   const [videoCurrentTime, setVideoCurrentTime] = useState(0);
   const [videoDuration, setVideoDuration] = useState(0);
   const [videoBufferedPct, setVideoBufferedPct] = useState(0);
@@ -3041,12 +3042,24 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 <video
                   ref={videoRef}
                   src={contentUrl}
-                  preload="metadata"
+                  preload="auto"
                   playsInline
                   autoPlay
                   onClick={togglePlayVideo}
                   onPlay={() => setIsVideoPlaying(true)}
-                  onPause={() => setIsVideoPlaying(false)}
+                  onPlaying={() => {
+                    setIsVideoPlaying(true);
+                    setIsVideoBuffering(false);
+                  }}
+                  onPause={() => {
+                    setIsVideoPlaying(false);
+                    setIsVideoBuffering(false);
+                  }}
+                  onWaiting={() => setIsVideoBuffering(true)}
+                  onCanPlay={() => setIsVideoBuffering(false)}
+                  onLoadedData={() => setIsVideoBuffering(false)}
+                  onSeeking={() => setIsVideoBuffering(true)}
+                  onSeeked={() => setIsVideoBuffering(false)}
                   onTimeUpdate={handleVideoTimeUpdate}
                   onProgress={updateVideoBuffered}
                   onLoadedMetadata={handleVideoLoadedMetadata}
@@ -3058,7 +3071,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                 {/* Big Centered Play/Pause Overlay Button */}
                 <div
                   className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-300 ${
-                    !isVideoPlaying || showVideoControls ? "opacity-100" : "opacity-0"
+                    !isVideoPlaying || isVideoBuffering || showVideoControls ? "opacity-100" : "opacity-0"
                   }`}
                 >
                   <button
@@ -3071,7 +3084,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                     title={isVideoPlaying ? t("media.pause", "Pause") : t("media.play", "Play")}
                     className="h-16 w-16 flex items-center justify-center rounded-full bg-black/50 border border-white/20 text-white backdrop-blur-md cursor-pointer hover:scale-110 active:scale-95 transition-all pointer-events-auto duration-200 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
                   >
-                    {isVideoPlaying ? (
+                    {isVideoBuffering ? (
+                      <Loader2 weight="bold" className="h-6 w-6 animate-spin" />
+                    ) : isVideoPlaying ? (
                       <Pause weight="fill" className="h-6 w-6" />
                     ) : (
                       <Play weight="fill" className="h-6 w-6 ml-1" />
