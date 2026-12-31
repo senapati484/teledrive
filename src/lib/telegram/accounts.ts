@@ -347,6 +347,7 @@ export async function syncActiveAccountProfile(
       if (!smoke.ok) return null;
       profile = {
         phone: (phoneHint ?? auth.phoneNumber ?? "").trim(),
+        displayName: smoke.displayName?.trim() || undefined,
         username: smoke.username ?? undefined,
         userId: String(smoke.userId),
         isPremium: smoke.isPremium,
@@ -420,6 +421,8 @@ export async function switchToAccount(
   useFileStore.getState().flushFileCacheNow();
   resetCachedPremiumStatus();
   clearThumbnailMemoryCache();
+  const { clearRpcPeerCache } = await import("./rpcClient");
+  clearRpcPeerCache();
   useEncryptionStore.getState().resetSessionOnLogout();
   useFileStore.getState().resetForAccountSwitch();
 
@@ -460,6 +463,7 @@ export async function switchToAccount(
       });
       resolvedProfile = {
         ...resolvedProfile,
+        displayName: smoke.displayName?.trim() || resolvedProfile.displayName,
         username: smoke.username ?? resolvedProfile.username,
         userId: String(smoke.userId),
         isPremium: smoke.isPremium,
@@ -715,6 +719,12 @@ export async function reconnectActiveAccountIfNeeded(): Promise<void> {
       proxySettings,
     });
     useAuthStore.getState().setCredentials(apiId, apiHash);
+    const { startNativeRealtimeSync } = await import("./nativeBackend");
+    void startNativeRealtimeSync({
+      apiId,
+      sessionString: auth.sessionString,
+      proxySettings,
+    }).catch(() => {});
     if (auth.phoneNumber) {
       await bootstrapTeleDrive(undefined, auth.phoneNumber).catch(() => {});
     }

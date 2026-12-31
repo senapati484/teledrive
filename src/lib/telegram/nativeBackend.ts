@@ -153,6 +153,7 @@ export interface NativeSmokeResult {
   route: string;
   userId: number;
   username?: string | null;
+  displayName?: string;
   isPremium: boolean;
   dcOptionCount: number;
   latencyMs: number;
@@ -357,6 +358,10 @@ export async function startNativeRealtimeSync(
   });
 }
 
+export async function shutdownNativeRuntime(): Promise<void> {
+  await invoke("mtproto_shutdown");
+}
+
 export async function listenNativeRemoteUpdates(
   onDelta: (delta: NativeRemoteChannelDelta) => void
 ): Promise<UnlistenFn> {
@@ -403,6 +408,7 @@ export interface NativeChannelInfo {
   title: string;
   username?: string | null;
   isCreator: boolean;
+  canPost?: boolean;
   isBroadcast: boolean;
   isMegagroup: boolean;
 }

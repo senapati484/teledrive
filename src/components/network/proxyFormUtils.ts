@@ -7,6 +7,7 @@ import {
   type TestProxyResult,
 } from "@/lib/telegram/proxy";
 import { getMtprotoBackendMode } from "@/lib/telegram/nativeBackend";
+import { updateNativeSessionProxySettings } from "@/lib/telegram/sessionState";
 
 async function reconnectGramJsIfActive(): Promise<boolean> {
   if (getMtprotoBackendMode() === "rust") return false;
@@ -116,6 +117,7 @@ export async function applyTestedProxySettings(
   }
 
   const saved = await saveFn(candidate);
+  updateNativeSessionProxySettings(saved);
   await reconnectFn().catch(() => false);
   return { ok: true, latencyMs, saved };
 }

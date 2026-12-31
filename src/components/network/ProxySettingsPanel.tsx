@@ -24,6 +24,7 @@ import {
   type ProxySettings,
 } from "@/lib/telegram/proxy";
 import { getMtprotoBackendMode } from "@/lib/telegram/nativeBackend";
+import { updateNativeSessionProxySettings } from "@/lib/telegram/sessionState";
 import {
   applyTestedProxySettings,
   buildManualProxyCandidate,
@@ -188,6 +189,7 @@ export default function ProxySettingsPanel({
     setLastLatencyMs(null);
     try {
       const cleared = await clearProxySettings();
+      updateNativeSessionProxySettings(cleared);
       setSavedSettings(cleared);
       if (getMtprotoBackendMode() !== "rust") {
         const { reconnectActiveClient } = await import("@/lib/telegram/client");

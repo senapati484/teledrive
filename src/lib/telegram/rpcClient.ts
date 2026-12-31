@@ -164,7 +164,7 @@ function fromNativeChannel(ch: NativeChannelInfo): TelegramChannelRecord {
     title: ch.title || "Untitled Chat",
     username: ch.username ?? null,
     isCreator: ch.isCreator,
-    canPost: ch.isCreator || ch.isMegagroup,
+    canPost: Boolean(ch.canPost ?? (ch.isCreator || ch.isMegagroup)),
     isBroadcast: ch.isBroadcast,
     isMegagroup: ch.isMegagroup,
   };

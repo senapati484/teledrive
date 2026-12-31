@@ -767,58 +767,65 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         currentFile: target.fileName,
       });
       let upload: unknown;
-      if (
-        getMtprotoBackendMode() === "rust" &&
-        (await isNativeMtprotoAvailable())
-      ) {
+      if (getMtprotoBackendMode() === "rust") {
+        if (!(await isNativeMtprotoAvailable())) {
+          throw new Error(
+            "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+          );
+        }
         const creds = getActiveNativeCredentials();
-        const nativeChannel = creds
-          ? await resolveNativeChannelRef(creds, channelId).catch(() => null)
-          : null;
-        if (creds && nativeChannel) {
-          const transferId = `backup:${file.absPath}:${file.mtimeMs}`;
-          const unlisten = await listenNativeUploadProgress((p) => {
-            if (p.transferId !== transferId) return;
-            useBackupProgressStore.getState().setTransfer(p.bytesSent, p.totalBytes);
-          });
-          const onAbort = () => {
-            void cancelNativeUpload(transferId).catch(() => {});
-          };
-          opts.signal?.addEventListener("abort", onAbort, { once: true });
-          try {
-            const nativeRes = await uploadFileNative(creds, {
-              transferId,
-              channel: nativeChannel,
+        if (!creds) {
+          throw new Error("Native Rust session credentials are unavailable for backup upload.");
+        }
+        const nativeChannel = await resolveNativeChannelRef(creds, channelId);
+        const transferId = `backup:${file.absPath}:${file.mtimeMs}`;
+        const unlisten = await listenNativeUploadProgress((p) => {
+          if (p.transferId !== transferId) return;
+          useBackupProgressStore.getState().setTransfer(p.bytesSent, p.totalBytes);
+        });
+        const onAbort = () => {
+          void cancelNativeUpload(transferId).catch(() => {});
+        };
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+        if (opts.signal?.aborted) {
+          opts.signal.removeEventListener("abort", onAbort);
+          unlisten();
+          throw new DOMException("Backup aborted", "AbortError");
+        }
+        try {
+          const nativeRes = await uploadFileNative(creds, {
+            transferId,
+            channel: nativeChannel,
+            folderPath: target.folderPath,
+            filePath: file.absPath,
+            fileName: target.fileName,
+            mimeType: guessMimeFromName(target.fileName),
+            caption: buildUploadCaption({
               folderPath: target.folderPath,
-              filePath: file.absPath,
               fileName: target.fileName,
-              mimeType: guessMimeFromName(target.fileName),
-              caption: buildUploadCaption({
-                folderPath: target.folderPath,
-                fileName: target.fileName,
-                seg: 0,
-                totalSegs: 1,
-              }),
-              isPremium: Boolean(useAuthStore.getState().isPremium),
-              sourceKey: transferId,
-            });
-            const firstSeg = nativeRes.segments[0];
-            upload = {
-              message: { id: firstSeg?.messageId ?? 0 },
-              hash: nativeRes.plainSha256Hex,
-              ...(nativeRes.segments.length > 1
-                ? {
-                    segments: nativeRes.segments.map((s) => ({
-                      messageId: s.messageId,
-                      size: s.size,
-                    })),
-                  }
-                : {}),
-            };
-          } finally {
-            opts.signal?.removeEventListener("abort", onAbort);
-            unlisten();
-          }
+              seg: 0,
+              totalSegs: 1,
+            }),
+            isPremium: Boolean(useAuthStore.getState().isPremium),
+            sourceKey: transferId,
+          });
+          const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
+          const firstSeg = orderedSegs[0];
+          upload = {
+            message: { id: firstSeg?.messageId ?? 0 },
+            hash: nativeRes.plainSha256Hex,
+            ...(orderedSegs.length > 1
+              ? {
+                  segments: orderedSegs.map((s) => ({
+                    messageId: s.messageId,
+                    size: s.size,
+                  })),
+                }
+              : {}),
+          };
+        } finally {
+          opts.signal?.removeEventListener("abort", onAbort);
+          unlisten();
         }
       }
       if (!upload) {

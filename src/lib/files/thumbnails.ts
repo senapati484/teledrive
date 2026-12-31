@@ -984,6 +984,14 @@ export function requestFileThumbnails(
           return;
         }
       }
+      if (getMtprotoBackendMode() === "rust") {
+        for (const channelFiles of uncachedByChannel.values()) {
+          for (const f of channelFiles) {
+            inflightThumbKeys.delete(thumbCacheKey(f.channelId, f.messageId));
+          }
+        }
+        return;
+      }
 
       const { getClient, reassertGramJsLayer } = await import("../telegram/client");
       const client = getClient();

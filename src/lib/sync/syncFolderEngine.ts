@@ -265,17 +265,24 @@ async function executeSyncPass(): Promise<void> {
           let segments: TeleFile["segments"] | undefined;
           let enc: TeleFile["enc"] | undefined;
 
-          if (
-            getMtprotoBackendMode() === "rust" &&
-            (await isNativeMtprotoAvailable())
-          ) {
+          if (getMtprotoBackendMode() === "rust") {
+            if (!(await isNativeMtprotoAvailable())) {
+              throw new Error(
+                "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+              );
+            }
             const creds = getActiveNativeCredentials();
             if (!creds) {
               throw new Error("Native Rust session unavailable for sync upload.");
             }
             const nativeChannel = await resolveNativeChannelRef(creds, channelId);
             let e2eeKeyB64: string | undefined;
-            if (shouldEncrypt && encState.masterKey && typeof crypto !== "undefined" && crypto.subtle) {
+            if (shouldEncrypt && encState.masterKey) {
+              if (typeof crypto === "undefined" || !crypto.subtle) {
+                throw new Error(
+                  "WebCrypto SubtleCrypto is required to export the active encryption key."
+                );
+              }
               const raw = new Uint8Array(
                 await crypto.subtle.exportKey("raw", encState.masterKey)
               );
@@ -299,11 +306,12 @@ async function executeSyncPass(): Promise<void> {
               isPremium: Boolean(useAuthStore.getState().isPremium),
               ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
             });
-            message = { id: nativeRes.segments[0]?.messageId ?? 0 };
+            const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
+            message = { id: orderedSegs[0]?.messageId ?? 0 };
             hash = nativeRes.plainSha256Hex;
             segments =
-              nativeRes.segments.length > 1
-                ? nativeRes.segments.map((s) => ({
+              orderedSegs.length > 1
+                ? orderedSegs.map((s) => ({
                     messageId: s.messageId,
                     size: s.size,
                   }))

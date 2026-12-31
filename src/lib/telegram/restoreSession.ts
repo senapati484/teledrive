@@ -106,7 +106,12 @@ export async function restoreSession(): Promise<boolean> {
     useAuthStore.getState().setCredentials(apiId, apiHash);
 
     // ── 3. Re-initialise the Telegram engine and verify the session ───────────
-    if (isPureRustBootEnabled() && (await isNativeMtprotoAvailable())) {
+    if (isPureRustBootEnabled()) {
+      if (!(await isNativeMtprotoAvailable())) {
+        throw new Error(
+          "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+        );
+      }
       const proxySettings = await getProxySettings().catch(() => ({
         ...DEFAULT_PROXY_SETTINGS,
         enabled: false,
@@ -122,11 +127,18 @@ export async function restoreSession(): Promise<boolean> {
       }
       setNativeSessionCredentials({ apiId, sessionString, proxySettings });
       const id = canonicalAccountId(phoneNumber, String(smoke.userId), activeAccountId);
-      useAuthStore.getState().setSession(sessionString, phoneNumber, { accountId: id });
+      const displayName = smoke.displayName?.trim() || undefined;
+      useAuthStore.getState().setSession(sessionString, phoneNumber, {
+        accountId: id,
+        ...(displayName ? { displayName } : {}),
+        username: smoke.username ?? null,
+        isPremium: smoke.isPremium,
+      });
       await saveAccountRecord({
         id,
         phone: phoneNumber,
         session: sessionString,
+        ...(displayName ? { displayName } : {}),
         username: smoke.username ?? undefined,
         userId: String(smoke.userId),
         isPremium: smoke.isPremium,
@@ -196,7 +208,12 @@ export async function restoreSession(): Promise<boolean> {
 
     if (!isNetworkError) {
       logger.warn("restoreSession: Authentication failure or invalid credentials, clearing session...", error);
-      await invoke("clear_session").catch(() => {});
+      const currentActiveId = useAuthStore.getState().activeAccountId;
+      if (currentActiveId) {
+        await removeSavedAccountRecord(currentActiveId).catch(() => {});
+      } else {
+        await invoke("clear_session").catch(() => {});
+      }
       useAuthStore.getState().logout();
     } else {
       logger.warn("restoreSession: Network connection failure during restoration (offline launch?), keeping session active:", error);

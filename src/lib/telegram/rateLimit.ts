@@ -1,4 +1,5 @@
 import { logger } from "@/lib/logger";
+import { getMtprotoBackendMode } from "./nativeBackend";
 /**
  * Telegram rate-limit (FLOOD_WAIT_X) and transient-error helpers.
  *
@@ -263,7 +264,7 @@ export async function withTelegramRetry<T>(
         floodSeconds: parseFloodWaitSeconds(err),
         error: err,
       });
-      if (isTransportRetryError(err)) {
+      if (isTransportRetryError(err) && getMtprotoBackendMode() !== "rust") {
         try {
           const { ensureConnected } = await import("./client");
           await ensureConnected();

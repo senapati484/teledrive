@@ -25,6 +25,7 @@ import {
   isNativeMtprotoAvailable,
   uploadFileNative,
 } from "../telegram/nativeBackend";
+import { canonicalChannelId } from "../telegram/peerId";
 import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { getActiveNativeCredentials } from "../telegram/sessionState";
 import { isHashedUploadResult } from "../telegram/uploadMeta";
@@ -46,9 +47,10 @@ async function resolveChannelId(): Promise<string | null> {
   const phone = useAuthStore.getState().phoneNumber;
   if (phone) {
     const perAccount = await getSecret(channelIdKey(phone));
-    if (perAccount) return perAccount;
+    if (perAccount) return canonicalChannelId(perAccount);
   }
-  return getSecret(VAULT_KEY_CHANNEL_ID);
+  const fallback = await getSecret(VAULT_KEY_CHANNEL_ID);
+  return fallback ? canonicalChannelId(fallback) : null;
 }
 
 function newId(): string {
@@ -83,61 +85,75 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
     uploadFile: async (args) => {
       if (
         getMtprotoBackendMode() === "rust" &&
-        typeof args.sourcePath === "string" &&
-        (await isNativeMtprotoAvailable())
+        typeof args.sourcePath === "string"
       ) {
-        const creds = getActiveNativeCredentials();
-        if (creds) {
-          const nativeChannel = await resolveNativeChannelRef(creds, args.channelId);
-          let e2eeKeyB64: string | undefined;
-          if (args.encryptionKey && typeof crypto !== "undefined" && crypto.subtle) {
-            const raw = new Uint8Array(
-              await crypto.subtle.exportKey("raw", args.encryptionKey)
-            );
-            let bin = "";
-            for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
-            e2eeKeyB64 = btoa(bin);
-          }
-          const nativeRes = await uploadFileNative(creds, {
-            transferId: `webdav:${args.checkpointKey ?? newId()}`,
-            channel: nativeChannel,
-            folderPath: args.folderPath,
-            filePath: args.sourcePath,
-            fileName: args.anonymizedFileName ?? args.name,
-            mimeType: getMimeFromExtension(args.name),
-            caption: buildUploadCaption({
-              folderPath: args.folderPath,
-              fileName: args.name,
-              seg: 0,
-              totalSegs: 1,
-            }),
-            isPremium: Boolean(useAuthStore.getState().isPremium),
-            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
-            sourceKey: args.checkpointKey,
-          });
-          const firstSeg = nativeRes.segments[0];
-          return {
-            message: { id: firstSeg?.messageId ?? 0 },
-            hash: nativeRes.plainSha256Hex,
-            ...(nativeRes.segments.length > 1
-              ? {
-                  segments: nativeRes.segments.map((s) => ({
-                    messageId: s.messageId,
-                    size: s.size,
-                  })),
-                }
-              : {}),
-            ...(nativeRes.encrypted && (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)
-              ? {
-                  enc: {
-                    v: 1 as const,
-                    s: (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)!,
-                    plainSize: nativeRes.plainSize,
-                  },
-                }
-              : {}),
-          };
+        if (!(await isNativeMtprotoAvailable())) {
+          throw new Error(
+            "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+          );
         }
+        const creds = getActiveNativeCredentials();
+        if (!creds) {
+          throw new Error("Native Rust session credentials are unavailable for WebDAV upload.");
+        }
+        const nativeChannel = await resolveNativeChannelRef(creds, args.channelId);
+        let e2eeKeyB64: string | undefined;
+        if (args.encryptionKey) {
+          if (typeof crypto === "undefined" || !crypto.subtle) {
+            throw new Error(
+              "WebCrypto SubtleCrypto is required to export the active encryption key."
+            );
+          }
+          const raw = new Uint8Array(
+            await crypto.subtle.exportKey("raw", args.encryptionKey)
+          );
+          let bin = "";
+          for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+          e2eeKeyB64 = btoa(bin);
+        }
+        const nativeRes = await uploadFileNative(creds, {
+          transferId: `webdav:${args.checkpointKey ?? newId()}`,
+          channel: nativeChannel,
+          folderPath: args.folderPath,
+          filePath: args.sourcePath,
+          fileName: args.anonymizedFileName ?? args.name,
+          mimeType: getMimeFromExtension(args.name),
+          caption: buildUploadCaption({
+            folderPath: args.folderPath,
+            fileName: args.name,
+            seg: 0,
+            totalSegs: 1,
+          }),
+          isPremium: Boolean(useAuthStore.getState().isPremium),
+          ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+          sourceKey: args.checkpointKey,
+        });
+        const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
+        const firstSeg = orderedSegs[0];
+        return {
+          message: { id: firstSeg?.messageId ?? 0 },
+          hash: nativeRes.plainSha256Hex,
+          ...(orderedSegs.length > 1
+            ? {
+                segments: orderedSegs.map((s) => ({
+                  messageId: s.messageId,
+                  size: s.size,
+                })),
+              }
+            : {}),
+          ...(nativeRes.encrypted && (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)
+            ? {
+                enc: {
+                  v: 1 as const,
+                  s: (nativeRes.fileSaltB64 ?? args.encryptionSaltB64)!,
+                  plainSize: nativeRes.plainSize,
+                },
+              }
+            : {}),
+        };
+      }
+      if (getMtprotoBackendMode() === "rust") {
+        throw new Error("Pure-Rust WebDAV uploads require a local file path.");
       }
 
       const { uploadFileToTelegram } = await import("../telegram/uploader");

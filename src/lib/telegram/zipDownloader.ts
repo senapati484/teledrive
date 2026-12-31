@@ -273,80 +273,95 @@ export async function downloadSelectionAsZip(
   const BROWSER_ZIP_RAM_LIMIT = 1.5 * 1024 * 1024 * 1024;
   const zipAbortController = new AbortController();
 
-  // Zero-JS native Rust ZIP pipeline (Telegram -> grammers -> ZipSession -> disk).
+  // Zero-JS native Rust ZIP pipeline (Telegram -> grammers -> TDE1 decrypt -> ZipSession -> disk).
   if (
     inTauri &&
     targetPath &&
     !targetPath.startsWith("content://") &&
-    keyBySalt.size === 0 &&
-    getMtprotoBackendMode() === "rust" &&
-    (await isNativeMtprotoAvailable())
+    getMtprotoBackendMode() === "rust"
   ) {
-    const creds = getActiveNativeCredentials();
-    if (creds) {
-      try {
-        const channelCache = new Map<string, NativeChannelRef>();
-        const nativeEntries: NativeZipEntrySpec[] = [];
-        let allResolved = true;
-        for (const entry of entries) {
-          let ch = channelCache.get(entry.file.channelId);
-          if (!ch) {
-            const resolved = await resolveNativeChannelRef(
-              creds,
-              entry.file.channelId
-            ).catch(() => null);
-            if (!resolved) {
-              allResolved = false;
-              break;
-            }
-            ch = resolved;
-            channelCache.set(entry.file.channelId, ch);
-          }
-          const msgIds =
-            entry.file.segments && entry.file.segments.length > 0
-              ? entry.file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
-              : [Number(entry.file.messageId)];
-          nativeEntries.push({
-            entryName: entry.archivePath,
-            mtimeUnix: entry.file.uploadedAt ? Math.floor(entry.file.uploadedAt / 1000) : null,
-            file: {
-              channel: ch,
-              messageIds: msgIds,
-              plainSize: Math.max(0, Number(entry.file.size) || 0),
-            },
-          });
-        }
-        if (allResolved && nativeEntries.length > 0) {
-          const bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries);
-          unregisterExternalTransferControl(jobId);
-          useTransferStore.getState().updateDownload(jobId, {
-            status: "done",
-            progress: 100,
-            receivedBytes: bytesWritten,
-            speed: undefined,
-            eta: undefined,
-          });
-          toast.success(
-            i18n.t("messages:download.zipSuccess", {
-              name: archiveName,
-              defaultValue: `Saved "${archiveName}"`,
-            })
-          );
-          return;
-        }
-      } catch (nativeZipErr) {
-        if (getMtprotoBackendMode() === "rust") {
-          unregisterExternalTransferControl(jobId);
-          useTransferStore.getState().updateDownload(jobId, {
-            status: "error",
-            error: nativeZipErr instanceof Error ? nativeZipErr.message : String(nativeZipErr),
-            speed: undefined,
-            eta: undefined,
-          });
-          throw nativeZipErr;
-        }
-        logger.warn("[zipDownloader] native Rust zip pipeline failed, falling back:", nativeZipErr);
+    try {
+      if (!(await isNativeMtprotoAvailable())) {
+        throw new Error(
+          "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
+        );
       }
+      const creds = getActiveNativeCredentials();
+      if (!creds) {
+        throw new Error("Native Rust session credentials are unavailable for ZIP export.");
+      }
+      const keyB64BySalt = new Map<string, string>();
+      for (const [salt, cryptoKey] of keyBySalt.entries()) {
+        if (typeof crypto === "undefined" || !crypto.subtle) {
+          throw new Error(
+            "WebCrypto SubtleCrypto is required to export the active encryption key."
+          );
+        }
+        const raw = new Uint8Array(await crypto.subtle.exportKey("raw", cryptoKey));
+        let bin = "";
+        for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+        keyB64BySalt.set(salt, btoa(bin));
+      }
+
+      const channelCache = new Map<string, NativeChannelRef>();
+      const nativeEntries: NativeZipEntrySpec[] = [];
+      for (const entry of entries) {
+        let ch = channelCache.get(entry.file.channelId);
+        if (!ch) {
+          ch = await resolveNativeChannelRef(creds, entry.file.channelId);
+          channelCache.set(entry.file.channelId, ch);
+        }
+        const msgIds =
+          entry.file.segments && entry.file.segments.length > 0
+            ? entry.file.segments.map((s) => Number(s.messageId)).filter((id) => id > 0)
+            : [Number(entry.file.messageId)];
+        const encSalt = entry.file.enc?.v === 1 ? entry.file.enc.s : null;
+        const e2eeKeyB64 = encSalt ? keyB64BySalt.get(encSalt) : undefined;
+        if (encSalt && !e2eeKeyB64) {
+          throw new EncryptionError(
+            "locked",
+            "Encryption key is locked; unlock TeleDrive before exporting encrypted files."
+          );
+        }
+        nativeEntries.push({
+          entryName: entry.archivePath,
+          mtimeUnix: entry.file.uploadedAt ? Math.floor(entry.file.uploadedAt / 1000) : null,
+          file: {
+            channel: ch,
+            messageIds: msgIds,
+            plainSize: Math.max(0, Number(entry.file.enc?.plainSize ?? entry.file.size) || 0),
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
+          },
+        });
+      }
+      if (nativeEntries.length === 0) {
+        throw new Error("No files selected for ZIP export.");
+      }
+      const bytesWritten = await zipDownloadNative(creds, targetPath, nativeEntries);
+      unregisterExternalTransferControl(jobId);
+      useTransferStore.getState().updateDownload(jobId, {
+        status: "done",
+        progress: 100,
+        receivedBytes: bytesWritten,
+        speed: undefined,
+        eta: undefined,
+      });
+      toast.success(
+        i18n.t("messages:download.zipSuccess", {
+          name: archiveName,
+          defaultValue: `Saved "${archiveName}"`,
+        })
+      );
+      return;
+    } catch (nativeZipErr) {
+      unregisterExternalTransferControl(jobId);
+      useTransferStore.getState().updateDownload(jobId, {
+        status: "error",
+        error: nativeZipErr instanceof Error ? nativeZipErr.message : String(nativeZipErr),
+        speed: undefined,
+        eta: undefined,
+      });
+      throw nativeZipErr;
     }
   }
 
