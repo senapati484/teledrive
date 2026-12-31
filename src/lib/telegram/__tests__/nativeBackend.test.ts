@@ -49,7 +49,7 @@ describe("nativeBackend", () => {
     vi.unstubAllGlobals();
   });
 
-  it("enables rust backend mode only when pure-Rust boot is explicitly opted in", () => {
+  it("defaults to pure-Rust inside Tauri and allows explicit GramJS rollback (web stays GramJS)", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -57,18 +57,26 @@ describe("nativeBackend", () => {
       removeItem: (k: string) => void store.delete(k),
     });
 
+    // Outside Tauri (browser-only web builds), stay on GramJS.
     expect(isPureRustBootEnabled()).toBe(false);
     expect(getMtprotoBackendMode()).toBe("gramjs");
 
+    // Inside Tauri, default to pure-Rust (Layer 233) with zero opt-in needed.
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    expect(isPureRustBootEnabled()).toBe(true);
+    expect(getMtprotoBackendMode()).toBe("rust");
+
+    // Explicit rollback persists "gramjs" so reload switches cleanly back.
+    setPureRustBootEnabled(false);
+    expect(isPureRustBootEnabled()).toBe(false);
+    expect(getMtprotoBackendMode()).toBe("gramjs");
+    expect(store.get("teledrive_mtproto_engine")).toBe("gramjs");
+
+    // Re-enabling persists "pure-rust".
     setPureRustBootEnabled(true);
     expect(isPureRustBootEnabled()).toBe(true);
     expect(getMtprotoBackendMode()).toBe("rust");
     expect(store.get("teledrive_mtproto_engine")).toBe("pure-rust");
-
-    setPureRustBootEnabled(false);
-    expect(isPureRustBootEnabled()).toBe(false);
-    expect(getMtprotoBackendMode()).toBe("gramjs");
-    expect(store.has("teledrive_mtproto_engine")).toBe(false);
     vi.unstubAllGlobals();
   });
 

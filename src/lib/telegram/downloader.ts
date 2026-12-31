@@ -826,6 +826,48 @@ async function tryResolveNativeChannel(
   return { creds, channel };
 }
 
+/**
+ * Streams a local staged temp file into an Android SAF `content://` URI in
+ * bounded 512 KiB chunks via `read_file_chunk` + `writeDownloadChunk`, then
+ * deletes the staged temp file.
+ */
+export async function copyLocalFileToContentUri(
+  localPath: string,
+  contentUri: string,
+  totalBytes: number,
+  signal?: AbortSignal
+): Promise<number> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { remove } = await import("@tauri-apps/plugin-fs");
+  const CHUNK_BYTES = 512 * 1024;
+  let offset = 0;
+  try {
+    while (totalBytes <= 0 || offset < totalBytes) {
+      if (signal?.aborted) {
+        await discardDownloadFile(contentUri);
+        throw new DOMException("Download aborted", "AbortError");
+      }
+      const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("read_file_chunk", {
+        path: localPath,
+        offset,
+        length: CHUNK_BYTES,
+      });
+      const chunk = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+      if (chunk.length === 0) break;
+      await writeDownloadChunk(contentUri, chunk, offset > 0);
+      offset += chunk.length;
+      if (chunk.length < CHUNK_BYTES) break;
+    }
+    await finalizeDownloadFile(contentUri);
+    return offset;
+  } catch (err) {
+    await discardDownloadFile(contentUri).catch(() => {});
+    throw err;
+  } finally {
+    await remove(localPath).catch(() => {});
+  }
+}
+
 export async function streamFileToLocalPath(
   channelId: string,
   messageId: number,
@@ -846,8 +888,8 @@ export async function streamFileToLocalPath(
     decryptionKey = await requireEncryptionKey(options.enc.s);
   }
 
-  // Zero-JS native Rust download path (plain + TDE1 E2EE).
-  if (!targetPath.startsWith("content://")) {
+  // Zero-JS native Rust download path (plain + TDE1 E2EE), including Android SAF staging.
+  {
     const nativeCtx = await tryResolveNativeChannel(channelId);
     if (nativeCtx) {
       const msgIds =
@@ -859,6 +901,12 @@ export async function streamFileToLocalPath(
           ? expectedSize
           : options?.plainSize ?? options?.enc?.plainSize ?? 0;
       const e2eeKeyB64 = await exportKeyToBase64(decryptionKey);
+      const isContentUri = targetPath.startsWith("content://");
+      const downloadDest = isContentUri
+        ? await (await import("@tauri-apps/api/core")).invoke<string>("get_preview_cache_path", {
+            fileName: `dl_stage_${Date.now()}_${messageId}.bin`,
+          })
+        : targetPath;
       const transferId = `stream:${Date.now()}:${messageId}`;
       const onAbort = () => {
         void cancelNativeDownload(transferId).catch(() => {});
@@ -868,7 +916,8 @@ export async function streamFileToLocalPath(
         ? await listenNativeDownloadProgress((p) => {
             if (p.transferId !== transferId) return;
             if (p.totalBytes > 0) {
-              onProgress(Math.min(99, Math.round((p.bytesReceived / p.totalBytes) * 100)));
+              const cap = isContentUri ? 90 : 99;
+              onProgress(Math.min(cap, Math.round((p.bytesReceived / p.totalBytes) * cap)));
             }
           })
         : null;
@@ -881,12 +930,19 @@ export async function streamFileToLocalPath(
             plainSize: nativePlainSize,
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           },
-          targetPath,
+          downloadDest,
           transferId
         );
+        if (isContentUri) {
+          await copyLocalFileToContentUri(downloadDest, targetPath, bytes, signal);
+        }
         onProgress?.(100);
         return bytes;
       } catch (err) {
+        if (isContentUri) {
+          const { remove } = await import("@tauri-apps/plugin-fs");
+          await remove(downloadDest).catch(() => {});
+        }
         if (getMtprotoBackendMode() === "rust") {
           throw err;
         }

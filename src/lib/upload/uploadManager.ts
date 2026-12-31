@@ -803,11 +803,7 @@ export async function processQueue(): Promise<void> {
               !preHash && resolvedSize <= MANUAL_UPLOAD_HASH_CAP_BYTES;
 
             let usedNativeRust = false;
-            if (
-              getMtprotoBackendMode() === "rust" &&
-              typeof fileSource === "string" &&
-              !shouldEncrypt
-            ) {
+            if (getMtprotoBackendMode() === "rust" && !shouldEncrypt) {
               if (!(await isNativeMtprotoAvailable())) {
                 throw new Error(
                   "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
@@ -818,6 +814,52 @@ export async function processQueue(): Promise<void> {
                 throw new Error("Native Rust session credentials are unavailable for upload.");
               }
               const nativeChannel = await resolveNativeChannelRef(creds, activeChannelId);
+              let stagedUploadPath: string | null = null;
+              let effectiveFilePath: string;
+              if (typeof fileSource === "string") {
+                effectiveFilePath = fileSource;
+              } else {
+                const { writeDownloadChunk, finalizeDownloadFile, discardDownloadFile } =
+                  await import("../storage/downloadStreamWriter");
+                const safeStageId = item.id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+                const stagePath = await invoke<string>("get_preview_cache_path", {
+                  fileName: `up_stage_${safeStageId}.bin`,
+                });
+                const STAGE_SLICE_BYTES = 1024 * 1024;
+                let offset = 0;
+                try {
+                  if (isAndroidLazyUploadSource(fileSource)) {
+                    const { readAndroidLazyChunk } = await import("./androidLazyFile");
+                    while (offset < resolvedSize) {
+                      throwIfControlAborted();
+                      const len = Math.min(STAGE_SLICE_BYTES, resolvedSize - offset);
+                      const chunk = await readAndroidLazyChunk(
+                        fileSource.androidLazyId,
+                        offset,
+                        len
+                      );
+                      if (chunk.length === 0) break;
+                      await writeDownloadChunk(stagePath, chunk, offset > 0);
+                      offset += chunk.length;
+                    }
+                  } else {
+                    while (offset < fileSource.size) {
+                      throwIfControlAborted();
+                      const end = Math.min(fileSource.size, offset + STAGE_SLICE_BYTES);
+                      const chunk = new Uint8Array(await fileSource.slice(offset, end).arrayBuffer());
+                      if (chunk.length === 0) break;
+                      await writeDownloadChunk(stagePath, chunk, offset > 0);
+                      offset += chunk.length;
+                    }
+                  }
+                  await finalizeDownloadFile(stagePath);
+                  stagedUploadPath = stagePath;
+                  effectiveFilePath = stagePath;
+                } catch (stageErr) {
+                  await discardDownloadFile(stagePath).catch(() => {});
+                  throw stageErr;
+                }
+              }
               const unlisten = await listenNativeUploadProgress((p) => {
                 if (p.transferId !== item.id || control.reason !== null) return;
                 const now = Date.now();
@@ -868,6 +910,12 @@ export async function processQueue(): Promise<void> {
                 void cancelNativeUpload(item.id).catch(() => {});
               };
               if (control.controller.signal.aborted) {
+                if (stagedUploadPath) {
+                  const { remove } = await import("@tauri-apps/plugin-fs");
+                  await remove(stagedUploadPath).catch(() => {});
+                }
+                unlisten();
+                unlistenRetry();
                 throwIfControlAborted();
               }
               control.controller.signal.addEventListener("abort", onNativeAbort, {
@@ -900,7 +948,7 @@ export async function processQueue(): Promise<void> {
                   transferId: item.id,
                   channel: nativeChannel,
                   folderPath: destinationFolder,
-                  filePath: fileSource,
+                  filePath: effectiveFilePath,
                   fileName: resolvedName,
                   mimeType,
                   caption: buildUploadCaption({
@@ -930,6 +978,10 @@ export async function processQueue(): Promise<void> {
               } finally {
                 if (tmpThumbPath && fsRemove) {
                   await fsRemove(tmpThumbPath).catch(() => {});
+                }
+                if (stagedUploadPath) {
+                  const { remove } = await import("@tauri-apps/plugin-fs");
+                  await remove(stagedUploadPath).catch(() => {});
                 }
                 control.controller.signal.removeEventListener("abort", onNativeAbort);
                 unlisten();
