@@ -379,6 +379,21 @@ class ChannelQueue {
   private recoveryOld: KnownIndex | null = null;
   /** Synced per-account vault metadata persisted on chunk 0 when present. */
   private vaultMetadata: RemoteVaultMetadata | undefined = undefined;
+  /** Reuses already-sent tail chunks across FLOOD_WAIT retries so >20-chunk saves always converge. */
+  private partialChunkCache: Map<string, { id: number; text: string; savedAt: number }> = new Map();
+
+  private chunkResumeKey(index: number, totalChunks: number, files: TeleFile[]): string {
+    return `${index}/${totalChunks}:${JSON.stringify(files)}`;
+  }
+
+  private rememberSentChunk(key: string, id: number, text: string, savedAt: number): void {
+    if (id <= 0) return;
+    if (this.partialChunkCache.size >= 64) {
+      const oldest = this.partialChunkCache.keys().next().value;
+      if (oldest !== undefined) this.partialChunkCache.delete(oldest);
+    }
+    this.partialChunkCache.set(key, { id, text, savedAt });
+  }
 
   constructor(channelId: string) {
     this.channelId = channelId;
@@ -1337,12 +1352,21 @@ class ChannelQueue {
         savedAts[i] = cache.savedAt[i];
         continue;
       }
+      const resumeKey = this.chunkResumeKey(i, totalChunks, chunks[i]);
+      const cachedSent = this.partialChunkCache.get(resumeKey);
+      if (cachedSent) {
+        ids.push(cachedSent.id);
+        texts[i] = cachedSent.text;
+        savedAts[i] = cachedSent.savedAt;
+        continue;
+      }
       const text = serializeChunk(
         chunkPayload(chunks[i], i, totalChunks, savedAt)
       );
       await sleep(CHUNK_SEND_DELAY_MS);
       try {
         const id = await this.sendChunk(client, peer, text, `new chunk ${i}`);
+        this.rememberSentChunk(resumeKey, id, text, savedAt);
         ids.push(id);
         orphans.push(id);
         texts[i] = text;
@@ -1384,8 +1408,9 @@ class ChannelQueue {
       throw err;
     }
 
-    // Commit point passed. Cache the new epoch, then clean up what it replaced.
+    // Commit point passed. Cache the new epoch, clear partial resume cache, then clean up old set.
     const oldIds = cache.ids;
+    this.partialChunkCache.clear();
     texts[0] = zeroText;
     savedAts[0] = savedAt;
     this.known = {
@@ -1429,12 +1454,21 @@ class ChannelQueue {
     const orphans: number[] = [];
 
     for (let i = 1; i < totalChunks; i++) {
+      const resumeKey = this.chunkResumeKey(i, totalChunks, chunks[i]);
+      const cachedSent = this.partialChunkCache.get(resumeKey);
+      if (cachedSent) {
+        ids[i] = cachedSent.id;
+        texts[i] = cachedSent.text;
+        savedAts[i] = cachedSent.savedAt;
+        continue;
+      }
       const text = serializeChunk(
         chunkPayload(chunks[i], i, totalChunks, savedAt)
       );
       if (i > 1) await sleep(CHUNK_SEND_DELAY_MS);
       try {
         const id = await this.sendChunk(client, peer, text, `chunk ${i}`);
+        this.rememberSentChunk(resumeKey, id, text, savedAt);
         ids[i] = id;
         texts[i] = text;
         orphans.push(id);
@@ -1489,6 +1523,7 @@ class ChannelQueue {
       chunk0Pinned: pinnedOk,
       baseFiles: cloneFilesSnapshot(state),
     };
+    this.partialChunkCache.clear();
     if (old) this.deleteUnreferenced(client, peer, old.ids, ids);
     this.recoveryOld = null;
     await this.log(
