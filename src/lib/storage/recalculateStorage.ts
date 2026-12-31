@@ -2,7 +2,7 @@ import { logger } from "@/lib/logger";
 import { useFileStore } from "../../stores/fileStore";
 import { useBackupProgressStore } from "../../stores/backupProgressStore";
 import { useRecoveryStore } from "../../stores/recoveryStore";
-import { getClient } from "../telegram/client";
+import { rpcGetHistory } from "../telegram/rpcClient";
 import { getFileMessageIds } from "../files/segmentHelpers";
 import {
   extractChannelMediaFiles,
@@ -14,7 +14,6 @@ import {
   dedupeByMessageId,
   loadIndexOutcome,
   reconstructMissingFolders,
-  resolveChannelInputPeer,
   withTimeout,
   type DiscoveryIncompleteReason,
 } from "./metadataStore";
@@ -209,10 +208,8 @@ export async function recalculateChannelStorage(
   let olderOrphansFound = 0;
 
   try {
-    const client = getClient();
-    const peer = await resolveChannelInputPeer(channelId);
     const recentMsgs = await withTimeout(
-      client.getMessages(peer, { limit: 200 }),
+      rpcGetHistory(channelId, { limit: 200 }),
       8_000,
       "recalculateStorage.recent"
     );

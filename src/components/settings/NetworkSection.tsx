@@ -4,14 +4,15 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import ProxySettingsPanel from "@/components/network/ProxySettingsPanel";
 import { Button } from "@/components/ui/button";
-import { getActiveNativeCredentials } from "@/lib/telegram/client";
 import {
-  getMtprotoBackendMode,
+  getActiveNativeCredentials,
+} from "@/lib/telegram/client";
+import {
   HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH,
   isNativeMtprotoAvailable,
+  isPureRustBootEnabled,
   runNativeSmokeTest,
-  setMtprotoBackendMode,
-  type MtprotoBackendMode,
+  setPureRustBootEnabled,
 } from "@/lib/telegram/nativeBackend";
 import { cn } from "@/lib/utils";
 import { useUIStore, type UploadConcurrencyMode } from "@/stores/uiStore";
@@ -45,9 +46,10 @@ export default function NetworkSection() {
   const uploadConcurrencyMode = useUIStore((s) => s.uploadConcurrencyMode);
   const setUploadConcurrencyMode = useUIStore((s) => s.setUploadConcurrencyMode);
   const [nativeAvailable, setNativeAvailable] = useState<boolean | null>(null);
-  const [backendMode, setBackendMode] = useState<MtprotoBackendMode>(() =>
-    getMtprotoBackendMode()
+  const [pureRustEnabled, setPureRustEnabled] = useState<boolean>(() =>
+    isPureRustBootEnabled()
   );
+  const [initialPureRust] = useState<boolean>(() => isPureRustBootEnabled());
   const [testingNative, setTestingNative] = useState(false);
 
   useEffect(() => {
@@ -60,27 +62,40 @@ export default function NetworkSection() {
     };
   }, []);
 
-  const handleToggleNativeBackend = () => {
-    if (HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH) {
-      toast.info(
-        t(
-          "network.nativeEngine.layerPausedToast",
-          "Hybrid Rust mode is paused to avoid Telegram TL Layer 233 vs 198 conflicts with GramJS."
-        )
-      );
-      return;
-    }
-    const next: MtprotoBackendMode = backendMode === "rust" ? "gramjs" : "rust";
-    setMtprotoBackendMode(next);
-    setBackendMode(next);
-    toast.success(
-      next === "rust"
-        ? t("network.nativeEngine.enabledToast", "Switched uploads to Native Rust Engine")
-        : t("network.nativeEngine.disabledToast", "Switched back to GramJS Engine")
+  const restartPending = pureRustEnabled !== initialPureRust;
+  const activePureRustSession =
+    Boolean(nativeAvailable) &&
+    initialPureRust &&
+    pureRustEnabled &&
+    Boolean(getActiveNativeCredentials());
+
+  const handleTogglePureRust = () => {
+    const next = !pureRustEnabled;
+    setPureRustBootEnabled(next);
+    setPureRustEnabled(next);
+    toast.info(
+      next
+        ? t(
+            "network.nativeEngine.pureRustPendingToast",
+            "Pure-Rust (Layer 233) enabled. Reload TeleDrive to switch engines cleanly."
+          )
+        : t(
+            "network.nativeEngine.gramJsPendingToast",
+            "GramJS (Layer 198) selected. Reload TeleDrive to switch engines cleanly."
+          )
     );
   };
 
   const handleTestNativeEngine = async () => {
+    if (!activePureRustSession) {
+      toast.info(
+        t(
+          "network.nativeEngine.layerPausedToast",
+          "Enable Pure-Rust mode and reload TeleDrive before testing to avoid Layer 233 vs 198 conflicts."
+        )
+      );
+      return;
+    }
     const creds = getActiveNativeCredentials();
     if (!creds) {
       toast.error(t("network.nativeEngine.noSession", "Sign in first to test the native engine."));
@@ -185,33 +200,38 @@ export default function NetworkSection() {
             <div className="space-y-0.5 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-sm font-semibold text-foreground">
-                  {t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
+                  {t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine (Preview)")}
                 </h3>
                 <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-muted text-muted-foreground">
-                  {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH
-                    ? "Paused · Layer 233 vs 198"
-                    : nativeAvailable
-                      ? "Available"
-                      : nativeAvailable === false
-                        ? "Flag Required"
-                        : "Checking"}
+                  {nativeAvailable === false
+                    ? "Flag Required"
+                    : nativeAvailable === null
+                      ? "Checking"
+                      : restartPending
+                        ? "Reload Required"
+                        : activePureRustSession
+                          ? "Active · Layer 233"
+                          : "Available · Layer 233"}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH
+                {nativeAvailable === false
                   ? t(
-                      "network.nativeEngine.layerPausedDesc",
-                      "Paused while GramJS (Layer 198) shares the active session auth key: connecting grammers (Layer 233) on the same key causes Telegram constructor mismatch errors on index saves and thumbnails until Phase 2 M4 removes GramJS."
+                      "network.nativeEngine.unavailable",
+                      "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
                     )
-                  : nativeAvailable
-                    ? t(
-                        "network.nativeEngine.description",
-                        "Streams local-path uploads directly through native Rust (grammers-client) with zero JS chunk IPC."
-                      )
-                    : t(
-                        "network.nativeEngine.unavailable",
-                        "Launch with `npm run tauri dev -- --features native-mtproto` to enable the native Rust MTProto engine."
-                      )}
+                  : t(
+                      "network.nativeEngine.pureRustDesc",
+                      "Runs the entire session on native Rust (grammers, Layer 233) with zero GramJS loaded after reload, avoiding Layer 233 vs 198 auth key conflicts."
+                    )}
+                {HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && nativeAvailable && (
+                  <span className="block mt-1 text-[11px] text-muted-foreground/85">
+                    {t(
+                      "network.nativeEngine.hybridDisabledNote",
+                      "Hybrid mode stays disabled so GramJS (Layer 198) and Rust (Layer 233) never share an auth key."
+                    )}
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -219,13 +239,13 @@ export default function NetworkSection() {
           <button
             type="button"
             role="switch"
-            aria-checked={!HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && Boolean(nativeAvailable)}
-            aria-label={t("network.nativeEngine.title", "Native Rust Engine (Experimental)")}
-            disabled={!nativeAvailable || HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH}
-            onClick={handleToggleNativeBackend}
+            aria-checked={pureRustEnabled && Boolean(nativeAvailable)}
+            aria-label={t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine (Preview)")}
+            disabled={!nativeAvailable}
+            onClick={handleTogglePureRust}
             className={cn(
               "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed",
-              !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && nativeAvailable
+              pureRustEnabled && nativeAvailable
                 ? "bg-primary"
                 : "bg-slate-300 dark:bg-white/20"
             )}
@@ -233,7 +253,7 @@ export default function NetworkSection() {
             <span
               className={cn(
                 "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200",
-                !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && backendMode === "rust" && nativeAvailable
+                pureRustEnabled && nativeAvailable
                   ? "translate-x-5 dark:bg-[#003258]"
                   : "translate-x-0"
               )}
@@ -241,21 +261,45 @@ export default function NetworkSection() {
           </button>
         </div>
 
-        {nativeAvailable && !HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH && (
-          <div className="flex items-center justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={testingNative}
-              onClick={() => void handleTestNativeEngine()}
-              className="rounded-xl text-xs"
-            >
-              <Lightning weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
-              {testingNative
-                ? t("network.nativeEngine.testing", "Testing…")
-                : t("network.nativeEngine.testButton", "Test Rust Connection")}
-            </Button>
+        {(restartPending || activePureRustSession) && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            {restartPending ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                {t(
+                  "network.nativeEngine.reloadHint",
+                  "Reload required so TeleDrive boots cleanly on the selected MTProto engine."
+                )}
+              </p>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-2 ml-auto">
+              {restartPending && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => window.location.reload()}
+                  className="rounded-xl text-xs"
+                >
+                  {t("network.nativeEngine.reloadButton", "Reload App")}
+                </Button>
+              )}
+              {activePureRustSession && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={testingNative}
+                  onClick={() => void handleTestNativeEngine()}
+                  className="rounded-xl text-xs"
+                >
+                  <Lightning weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
+                  {testingNative
+                    ? t("network.nativeEngine.testing", "Testing…")
+                    : t("network.nativeEngine.testButton", "Test Rust Connection")}
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </div>
