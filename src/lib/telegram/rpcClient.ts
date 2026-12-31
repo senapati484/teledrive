@@ -10,7 +10,7 @@
  * `Api` or `utils` from `"telegram"` directly.
  */
 
-import * as clientModule from "./client";
+import { getActiveNativeCredentials } from "./sessionState";
 import { canonicalChannelId } from "./peerId";
 import {
   authLogOutNative,
@@ -62,12 +62,24 @@ export interface TelegramChannelRecord {
 
 function getSafeNativeCredentials(): NativeCredentials | null {
   try {
-    const fn = (clientModule as { getActiveNativeCredentials?: () => NativeCredentials | null })
-      .getActiveNativeCredentials;
-    return typeof fn === "function" ? fn() : null;
+    return getActiveNativeCredentials();
   } catch {
     return null;
   }
+}
+
+let loadedClientModule: typeof import("./client") | null = null;
+let clientModulePromise: Promise<typeof import("./client")> | null = null;
+
+async function loadClientModule() {
+  if (loadedClientModule) return loadedClientModule;
+  if (!clientModulePromise) {
+    clientModulePromise = import("./client").then((m) => {
+      loadedClientModule = m;
+      return m;
+    });
+  }
+  return clientModulePromise;
 }
 
 export async function getActiveNativeContext(): Promise<NativeCredentials | null> {
@@ -204,6 +216,7 @@ export function clearRpcPeerCache(): void {
 }
 
 async function resolveGramJsPeer(channelIdOrUsername: string): Promise<any> {
+  const clientModule = loadedClientModule ?? (await loadClientModule());
   const client = clientModule.getClient();
   const trimmed = channelIdOrUsername.trim();
   const target = /^-?\d+$/.test(trimmed) ? canonicalChannelId(trimmed) : trimmed;
@@ -227,6 +240,7 @@ export async function rpcListChannels(folderId?: number): Promise<TelegramChanne
     const list = await listChannelsNative(creds, 200, folderId);
     return list.map(fromNativeChannel);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const dialogs = await client.getDialogs(folderId !== undefined ? { folder: folderId } : {});
   const out: TelegramChannelRecord[] = [];
@@ -275,6 +289,7 @@ export async function rpcResolveChannel(
       return null;
     }
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const trimmed = channelIdOrUsername.trim();
   const target = /^-?\d+$/.test(trimmed) ? canonicalChannelId(trimmed) : trimmed;
@@ -310,6 +325,7 @@ export async function rpcCreateChannel(
     const info = await createChannelNative(creds, title, about, megagroup);
     return fromNativeChannel(info);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const { Api, utils } = await loadGramJsApi();
   const result = await client.invoke(
@@ -348,6 +364,7 @@ export async function rpcGetMessages(
     const msgs = await getMessagesNative(creds, ref, ids);
     return msgs.map(fromNativeMessage);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   const msgs = await client.getMessages(peer, { ids });
@@ -372,6 +389,7 @@ export async function rpcGetHistory(
     );
     return msgs.map(fromNativeMessage);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   const params: Record<string, any> = { limit: options.limit ?? 100 };
@@ -399,6 +417,7 @@ export async function rpcSearchMessages(
     const msgs = await searchMessagesNative(creds, ref, options);
     return msgs.map(fromNativeMessage);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   const params: Record<string, any> = { limit: options.limit ?? 100 };
@@ -428,6 +447,7 @@ export async function rpcSendTextMessage(
     const ref = await resolveNativeRef(creds, channelId);
     return sendTextMessageNative(creds, ref, text, options.silent ?? true);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   const res = await client.sendMessage(peer, {
@@ -451,6 +471,7 @@ export async function rpcEditTextMessage(
     const ref = await resolveNativeRef(creds, channelId);
     return editTextMessageNative(creds, ref, messageId, text);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   await client.editMessage(peer, {
@@ -472,6 +493,7 @@ export async function rpcDeleteMessages(
     await deleteMessagesNative(creds, ref, ids);
     return;
   }
+  const clientModule = loadedClientModule ?? (await loadClientModule());
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   await client.deleteMessages(peer, ids, { revoke: true });
@@ -488,6 +510,7 @@ export async function rpcPinMessage(
     await pinMessageNative(creds, ref, messageId, options.unpin ?? false);
     return;
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   const peer = await resolveGramJsPeer(channelId);
   const { Api } = await loadGramJsApi();
@@ -507,6 +530,7 @@ export async function rpcLogOut(): Promise<string | Uint8Array | null> {
   if (creds) {
     return authLogOutNative(creds);
   }
+  const clientModule = await loadClientModule();
   const client = clientModule.getClient();
   if (!client?.connected) return null;
   const { Api } = await loadGramJsApi();

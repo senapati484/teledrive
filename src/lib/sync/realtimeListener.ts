@@ -1,5 +1,8 @@
 import { logger } from "@/lib/logger";
-import { getActiveNativeCredentials, getClient, registerClientTeardownListener } from "../telegram/client";
+import {
+  getActiveNativeCredentials,
+  registerClientTeardownListener,
+} from "../telegram/sessionState";
 import {
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
@@ -188,34 +191,36 @@ export function startRealtimeChannelSync(channelId: string): void {
     return;
   }
 
-  let client: any;
-  try {
-    client = getClient();
-  } catch {
-    return;
-  }
-  if (
-    !client ||
-    typeof client.addEventHandler !== "function" ||
-    typeof client.removeEventHandler !== "function"
-  ) {
-    return;
-  }
-
   state.channelId = canonical;
   state.targetRawId = rawId;
-  state.client = client;
   state.teardownUnsub = registerClientTeardownListener(() => {
     stopRealtimeChannelSync();
   });
 
   void (async () => {
     try {
-      const [{ Api }, { Raw }] = await Promise.all([
+      const [{ getClient }, { Api }, { Raw }] = await Promise.all([
+        import("../telegram/client"),
         import("telegram"),
         import("telegram/events"),
       ]);
-      if (state.channelId !== canonical || state.client !== client) return;
+      if (state.channelId !== canonical) return;
+      let client: any;
+      try {
+        client = getClient();
+      } catch {
+        stopRealtimeChannelSync();
+        return;
+      }
+      if (
+        !client ||
+        typeof client.addEventHandler !== "function" ||
+        typeof client.removeEventHandler !== "function"
+      ) {
+        stopRealtimeChannelSync();
+        return;
+      }
+      state.client = client;
       const eventBuilder = new Raw({
         types: [
           Api.UpdateNewChannelMessage,

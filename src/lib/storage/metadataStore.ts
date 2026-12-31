@@ -1,5 +1,4 @@
 import { logger } from "@/lib/logger";
-import { getClient } from "../telegram/client";
 import {
   rpcDeleteMessages,
   rpcGetHistory,
@@ -323,6 +322,7 @@ export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, lab
 }
 
 export async function resolveChannelInputPeer(channelId: string) {
+  const { getClient } = await import("../telegram/client");
   const client = getClient();
   const id = canonicalChannelId(channelId);
   try {

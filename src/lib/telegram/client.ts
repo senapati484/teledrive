@@ -19,6 +19,23 @@ import {
   type ProxySettings,
 } from "./proxy";
 import { createTauriProxySocketClass } from "./proxySocket";
+import {
+  clearNativeSessionCredentials,
+  getActiveNativeCredentials,
+  isTlLayerMismatchError,
+  notifyClientTeardown,
+  registerClientTeardownListener,
+  registerGramJsCredentialsProvider,
+  setNativeSessionCredentials,
+} from "./sessionState";
+
+export {
+  clearNativeSessionCredentials,
+  getActiveNativeCredentials,
+  isTlLayerMismatchError,
+  registerClientTeardownListener,
+  setNativeSessionCredentials,
+};
 
 let clientInstance: TelegramClient | null = null;
 let isConnectedStatus = false;
@@ -29,7 +46,6 @@ let activeRoute: ProxySettings | null = null;
 let activeRouteSignature: string | null = null;
 /** Remembers the last working native route in this session so subsequent connects avoid probing delay. */
 let sessionPreferredRoute: ProxySettings | null | undefined = undefined;
-const clientTeardownListeners = new Set<() => void>();
 
 function resolveDeviceModel(): string {
   const platform = getPlatform();
@@ -38,27 +54,6 @@ function resolveDeviceModel(): string {
     : platform === "ios"
     ? "TeleDrive iOS"
     : "TeleDrive Desktop";
-}
-
-function notifyClientTeardown(): void {
-  for (const listener of clientTeardownListeners) {
-    try {
-      listener();
-    } catch {
-      /* ignore teardown listener errors */
-    }
-  }
-}
-
-/**
- * Registers a callback invoked whenever the primary Telegram client is torn
- * down (logout, account switch, reset, or route reconnect).
- */
-export function registerClientTeardownListener(listener: () => void): () => void {
-  clientTeardownListeners.add(listener);
-  return () => {
-    clientTeardownListeners.delete(listener);
-  };
 }
 
 subscribeProxySettings(() => {
@@ -480,7 +475,7 @@ export async function disconnectClient(): Promise<void> {
   activeSessionString = null;
   activeRoute = null;
   activeRouteSignature = null;
-  nativeOverrideCredentials = null;
+  clearNativeSessionCredentials();
   if (client) {
     await destroyGramJsClient(client);
   }
@@ -497,7 +492,7 @@ export function resetClient(): void {
   activeSessionString = null;
   activeRoute = null;
   activeRouteSignature = null;
-  nativeOverrideCredentials = null;
+  clearNativeSessionCredentials();
   sessionPreferredRoute = undefined;
   if (client) {
     void destroyGramJsClient(client);
@@ -509,18 +504,6 @@ export function isClientConnected(): boolean {
 }
 
 let lastLayerReassertAt = 0;
-
-/**
- * Detects GramJS TL schema mismatch errors (e.g. `message#7600b9d3` / Constructor
- * ID 1979759059 from Layer 233 received by Layer 198 GramJS).
- */
-export function isTlLayerMismatchError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return (
-    msg.includes("Could not find a matching Constructor ID") ||
-    msg.includes("1979759059")
-  );
-}
 
 /**
  * Re-sends `InvokeWithLayer(LAYER)` on the active GramJS connection (throttled
@@ -555,46 +538,7 @@ export async function reassertGramJsLayer(): Promise<boolean> {
   }
 }
 
-let nativeOverrideCredentials: {
-  apiId: number;
-  sessionString: string;
-  proxySettings: ProxySettings;
-} | null = null;
-
-/**
- * Registers active credentials for a pure-Rust MTProto session so callers can
- * use `getActiveNativeCredentials()` without ever constructing a GramJS client.
- */
-export function setNativeSessionCredentials(creds: {
-  apiId: number;
-  sessionString: string;
-  proxySettings?: ProxySettings;
-}): void {
-  nativeOverrideCredentials = {
-    apiId: creds.apiId,
-    sessionString: creds.sessionString,
-    proxySettings: creds.proxySettings ?? {
-      ...DEFAULT_PROXY_SETTINGS,
-      enabled: false,
-      proxyType: "direct",
-    },
-  };
-}
-
-export function clearNativeSessionCredentials(): void {
-  nativeOverrideCredentials = null;
-}
-
-/**
- * Returns live credentials for the optional native Rust MTProto backend
- * (`src/lib/telegram/nativeBackend.ts`) without re-authenticating.
- */
-export function getActiveNativeCredentials(): {
-  apiId: number;
-  sessionString: string;
-  proxySettings: ProxySettings;
-} | null {
-  if (nativeOverrideCredentials) return nativeOverrideCredentials;
+registerGramJsCredentialsProvider(() => {
   if (!activeApiId) return null;
   const savedSession =
     (typeof clientInstance?.session?.save === "function"
@@ -610,4 +554,4 @@ export function getActiveNativeCredentials(): {
       proxyType: "direct",
     },
   };
-}
+});

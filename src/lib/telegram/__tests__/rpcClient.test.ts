@@ -22,6 +22,25 @@ const { nativeMock, gramClientMock } = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../sessionState", () => ({
+  getActiveNativeCredentials: () =>
+    nativeMock.active
+      ? {
+          apiId: 123,
+          sessionString: "1AAA",
+          proxySettings: {
+            enabled: false,
+            proxyType: "direct",
+            host: "",
+            port: 443,
+            secret: "",
+            username: "",
+            password: "",
+          },
+        }
+      : null,
+}));
+
 vi.mock("../client", () => ({
   getClient: () => gramClientMock,
   getActiveNativeCredentials: () =>
