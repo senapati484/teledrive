@@ -47,9 +47,13 @@ vi.mock("../../telegram/client", () => ({
 }));
 
 vi.mock("../../telegram/nativeBackend", () => ({
+  cacheNativeChannelRef: vi.fn(),
   fetchThumbnailsNative: vi.fn(async () => []),
+  generateThumbnailToCacheNative: vi.fn(async () => null),
+  getCachedNativeChannelRef: vi.fn(() => null),
   getMtprotoBackendMode: () => "gramjs",
   isNativeMtprotoAvailable: vi.fn(async () => false),
+  listChannelsNative: vi.fn(async () => []),
 }));
 
 import {

@@ -553,6 +553,36 @@ export async function reassertGramJsLayer(): Promise<boolean> {
   }
 }
 
+let nativeOverrideCredentials: {
+  apiId: number;
+  sessionString: string;
+  proxySettings: ProxySettings;
+} | null = null;
+
+/**
+ * Registers active credentials for a pure-Rust MTProto session so callers can
+ * use `getActiveNativeCredentials()` without ever constructing a GramJS client.
+ */
+export function setNativeSessionCredentials(creds: {
+  apiId: number;
+  sessionString: string;
+  proxySettings?: ProxySettings;
+}): void {
+  nativeOverrideCredentials = {
+    apiId: creds.apiId,
+    sessionString: creds.sessionString,
+    proxySettings: creds.proxySettings ?? {
+      ...DEFAULT_PROXY_SETTINGS,
+      enabled: false,
+      proxyType: "direct",
+    },
+  };
+}
+
+export function clearNativeSessionCredentials(): void {
+  nativeOverrideCredentials = null;
+}
+
 /**
  * Returns live credentials for the optional native Rust MTProto backend
  * (`src/lib/telegram/nativeBackend.ts`) without re-authenticating.
@@ -562,6 +592,7 @@ export function getActiveNativeCredentials(): {
   sessionString: string;
   proxySettings: ProxySettings;
 } | null {
+  if (nativeOverrideCredentials) return nativeOverrideCredentials;
   if (!activeApiId) return null;
   const savedSession =
     (typeof clientInstance?.session?.save === "function"
