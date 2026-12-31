@@ -110,6 +110,25 @@ export interface NativeUploadRequest {
   concurrency?: number;
   /** Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`. */
   maxFloodWaitSeconds?: number;
+  /** Optional local JPEG thumbnail path (<= 200 KiB) uploaded natively by Rust. */
+  thumbPath?: string | null;
+}
+
+export interface NativeUploadRetry {
+  transferId: string;
+  attempt: number;
+  maxAttempts: number;
+  waitMs: number;
+  floodSeconds?: number | null;
+  label: string;
+}
+
+export async function listenNativeUploadRetry(
+  handler: (event: NativeUploadRetry) => void
+): Promise<UnlistenFn> {
+  return listen<NativeUploadRetry>("mtproto-upload-retry", (event) => {
+    handler(event.payload);
+  });
 }
 
 export interface NativeUploadResult {

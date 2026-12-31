@@ -69,6 +69,21 @@ pub struct NativeUploadRequest {
     pub concurrency: Option<usize>,
     /// Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`.
     pub max_flood_wait_seconds: Option<u64>,
+    /// Optional local JPEG thumbnail file path (≤ 200 KiB) uploaded directly by Rust.
+    pub thumb_path: Option<String>,
+}
+
+const MAX_UPLOAD_THUMB_BYTES: u64 = 200 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeUploadRetry {
+    pub transfer_id: String,
+    pub attempt: usize,
+    pub max_attempts: usize,
+    pub wait_ms: u64,
+    pub flood_seconds: Option<u64>,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -310,7 +325,47 @@ fn extract_sent_message_id(updates: &tl::enums::Updates, expected_random_id: i64
     None
 }
 
+async fn upload_optional_thumb(
+    runtime: &MtprotoRuntime,
+    thumb_path: Option<&str>,
+) -> Option<tl::enums::InputFile> {
+    let raw = thumb_path?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = normalize_local_file_path(raw).ok()?;
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_UPLOAD_THUMB_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let file_id = random_i64().ok()?;
+    let mut md5_ctx = md5::Context::new();
+    md5_ctx.consume(&bytes);
+    let md5_checksum = format!("{:x}", md5_ctx.finalize());
+    let ok = runtime
+        .client
+        .invoke(&tl::functions::upload::SaveFilePart {
+            file_id,
+            file_part: 0,
+            bytes,
+        })
+        .await
+        .ok()?;
+    if !ok {
+        return None;
+    }
+    Some(tl::enums::InputFile::File(tl::types::InputFile {
+        id: file_id,
+        parts: 1,
+        name: "thumb.jpg".to_string(),
+        md5_checksum,
+    }))
+}
+
 async fn upload_part_with_retry(
+    app: &AppHandle,
+    transfer_id: &str,
     runtime: &MtprotoRuntime,
     cooldown: &CooldownGate,
     cancel_rx: &watch::Receiver<bool>,
@@ -358,7 +413,19 @@ async fn upload_part_with_retry(
                 if attempt + 1 >= MAX_PART_RETRIES {
                     return Err(format!("Telegram rejected upload part {part_index}."));
                 }
-                tokio::time::sleep(Duration::from_millis(500 * (attempt as u64 + 1))).await;
+                let wait_ms = 500 * (attempt as u64 + 1);
+                let _ = app.emit(
+                    "mtproto-upload-retry",
+                    NativeUploadRetry {
+                        transfer_id: transfer_id.to_string(),
+                        attempt: attempt + 1,
+                        max_attempts: MAX_PART_RETRIES,
+                        wait_ms,
+                        flood_seconds: None,
+                        label: format!("part {part_index}"),
+                    },
+                );
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
             }
             Err(err) => {
                 let msg = err.to_string();
@@ -372,6 +439,17 @@ async fn upload_part_with_retry(
                             max_flood_wait.as_secs()
                         ));
                     }
+                    let _ = app.emit(
+                        "mtproto-upload-retry",
+                        NativeUploadRetry {
+                            transfer_id: transfer_id.to_string(),
+                            attempt: attempt + 1,
+                            max_attempts: MAX_PART_RETRIES,
+                            wait_ms: clamped * 1000,
+                            flood_seconds: Some(clamped),
+                            label: format!("part {part_index}"),
+                        },
+                    );
                     if attempt + 1 >= MAX_PART_RETRIES {
                         return Err(format!("FLOOD_WAIT_{secs} exhausted retries on part {part_index}."));
                     }
@@ -385,6 +463,17 @@ async fn upload_part_with_retry(
                     return Err(format!("Upload part {part_index} failed after retries: {msg}"));
                 }
                 let backoff_ms = (500u64 << attempt.min(4)).min(8_000);
+                let _ = app.emit(
+                    "mtproto-upload-retry",
+                    NativeUploadRetry {
+                        transfer_id: transfer_id.to_string(),
+                        attempt: attempt + 1,
+                        max_attempts: MAX_PART_RETRIES,
+                        wait_ms: backoff_ms,
+                        flood_seconds: None,
+                        label: format!("part {part_index}"),
+                    },
+                );
                 let mut rx_clone = cancel_rx.clone();
                 tokio::select! {
                     biased;
@@ -685,6 +774,8 @@ pub async fn upload_file_native(
                 .acquire_owned()
                 .await
                 .map_err(|_| "Upload semaphore closed.".to_string())?;
+            let app_clone = app.clone();
+            let tid_clone = req.transfer_id.clone();
             let rt_clone = Arc::clone(&runtime);
             let cd_clone = Arc::clone(&cooldown);
             let cancel_clone = cancel_rx.clone();
@@ -692,6 +783,8 @@ pub async fn upload_file_native(
             in_flight.spawn(async move {
                 let _p = permit;
                 let throttled = upload_part_with_retry(
+                    &app_clone,
+                    &tid_clone,
                     &rt_clone,
                     &cd_clone,
                     &cancel_clone,
@@ -742,13 +835,19 @@ pub async fn upload_file_native(
             })
         };
 
+        let thumb = if seg.index == 0 && !encrypted {
+            upload_optional_thumb(&runtime, req.thumb_path.as_deref()).await
+        } else {
+            None
+        };
+
         let random_id = random_i64()?;
         let media = tl::enums::InputMedia::UploadedDocument(tl::types::InputMediaUploadedDocument {
             nosound_video: false,
             force_file: true,
             spoiler: false,
             file: input_file,
-            thumb: None,
+            thumb,
             mime_type: req.mime_type.clone(),
             attributes: vec![tl::enums::DocumentAttribute::Filename(
                 tl::types::DocumentAttributeFilename {

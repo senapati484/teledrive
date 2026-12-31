@@ -49,6 +49,7 @@ import {
   isNativeMtprotoAvailable,
   isPureRustBootEnabled,
   listenNativeUploadProgress,
+  listenNativeUploadRetry,
   uploadFileNative,
 } from "../telegram/nativeBackend";
 import { resolveNativeChannelRef, rpcGetMessages } from "../telegram/rpcClient";
@@ -783,6 +784,15 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           if (p.transferId !== transferId) return;
           useBackupProgressStore.getState().setTransfer(p.bytesSent, p.totalBytes);
         });
+        const unlistenRetry = await listenNativeUploadRetry((ev) => {
+          if (ev.transferId !== transferId) return;
+          useBackupProgressStore.getState().setRetry({
+            attempt: ev.attempt,
+            maxAttempts: ev.maxAttempts,
+            waitMs: ev.waitMs,
+            floodSeconds: ev.floodSeconds ?? null,
+          });
+        });
         const onAbort = () => {
           void cancelNativeUpload(transferId).catch(() => {});
         };
@@ -790,6 +800,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         if (opts.signal?.aborted) {
           opts.signal.removeEventListener("abort", onAbort);
           unlisten();
+          unlistenRetry();
           throw new DOMException("Backup aborted", "AbortError");
         }
         try {
@@ -826,6 +837,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         } finally {
           opts.signal?.removeEventListener("abort", onAbort);
           unlisten();
+          unlistenRetry();
         }
       }
       if (!upload) {

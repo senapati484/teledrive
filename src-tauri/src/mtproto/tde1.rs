@@ -55,6 +55,7 @@ pub fn encrypted_segment_wire_size(
         .saturating_add(plain_size)
 }
 
+#[allow(dead_code)]
 pub fn encrypted_size_for_plain_size(plain_size: u64, block_size: u32) -> u64 {
     encrypted_segment_wire_size(plain_size, block_size, true)
 }

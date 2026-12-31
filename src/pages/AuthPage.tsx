@@ -559,6 +559,7 @@ export default function AuthPage() {
   const proxySupported = isProxySupported();
   const qrCleanupRef = useRef<(() => void) | null>(null);
   const nativeAuthActiveRef = useRef(false);
+  const lastNativeProfileRef = useRef<NativeAuthUserProfile | null>(null);
 
   useEffect(() => {
     if (!proxySupported) return;
@@ -798,6 +799,7 @@ export default function AuthPage() {
 
   const completeNativeAuthentication = useCallback(
     async (profile: NativeAuthUserProfile) => {
+      lastNativeProfileRef.current = profile;
       const rawPhone =
         profile.phone?.trim() ||
         pendingRef.current?.phone ||
@@ -1472,6 +1474,15 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        toast.info(
+          t(
+            "otp.resend.unavailableToast",
+            "Code resend is not yet supported in Pure-Rust mode; go back to request a fresh code."
+          )
+        );
+        return;
+      }
       const [{ Api }, client] = await Promise.all([
         import("telegram"),
         ensureClient(),
@@ -1881,6 +1892,15 @@ export default function AuthPage() {
     setLastError(null);
 
     try {
+      if (nativeAuthActiveRef.current) {
+        toast.info(
+          t(
+            "emailSetup.unavailableNative",
+            "Login email reset is not yet supported in Pure-Rust mode."
+          )
+        );
+        return;
+      }
       const [{ Api }, client] = await Promise.all([
         import("telegram"),
         ensureClient(),
@@ -2698,13 +2718,23 @@ export default function AuthPage() {
                               setBootstrapError(null);
                               setBootstrapStatus(t("bootstrap.reconnecting"));
                               try {
-                                void loadGramJsClientModule()
-                                  .then(({ getClient }) => completeAuthentication(getClient()))
-                                  .catch((err: unknown) => {
+                                if (lastNativeProfileRef.current) {
+                                  void completeNativeAuthentication(
+                                    lastNativeProfileRef.current
+                                  ).catch((err: unknown) => {
                                     setBootstrapError(
                                       getErrorMessage(err, t("errors.bootstrapFailed"))
                                     );
                                   });
+                                } else {
+                                  void loadGramJsClientModule()
+                                    .then(({ getClient }) => completeAuthentication(getClient()))
+                                    .catch((err: unknown) => {
+                                      setBootstrapError(
+                                        getErrorMessage(err, t("errors.bootstrapFailed"))
+                                      );
+                                    });
+                                }
                               } catch {
                                 setStep("phone");
                               }
@@ -2800,13 +2830,23 @@ export default function AuthPage() {
                           setBootstrapError(null);
                           setBootstrapStatus(t("bootstrap.reconnecting"));
                           try {
-                            void loadGramJsClientModule()
-                              .then(({ getClient }) => completeAuthentication(getClient()))
-                              .catch((err: unknown) => {
+                            if (lastNativeProfileRef.current) {
+                              void completeNativeAuthentication(
+                                lastNativeProfileRef.current
+                              ).catch((err: unknown) => {
                                 setBootstrapError(
                                   getErrorMessage(err, t("errors.bootstrapFailed"))
                                 );
                               });
+                            } else {
+                              void loadGramJsClientModule()
+                                .then(({ getClient }) => completeAuthentication(getClient()))
+                                .catch((err: unknown) => {
+                                  setBootstrapError(
+                                    getErrorMessage(err, t("errors.bootstrapFailed"))
+                                  );
+                                });
+                            }
                           } catch {
                             setStep("phone");
                           }
