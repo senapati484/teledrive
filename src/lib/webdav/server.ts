@@ -1,6 +1,14 @@
 import { logger } from "../logger";
 import { isTauriRuntime } from "../runtime/bridge";
+import {
+  flushNativeWebdavCatalogSync,
+  setWebdavCatalogSyncActive,
+  startNativeWebdavCatalogSync,
+} from "./nativeCatalogSync";
+import type { WebdavSettingsStatus } from "./settings";
 import { normalizeBridgeResponse, parseBridgeRequest } from "./types";
+
+const MUTATING_METHODS = new Set(["PUT", "DELETE", "MKCOL", "MOVE", "COPY"]);
 
 /**
  * Register once per webview. Rust emits one event per HTTP request and waits
@@ -12,6 +20,7 @@ const EVENT_NAME = "teledrive://webdav-request";
 let started = false;
 let bridgeGen = 0;
 let unlisten: (() => void) | null = null;
+let stopCatalogSync: (() => void) | null = null;
 let inFlight = 0;
 
 export async function startWebdavBridge(): Promise<void> {
@@ -39,12 +48,19 @@ export async function startWebdavBridge(): Promise<void> {
       return;
     }
     unlisten = dispose;
+    stopCatalogSync = startNativeWebdavCatalogSync();
 
     // Only now is it safe for Rust to bind the socket: events emitted before
     // this listener existed would be dropped and the client would hang.
-    await invoke("webdav_bridge_ready").catch((err: unknown) => {
-      logger.warn("[webdav] Failed to start the configured server:", err);
-    });
+    await invoke<WebdavSettingsStatus>("webdav_bridge_ready")
+      .then((status) => {
+        if (gen === bridgeGen) {
+          setWebdavCatalogSyncActive(Boolean(status?.running));
+        }
+      })
+      .catch((err: unknown) => {
+        logger.warn("[webdav] Failed to start the configured server:", err);
+      });
 
     async function handleEvent(raw: unknown): Promise<void> {
       let id: number | null = null;
@@ -55,6 +71,9 @@ export async function startWebdavBridge(): Promise<void> {
         const request = parseBridgeRequest(raw);
         id = request.id;
         const response = await handler.handle(request);
+        if (MUTATING_METHODS.has(request.method)) {
+          await flushNativeWebdavCatalogSync();
+        }
         await invoke("webdav_bridge_response", {
           id: request.id,
           response: normalizeBridgeResponse(response),
@@ -79,6 +98,9 @@ export function stopWebdavBridge(): void {
   bridgeGen += 1;
   unlisten?.();
   unlisten = null;
+  stopCatalogSync?.();
+  stopCatalogSync = null;
+  setWebdavCatalogSyncActive(false);
   started = false;
 }
 

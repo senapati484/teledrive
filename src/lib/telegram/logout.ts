@@ -46,6 +46,9 @@ export async function logoutTelegram(): Promise<void> {
     clearThumbnailMemoryCache();
     clearRpcPeerCache();
     useEncryptionStore.getState().resetSessionOnLogout();
+    await import("../webdav/nativeCatalogSync")
+      .then((m) => m.clearNativeWebdavCatalog())
+      .catch(() => {});
     await clearPendingLogin();
     if (isPureRustBootEnabled()) {
       clearNativeSessionCredentials();

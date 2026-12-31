@@ -1,11 +1,12 @@
 //! Opt-in loopback WebDAV endpoint.
 //!
-//! The socket lives in Rust because the app needs a stable local HTTP server
-//! while the webview is alive. It intentionally contains **no Telegram code**:
-//! every request that needs the virtual drive is bridged to the TypeScript
-//! catalog via a Tauri event (`teledrive://webdav-request`) and answered with
-//! the `webdav_bridge_response` command. Rust keeps a map of pending request
-//! ids to one-shot channels, so the TS side never has to hold the socket.
+//! The socket lives in Rust for a stable local HTTP server. When pure-Rust
+//! MTProto is active and a catalog snapshot has been synced via
+//! `webdav_sync_catalog`, read and listing requests (`PROPFIND`, `HEAD`,
+//! `GET`, `Range`) execute directly in `webdav_native.rs` with zero WebView
+//! roundtrip. Mutating requests (and unsynced/GramJS fallback requests) are
+//! bridged to the TypeScript catalog via `teledrive://webdav-request` and
+//! answered with `webdav_bridge_response`.
 //!
 //! Large payloads never cross the IPC boundary: request bodies are streamed
 //! into temp files under `<app data>/webdav_tmp`, and GET/HEAD responses are
@@ -315,6 +316,7 @@ pub struct WebdavState {
     pending: Arc<Mutex<HashMap<u64, mpsc::Sender<BridgeResponse>>>>,
     next_id: Arc<AtomicU64>,
     in_flight_temps: Arc<Mutex<HashSet<PathBuf>>>,
+    native_catalog: Arc<crate::webdav_native::NativeCatalogStore>,
 }
 
 impl Default for WebdavState {
@@ -324,6 +326,7 @@ impl Default for WebdavState {
             pending: Arc::new(Mutex::new(HashMap::new())),
             next_id: Arc::new(AtomicU64::new(1)),
             in_flight_temps: Arc::new(Mutex::new(HashSet::new())),
+            native_catalog: Arc::new(crate::webdav_native::NativeCatalogStore::default()),
         }
     }
 }
@@ -423,11 +426,15 @@ fn apply_settings(
             clear_stale_temp_dir(&temp_dir, &in_flight, inner.process_started_at);
             inner.stale_temp_cleaned = true;
         }
-        let bridge = Arc::new(EventBridge {
+        let event_bridge: Arc<dyn WebdavBridge> = Arc::new(EventBridge {
             app: app.clone(),
             pending: state.pending.clone(),
             next_id: state.next_id.clone(),
         });
+        let bridge: Arc<dyn WebdavBridge> = Arc::new(crate::webdav_native::HybridWebdavBridge::new(
+            state.native_catalog.clone(),
+            event_bridge,
+        ));
         match start_server_with_limits_and_tracker(
             ServerConfig {
                 port: settings.port,
@@ -442,6 +449,8 @@ fn apply_settings(
             Ok(server) => inner.running = Some(server),
             Err(err) => inner.error = Some(err),
         }
+    } else {
+        state.native_catalog.clear();
     }
 
     Ok(inner.error.clone())
@@ -619,6 +628,21 @@ pub fn webdav_bridge_response(
             .map_err(|_| "WebDAV request already finished".to_string()),
         None => Err(format!("Unknown WebDAV request id {id}")),
     }
+}
+
+#[tauri::command]
+pub async fn webdav_sync_catalog(
+    state: State<'_, WebdavState>,
+    snapshot: crate::webdav_native::NativeCatalogSnapshot,
+) -> Result<(), String> {
+    state.native_catalog.set(snapshot);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn webdav_clear_catalog(state: State<'_, WebdavState>) -> Result<(), String> {
+    state.native_catalog.clear();
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ mod mtproto;
 mod proxy;
 mod search;
 pub mod webdav;
+mod webdav_native;
 mod zip_writer;
 
 const MAX_VAULT_LOG_BYTES: u64 = 1024 * 1024;
@@ -3145,6 +3146,8 @@ pub fn run() {
             webdav::webdav_bridge_ready,
             webdav::regenerate_webdav_password,
             webdav::webdav_bridge_response,
+            webdav::webdav_sync_catalog,
+            webdav::webdav_clear_catalog,
             proxy::get_proxy_settings,
             proxy::save_proxy_settings,
             proxy::test_proxy_connection,
