@@ -30,6 +30,15 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }));
 
+vi.mock("../sessionState", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../sessionState")>();
+  return {
+    ...actual,
+    getActiveNativeCredentials: () => null,
+    registerClientTeardownListener: () => () => {},
+  };
+});
+
 vi.mock("../client", () => ({
   getClient: () => ({
     connected: true,

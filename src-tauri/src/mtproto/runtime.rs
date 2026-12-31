@@ -96,6 +96,7 @@ pub struct MtprotoRuntime {
     handle: SenderPoolHandle,
     runner_task: AsyncMutex<Option<JoinHandle<()>>>,
     updates_task: AsyncMutex<Option<JoinHandle<()>>>,
+    app_handle: Arc<std::sync::Mutex<Option<AppHandle>>>,
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
     home_dc: i32,
@@ -155,10 +156,13 @@ impl MtprotoRuntime {
         let handle = pool.handle.thin.clone();
         let client = Client::new(pool.handle);
         let mut updates_rx = pool.updates;
+        let app_handle_slot = Arc::new(std::sync::Mutex::new(app_handle));
+        let updates_app_slot = Arc::clone(&app_handle_slot);
         let runner_task = tokio::spawn(pool.runner.run());
         let updates_task = tokio::spawn(async move {
             while let Some(update) = updates_rx.recv().await {
-                if let Some(app) = app_handle.as_ref() {
+                let maybe_app = updates_app_slot.lock().ok().and_then(|g| g.clone());
+                if let Some(app) = maybe_app.as_ref() {
                     for delta in extract_channel_deltas(&update) {
                         let _ = app.emit(EVENT_REMOTE_UPDATE, delta);
                     }
@@ -171,10 +175,22 @@ impl MtprotoRuntime {
             handle,
             runner_task: AsyncMutex::new(Some(runner_task)),
             updates_task: AsyncMutex::new(Some(updates_task)),
+            app_handle: app_handle_slot,
             _bridge: AsyncMutex::new(bridge),
             exported_dcs: AsyncMutex::new(HashSet::new()),
             home_dc,
         })
+    }
+
+    /// Attaches a Tauri `AppHandle` to an already-connected runtime so realtime
+    /// channel deltas start emitting even if `get_or_connect` ran first (e.g.
+    /// from `mtproto_m0_smoke_test` during session restore).
+    pub fn attach_app_handle(&self, app_handle: AppHandle) {
+        if let Ok(mut guard) = self.app_handle.lock() {
+            if guard.is_none() {
+                *guard = Some(app_handle);
+            }
+        }
     }
 
     /// Exports and imports authorization into a media DC once per runtime session.
@@ -254,6 +270,9 @@ pub async fn get_or_connect_with_app(
     let mut slot = shared_slot().lock().await;
     if let Some(existing) = slot.as_ref() {
         if existing.key == key {
+            if let Some(app) = app_handle {
+                existing.runtime.attach_app_handle(app);
+            }
             return Ok(Arc::clone(&existing.runtime));
         }
     }
