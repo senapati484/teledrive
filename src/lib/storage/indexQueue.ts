@@ -33,6 +33,7 @@ import {
   rpcSendTextMessage,
 } from "../telegram/rpcClient";
 import { canonicalChannelId } from "../telegram/peerId";
+import { getMtprotoBackendMode } from "../telegram/nativeBackend";
 import { withTimeout, discoverIndex } from "./metadataStore";
 import {
   packChunks,
@@ -763,8 +764,9 @@ class ChannelQueue {
             }
             const errMsg = err instanceof Error ? err.message : String(err ?? "");
             if (
-              errMsg.includes("Could not find a matching Constructor ID") ||
-              errMsg.includes("1979759059")
+              getMtprotoBackendMode() !== "rust" &&
+              (errMsg.includes("Could not find a matching Constructor ID") ||
+                errMsg.includes("1979759059"))
             ) {
               void import("../telegram/client")
                 .then((m) => m.reassertGramJsLayer?.())

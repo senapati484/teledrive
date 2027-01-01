@@ -5,9 +5,11 @@
  * these back in CodeSettings.logoutTokens lets Telegram skip the login code for
  * an account that recently logged out on this client. This reduces code
  * requests (and therefore PHONE_NUMBER_FLOOD / FLOOD_WAIT lockouts).
+ *
+ * Implemented with pure `Uint8Array` + `btoa`/`atob` so Tauri native builds
+ * require zero `buffer` Node polyfill.
  */
 
-import { Buffer } from "buffer";
 import { logger } from "@/lib/logger";
 import { getSecret, saveSecret } from "../secure/vault";
 
@@ -23,20 +25,53 @@ function enqueueWrite(task: () => Promise<void>): Promise<void> {
   return run;
 }
 
-function toBase64(token: any): string | null {
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function toBase64(token: unknown): string | null {
   if (!token) return null;
   try {
     if (typeof token === "string") return token;
-    if (typeof token.toString === "function" && (token._isBuffer || Buffer.isBuffer(token))) {
-      return token.toString("base64");
+    if (token instanceof Uint8Array) {
+      return bytesToBase64(token);
     }
-    if (token instanceof Uint8Array || ArrayBuffer.isView(token)) {
-      return Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString("base64");
+    if (ArrayBuffer.isView(token)) {
+      return bytesToBase64(
+        new Uint8Array(token.buffer, token.byteOffset, token.byteLength)
+      );
+    }
+    if (token instanceof ArrayBuffer) {
+      return bytesToBase64(new Uint8Array(token));
     }
     if (Array.isArray(token)) {
-      return Buffer.from(token).toString("base64");
+      return bytesToBase64(Uint8Array.from(token));
     }
-    return Buffer.from(token).toString("base64");
+    if (
+      typeof token === "object" &&
+      (token as { type?: unknown }).type === "Buffer" &&
+      Array.isArray((token as { data?: unknown }).data)
+    ) {
+      return bytesToBase64(
+        Uint8Array.from((token as { data: number[] }).data)
+      );
+    }
+    return null;
   } catch {
     return null;
   }
@@ -59,7 +94,7 @@ async function readTokens(): Promise<string[]> {
  * Stores a token emitted by auth.signIn / auth.checkPassword / QR login or
  * auth.logOut. Duplicates are removed and the list is capped.
  */
-export function saveFutureAuthToken(token: any): Promise<void> {
+export function saveFutureAuthToken(token: unknown): Promise<void> {
   const encoded = toBase64(token);
   if (!encoded) return Promise.resolve();
   return enqueueWrite(async () => {
@@ -76,14 +111,14 @@ export function saveFutureAuthToken(token: any): Promise<void> {
   });
 }
 
-/** Loads tokens in the Buffer form expected by CodeSettings.logoutTokens. */
-export async function loadLogoutTokens(): Promise<Buffer[]> {
+/** Loads tokens as `Uint8Array[]` (zero `Buffer` polyfill required). */
+export async function loadLogoutTokens(): Promise<Uint8Array[]> {
   const tokens = await readTokens();
-  const result: Buffer[] = [];
+  const result: Uint8Array[] = [];
   for (const t of tokens) {
     try {
-      const buf = Buffer.from(t, "base64");
-      if (buf.length > 0) result.push(buf);
+      const bytes = base64ToBytes(t);
+      if (bytes.length > 0) result.push(bytes);
     } catch {
       // Skip malformed tokens.
     }
