@@ -1,0 +1,64 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "Sayan Senapati",
+    "email": "sayansenapati2544@gmail.com",
+    "description": "Independent India-based open-source developer and the creator and maintainer of TeleDrive.",
+    "webpageUrl": {
+      "url": "https://github.com/senapati484"
+    }
+  },
+  "projects": [
+    {
+      "guid": "teledrive",
+      "name": "TeleDrive",
+      "description": "TeleDrive is an open-source, cross-platform personal cloud-drive application that lets users organise and access files stored in their own private Telegram channel. It provides a virtual folder hierarchy, search, previews, streaming, backups, multi-account support and optional client-side file encryption. Its desktop and mobile clients connect directly to Telegram using MTProto rather than routing files through a TeleDrive-operated relay server. The project is built with Tauri, Rust and React and is distributed for Windows, macOS, Linux, Android and iOS.",
+      "webpageUrl": {
+        "url": "https://github.com/senapati484/teledrive"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/senapati484/teledrive"
+      },
+      "licenses": [
+        "spdx:GPL-3.0-or-later"
+      ],
+      "tags": [
+        "cloud-storage",
+        "desktop",
+        "android",
+        "ios",
+        "tauri",
+        "rust",
+        "telegram",
+        "file-management",
+        "privacy"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "grant-coordination",
+        "type": "other",
+        "description": "For grant disbursement coordination, please contact the individual maintainer at sayansenapati2544@gmail.com. No bank account or payment credentials are published in this manifest."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "foss-united-6-months",
+        "status": "active",
+        "name": "FOSS United project grant — six-month TeleDrive maintenance and development",
+        "description": "Requested support: INR 100,000 for a six-month development period. This is a proposed use-of-funds plan, subject to final review and agreement with FOSS United. Indicative allocation: INR 50,000 for focused maintainer development and issue resolution; INR 20,000 for cross-platform reliability, compatibility testing and release validation; INR 15,000 for security, privacy and regression testing; INR 10,000 for contributor documentation, user guidance and community engagement; and INR 5,000 for release, build and project infrastructure costs. Milestones: (1) Months 1–2 — review the open issue backlog, prioritise reliability work, and publish a scoped development plan; (2) Months 3–4 — implement and test the highest-priority file-transfer, sync, backup and cross-platform improvements, with progress shared publicly; (3) Month 5 — complete security/privacy and regression checks, improve contributor and user documentation, and address release blockers; (4) Month 6 — publish a tested release, document outcomes against the milestones, share a public grant-period report, and outline the project's maintenance and sustainability priorities. The maintainer will provide quarterly public progress updates and participate in relevant FOSS community engagement during the grant period.",
+        "amount": 100000,
+        "currency": "INR",
+        "frequency": "one-time",
+        "channels": [
+          "grant-coordination"
+        ]
+      }
+    ]
+  }
+}
