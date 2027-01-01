@@ -32,6 +32,7 @@ interface NativeCatalogFilePayload {
   hash?: string;
   segments: NativeCatalogSegmentPayload[];
   encrypted: boolean;
+  encSalt?: string;
   trashed: boolean;
   archived: boolean;
 }
@@ -43,6 +44,7 @@ interface NativeCatalogSnapshotPayload {
   channelId: string;
   accessHash: string;
   e2eeKeyB64: string | null;
+  keysBySalt: Record<string, string>;
   files: NativeCatalogFilePayload[];
 }
 
@@ -51,13 +53,21 @@ const DEBOUNCE_MS = 150;
 let syncActive = false;
 let wasSynced = false;
 let syncSeq = 0;
+let ipcChain: Promise<void> = Promise.resolve();
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let stopSubscriptions: (() => void) | null = null;
 
 let lastPushedSignature: string | null = null;
 let lastFilesRef: TeleFile[] | null = null;
+let lastKeysBySaltRef: Record<string, CryptoKey> | null = null;
 let cachedMasterKeyRef: CryptoKey | null = null;
-let cachedMasterKeyB64: string | null = null;
+const exportedKeyCache = new WeakMap<CryptoKey, string>();
+
+function enqueueIpc(task: () => Promise<void>): Promise<void> {
+  const next = ipcChain.then(task, task);
+  ipcChain = next.catch(() => {});
+  return next;
+}
 
 function serializeFile(file: TeleFile): NativeCatalogFilePayload {
   const name = String(file.name ?? "").trim().replace(/^\/+|\/+$/g, "").normalize("NFC");
@@ -92,6 +102,7 @@ function serializeFile(file: TeleFile): NativeCatalogFilePayload {
     ...(file.hash ? { hash: file.hash } : {}),
     segments,
     encrypted: Boolean(file.enc),
+    ...(file.enc?.v === 1 && file.enc.s ? { encSalt: file.enc.s } : {}),
     trashed: Boolean(file.trashed),
     archived: Boolean(file.archived),
   };
@@ -107,13 +118,10 @@ async function resolveChannelId(): Promise<string | null> {
   return fallback ? canonicalChannelId(fallback) : null;
 }
 
-async function exportMasterKeyCached(key: CryptoKey | null): Promise<string | null> {
-  if (!key) {
-    cachedMasterKeyRef = null;
-    cachedMasterKeyB64 = null;
-    return null;
-  }
-  if (key === cachedMasterKeyRef) return cachedMasterKeyB64;
+async function exportCryptoKeyCached(key: CryptoKey | null): Promise<string | null> {
+  if (!key) return null;
+  const cached = exportedKeyCache.get(key);
+  if (cached) return cached;
   if (typeof crypto === "undefined" || !crypto.subtle) {
     return null;
   }
@@ -121,12 +129,23 @@ async function exportMasterKeyCached(key: CryptoKey | null): Promise<string | nu
     const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
     let bin = "";
     for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
-    cachedMasterKeyRef = key;
-    cachedMasterKeyB64 = btoa(bin);
-    return cachedMasterKeyB64;
+    const b64 = btoa(bin);
+    exportedKeyCache.set(key, b64);
+    return b64;
   } catch {
     return null;
   }
+}
+
+async function exportKeysBySalt(
+  keysBySalt: Record<string, CryptoKey>
+): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [salt, key] of Object.entries(keysBySalt)) {
+    const b64 = await exportCryptoKeyCached(key);
+    if (salt && b64) out[salt] = b64;
+  }
+  return out;
 }
 
 export async function clearNativeWebdavCatalog(): Promise<void> {
@@ -137,14 +156,18 @@ export async function clearNativeWebdavCatalog(): Promise<void> {
   }
   lastPushedSignature = null;
   lastFilesRef = null;
-  if (!wasSynced || !isTauriRuntime()) return;
+  lastKeysBySaltRef = null;
+  cachedMasterKeyRef = null;
   wasSynced = false;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("webdav_clear_catalog");
-  } catch (err) {
-    logger.warn("[webdav] Failed to clear native catalog:", err);
-  }
+  if (!isTauriRuntime()) return;
+  await enqueueIpc(async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("webdav_clear_catalog");
+    } catch (err) {
+      logger.warn("[webdav] Failed to clear native catalog:", err);
+    }
+  });
 }
 
 async function pushSnapshotNow(force = false): Promise<void> {
@@ -184,20 +207,22 @@ async function pushSnapshotNow(force = false): Promise<void> {
     }
 
     const proxyKey = JSON.stringify(creds.proxySettings);
-    const sig = `${creds.apiId}|${creds.sessionString}|${proxyKey}|${channelId}|${encState.masterKey ? "k" : "n"}`;
+    const sig = `${creds.apiId}|${creds.sessionString}|${proxyKey}|${channelId}|${encState.masterKey ? "k" : "n"}|${Object.keys(encState.keysBySalt).sort().join(",")}`;
     if (
       !force &&
       wasSynced &&
       lastPushedSignature === sig &&
       lastFilesRef === fileState.files &&
-      cachedMasterKeyRef === encState.masterKey
+      cachedMasterKeyRef === encState.masterKey &&
+      lastKeysBySaltRef === encState.keysBySalt
     ) {
       return;
     }
 
-    const [channelRef, e2eeKeyB64] = await Promise.all([
+    const [channelRef, e2eeKeyB64, keysBySalt] = await Promise.all([
       resolveNativeChannelRef(creds, channelId),
-      exportMasterKeyCached(encState.masterKey),
+      exportCryptoKeyCached(encState.masterKey),
+      exportKeysBySalt(encState.keysBySalt),
     ]);
     if (seq !== syncSeq) return;
 
@@ -209,17 +234,23 @@ async function pushSnapshotNow(force = false): Promise<void> {
       channelId: String(channelRef.channelId),
       accessHash: String(channelRef.accessHash),
       e2eeKeyB64,
+      keysBySalt,
       files: latestFiles.map(serializeFile),
     };
 
     const { invoke } = await import("@tauri-apps/api/core");
     if (seq !== syncSeq) return;
-    await invoke("webdav_sync_catalog", { snapshot });
-    if (seq === syncSeq) {
-      wasSynced = true;
-      lastPushedSignature = sig;
-      lastFilesRef = latestFiles;
-    }
+    await enqueueIpc(async () => {
+      if (seq !== syncSeq) return;
+      await invoke("webdav_sync_catalog", { snapshot });
+      if (seq === syncSeq) {
+        wasSynced = true;
+        lastPushedSignature = sig;
+        lastFilesRef = latestFiles;
+        cachedMasterKeyRef = encState.masterKey;
+        lastKeysBySaltRef = encState.keysBySalt;
+      }
+    });
   } catch (err) {
     logger.warn("[webdav] Failed to sync native catalog (falling back to bridge):", err);
     if (seq === syncSeq && wasSynced) {
@@ -291,7 +322,7 @@ export function startNativeWebdavCatalogSync(): () => void {
   });
 
   const unsubEnc = useEncryptionStore.subscribe((state, prev) => {
-    if (state.masterKey !== prev.masterKey) {
+    if (state.masterKey !== prev.masterKey || state.keysBySalt !== prev.keysBySalt) {
       void pushSnapshotNow(true);
     }
   });
@@ -333,8 +364,8 @@ export function resetNativeWebdavCatalogSyncForTests(): void {
   syncSeq = 0;
   lastPushedSignature = null;
   lastFilesRef = null;
+  lastKeysBySaltRef = null;
   cachedMasterKeyRef = null;
-  cachedMasterKeyB64 = null;
   if (debounceTimer) {
     clearTimeout(debounceTimer);
     debounceTimer = null;

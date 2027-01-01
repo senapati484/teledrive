@@ -10,6 +10,12 @@
 //! GramJS fallback mode is active — delegate cleanly to `EventBridge`.
 
 use std::collections::HashMap;
+#[cfg(feature = "native-mtproto")]
+use std::collections::HashSet;
+#[cfg(feature = "native-mtproto")]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(feature = "native-mtproto")]
+use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -76,6 +82,8 @@ pub struct NativeCatalogFile {
     #[serde(default)]
     pub encrypted: bool,
     #[serde(default)]
+    pub enc_salt: Option<String>,
+    #[serde(default)]
     pub trashed: bool,
     #[serde(default)]
     pub archived: bool,
@@ -93,6 +101,8 @@ pub struct NativeCatalogSnapshot {
     pub access_hash: i64,
     #[serde(default)]
     pub e2ee_key_b64: Option<String>,
+    #[serde(default)]
+    pub keys_by_salt: HashMap<String, String>,
     #[serde(default)]
     pub files: Vec<NativeCatalogFile>,
     #[serde(skip)]
@@ -149,11 +159,42 @@ impl NativeCatalogSnapshot {
         }
         self
     }
+
+    pub fn e2ee_key_for_file(&self, file: &NativeCatalogFile) -> Option<String> {
+        if let Some(salt) = file.enc_salt.as_deref().filter(|s| !s.is_empty()) {
+            if let Some(k) = self.keys_by_salt.get(salt).filter(|k| !k.is_empty()) {
+                return Some(k.clone());
+            }
+        }
+        self.e2ee_key_b64.clone().filter(|k| !k.is_empty())
+    }
 }
 
 #[derive(Default)]
 pub struct NativeCatalogStore {
     snapshot: RwLock<Option<Arc<NativeCatalogSnapshot>>>,
+    #[cfg(feature = "native-mtproto")]
+    active_downloads: Mutex<HashSet<String>>,
+    #[cfg(feature = "native-mtproto")]
+    next_download_id: AtomicU64,
+}
+
+#[cfg(feature = "native-mtproto")]
+struct ActiveWebdavDownloadGuard<'a> {
+    store: &'a NativeCatalogStore,
+    id: String,
+}
+
+#[cfg(feature = "native-mtproto")]
+impl Drop for ActiveWebdavDownloadGuard<'_> {
+    fn drop(&mut self) {
+        let mut active = self
+            .store
+            .active_downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        active.remove(&self.id);
+    }
 }
 
 impl NativeCatalogStore {
@@ -170,6 +211,29 @@ impl NativeCatalogStore {
             Ok(mut guard) => *guard = None,
             Err(poisoned) => *poisoned.into_inner() = None,
         }
+        #[cfg(feature = "native-mtproto")]
+        {
+            let ids: Vec<String> = self
+                .active_downloads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain()
+                .collect();
+            for id in ids {
+                crate::mtproto::download::cancel_download(&id);
+            }
+        }
+    }
+
+    #[cfg(feature = "native-mtproto")]
+    fn begin_download(&self) -> ActiveWebdavDownloadGuard<'_> {
+        let seq = self.next_download_id.fetch_add(1, Ordering::Relaxed);
+        let id = format!("webdav-native-{seq}");
+        self.active_downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone());
+        ActiveWebdavDownloadGuard { store: self, id }
     }
 
     pub fn get(&self) -> Option<Arc<NativeCatalogSnapshot>> {
@@ -207,7 +271,7 @@ impl WebdavBridge for HybridWebdavBridge {
                 let Some(snapshot) = self.catalog.get() else {
                     return self.fallback.handle(request);
                 };
-                handle_get_or_head(&snapshot, request, true)
+                handle_get_or_head(&snapshot, request, true, None)
             }
             "GET" => {
                 let Some(snapshot) = self.catalog.get() else {
@@ -215,7 +279,7 @@ impl WebdavBridge for HybridWebdavBridge {
                 };
                 #[cfg(feature = "native-mtproto")]
                 {
-                    handle_get_or_head(&snapshot, request, false)
+                    handle_get_or_head(&snapshot, request, false, Some(&self.catalog))
                 }
                 #[cfg(not(feature = "native-mtproto"))]
                 {
@@ -821,12 +885,17 @@ fn try_handle_get_without_body(
         return Some(text_response(404, "Not found", &[]));
     };
     let Some(file) = node.file.filter(|_| !node.is_folder) else {
-        return Some(handle_get_or_head(snapshot, request, true));
+        return Some(handle_get_or_head(snapshot, request, true, None));
     };
-    if file.size == 0
-        || parse_range_header(request.range.as_deref(), file.size) == ParsedRange::Unsatisfiable
+    let size = if file.plain_size > 0 {
+        file.plain_size
+    } else {
+        file.size
+    };
+    if size == 0
+        || parse_range_header(request.range.as_deref(), size) == ParsedRange::Unsatisfiable
     {
-        return Some(handle_get_or_head(snapshot, request, true));
+        return Some(handle_get_or_head(snapshot, request, true, None));
     }
     None
 }
@@ -835,6 +904,8 @@ fn handle_get_or_head(
     snapshot: &NativeCatalogSnapshot,
     request: &BridgeRequest,
     is_head: bool,
+    #[cfg(feature = "native-mtproto")] store: Option<&NativeCatalogStore>,
+    #[cfg(not(feature = "native-mtproto"))] _store: Option<&NativeCatalogStore>,
 ) -> BridgeResponse {
     let path = match normalize_virtual_path(&request.path) {
         Ok(p) => p,
@@ -857,7 +928,11 @@ fn handle_get_or_head(
         };
     };
 
-    let size = file.size;
+    let size = if file.plain_size > 0 {
+        file.plain_size
+    } else {
+        file.size
+    };
     let mut headers = HashMap::with_capacity(6);
     headers.insert(
         "Content-Type".to_string(),
@@ -910,7 +985,12 @@ fn handle_get_or_head(
     let Some(output_path) = request.output_path.as_deref().filter(|s| !s.is_empty()) else {
         return text_response(500, "Bridge did not provide an output path", &[]);
     };
-    if file.encrypted && snapshot.e2ee_key_b64.is_none() {
+    let file_key = if file.encrypted {
+        snapshot.e2ee_key_for_file(file)
+    } else {
+        None
+    };
+    if file.encrypted && file_key.is_none() {
         return text_response(403, "Encryption is enabled and the vault is locked", &[]);
     }
 
@@ -937,16 +1017,8 @@ fn handle_get_or_head(
                 access_hash: snapshot.access_hash,
             },
             message_ids,
-            plain_size: if file.plain_size > 0 {
-                file.plain_size
-            } else {
-                size
-            },
-            e2ee_key_b64: if file.encrypted {
-                snapshot.e2ee_key_b64.clone()
-            } else {
-                None
-            },
+            plain_size: size,
+            e2ee_key_b64: file_key,
         };
 
         let started = Instant::now();
@@ -954,6 +1026,8 @@ fn handle_get_or_head(
         let session_string = snapshot.session_string.clone();
         let proxy_settings = snapshot.proxy_settings.clone();
         let out_owned = output_path.to_string();
+        let dl_guard = store.map(NativeCatalogStore::begin_download);
+        let transfer_id = dl_guard.as_ref().map(|g| g.id.clone());
 
         // Always runs on a dedicated WebDAV worker OS thread (never a Tokio worker).
         let fetch_result = tauri::async_runtime::block_on(async move {
@@ -961,10 +1035,17 @@ fn handle_get_or_head(
                 crate::mtproto::runtime::get_or_connect(api_id, &session_string, proxy_settings)
                     .await?;
             crate::mtproto::download::download_range_to_path_tracked(
-                &rt, &spec, start, end, &out_owned, None, None,
+                &rt,
+                &spec,
+                start,
+                end,
+                &out_owned,
+                None,
+                transfer_id.as_deref(),
             )
             .await
         });
+        drop(dl_guard);
 
         match fetch_result {
             Ok(written) if written == length => {
@@ -1052,6 +1133,7 @@ mod tests {
             channel_id: 1001,
             access_hash: 2002,
             e2ee_key_b64: None,
+            keys_by_salt: HashMap::new(),
             children_by_parent: HashMap::new(),
             implicit_folders_by_parent: HashMap::new(),
             files: vec![
@@ -1067,6 +1149,7 @@ mod tests {
                     hash: Some("abc123".to_string()),
                     segments: vec![],
                     encrypted: false,
+                    enc_salt: None,
                     trashed: false,
                     archived: false,
                 },
@@ -1082,6 +1165,7 @@ mod tests {
                     hash: None,
                     segments: vec![],
                     encrypted: false,
+                    enc_salt: None,
                     trashed: false,
                     archived: false,
                 },
@@ -1097,6 +1181,7 @@ mod tests {
                     hash: None,
                     segments: vec![],
                     encrypted: false,
+                    enc_salt: None,
                     trashed: true,
                     archived: false,
                 },
@@ -1112,6 +1197,7 @@ mod tests {
                     hash: None,
                     segments: vec![],
                     encrypted: false,
+                    enc_salt: None,
                     trashed: false,
                     archived: false,
                 },
@@ -1173,7 +1259,7 @@ mod tests {
     fn head_and_range_headers_match_protocol_spec() {
         let snap = sample_snapshot();
         let mut r = req("HEAD", "/hello & <world>.txt");
-        let resp = handle_get_or_head(&snap, &r, true);
+        let resp = handle_get_or_head(&snap, &r, true, None);
         assert_eq!(resp.status, 200);
         assert_eq!(resp.headers.get("Content-Length").map(String::as_str), Some("10"));
         assert_eq!(resp.headers.get("ETag").map(String::as_str), Some("\"abc123-10\""));
@@ -1183,7 +1269,7 @@ mod tests {
         );
 
         r.range = Some("bytes=2-5".to_string());
-        let partial = handle_get_or_head(&snap, &r, true);
+        let partial = handle_get_or_head(&snap, &r, true, None);
         assert_eq!(partial.status, 206);
         assert_eq!(
             partial.headers.get("Content-Range").map(String::as_str),
@@ -1192,7 +1278,7 @@ mod tests {
         assert_eq!(partial.headers.get("Content-Length").map(String::as_str), Some("4"));
 
         r.range = Some("bytes=99-120".to_string());
-        let bad = handle_get_or_head(&snap, &r, true);
+        let bad = handle_get_or_head(&snap, &r, true, None);
         assert_eq!(bad.status, 416);
         assert_eq!(
             bad.headers.get("Content-Range").map(String::as_str),
@@ -1245,5 +1331,51 @@ mod tests {
             parse_range_header(Some("bytes=0-0"), 0),
             ParsedRange::Unsatisfiable
         );
+    }
+
+    #[test]
+    fn resolves_per_file_salt_key_and_prefers_plain_size() {
+        let mut snap = sample_snapshot();
+        snap.e2ee_key_b64 = Some("master-key".to_string());
+        snap.keys_by_salt
+            .insert("legacy-salt".to_string(), "legacy-key".to_string());
+        snap.files.push(NativeCatalogFile {
+            id: "enc1".to_string(),
+            name: "secret.bin".to_string(),
+            folder_path: "/".to_string(),
+            mime: "application/octet-stream".to_string(),
+            size: 1024,
+            plain_size: 900,
+            uploaded_at: 1_700_000_200_000,
+            message_id: 99,
+            hash: None,
+            segments: vec![],
+            encrypted: true,
+            enc_salt: Some("legacy-salt".to_string()),
+            trashed: false,
+            archived: false,
+        });
+        let snap = snap.normalized();
+        let node = node_for_path(&snap, "/secret.bin").expect("secret node");
+        let file = node.file.expect("secret file");
+        assert_eq!(
+            snap.e2ee_key_for_file(file).as_deref(),
+            Some("legacy-key")
+        );
+
+        let head = handle_get_or_head(&snap, &req("HEAD", "/secret.bin"), true, None);
+        assert_eq!(head.status, 200);
+        assert_eq!(head.headers.get("Content-Length").map(String::as_str), Some("900"));
+
+        let mut locked = sample_snapshot();
+        locked.files.push(NativeCatalogFile {
+            enc_salt: Some("missing-salt".to_string()),
+            ..file.clone()
+        });
+        let locked = locked.normalized();
+        let mut get_req = req("GET", "/secret.bin");
+        get_req.output_path = Some("/tmp/unused-webdav-out.bin".to_string());
+        let resp = handle_get_or_head(&locked, &get_req, false, None);
+        assert_eq!(resp.status, 403);
     }
 }

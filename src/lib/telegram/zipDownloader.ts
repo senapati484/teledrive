@@ -411,10 +411,22 @@ export async function downloadSelectionAsZip(
       );
       return;
     } catch (nativeZipErr) {
+      const errMsg = nativeZipErr instanceof Error ? nativeZipErr.message : String(nativeZipErr);
+      if (
+        keyBySalt.size > 0 &&
+        ((nativeZipErr as any)?.name === "OperationError" ||
+          /decrypt|tde1|key mismatch|operationerror/i.test(errMsg))
+      ) {
+        const { useEncryptionStore } = await import("../secure/e2ee");
+        const evict = useEncryptionStore.getState().evictDerivedKey;
+        for (const salt of keyBySalt.keys()) {
+          void evict(salt);
+        }
+      }
       unregisterExternalTransferControl(jobId);
       useTransferStore.getState().updateDownload(jobId, {
         status: "error",
-        error: nativeZipErr instanceof Error ? nativeZipErr.message : String(nativeZipErr),
+        error: errMsg,
         speed: undefined,
         eta: undefined,
       });

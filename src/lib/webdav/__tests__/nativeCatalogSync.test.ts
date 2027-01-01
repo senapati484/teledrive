@@ -143,4 +143,87 @@ describe("nativeCatalogSync", () => {
     expect(invokeMock).toHaveBeenCalledWith("webdav_clear_catalog");
     await clearNativeWebdavCatalog();
   });
+
+  it("unconditionally clears native catalog even when wasSynced is false and serializes against in-flight sync", async () => {
+    invokeMock.mockClear();
+    await clearNativeWebdavCatalog();
+    expect(invokeMock).toHaveBeenCalledWith("webdav_clear_catalog");
+
+    const order: string[] = [];
+    let releaseSync!: () => void;
+    invokeMock.mockImplementation(async (cmd: string) => {
+      order.push(`start:${cmd}`);
+      if (cmd === "webdav_sync_catalog") {
+        await new Promise<void>((r) => {
+          releaseSync = r;
+        });
+      }
+      order.push(`end:${cmd}`);
+    });
+
+    startNativeWebdavCatalogSync();
+    setWebdavCatalogSyncActive(true);
+    await vi.waitFor(() => expect(order).toContain("start:webdav_sync_catalog"));
+    const clearPromise = clearNativeWebdavCatalog();
+    releaseSync();
+    await clearPromise;
+
+    expect(order[order.length - 1]).toBe("end:webdav_clear_catalog");
+  });
+
+  it("serializes encSalt and keysBySalt for multi-epoch encrypted files", async () => {
+    const fakeKey = { type: "secret" } as CryptoKey;
+    const origCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      subtle: {
+        exportKey: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      },
+    });
+    try {
+      useEncryptionStore.setState({
+        masterKey: null,
+        keysBySalt: { "legacy-salt": fakeKey },
+      });
+      useFileStore.setState({
+        indexLoadState: "ready",
+        bootstrapComplete: true,
+        files: [
+          {
+            id: "enc1",
+            name: "secret.bin",
+            folderPath: "/",
+            mime: "application/octet-stream",
+            size: 100,
+            messageId: 88,
+            channelId: "123456",
+            uploadedAt: 1_700_000_000_000,
+            enc: { v: 1, s: "legacy-salt", plainSize: 64 },
+          },
+        ],
+      });
+      startNativeWebdavCatalogSync();
+      setWebdavCatalogSyncActive(true);
+      await vi.waitFor(() => {
+        expect(invokeMock).toHaveBeenCalledWith(
+          "webdav_sync_catalog",
+          expect.objectContaining({
+            snapshot: expect.objectContaining({
+              keysBySalt: { "legacy-salt": "AQIDBA==" },
+              files: [
+                expect.objectContaining({
+                  id: "enc1",
+                  encrypted: true,
+                  encSalt: "legacy-salt",
+                  plainSize: 64,
+                }),
+              ],
+            }),
+          })
+        );
+      });
+    } finally {
+      vi.stubGlobal("crypto", origCrypto);
+      useEncryptionStore.setState({ keysBySalt: {}, masterKey: null });
+    }
+  });
 });

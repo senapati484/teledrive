@@ -95,7 +95,9 @@ export interface WebdavHandlerDeps {
   encryption(): WebdavEncryptionState;
   checkpoint: {
     load(key: string): { completedSegments?: TeleFileSegment[] } | null;
+    loadAsync?(key: string): Promise<{ completedSegments?: TeleFileSegment[] } | null>;
     clear(key: string): void;
+    clearAsync?(key: string): Promise<void>;
   };
   mimeForName(name: string): string;
   validateSize(size: number): Promise<{ ok: boolean; message?: string }>;
@@ -529,13 +531,17 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     const encryption = deps.encryption();
+    const resolvedKey =
+      file.enc?.v === 1 && file.enc.s && encryption.saltB64 && file.enc.s !== encryption.saltB64
+        ? null
+        : encryption.masterKey;
     const written = await deps.downloadRange(
       channelId,
       file,
       start,
       end,
       request.outputPath,
-      encryption.masterKey
+      resolvedKey
     );
     if (written !== length) {
       throw new WebdavError(
@@ -617,17 +623,21 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     } catch (err) {
       // A failed multi-segment upload may already have committed earlier
       // segments; remove them so failed PUTs leave no orphaned messages.
-      const checkpoint = deps.checkpoint.load(checkpointKey);
+      const checkpoint =
+        (await deps.checkpoint.loadAsync?.(checkpointKey).catch(() => null)) ??
+        deps.checkpoint.load(checkpointKey);
       const partial = (checkpoint?.completedSegments ?? [])
         .map((segment) => Number(segment.messageId))
         .filter((value) => Number.isFinite(value) && value > 0);
       deps.checkpoint.clear(checkpointKey);
+      await deps.checkpoint.clearAsync?.(checkpointKey).catch(() => {});
       if (partial.length > 0) {
         await deps.deleteMessages(channelId, partial).catch(() => {});
       }
       throw err;
     }
     deps.checkpoint.clear(checkpointKey);
+    void deps.checkpoint.clearAsync?.(checkpointKey).catch(() => {});
     afterUploadAt = Date.now();
     timings.push(`upload;dur=${afterUploadAt - afterPrepareAt}`);
     if (uploadRetryWaitMs > 0) {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { updateNativeSessionProxySettings } from "./sessionState";
 import type { StringSession } from "telegram/sessions";
 import { isTauriRuntime } from "@/lib/runtime/bridge";
 import { logger } from "@/lib/logger";
@@ -383,6 +384,8 @@ export async function saveProxySettings(settings: ProxySettings): Promise<ProxyS
     throw new Error("Custom proxy settings are only supported in the native TeleDrive app.");
   }
   const saved = await invoke<ProxySettings>("save_proxy_settings", { settings });
+  cachedSettings = saved;
+  updateNativeSessionProxySettings(saved);
   notifyProxyListeners(saved);
   return saved;
 }

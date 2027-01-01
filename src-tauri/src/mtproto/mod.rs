@@ -19,6 +19,7 @@ use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool};
 use grammers_session::storages::MemorySession;
 use grammers_tl_types as tl;
 use serde::Serialize;
+use tauri::Manager;
 
 use crate::proxy::{ProxySettings, ProxyType};
 
@@ -547,6 +548,32 @@ pub async fn mtproto_generate_thumbnail_to_cache(
 #[tauri::command]
 pub fn mtproto_upload_cancel(transfer_id: String) -> bool {
     upload::cancel_upload(&transfer_id)
+}
+
+#[tauri::command]
+pub fn mtproto_upload_checkpoint_load(
+    app: tauri::AppHandle,
+    key: String,
+) -> Option<checkpoints::UploadCheckpoint> {
+    let cp_path = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join(checkpoints::CHECKPOINTS_FILE_NAME);
+    checkpoints::CheckpointStore::new(cp_path).load(&key, checkpoints::now_unix_ms())
+}
+
+#[tauri::command]
+pub fn mtproto_upload_checkpoint_clear(
+    app: tauri::AppHandle,
+    key: String,
+) -> Result<(), String> {
+    let cp_path = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join(checkpoints::CHECKPOINTS_FILE_NAME);
+    checkpoints::CheckpointStore::new(cp_path).clear(&key)
 }
 
 #[tauri::command]

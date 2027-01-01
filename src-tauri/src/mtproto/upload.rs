@@ -65,6 +65,8 @@ pub struct NativeUploadRequest {
     pub e2ee_key_b64: Option<String>,
     /// Optional override for checkpoint resume key scoping.
     pub source_key: Option<String>,
+    /// Optional explicit checkpoint key matching the frontend's key verbatim.
+    pub checkpoint_key: Option<String>,
     /// Optional max concurrent part RPCs (`1..=4`, default `4`).
     pub concurrency: Option<usize>,
     /// Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`.
@@ -535,13 +537,20 @@ pub async fn upload_file_native(
         .unwrap_or_else(|_| std::env::temp_dir())
         .join(CHECKPOINTS_FILE_NAME);
     let cp_store = CheckpointStore::new(cp_path);
-    let cp_key = build_checkpoint_key(
-        &req.channel.channel_id.to_string(),
-        &req.folder_path,
-        &req.file_name,
-        plain_size,
-        req.source_key.as_deref(),
-    );
+    let cp_key = req
+        .checkpoint_key
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            build_checkpoint_key(
+                &req.channel.channel_id.to_string(),
+                &req.folder_path,
+                &req.file_name,
+                plain_size,
+                req.source_key.as_deref(),
+            )
+        });
     let existing_cp = cp_store.load(&cp_key, now_unix_ms()).filter(|cp| {
         cp.encrypted == encrypted
             && cp.max_plain_segment_bytes.unwrap_or(max_plain_seg) == max_plain_seg

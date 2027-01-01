@@ -122,6 +122,8 @@ export interface NativeUploadRequest {
   isPremium: boolean;
   e2eeKeyB64?: string | null;
   sourceKey?: string | null;
+  /** Explicit checkpoint key matching frontend uploadCheckpoints verbatim. */
+  checkpointKey?: string | null;
   /** Optional max concurrent part RPCs (`1..=4`, default `4`). */
   concurrency?: number;
   /** Optional cap (seconds) on `FLOOD_WAIT` waits before failing fast with `FLOOD_WAIT_ABORT`. */
@@ -353,6 +355,29 @@ export async function uploadFileNative(
 
 export async function cancelNativeUpload(transferId: string): Promise<boolean> {
   return invoke<boolean>("mtproto_upload_cancel", { transferId });
+}
+
+export interface NativeUploadCheckpoint {
+  key: string;
+  segmentIndex: number;
+  fileIdStr: string;
+  totalParts: number;
+  completedParts: number;
+  fileSaltB64?: string;
+  completedSegments: Array<{ messageId: number; size: number; index: number }>;
+  maxPlainSegmentBytes?: number;
+  encrypted: boolean;
+  updatedAt: number;
+}
+
+export async function loadNativeUploadCheckpoint(
+  key: string
+): Promise<NativeUploadCheckpoint | null> {
+  return invoke<NativeUploadCheckpoint | null>("mtproto_upload_checkpoint_load", { key });
+}
+
+export async function clearNativeUploadCheckpoint(key: string): Promise<void> {
+  await invoke("mtproto_upload_checkpoint_clear", { key });
 }
 
 export async function gzipCompressNative(bytes: Uint8Array): Promise<Uint8Array> {

@@ -3076,6 +3076,10 @@ pub fn run() {
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_upload_cancel,
             #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_upload_checkpoint_load,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_upload_checkpoint_clear,
+            #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_gzip_compress,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_gzip_decompress,

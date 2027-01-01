@@ -1077,6 +1077,8 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       }
       // Cross-device / legacy-epoch unlock: derive using `file.enc.s`
       // without mutating the active account vault configuration.
+      // Because no vault canary exists for a foreign salt, callers must call
+      // `evictDerivedKey(file.enc.s)` on decryption `OperationError`/TDE1 failure.
       const candidate = await deriveMasterKeyFromPassphrase(
         passphrase,
         base64ToBytes(targetSalt)
