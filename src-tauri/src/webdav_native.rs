@@ -95,15 +95,57 @@ pub struct NativeCatalogSnapshot {
     pub e2ee_key_b64: Option<String>,
     #[serde(default)]
     pub files: Vec<NativeCatalogFile>,
+    #[serde(skip)]
+    children_by_parent: HashMap<String, Vec<usize>>,
+    #[serde(skip)]
+    implicit_folders_by_parent: HashMap<String, Vec<String>>,
 }
 
 impl NativeCatalogSnapshot {
-    /// Normalizes all file folder paths once at sync time so read queries avoid
-    /// repeating allocations across every `PROPFIND`/`GET`.
+    /// Normalizes all file folder paths once at sync time and builds compact
+    /// parent -> children directory buckets so `PROPFIND`, `HEAD`, and `GET`
+    /// run in `O(dir_size)` instead of scanning the entire catalog.
     pub fn normalized(mut self) -> Self {
-        for file in &mut self.files {
+        self.children_by_parent.clear();
+        self.implicit_folders_by_parent.clear();
+        let mut implicit_sets: HashMap<String, std::collections::HashSet<String>> = HashMap::new();
+
+        for (idx, file) in self.files.iter_mut().enumerate() {
             file.folder_path = normalize_folder_path(&file.folder_path);
             file.name = file.name.trim_matches('/').to_string();
+            if !is_visible(file) {
+                continue;
+            }
+            self.children_by_parent
+                .entry(file.folder_path.clone())
+                .or_default()
+                .push(idx);
+
+            // Register every ancestor segment so implicit folders appear in
+            // O(1) parent lookups without scanning descendant files.
+            if file.folder_path != "/" {
+                let mut parent = String::from("/");
+                for seg in file.folder_path.trim_start_matches('/').split('/') {
+                    if seg.is_empty() {
+                        continue;
+                    }
+                    implicit_sets
+                        .entry(parent.clone())
+                        .or_default()
+                        .insert(seg.to_string());
+                    if parent == "/" {
+                        parent.push_str(seg);
+                    } else {
+                        parent.push('/');
+                        parent.push_str(seg);
+                    }
+                }
+            }
+        }
+
+        for (parent, names) in implicit_sets {
+            self.implicit_folders_by_parent
+                .insert(parent, names.into_iter().collect());
         }
         self
     }
@@ -271,16 +313,6 @@ fn full_path_of(entry: &NativeCatalogFile) -> String {
     }
 }
 
-fn is_within_path(child: &str, parent: &str) -> bool {
-    if parent == "/" {
-        return true;
-    }
-    child == parent
-        || child
-            .strip_prefix(parent)
-            .is_some_and(|rest| rest.starts_with('/'))
-}
-
 fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or("")
 }
@@ -305,19 +337,27 @@ struct TreeNode<'a> {
     file: Option<&'a NativeCatalogFile>,
 }
 
+fn split_parent_and_name(normalized: &str) -> (&str, &str) {
+    match normalized.rsplit_once('/') {
+        Some(("", name)) => ("/", name),
+        Some((parent, name)) => (parent, name),
+        None => ("/", normalized),
+    }
+}
+
 fn find_entry_by_path<'a>(
-    files: &'a [NativeCatalogFile],
+    snapshot: &'a NativeCatalogSnapshot,
     normalized: &str,
 ) -> Option<&'a NativeCatalogFile> {
     if normalized == "/" {
         return None;
     }
+    let (parent, name) = split_parent_and_name(normalized);
+    let bucket = snapshot.children_by_parent.get(parent)?;
     let mut best: Option<&'a NativeCatalogFile> = None;
-    for entry in files {
-        if !is_visible(entry) {
-            continue;
-        }
-        if full_path_of(entry) != normalized {
+    for &idx in bucket {
+        let entry = &snapshot.files[idx];
+        if entry.name != name {
             continue;
         }
         if best.is_none_or(|existing| prefer_entry(entry, existing)) {
@@ -327,20 +367,21 @@ fn find_entry_by_path<'a>(
     best
 }
 
-fn folder_exists(files: &[NativeCatalogFile], normalized: &str) -> bool {
+fn folder_exists(snapshot: &NativeCatalogSnapshot, normalized: &str) -> bool {
     if normalized == "/" {
         return true;
     }
-    if let Some(entry) = find_entry_by_path(files, normalized) {
+    if let Some(entry) = find_entry_by_path(snapshot, normalized) {
         return is_folder_entry(entry);
     }
-    files
-        .iter()
-        .filter(|entry| is_visible(entry))
-        .any(|entry| is_within_path(&entry.folder_path, normalized))
+    snapshot.children_by_parent.contains_key(normalized)
+        || snapshot.implicit_folders_by_parent.contains_key(normalized)
 }
 
-fn node_for_path<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Option<TreeNode<'a>> {
+fn node_for_path<'a>(
+    snapshot: &'a NativeCatalogSnapshot,
+    normalized: &str,
+) -> Option<TreeNode<'a>> {
     if normalized == "/" {
         return Some(TreeNode {
             path: "/".to_string(),
@@ -349,7 +390,7 @@ fn node_for_path<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Option
             file: None,
         });
     }
-    if let Some(entry) = find_entry_by_path(files, normalized) {
+    if let Some(entry) = find_entry_by_path(snapshot, normalized) {
         return Some(TreeNode {
             path: normalized.to_string(),
             name: entry.name.clone(),
@@ -357,7 +398,7 @@ fn node_for_path<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Option
             file: Some(entry),
         });
     }
-    if folder_exists(files, normalized) {
+    if folder_exists(snapshot, normalized) {
         return Some(TreeNode {
             path: normalized.to_string(),
             name: basename(normalized).to_string(),
@@ -368,23 +409,26 @@ fn node_for_path<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Option
     None
 }
 
-fn child_nodes_of<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Vec<TreeNode<'a>> {
-    let mut by_name: HashMap<String, &'a NativeCatalogFile> = HashMap::new();
-    for entry in files {
-        if !is_visible(entry) || entry.folder_path != normalized {
-            continue;
-        }
-        let replace = by_name
-            .get(&entry.name)
-            .is_none_or(|existing| prefer_entry(entry, existing));
-        if replace {
-            by_name.insert(entry.name.clone(), entry);
+fn child_nodes_of<'a>(
+    snapshot: &'a NativeCatalogSnapshot,
+    normalized: &str,
+) -> Vec<TreeNode<'a>> {
+    let mut by_name: HashMap<&'a str, &'a NativeCatalogFile> = HashMap::new();
+    if let Some(bucket) = snapshot.children_by_parent.get(normalized) {
+        for &idx in bucket {
+            let entry = &snapshot.files[idx];
+            let replace = by_name
+                .get(entry.name.as_str())
+                .is_none_or(|existing| prefer_entry(entry, existing));
+            if replace {
+                by_name.insert(entry.name.as_str(), entry);
+            }
         }
     }
 
     let mut nodes: Vec<TreeNode<'a>> = by_name
-        .into_values()
-        .map(|entry| TreeNode {
+        .values()
+        .map(|&entry| TreeNode {
             path: full_path_of(entry),
             name: entry.name.clone(),
             is_folder: is_folder_entry(entry),
@@ -392,36 +436,19 @@ fn child_nodes_of<'a>(files: &'a [NativeCatalogFile], normalized: &str) -> Vec<T
         })
         .collect();
 
-    let mut seen: std::collections::HashSet<String> =
-        nodes.iter().map(|node| node.name.clone()).collect();
-    let prefix = if normalized == "/" {
-        "/".to_string()
-    } else {
-        format!("{normalized}/")
-    };
-
-    for entry in files {
-        if !is_visible(entry) || entry.folder_path == normalized {
-            continue;
-        }
-        if !is_within_path(&entry.folder_path, normalized) {
-            continue;
-        }
-        let Some(relative) = entry.folder_path.strip_prefix(&prefix) else {
-            continue;
-        };
-        let Some(first) = relative.split('/').next().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        if seen.insert(first.to_string()) {
+    if let Some(implicit_names) = snapshot.implicit_folders_by_parent.get(normalized) {
+        for name in implicit_names {
+            if by_name.contains_key(name.as_str()) {
+                continue;
+            }
             let child_path = if normalized == "/" {
-                format!("/{first}")
+                format!("/{name}")
             } else {
-                format!("{normalized}/{first}")
+                format!("{normalized}/{name}")
             };
             nodes.push(TreeNode {
                 path: child_path,
-                name: first.to_string(),
+                name: name.clone(),
                 is_folder: true,
                 file: None,
             });
@@ -736,7 +763,7 @@ fn handle_propfind(snapshot: &NativeCatalogSnapshot, request: &BridgeRequest) ->
         Ok(p) => p,
         Err(resp) => return resp,
     };
-    let Some(node) = node_for_path(&snapshot.files, &path) else {
+    let Some(node) = node_for_path(snapshot, &path) else {
         return text_response(404, "Not found", &[]);
     };
     let depth = match parse_depth(request.depth.as_deref()) {
@@ -746,7 +773,7 @@ fn handle_propfind(snapshot: &NativeCatalogSnapshot, request: &BridgeRequest) ->
 
     let mut nodes: Vec<TreeNode<'_>> = vec![node.clone()];
     if node.is_folder && depth != Depth::Zero {
-        nodes.extend(child_nodes_of(&snapshot.files, &node.path));
+        nodes.extend(child_nodes_of(snapshot, &node.path));
         if nodes.len() > MAX_PROPFIND_ENTRIES {
             return text_response(507, "PROPFIND result is too large", &[]);
         }
@@ -760,7 +787,7 @@ fn handle_propfind(snapshot: &NativeCatalogSnapshot, request: &BridgeRequest) ->
                 };
                 cursor += 1;
                 if let Some(folder_path) = current_path {
-                    for child in child_nodes_of(&snapshot.files, &folder_path) {
+                    for child in child_nodes_of(snapshot, &folder_path) {
                         if nodes.len() >= MAX_PROPFIND_ENTRIES {
                             return text_response(
                                 507,
@@ -790,7 +817,7 @@ fn try_handle_get_without_body(
         Ok(p) => p,
         Err(resp) => return Some(resp),
     };
-    let Some(node) = node_for_path(&snapshot.files, &path) else {
+    let Some(node) = node_for_path(snapshot, &path) else {
         return Some(text_response(404, "Not found", &[]));
     };
     let Some(file) = node.file.filter(|_| !node.is_folder) else {
@@ -813,7 +840,7 @@ fn handle_get_or_head(
         Ok(p) => p,
         Err(resp) => return resp,
     };
-    let Some(node) = node_for_path(&snapshot.files, &path) else {
+    let Some(node) = node_for_path(snapshot, &path) else {
         return text_response(404, "Not found", &[]);
     };
     let Some(file) = node.file.filter(|_| !node.is_folder) else {
@@ -1025,6 +1052,8 @@ mod tests {
             channel_id: 1001,
             access_hash: 2002,
             e2ee_key_b64: None,
+            children_by_parent: HashMap::new(),
+            implicit_folders_by_parent: HashMap::new(),
             files: vec![
                 NativeCatalogFile {
                     id: "f1".to_string(),

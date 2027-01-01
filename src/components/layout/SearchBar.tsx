@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useFileStore } from "@/stores/fileStore";
 import { fuzzySearch } from "@/lib/search/searchEngine";
-import { queryNativeSearchIndex, syncNativeSearchIndex } from "@/lib/search/nativeSearch";
+import { queryNativeSearchIndex } from "@/lib/search/nativeSearch";
 import { isTauriRuntime } from "@/lib/runtime/bridge";
 import { isBackupItem } from "@/lib/backup/visibility";
 import { FileIcon } from "../files/FileIcon";
@@ -34,11 +34,6 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
       if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (!inTauri) return;
-    void syncNativeSearchIndex(searchableFiles);
-  }, [inTauri, searchableFiles]);
 
   // Defer the fuzzy-search computation so the input stays responsive
   const deferredQuery = useDeferredValue(query);

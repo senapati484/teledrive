@@ -9,6 +9,7 @@ import {
   saveCachedFilesSnapshot,
   setActiveCacheChannelId,
 } from "../lib/storage/localIndexCache";
+import { clearNativeSearchIndex } from "../lib/search/nativeSearch";
 import { useTransferStore } from "./transferStore";
 
 export type IndexQueueState =
@@ -343,6 +344,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     clearScheduledCacheWrite();
     setActiveCacheChannelId(null);
     useTransferStore.getState().clearAllDownloads();
+    void clearNativeSearchIndex();
     if (typeof sessionStorage !== "undefined") {
       try {
         sessionStorage.removeItem("teledrive_bootstrap_done");

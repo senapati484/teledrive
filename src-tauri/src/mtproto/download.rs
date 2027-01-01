@@ -26,9 +26,11 @@ use crate::{normalize_local_file_path, temp_sibling};
 
 const MIN_ALIGN_BYTES: u64 = 4 * 1024;
 const MAX_UPLOAD_CHUNK_BYTES: u64 = 512 * 1024;
-const STREAM_PREFETCH_CONCURRENCY: usize = 4;
+const STREAM_PREFETCH_CONCURRENCY: usize =
+    if cfg!(any(target_os = "android", target_os = "ios")) { 2 } else { 4 };
 const MAX_PREFIX_BYTES: usize = 8 * 1024 * 1024;
-const DISK_BUF_BYTES: usize = 256 * 1024;
+const DISK_BUF_BYTES: usize =
+    if cfg!(any(target_os = "android", target_os = "ios")) { 128 * 1024 } else { 256 * 1024 };
 const THUMB_CONCURRENCY: usize = 4;
 const FILE_MIGRATE_CODE: i32 = 303;
 const GET_MESSAGES_BATCH: usize = 100;

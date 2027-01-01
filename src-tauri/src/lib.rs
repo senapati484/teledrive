@@ -1807,7 +1807,8 @@ fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 /// read. The Rust side runs with full filesystem access (Tauri's Rust
 /// commands are not subject to the JS plugin-fs scope), so this command
 /// works for any path the OS can read.
-const MAX_OPEN_READ_HANDLES: usize = 16;
+const MAX_OPEN_READ_HANDLES: usize =
+    if cfg!(any(target_os = "android", target_os = "ios")) { 8 } else { 16 };
 
 type LocalStreamReaderMap =
     std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>;
@@ -2076,7 +2077,8 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-const MAX_OPEN_STREAM_HANDLES: usize = 32;
+const MAX_OPEN_STREAM_HANDLES: usize =
+    if cfg!(any(target_os = "android", target_os = "ios")) { 12 } else { 32 };
 const STREAM_HANDLE_IDLE_TTL: Duration = Duration::from_secs(300);
 const MAX_WRITE_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 

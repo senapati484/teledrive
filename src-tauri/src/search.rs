@@ -317,12 +317,22 @@ fn query_index(
 pub fn clear() {
     if let Ok(mut guard) = index_state().write() {
         guard.items.clear();
+        guard.items.shrink_to_fit();
         guard.generation = guard.generation.wrapping_add(1);
     }
 }
 
 #[tauri::command]
 pub async fn search_index_sync(entries: Vec<SearchEntry>) -> Result<u64, String> {
+    if entries.is_empty() {
+        if let Ok(mut guard) = index_state().write() {
+            guard.items.clear();
+            guard.items.shrink_to_fit();
+            guard.generation = guard.generation.wrapping_add(1);
+            return Ok(guard.generation);
+        }
+        return Err("Search index lock poisoned".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let _serialize = sync_guard()
             .lock()
