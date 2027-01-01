@@ -13,6 +13,44 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(envName: String, propName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(propName)?.takeIf { it.isNotBlank() }
+
+val releaseStorePath = signingProp("ANDROID_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingProp("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = signingProp("ANDROID_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingProp("ANDROID_KEY_PASSWORD", "keyPassword")
+val releaseStoreFile = releaseStorePath?.let { path ->
+    val f = file(path)
+    if (f.isAbsolute) f else rootProject.file(path)
+}
+val hasCompleteReleaseSigning =
+    releaseStoreFile != null &&
+        releaseStoreFile.exists() &&
+        releaseStorePassword != null &&
+        releaseKeyAlias != null &&
+        releaseKeyPassword != null
+
+if (releaseStorePath != null && !hasCompleteReleaseSigning) {
+    throw GradleException(
+        "Incomplete Android release signing configuration: ensure storeFile exists and " +
+            "storeFile/storePassword/keyAlias/keyPassword (or ANDROID_KEYSTORE_* env vars) are all set."
+    )
+}
+if (!hasCompleteReleaseSigning && System.getenv("REQUIRE_ANDROID_RELEASE_SIGNING") == "true") {
+    throw GradleException(
+        "REQUIRE_ANDROID_RELEASE_SIGNING=true, but Android release signing credentials are missing."
+    )
+}
+
 android {
     compileSdk = 36
     namespace = "com.teledrive.app"
@@ -24,6 +62,16 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    signingConfigs {
+        if (hasCompleteReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -34,7 +82,15 @@ android {
         getByName("release") {
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            if (hasCompleteReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else {
+                logger.warn(
+                    "WARNING: No Android release keystore configured; falling back to debug signing. " +
+                        "APKs signed with different debug keys cannot update each other in-place."
+                )
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 *fileTree(".") { include("**/*.pro") }
                     .plus(getDefaultProguardFile("proguard-android-optimize.txt"))

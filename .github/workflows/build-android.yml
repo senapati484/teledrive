@@ -106,7 +106,33 @@ jobs:
           chmod +x gradlew
           ./gradlew --version
 
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set, but one or more of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD is missing."
+              exit 1
+            fi
+            KEYSTORE_FILE="$RUNNER_TEMP/teledrive-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "REQUIRE_ANDROID_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+            echo "✓ Configured persistent Android release signing"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured; release APK will use an ephemeral debug key and cannot update in-place across builds."
+          fi
+
       - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           BUILD_TYPE="${{ github.event.inputs.build_type }}"
           TARGET="${{ github.event.inputs.target }}"
@@ -125,6 +151,10 @@ jobs:
           else
             npx tauri android build $EXTRA_ARGS --apk --ci
           fi
+
+      - name: Remove temporary Android keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/teledrive-release.jks"
 
       - name: Organize APK deliverables
         run: |
