@@ -708,6 +708,46 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
     Ok(())
 }
 
+fn decode_media_stream_body_with_limit(
+    body: &tauri::ipc::InvokeBody,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            if raw.len() > max_bytes {
+                return Err(format!("Media stream chunk too large ({} bytes)", raw.len()));
+            }
+            Ok(raw.clone())
+        }
+        tauri::ipc::InvokeBody::Json(serde_json::Value::Array(items)) => {
+            if items.len() > max_bytes {
+                return Err(format!(
+                    "Media stream chunk too large ({} bytes)",
+                    items.len()
+                ));
+            }
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let byte = item
+                    .as_u64()
+                    .and_then(|value| u8::try_from(value).ok())
+                    .ok_or_else(|| {
+                        "Expected byte array payload for push_media_stream_chunk.".to_string()
+                    })?;
+                out.push(byte);
+            }
+            Ok(out)
+        }
+        tauri::ipc::InvokeBody::Json(_) => Err(
+            "Expected raw binary payload or byte array for push_media_stream_chunk.".to_string(),
+        ),
+    }
+}
+
+fn decode_media_stream_body(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    decode_media_stream_body_with_limit(body, MAX_MEDIA_CHUNK_BYTES)
+}
+
 #[tauri::command]
 pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let request_id = request
@@ -722,15 +762,7 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
         .and_then(|v| v.to_str().ok())
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    let bytes: Vec<u8> = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => {
-            if raw.len() > MAX_MEDIA_CHUNK_BYTES {
-                return Err(format!("Media stream chunk too large ({} bytes)", raw.len()));
-            }
-            raw.clone()
-        }
-        tauri::ipc::InvokeBody::Json(_) => Vec::new(),
-    };
+    let bytes = decode_media_stream_body(request.body())?;
 
     let registry = match current_registry() {
         Some(reg) => reg,
@@ -866,5 +898,38 @@ mod tests {
         assert!(constant_time_eq("abc123", "abc123"));
         assert!(!constant_time_eq("abc123", "abc124"));
         assert!(!constant_time_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn decodes_raw_and_json_media_stream_bodies_and_enforces_limit() {
+        use tauri::ipc::InvokeBody;
+
+        assert_eq!(
+            decode_media_stream_body(&InvokeBody::Raw(vec![0, 1, 2, 255])).unwrap(),
+            vec![0, 1, 2, 255]
+        );
+        assert_eq!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!([1, 2, 255]))).unwrap(),
+            vec![1, 2, 255]
+        );
+        assert!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!([])))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(decode_media_stream_body(&InvokeBody::Json(serde_json::json!([256]))).is_err());
+        assert!(
+            decode_media_stream_body(&InvokeBody::Json(serde_json::json!({"bytes": [1]}))).is_err()
+        );
+        assert!(
+            decode_media_stream_body_with_limit(&InvokeBody::Raw(vec![1, 2, 3, 4]), 3).is_err()
+        );
+        assert!(
+            decode_media_stream_body_with_limit(
+                &InvokeBody::Json(serde_json::json!([1, 2, 3, 4])),
+                3
+            )
+            .is_err()
+        );
     }
 }
