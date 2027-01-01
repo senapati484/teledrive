@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { findRepoRoot } from "../../lib/__tests__/repoRoot";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const localesDir = path.join(root, "src/i18n/locales");
+const root = findRepoRoot(import.meta.url);
+const localesDir = path.join(root, "src", "i18n", "locales");
 
 function flatten(obj: Record<string, unknown>, prefix = ""): Record<string, unknown> {
   const out: Record<string, unknown> = {};
