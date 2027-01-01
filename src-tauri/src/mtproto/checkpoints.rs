@@ -2,12 +2,21 @@
 //! (`teledrive_upload_checkpoints_v1` JSON schema, 24h TTL, max 100 entries, `0600` perms).
 
 use std::collections::{BTreeSet, HashMap};
-#[cfg(test)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+fn path_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let registry = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(
+        map.entry(path.to_path_buf())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
+}
 
 pub const CHECKPOINT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_CHECKPOINTS: usize = 100;
@@ -105,16 +114,21 @@ impl CheckpointStore {
     }
 
     pub fn load(&self, key: &str, now_ms: u64) -> Option<UploadCheckpoint> {
-        let map = self.read_all();
+        let lock = path_lock(&self.path);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.read_all();
         let cp = map.get(key)?.clone();
         if now_ms.saturating_sub(cp.updated_at) >= CHECKPOINT_TTL_MS {
-            let _ = self.clear(key);
+            map.remove(key);
+            let _ = self.write_all(map, now_ms);
             return None;
         }
         Some(cp)
     }
 
     pub fn save(&self, mut cp: UploadCheckpoint, now_ms: u64) -> Result<(), String> {
+        let lock = path_lock(&self.path);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut map = self.read_all();
         cp.updated_at = now_ms;
         map.insert(cp.key.clone(), cp);
@@ -122,6 +136,8 @@ impl CheckpointStore {
     }
 
     pub fn clear(&self, key: &str) -> Result<(), String> {
+        let lock = path_lock(&self.path);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut map = self.read_all();
         if map.remove(key).is_none() {
             return Ok(());
@@ -213,5 +229,42 @@ mod tests {
         assert_eq!(contiguous_prefix_from_acked(&set), 2);
         set.insert(2);
         assert_eq!(contiguous_prefix_from_acked(&set), 5);
+    }
+
+    #[test]
+    fn concurrent_saves_preserve_all_checkpoints() {
+        let store = Arc::new(temp_store("concurrent"));
+        let now = 1_700_000_000_000u64;
+        let handles: Vec<_> = (0..16u64)
+            .map(|i| {
+                let s = Arc::clone(&store);
+                std::thread::spawn(move || {
+                    for j in 0..4u64 {
+                        let k = format!("t{i}-k{j}");
+                        s.save(
+                            UploadCheckpoint {
+                                key: k,
+                                segment_index: 0,
+                                file_id_str: format!("{i}{j}"),
+                                total_parts: 2,
+                                completed_parts: 1,
+                                file_salt_b64: None,
+                                completed_segments: Vec::new(),
+                                max_plain_segment_bytes: None,
+                                encrypted: false,
+                                updated_at: now + i * 10 + j,
+                            },
+                            now + i * 10 + j,
+                        )
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(store.read_all().len(), 64);
+        let _ = std::fs::remove_file(store.path());
     }
 }

@@ -22,12 +22,14 @@ import { normalizeFolderFullPath, normalizeFolderPath } from "../utils";
 import { getActiveNativeCredentials } from "../telegram/sessionState";
 import {
   cancelNativeUpload,
+  clearNativeUploadCheckpoint,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
   listenNativeUploadProgress,
   listenNativeUploadRetry,
   uploadFileNative,
 } from "../telegram/nativeBackend";
+import { requireEncryptionKey, useEncryptionStore } from "../secure/e2ee";
 import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { buildUploadCaption } from "../storage/channelFileParser";
 import { shouldThrottleOnRetry } from "../telegram/rateLimit";
@@ -691,12 +693,17 @@ export async function processQueue(): Promise<void> {
             ? rawMime
             : getMimeFromExtension(item.name);
 
-          // Upload new files directly (account vault keys sync via metadata
-          // for seamless backward decryption of legacy E2EE files without
-          // disabling thumbnails or Telegram media streaming on new uploads).
-          const shouldEncrypt = false;
-          const encryptionKey: CryptoKey | null = null;
-          const encryptionSaltB64: string | null = null;
+          const encState = useEncryptionStore.getState();
+          const shouldEncrypt = Boolean(encState.configured && encState.encryptNewUploads);
+          let encryptionKey: CryptoKey | null = null;
+          let encryptionSaltB64: string | null = null;
+          if (shouldEncrypt) {
+            encryptionSaltB64 = encState.config?.saltB64 ?? null;
+            encryptionKey =
+              (encryptionSaltB64 ? encState.keysBySalt[encryptionSaltB64] : null) ??
+              encState.masterKey ??
+              (await requireEncryptionKey(encryptionSaltB64 ?? undefined));
+          }
 
           // Only pay a pre-upload disk read when an active drive file actually
           // shares the exact byte size & encryption state; otherwise stream SHA-256
@@ -803,7 +810,7 @@ export async function processQueue(): Promise<void> {
               !preHash && resolvedSize <= MANUAL_UPLOAD_HASH_CAP_BYTES;
 
             let usedNativeRust = false;
-            if (getMtprotoBackendMode() === "rust" && !shouldEncrypt) {
+            if (getMtprotoBackendMode() === "rust") {
               if (!(await isNativeMtprotoAvailable())) {
                 throw new Error(
                   "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
@@ -814,6 +821,18 @@ export async function processQueue(): Promise<void> {
                 throw new Error("Native Rust session credentials are unavailable for upload.");
               }
               const nativeChannel = await resolveNativeChannelRef(creds, activeChannelId);
+              let e2eeKeyB64: string | undefined;
+              if (shouldEncrypt && encryptionKey) {
+                if (typeof crypto === "undefined" || !crypto.subtle) {
+                  throw new Error(
+                    "WebCrypto SubtleCrypto is required to export the active encryption key."
+                  );
+                }
+                const raw = new Uint8Array(await crypto.subtle.exportKey("raw", encryptionKey));
+                let bin = "";
+                for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
+                e2eeKeyB64 = btoa(bin);
+              }
               let stagedUploadPath: string | null = null;
               let effectiveFilePath: string;
               if (typeof fileSource === "string") {
@@ -949,7 +968,7 @@ export async function processQueue(): Promise<void> {
                   channel: nativeChannel,
                   folderPath: destinationFolder,
                   filePath: effectiveFilePath,
-                  fileName: resolvedName,
+                  fileName: shouldEncrypt ? `${item.id}.tde` : resolvedName,
                   mimeType,
                   caption: buildUploadCaption({
                     folderPath: destinationFolder,
@@ -958,7 +977,9 @@ export async function processQueue(): Promise<void> {
                     totalSegs: 1,
                   }),
                   isPremium: Boolean(useAuthStore.getState().isPremium),
+                  ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
                   sourceKey: String(sourceKey ?? ""),
+                  checkpointKey,
                   concurrency: Math.min(preset.partConcurrency, 4),
                   maxFloodWaitSeconds: 60,
                   ...(tmpThumbPath ? { thumbPath: tmpThumbPath } : {}),
@@ -974,6 +995,13 @@ export async function processQueue(): Promise<void> {
                         size: s.size,
                       }))
                     : undefined;
+                if (nativeRes.encrypted && (encryptionSaltB64 ?? nativeRes.fileSaltB64)) {
+                  uploadedEnc = {
+                    v: 1 as const,
+                    s: (encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
+                    plainSize: nativeRes.plainSize,
+                  };
+                }
                 usedNativeRust = true;
               } finally {
                 if (tmpThumbPath && fsRemove) {
@@ -1297,6 +1325,9 @@ export function cancelUploadItem(itemId: string): boolean {
   const checkpointKey = control?.checkpointKey ?? item.checkpointKey;
   if (checkpointKey) {
     clearUploadCheckpoint(checkpointKey);
+    if (getMtprotoBackendMode() === "rust") {
+      void clearNativeUploadCheckpoint(checkpointKey).catch(() => {});
+    }
   }
   if (control) {
     control.reason = "cancelled";

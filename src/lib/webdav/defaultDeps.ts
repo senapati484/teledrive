@@ -21,8 +21,10 @@ import {
 import { buildUploadCaption } from "../storage/channelFileParser";
 import { streamTeleFileRangeToLocalPath } from "../telegram/downloader";
 import {
+  clearNativeUploadCheckpoint,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
+  loadNativeUploadCheckpoint,
   uploadFileNative,
 } from "../telegram/nativeBackend";
 import { canonicalChannelId } from "../telegram/peerId";
@@ -127,6 +129,7 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
           isPremium: Boolean(useAuthStore.getState().isPremium),
           ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           sourceKey: args.checkpointKey,
+          ...(args.checkpointKey ? { checkpointKey: args.checkpointKey } : {}),
           maxFloodWaitSeconds: 30,
         });
         const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
@@ -206,14 +209,30 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
       );
     },
     downloadRange: async (channelId, file, start, end, targetPath, encryptionKey) => {
-      return streamTeleFileRangeToLocalPath(
-        channelId,
-        file,
-        start,
-        end,
-        targetPath,
-        { encryptionKey }
-      );
+      const encState = useEncryptionStore.getState();
+      const resolvedKey =
+        file.enc?.v === 1 && file.enc.s
+          ? encState.keysBySalt[file.enc.s] ?? encryptionKey ?? encState.masterKey
+          : encryptionKey ?? encState.masterKey;
+      try {
+        return await streamTeleFileRangeToLocalPath(
+          channelId,
+          file,
+          start,
+          end,
+          targetPath,
+          { encryptionKey: resolvedKey }
+        );
+      } catch (err: any) {
+        const msg = String(err?.message ?? err ?? "");
+        if (
+          file.enc?.v === 1 &&
+          (err?.name === "OperationError" || /decrypt|tde1|key mismatch|operationerror/i.test(msg))
+        ) {
+          void useEncryptionStore.getState().evictDerivedKey(file.enc.s);
+        }
+        throw err;
+      }
     },
     encryption: () => {
       const state = useEncryptionStore.getState();
@@ -231,7 +250,30 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
           ? { completedSegments: checkpoint.completedSegments as TeleFileSegment[] | undefined }
           : null;
       },
+      loadAsync: async (key) => {
+        if (getMtprotoBackendMode() === "rust") {
+          const nativeCp = await loadNativeUploadCheckpoint(key).catch(() => null);
+          if (nativeCp) {
+            return {
+              completedSegments: nativeCp.completedSegments.map((s) => ({
+                messageId: s.messageId,
+                size: s.size,
+              })),
+            };
+          }
+        }
+        const checkpoint = loadUploadCheckpoint(key);
+        return checkpoint
+          ? { completedSegments: checkpoint.completedSegments as TeleFileSegment[] | undefined }
+          : null;
+      },
       clear: (key) => clearUploadCheckpoint(key),
+      clearAsync: async (key) => {
+        clearUploadCheckpoint(key);
+        if (getMtprotoBackendMode() === "rust") {
+          await clearNativeUploadCheckpoint(key).catch(() => {});
+        }
+      },
     },
     mimeForName: getMimeFromExtension,
     prepareWrite: async () => {},

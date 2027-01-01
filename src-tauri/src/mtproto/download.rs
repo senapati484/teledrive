@@ -833,7 +833,8 @@ pub async fn download_range_to_path_tracked(
     } else if key.is_none() {
         segments.iter().map(|s| s.wire_size).sum()
     } else {
-        0
+        let _ = fs::remove_file(&part_path);
+        return Err("Encrypted download requires known plain_size.".to_string());
     };
 
     let res = if effective_plain_size > 0 && range_start <= range_end {

@@ -179,6 +179,14 @@ async function handleRangeRequest(payload: RangeRequestEvent): Promise<void> {
   } catch (err) {
     if (controller.signal.aborted) return;
     const message = err instanceof Error ? err.message : String(err);
+    if (
+      meta.file.enc?.v === 1 &&
+      ((err as any)?.name === "OperationError" ||
+        /decrypt|tde1|key mismatch|operationerror/i.test(message))
+    ) {
+      const { useEncryptionStore } = await import("../secure/e2ee");
+      void useEncryptionStore.getState().evictDerivedKey(meta.file.enc.s);
+    }
     logger.warn("[mediaStreamBridge] range stream failed:", message);
     try {
       await invoke("push_media_stream_error", { requestId, message });

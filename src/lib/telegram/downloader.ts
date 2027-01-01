@@ -1191,7 +1191,10 @@ export async function streamTeleFileRangeToLocalPath(
   if (encrypted && !encryptionKey) {
     // Never open the interactive unlock prompt from a background WebDAV
     // request; the bridge turns this into a 403 the client can show.
-    encryptionKey = useEncryptionStore.getState().masterKey;
+    const encState = useEncryptionStore.getState();
+    encryptionKey = file.enc?.s
+      ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+      : encState.masterKey;
   }
   if (encrypted && !encryptionKey) {
     throw new EncryptionError(
