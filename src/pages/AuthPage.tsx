@@ -1391,7 +1391,13 @@ export default function AuthPage() {
                 currentNumber: false,
                 allowAppHash: false,
                 allowMissedCall: true,
-                logoutTokens: logoutTokens.length ? logoutTokens : undefined,
+                logoutTokens: logoutTokens.length
+                  ? (logoutTokens.map((t) =>
+                      typeof globalThis.Buffer !== "undefined"
+                        ? globalThis.Buffer.from(t)
+                        : t
+                    ) as any)
+                  : undefined,
               }),
             })
           );

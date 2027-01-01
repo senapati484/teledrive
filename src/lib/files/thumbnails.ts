@@ -1238,7 +1238,10 @@ export function requestFileThumbnails(
                     }
                     markThumbRetryBackoff(key, UNSUPPORTED_RETRY_BACKOFF_MS);
                   } catch (err) {
-                    if (isTlLayerMismatchError(err)) {
+                    if (
+                      getMtprotoBackendMode() !== "rust" &&
+                      isTlLayerMismatchError(err)
+                    ) {
                       void import("../telegram/client").then((m) => m.reassertGramJsLayer());
                     }
                     warnThumbOnce(`legacy thumb failed for ${file.name}`, err);

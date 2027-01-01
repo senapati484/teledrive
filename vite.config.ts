@@ -5,6 +5,74 @@ import { nodePolyfills } from "vite-plugin-node-polyfills";
 import path from "path";
 
 const host = process.env.TAURI_DEV_HOST;
+const isTauriBuild = Boolean(
+  process.env.TAURI_ENV_PLATFORM || process.env.TAURI_STRIP_GRAMJS === "1"
+);
+const gramJsStubPath = path.resolve(
+  import.meta.dirname,
+  "./src/lib/telegram/gramjsStub.ts"
+);
+const noopShimPath = path.resolve(
+  import.meta.dirname,
+  "./src/lib/telegram/noopShim.ts"
+);
+const strippedTelegramFiles = new Set([
+  path.resolve(import.meta.dirname, "./src/lib/telegram/client.ts"),
+  path.resolve(import.meta.dirname, "./src/lib/telegram/uploader.ts"),
+  path.resolve(import.meta.dirname, "./src/lib/telegram/srp-helper.ts"),
+  path.resolve(import.meta.dirname, "./src/lib/telegram/qr-helper.ts"),
+  path.resolve(import.meta.dirname, "./src/lib/telegram/pipelinedDownload.ts"),
+]);
+const bufferShimPath = path.resolve(
+  import.meta.dirname,
+  "./src/lib/telegram/buffer-shim.ts"
+);
+const strippedWrapperHintRe =
+  /(client|uploader|srp-helper|qr-helper|pipelinedDownload|buffer-shim)(\.ts)?$/;
+
+/**
+ * Strips GramJS (`telegram`, `telegram/*`), Node `buffer` imports, and legacy
+ * GramJS wrapper modules out of native Tauri Vite builds while leaving web
+ * builds (`teledrive.space`) and Vitest untouched.
+ */
+function stripGramJsForTauri() {
+  return {
+    name: "teledrive-strip-gramjs-tauri",
+    enforce: "pre" as const,
+    async resolveId(
+      this: {
+        resolve: (
+          source: string,
+          importer?: string,
+          options?: { skipSelf?: boolean }
+        ) => Promise<{ id: string } | null>;
+      },
+      source: string,
+      importer?: string
+    ) {
+      if (importer === gramJsStubPath || importer === noopShimPath) {
+        return null;
+      }
+      if (
+        source === "telegram" ||
+        source.startsWith("telegram/") ||
+        source === "buffer" ||
+        source === "node:buffer"
+      ) {
+        return gramJsStubPath;
+      }
+      if (strippedWrapperHintRe.test(source)) {
+        const resolved = await this.resolve(source, importer, {
+          skipSelf: true,
+        });
+        if (!resolved) return null;
+        if (resolved.id === bufferShimPath) return noopShimPath;
+        if (strippedTelegramFiles.has(resolved.id)) return gramJsStubPath;
+      }
+      return null;
+    },
+  };
+}
 
 /**
  * Rewrites barrel imports from `@phosphor-icons/react` to direct CSR icon
@@ -59,34 +127,38 @@ function phosphorDirectImports() {
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [
+    ...(isTauriBuild ? [stripGramJsForTauri()] : []),
     phosphorDirectImports(),
     react(),
     tailwindcss(),
-    // CRITICAL: protocolRoot must be set so the polyfill's Buffer class is
-    // a singleton across ALL chunks. Vite's chunk-splitting creates separate
-    // module instances — GramJS's internal `instanceof Buffer` check then
-    // fails on Windows WebView2 because it gets a Buffer from a different
-    // polyfill instance than the one it bundled. Keeping all polyfill and
-    // telegram modules in the same chunk fixes this.
-    nodePolyfills({
-      include: ["buffer", "events", "stream", "util", "crypto", "path", "os", "process"],
-      globals: {
-        Buffer: true,
-        global: true,
-        process: true,
-      },
-      // Protocolimports: ensure the Buffer global shim is applied first,
-      // before any module that imports it. This prevents the "dual Buffer"
-      // problem on Windows WebView2.
-      protocolImports: true,
-    }),
+    ...(isTauriBuild
+      ? []
+      : [
+          // CRITICAL: protocolImports must be set for web builds so the
+          // polyfill's Buffer class is a singleton across ALL chunks — GramJS's
+          // internal `instanceof Buffer` check fails if two chunks instantiate
+          // separate Buffer classes.
+          nodePolyfills({
+            include: ["buffer", "events", "stream", "util", "crypto", "path", "os", "process"],
+            globals: {
+              Buffer: true,
+              global: true,
+              process: true,
+            },
+            protocolImports: true,
+          }),
+        ]),
   ],
   resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "./src"),
-      buffer: path.resolve(import.meta.dirname, "node_modules/buffer"),
-      "node:buffer": path.resolve(import.meta.dirname, "node_modules/buffer"),
-    },
+    alias: isTauriBuild
+      ? {
+          "@": path.resolve(import.meta.dirname, "./src"),
+        }
+      : {
+          "@": path.resolve(import.meta.dirname, "./src"),
+          buffer: path.resolve(import.meta.dirname, "node_modules/buffer"),
+          "node:buffer": path.resolve(import.meta.dirname, "node_modules/buffer"),
+        },
   },
 
   build: {
@@ -108,8 +180,7 @@ export default defineConfig(async () => ({
         "sonner",
         "radix-ui",
         "next-themes",
-        "telegram",
-        "buffer",
+        ...(isTauriBuild ? [] : ["telegram", "buffer"]),
         "fflate",
         "dompurify",
         "highlight.js",
