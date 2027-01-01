@@ -538,8 +538,9 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 // Runtime session cache (`channelId:messageId` -> asset:// or blob: URL, or `null` if confirmed missing).
 const MAX_THUMB_CACHE_ENTRIES =
   typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-    ? 600
+    ? 350
     : 1500;
+const MAX_FAILED_RETRY_ENTRIES = 1000;
 const MAX_LEGACY_QUEUE_LEN = 64;
 const thumbMemoryCache = new Map<string, string | null>();
 const inflightThumbKeys = new Set<string>();
@@ -578,7 +579,21 @@ function notifyThumbnailResolved(channelId: string, messageId: number, url: stri
 }
 
 function markThumbRetryBackoff(key: string, delayMs: number): void {
-  failedThumbRetryAt.set(key, Date.now() + delayMs);
+  const now = Date.now();
+  if (failedThumbRetryAt.has(key)) {
+    failedThumbRetryAt.delete(key);
+  }
+  failedThumbRetryAt.set(key, now + delayMs);
+  if (failedThumbRetryAt.size > MAX_FAILED_RETRY_ENTRIES) {
+    for (const [k, expiresAt] of failedThumbRetryAt) {
+      if (expiresAt <= now) failedThumbRetryAt.delete(k);
+    }
+    while (failedThumbRetryAt.size > MAX_FAILED_RETRY_ENTRIES) {
+      const oldest = failedThumbRetryAt.keys().next().value;
+      if (oldest === undefined) break;
+      failedThumbRetryAt.delete(oldest);
+    }
+  }
 }
 
 export function subscribeThumbnailCacheClear(listener: () => void): () => void {

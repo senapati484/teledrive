@@ -1,4 +1,6 @@
 import { clearThumbnailMemoryCache } from "../files/thumbnails";
+import { clearNativeSearchIndex } from "../search/nativeSearch";
+import { useFileStore } from "../../stores/fileStore";
 
 export const LOW_MEMORY_EVENT = "teledrive:low-memory";
 
@@ -27,6 +29,8 @@ export function subscribeLowMemory(listener: LowMemoryListener): () => void {
 export function triggerLowMemoryCleanup(level = 80): void {
   lastPressureAt = Date.now();
   clearThumbnailMemoryCache();
+  useFileStore.getState().clearSnapshots();
+  void clearNativeSearchIndex();
   for (const listener of listeners) {
     try {
       listener(level);

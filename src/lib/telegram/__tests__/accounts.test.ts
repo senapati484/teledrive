@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/lib/runtime/bridge", () => ({
   isWebRuntime: () => h.isWeb,
+  isTauriRuntime: () => !h.isWeb,
 }));
 
 vi.mock("@/lib/telegram/client", () => ({

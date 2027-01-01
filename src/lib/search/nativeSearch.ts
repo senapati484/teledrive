@@ -7,6 +7,19 @@ let lastSyncedFilesRef: readonly TeleFile[] | null = null;
 let syncPromise: Promise<boolean> | null = null;
 
 /**
+ * Releases the Rust in-memory trigram index (used on account switch and OS
+ * low-memory pressure so stale or idle index RAM returns to the allocator).
+ */
+export function clearNativeSearchIndex(): Promise<boolean> {
+  lastSyncedFilesRef = null;
+  syncPromise = null;
+  if (!isTauriRuntime()) return Promise.resolve(false);
+  return invoke<number>("search_index_sync", { entries: [] })
+    .then(() => true)
+    .catch(() => false);
+}
+
+/**
  * Mirrors compact metadata to the Rust in-memory trigram index when running in
  * Tauri. Coalesces duplicate calls for the same `files` array reference.
  */
