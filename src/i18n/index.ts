@@ -65,6 +65,7 @@ export const SUPPORTED_LANGUAGES = [
   { code: "de", label: "Deutsch" },
   { code: "ru", label: "Русский" },
   { code: "bn", label: "বাংলা" },
+  { code: "ar", label: "العربية" },
 ] as const;
 
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number]["code"];
@@ -103,19 +104,24 @@ void i18n
         if (lower.startsWith("de")) return "de";
         if (lower.startsWith("ru")) return "ru";
         if (lower.startsWith("bn")) return "bn";
+        if (lower.startsWith("ar")) return "ar";
         return lng;
       },
     },
     returnNull: false,
   });
 
+const RTL_LANGUAGES = new Set(["ar"]);
+
+const applyDocumentLanguage = (lng: string) => {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = lng;
+  document.documentElement.dir = RTL_LANGUAGES.has(lng.split("-")[0]) ? "rtl" : "ltr";
+};
+
 i18n.on("languageChanged", (lng) => {
-  if (typeof document !== "undefined") {
-    document.documentElement.lang = lng;
-  }
+  applyDocumentLanguage(lng);
 });
-if (typeof document !== "undefined") {
-  document.documentElement.lang = i18n.resolvedLanguage ?? "en";
-}
+applyDocumentLanguage(i18n.resolvedLanguage ?? "en");
 
 export default i18n;
