@@ -111,12 +111,10 @@ void i18n
     returnNull: false,
   });
 
-const RTL_LANGUAGES = new Set(["ar"]);
-
 const applyDocumentLanguage = (lng: string) => {
   if (typeof document === "undefined") return;
   document.documentElement.lang = lng;
-  document.documentElement.dir = RTL_LANGUAGES.has(lng.split("-")[0]) ? "rtl" : "ltr";
+  document.documentElement.dir = "ltr";
 };
 
 i18n.on("languageChanged", (lng) => {
