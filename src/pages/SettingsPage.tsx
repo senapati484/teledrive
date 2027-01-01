@@ -193,7 +193,7 @@ export default function SettingsPage() {
         {
           id: "language",
           label: t("nav.language"),
-          subtitle: t("navSub.language", "12 built-in app languages"),
+          subtitle: t("navSub.language", "13 built-in app languages"),
           icon: Translate,
           component: LanguageSection,
         },

@@ -25,7 +25,7 @@
     "network": "MTProxy、SOCKS5、ルーティング",
     "webdav": "ローカル WebDAV ドライブをマウント",
     "appearance": "テーマ、ダークモード、レイアウト",
-    "language": "12 の内蔵言語",
+    "language": "13 の内蔵言語",
     "storage": "キャッシュ、再計算、使用量",
     "about": "バージョン、更新、ライセンス"
   },

@@ -60,7 +60,9 @@ export function parseFeatureItem(
     lower.includes("copia") ||
     lower.includes("pencadangan") ||
     lower.includes("резерв") ||
-    lower.includes("बैकअप")
+    lower.includes("बैकअप") ||
+    lower.includes("مزامنة") ||
+    lower.includes("نسخ احتياط")
   ) {
     iconKey = "sync";
   } else if (
@@ -86,7 +88,10 @@ export function parseFeatureItem(
     lower.includes("预览") ||
     lower.includes("預覽") ||
     lower.includes("プレビュー") ||
-    lower.includes("サムネイル")
+    lower.includes("サムネイル") ||
+    lower.includes("معاين") ||
+    lower.includes("مصغّر") ||
+    lower.includes("مصغر")
   ) {
     iconKey = "preview";
   } else if (
@@ -120,7 +125,10 @@ export function parseFeatureItem(
     lower.includes("加密") ||
     lower.includes("暗号") ||
     lower.includes("tde1") ||
-    lower.includes("zero-knowledge")
+    lower.includes("zero-knowledge") ||
+    lower.includes("تشفير") ||
+    lower.includes("خزنة") ||
+    lower.includes("قفل")
   ) {
     iconKey = "security";
   } else if (
@@ -144,7 +152,9 @@ export function parseFeatureItem(
     lower.includes("断点") ||
     lower.includes("斷點") ||
     lower.includes("checkpoint") ||
-    lower.includes("dedup")
+    lower.includes("dedup") ||
+    lower.includes("استئناف") ||
+    lower.includes("نقل ملفات")
   ) {
     iconKey = "transfer";
   } else if (
@@ -176,7 +186,9 @@ export function parseFeatureItem(
     lower.includes("缓存") ||
     lower.includes("快") ||
     lower.includes("तेज़") ||
-    lower.includes("instan")
+    lower.includes("instan") ||
+    lower.includes("بث") ||
+    lower.includes("أسرع")
   ) {
     iconKey = "speed";
   } else if (
@@ -208,7 +220,8 @@ export function parseFeatureItem(
     lower.includes("语言") ||
     lower.includes("語言") ||
     lower.includes("言語") ||
-    lower.includes("भाषा")
+    lower.includes("भाषा") ||
+    lower.includes("اللغات")
   ) {
     iconKey = "language";
   } else if (
