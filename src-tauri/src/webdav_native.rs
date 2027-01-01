@@ -765,8 +765,13 @@ fn build_propfind_xml(nodes: &[TreeNode<'_>]) -> String {
                 } else {
                     file.mime.as_str()
                 };
+                let effective_size = if file.plain_size > 0 {
+                    file.plain_size
+                } else {
+                    file.size
+                };
                 xml.push_str("<D:getcontentlength>");
-                xml.push_str(&file.size.to_string());
+                xml.push_str(&effective_size.to_string());
                 xml.push_str("</D:getcontentlength><D:getcontenttype>");
                 xml.push_str(&escape_xml(mime));
                 xml.push_str("</D:getcontenttype>");

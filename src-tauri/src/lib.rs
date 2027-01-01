@@ -96,12 +96,20 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
         let has_secret_key = [
             "sessionstring",
             "session_string",
+            "session=",
             "auth_key",
             "authkey",
             "apihash",
             "api_hash",
             "password",
             "e2eekey",
+            "e2ee_key",
+            "phone_code_hash",
+            "future_auth_token",
+            "access_hash",
+            "token=",
+            "tg://login",
+            "authorization:",
             "secret=",
             "secret\":",
             "bearer ",
@@ -112,21 +120,27 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
             out.push("[REDACTED_SECRET_LINE]".to_string());
             continue;
         }
-        // Scrub long base64/token blobs (e.g. GramJS StringSession) and E.164 phone numbers.
+        // Scrub long base64/token/hex blobs (e.g. GramJS StringSession, MTProxy secrets,
+        // API hashes, 32-byte keys) and E.164 phone numbers.
         let mut tokens = Vec::new();
         for tok in line.split_whitespace() {
             let trimmed = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'));
+            let digit_count = trimmed.chars().filter(|c| c.is_ascii_digit()).count();
             let is_phone = trimmed.starts_with('+')
-                && trimmed.len() >= 8
-                && trimmed.len() <= 16
-                && trimmed[1..].chars().all(|c| c.is_ascii_digit());
-            let is_long_token = trimmed.len() >= 80
+                && (8..=16).contains(&digit_count)
+                && trimmed[1..]
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '));
+            let is_secret_token = (trimmed.len() >= 80
                 && trimmed
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-'));
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-')))
+                || (trimmed.len() >= 32
+                    && trimmed.chars().all(|c| c.is_ascii_hexdigit())
+                    && digit_count > 0);
             if is_phone {
                 tokens.push("[REDACTED_PHONE]");
-            } else if is_long_token {
+            } else if is_secret_token {
                 tokens.push("[REDACTED_TOKEN]");
             } else {
                 tokens.push(tok);
@@ -1194,7 +1208,8 @@ async fn start_backup_scheduler(app: AppHandle, interval_minutes: u64) -> Result
     stop_backup_scheduler_internal(&app).await;
 
     let app_handle = app.clone();
-    let period = Duration::from_secs(interval_minutes * 60);
+    let clamped_minutes = interval_minutes.min(60 * 24 * 30);
+    let period = Duration::from_secs(clamped_minutes.checked_mul(60).unwrap_or(60 * 60));
     let handle = tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(period);
         // First tick fires immediately by default — skip it so we wait one
@@ -2122,6 +2137,9 @@ async fn hash_file(path: String) -> Result<String, String> {
 /// Automatically creates parent directories if needed.
 #[tauri::command]
 async fn write_file_binary(path: String, data: Vec<u8>) -> Result<(), String> {
+    if data.len() > MAX_WRITE_CHUNK_BYTES * 4 {
+        return Err(format!("Binary payload too large ({} bytes)", data.len()));
+    }
     let path_owned = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Atomic replace: a crash mid-write leaves the previous file intact
@@ -2538,6 +2556,10 @@ async fn write_file_chunk(
     let discard = discard.unwrap_or(false);
     let sync = sync.unwrap_or(true);
     let bytes = if let Some(b64) = data_b64 {
+        let max_b64_len = (MAX_WRITE_CHUNK_BYTES / 3 + 1) * 4 + 16;
+        if b64.len() > max_b64_len {
+            return Err(format!("Base64 write chunk too large ({} bytes)", b64.len()));
+        }
         decode_base64(&b64)?
     } else {
         data.unwrap_or_default()
@@ -2895,7 +2917,13 @@ async fn cleanup_preview_cache(
 
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(meta) = entry.metadata() else {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if !ft.is_file() {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
             if !meta.is_file() {
@@ -2990,9 +3018,13 @@ fn quick_look_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
 /// Uses tauri-plugin-opener (ShellExecute on Windows) instead of `cmd`.
 #[tauri::command]
 fn open_telegram_app(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("tg://") || trimmed.starts_with("https://")) {
+        return Err("Only tg:// and https:// URLs are allowed.".to_string());
+    }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_url(&url, None::<&str>)
+        .open_url(trimmed, None::<&str>)
         .map_err(|e| format!("Failed to open Telegram app: {e}"))
 }
 
@@ -3339,6 +3371,8 @@ pub fn run() {
                     mtproto::auth::cancel_auth_sync();
                     #[cfg(feature = "native-mtproto")]
                     mtproto::upload::cancel_all_uploads();
+                    #[cfg(feature = "native-mtproto")]
+                    mtproto::download::cancel_all_downloads();
                     #[cfg(feature = "native-mtproto")]
                     mtproto::runtime::shutdown_shared_sync();
                 }
@@ -3760,7 +3794,9 @@ mod tests {
              apiHash=abcdef123456\n\
              password: my-secret\n\
              user +919876543210 connected with {session}\n\
-             proxy secret=\"deadbeef\"\n"
+             proxy secret=\"deadbeef\"\n\
+             token=abc123 phone_code_hash=xyz789\n\
+             rawkey 0123456789abcdef0123456789abcdef\n"
         );
         let redacted = redact_diagnostics_text(&input);
         assert!(redacted.contains("ok line: DC2 route=wss"));
@@ -3769,8 +3805,12 @@ mod tests {
         assert!(!redacted.contains("my-secret"));
         assert!(!redacted.contains("+919876543210"));
         assert!(!redacted.contains("deadbeef"));
+        assert!(!redacted.contains("abc123"));
+        assert!(!redacted.contains("xyz789"));
+        assert!(!redacted.contains("0123456789abcdef0123456789abcdef"));
         assert!(redacted.contains("[REDACTED_SECRET_LINE]"));
         assert!(redacted.contains("[REDACTED_PHONE]"));
+        assert!(redacted.contains("[REDACTED_TOKEN]"));
         assert!(redacted.contains("[REDACTED_TOKEN]"));
     }
 }

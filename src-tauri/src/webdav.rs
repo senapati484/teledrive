@@ -523,6 +523,7 @@ pub fn shutdown(app: &AppHandle) {
     if let Some(server) = inner.running.take() {
         server.stop();
     }
+    state.native_catalog.clear();
 }
 
 #[tauri::command]
@@ -1792,12 +1793,14 @@ fn create_temp_file(temp_dir: &Path) -> Result<(PathBuf, File), ()> {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     );
     let path = temp_dir.join(name);
-    let file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .read(true)
-        .open(&path)
-        .map_err(|_| ())?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create_new(true).write(true).read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&path).map_err(|_| ())?;
     Ok((path, file))
 }
 

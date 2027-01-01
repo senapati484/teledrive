@@ -438,7 +438,15 @@ async fn upload_part_with_retry(
                         label: format!("part {part_index}"),
                     },
                 );
-                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                let mut cancel_sleep = cancel_rx.clone();
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                    _ = cancel_sleep.changed() => {
+                        if *cancel_sleep.borrow() {
+                            return Err("Upload cancelled.".to_string());
+                        }
+                    }
+                }
             }
             Err(err) => {
                 let msg = err.to_string();
@@ -921,33 +929,65 @@ pub async fn upload_file_native(
             ttl_seconds: None,
         });
 
-        let updates = runtime
-            .client
-            .invoke(&tl::functions::messages::SendMedia {
-                silent: true,
-                background: false,
-                clear_draft: false,
-                noforwards: false,
-                update_stickersets_order: false,
-                invert_media: false,
-                allow_paid_floodskip: false,
-                peer: input_peer.clone(),
-                reply_to: None,
-                media,
-                message: seg_caption,
-                random_id,
-                reply_markup: None,
-                entities: None,
-                schedule_date: None,
-                schedule_repeat_period: None,
-                send_as: None,
-                quick_reply_shortcut: None,
-                effect: None,
-                allow_paid_stars: None,
-                suggested_post: None,
-            })
-            .await
-            .map_err(|e| format!("messages.SendMedia failed: {e}"))?;
+        let send_req = tl::functions::messages::SendMedia {
+            silent: true,
+            background: false,
+            clear_draft: false,
+            noforwards: false,
+            update_stickersets_order: false,
+            invert_media: false,
+            allow_paid_floodskip: false,
+            peer: input_peer.clone(),
+            reply_to: None,
+            media,
+            message: seg_caption,
+            random_id,
+            reply_markup: None,
+            entities: None,
+            schedule_date: None,
+            schedule_repeat_period: None,
+            send_as: None,
+            quick_reply_shortcut: None,
+            effect: None,
+            allow_paid_stars: None,
+            suggested_post: None,
+        };
+        let mut updates_opt = None;
+        for commit_attempt in 0..MAX_PART_RETRIES {
+            cooldown
+                .wait_abortable(Some(max_flood_wait), Some(&cancel_rx))
+                .await?;
+            if *cancel_rx.borrow() {
+                return Err("Upload cancelled.".to_string());
+            }
+            match runtime.client.invoke(&send_req).await {
+                Ok(u) => {
+                    updates_opt = Some(u);
+                    break;
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    if let Some(secs) =
+                        parse_flood_wait_error(&e).or_else(|| parse_flood_wait_message(&msg))
+                    {
+                        let clamped = clamp_flood_wait(secs);
+                        cooldown.record_flood_wait(clamped);
+                        if clamped > max_flood_wait.as_secs() {
+                            return Err(format!(
+                                "FLOOD_WAIT_ABORT: Telegram requested a {clamped}s cooldown (exceeds {}s cap)",
+                                max_flood_wait.as_secs()
+                            ));
+                        }
+                        if commit_attempt + 1 < MAX_PART_RETRIES {
+                            continue;
+                        }
+                    }
+                    return Err(format!("messages.SendMedia failed: {e}"));
+                }
+            }
+        }
+        let updates = updates_opt
+            .ok_or_else(|| "messages.SendMedia failed after retries.".to_string())?;
 
         let msg_id = extract_sent_message_id(&updates, random_id)
             .ok_or_else(|| "messages.SendMedia response did not include a message id.".to_string())?;

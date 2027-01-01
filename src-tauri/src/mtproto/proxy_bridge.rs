@@ -67,35 +67,53 @@ enum BridgeMode {
 /// `wss://*.web.telegram.org/apiws` when raw TCP port 443 is blocked.
 ///
 /// Dropping the bridge aborts all bound listener tasks cleanly.
+const WSS_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const BRIDGE_INIT_TAG_TIMEOUT: Duration = Duration::from_secs(5);
+const WSS_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_BRIDGE_CONNS: usize = 32;
+const WSS_MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+const WSS_MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+
 pub struct ProxyBridge {
     mode: BridgeMode,
     listeners: HashMap<i32, (SocketAddrV4, AbortHandle)>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    conn_sem: Arc<tokio::sync::Semaphore>,
 }
 
 impl ProxyBridge {
     pub fn new(settings: ProxySettings) -> Self {
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         Self {
             mode: BridgeMode::Proxy(Arc::new(settings)),
             listeners: HashMap::new(),
+            shutdown_tx,
+            conn_sem: Arc::new(tokio::sync::Semaphore::new(MAX_BRIDGE_CONNS)),
         }
     }
 
     pub fn new_wss() -> Self {
         ensure_rustls_provider();
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         Self {
             mode: BridgeMode::Wss { url_override: None },
             listeners: HashMap::new(),
+            shutdown_tx,
+            conn_sem: Arc::new(tokio::sync::Semaphore::new(MAX_BRIDGE_CONNS)),
         }
     }
 
     #[cfg(test)]
     pub fn new_wss_with_url(url: String) -> Self {
         ensure_rustls_provider();
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         Self {
             mode: BridgeMode::Wss {
                 url_override: Some(Arc::new(url)),
             },
             listeners: HashMap::new(),
+            shutdown_tx,
+            conn_sem: Arc::new(tokio::sync::Semaphore::new(MAX_BRIDGE_CONNS)),
         }
     }
 
@@ -125,31 +143,50 @@ impl ProxyBridge {
         };
 
         let mode = self.mode.clone();
+        let mut accept_shutdown_rx = self.shutdown_tx.subscribe();
+        let conn_sem = Arc::clone(&self.conn_sem);
         let handle = tokio::spawn(async move {
             loop {
-                let Ok((client, _)) = listener.accept().await else {
-                    break;
+                let client = tokio::select! {
+                    _ = accept_shutdown_rx.changed() => break,
+                    res = listener.accept() => match res {
+                        Ok((stream, _)) => stream,
+                        Err(_) => break,
+                    },
+                };
+                let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
+                    drop(client);
+                    continue;
                 };
                 let mode_conn = mode.clone();
                 let host_conn = target_host.clone();
+                let mut relay_shutdown_rx = accept_shutdown_rx.clone();
                 tokio::spawn(async move {
-                    let res = match mode_conn {
-                        BridgeMode::Proxy(settings) => {
-                            relay_connection(client, &settings, dc_id, &host_conn, target_port)
-                                .await
-                        }
-                        BridgeMode::Wss { url_override } => {
-                            let ws_url = match url_override {
-                                Some(u) => u.as_ref().clone(),
-                                None => match dc_wss_host(dc_id) {
-                                    Some(h) => format!("wss://{h}/apiws"),
-                                    None => return,
-                                },
-                            };
-                            relay_wss_connection(client, dc_id, &ws_url).await
+                    let _permit = permit;
+                    let relay_fut = async {
+                        match mode_conn {
+                            BridgeMode::Proxy(settings) => {
+                                relay_connection(client, &settings, dc_id, &host_conn, target_port)
+                                    .await
+                            }
+                            BridgeMode::Wss { url_override } => {
+                                let ws_url = match url_override {
+                                    Some(u) => u.as_ref().clone(),
+                                    None => match dc_wss_host(dc_id) {
+                                        Some(h) => format!("wss://{h}/apiws"),
+                                        None => return Ok(()),
+                                    },
+                                };
+                                relay_wss_connection(client, dc_id, &ws_url).await
+                            }
                         }
                     };
-                    let _ = res;
+                    tokio::select! {
+                        _ = relay_shutdown_rx.changed() => {}
+                        res = relay_fut => {
+                            let _ = res;
+                        }
+                    }
                 });
             }
         });
@@ -161,6 +198,7 @@ impl ProxyBridge {
 
 impl Drop for ProxyBridge {
     fn drop(&mut self) {
+        let _ = self.shutdown_tx.send(true);
         for (_, (_, handle)) in self.listeners.drain() {
             handle.abort();
         }
@@ -257,9 +295,16 @@ async fn relay_wss_connection(
         HeaderValue::from_static("binary"),
     );
 
-    let (ws_stream, _) = tokio_tungstenite::connect_async(req)
-        .await
-        .map_err(|e| format!("WSS connect to {ws_url} failed: {e}"))?;
+    let mut ws_config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
+    ws_config.max_message_size = Some(WSS_MAX_MESSAGE_BYTES);
+    ws_config.max_frame_size = Some(WSS_MAX_FRAME_BYTES);
+    let (ws_stream, _) = tokio::time::timeout(
+        WSS_CONNECT_TIMEOUT,
+        tokio_tungstenite::connect_async_with_config(req, Some(ws_config), false),
+    )
+    .await
+    .map_err(|_| format!("WSS connect to {ws_url} timed out."))?
+    .map_err(|e| format!("WSS connect to {ws_url} failed: {e}"))?;
 
     let (mut ws_write, mut ws_read) = ws_stream.split();
     let (mut client_read, mut client_write) = client.into_split();
@@ -267,9 +312,9 @@ async fn relay_wss_connection(
     // Consume the single 0xef Abridged init byte emitted by `grammers_mtproto::transport::Abridged`
     // before sending the 64-byte Obfuscated2 header over binary WebSocket frames.
     let mut init_tag = [0u8; 1];
-    client_read
-        .read_exact(&mut init_tag)
+    tokio::time::timeout(BRIDGE_INIT_TAG_TIMEOUT, client_read.read_exact(&mut init_tag))
         .await
+        .map_err(|_| "Timed out reading Abridged init byte.".to_string())?
         .map_err(|e| format!("Failed reading Abridged init byte: {e}"))?;
     if init_tag[0] != 0xef {
         return Err(format!(
@@ -301,7 +346,7 @@ async fn relay_wss_connection(
                 break;
             }
         }
-        let _ = ws_write.close().await;
+        let _ = tokio::time::timeout(WSS_CLOSE_TIMEOUT, ws_write.close()).await;
     };
 
     let downlink = async move {
@@ -350,9 +395,9 @@ async fn relay_connection(
         // Consume the single 0xef Abridged init byte emitted by `grammers_mtproto::transport::Abridged`
         // before sending the salted 64-byte MTProxy Obfuscated2 header.
         let mut init_tag = [0u8; 1];
-        client_read
-            .read_exact(&mut init_tag)
+        tokio::time::timeout(BRIDGE_INIT_TAG_TIMEOUT, client_read.read_exact(&mut init_tag))
             .await
+            .map_err(|_| "Timed out reading Abridged init byte.".to_string())?
             .map_err(|e| format!("Failed reading Abridged init byte: {e}"))?;
         if init_tag[0] != 0xef {
             return Err(format!(
