@@ -137,7 +137,7 @@
       "onChange": "檔案變更時"
     },
     "lastBackup": "最後備份：",
-    "lastBackupAgo": "{{時間}}前",
+    "lastBackupAgo": "{{time}}前",
     "never": "絕不",
     "lastResult": {
       "uploaded_one": "已上傳 {{count}} 個，",

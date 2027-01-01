@@ -69,6 +69,13 @@ export function isRuntimeGramJsFallback(): boolean {
 }
 
 export function getMtprotoBackendMode(): MtprotoBackendMode {
+  if (
+    typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" &&
+    __TAURI_GRAMJS_STRIPPED__ &&
+    isTauriRuntime()
+  ) {
+    return "rust";
+  }
   if (runtimeGramJsFallback) return "gramjs";
   if (typeof localStorage === "undefined") return "gramjs";
   try {
@@ -223,13 +230,22 @@ function isTauriRuntime(): boolean {
   );
 }
 
+let cachedNativeAvailable = false;
+
+/** Resets the cached native-mtproto probe result (used by unit tests). */
+export function resetNativeAvailabilityCacheForTests(): void {
+  cachedNativeAvailable = false;
+}
+
 /** Checks whether the running binary was compiled with `--features native-mtproto`. */
 export async function isNativeMtprotoAvailable(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
+  if (cachedNativeAvailable) return true;
   try {
     // Calling cancel with an unknown id is a zero-cost no-op that returns false
     // when the native-mtproto feature is compiled in, and throws "unknown command" otherwise.
     await invoke<boolean>("mtproto_upload_cancel", { transferId: "__probe__" });
+    cachedNativeAvailable = true;
     return true;
   } catch {
     return false;

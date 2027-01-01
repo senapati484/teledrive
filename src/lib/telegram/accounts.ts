@@ -428,7 +428,14 @@ export async function switchToAccount(
   useEncryptionStore.getState().resetSessionOnLogout();
   useFileStore.getState().resetForAccountSwitch();
 
+  const isStrippedBuild =
+    typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" && __TAURI_GRAMJS_STRIPPED__;
   const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
+  if (!usePureRust && isStrippedBuild) {
+    throw new Error(
+      "Native MTProto engine is temporarily unavailable; please retry switching accounts."
+    );
+  }
   if (!usePureRust) {
     const { disconnectClient } = await import("@/lib/telegram/client");
     await disconnectClient();
@@ -604,6 +611,8 @@ export async function switchActiveChannel(
   useFileStore.getState().resetForAccountSwitch();
 
   const boundId = await setCustomStorageChannel(resolvedPhone, trimmed);
+  const { invalidateUploadChannelCache } = await import("../upload/uploadManager");
+  invalidateUploadChannelCache();
   setActiveCacheChannelId(boundId);
   await bootstrapTeleDrive(undefined, resolvedPhone);
   return boundId;
@@ -700,7 +709,14 @@ export async function reconnectActiveAccountIfNeeded(): Promise<void> {
   const auth = useAuthStore.getState();
   if (!auth.isAuthenticated || !auth.sessionString) return;
 
+  const isStrippedBuild =
+    typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" && __TAURI_GRAMJS_STRIPPED__;
   const usePureRust = isPureRustBootEnabled() && (await isNativeMtprotoAvailable());
+  if (!usePureRust && isStrippedBuild) {
+    throw new Error(
+      "Native MTProto engine is temporarily unavailable; please retry reconnecting."
+    );
+  }
   if (usePureRust) {
     const existing = getActiveNativeCredentials();
     if (existing?.sessionString === auth.sessionString) {

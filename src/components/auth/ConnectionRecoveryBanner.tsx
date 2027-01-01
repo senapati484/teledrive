@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import {
   ArrowsClockwise,
   DownloadSimple,
@@ -21,6 +22,7 @@ import { useAuthStore } from "@/stores/authStore";
  * Replaces legacy runtime engine fallback with explicit, safe recovery actions.
  */
 export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBanner() {
+  const { t } = useTranslation("auth");
   const lastRestoreError = useAuthStore((s) => s.lastRestoreError);
   const setLastRestoreError = useAuthStore((s) => s.setLastRestoreError);
   const logout = useAuthStore((s) => s.logout);
@@ -38,7 +40,7 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
       if (ok) {
         setLastRestoreError(null);
         retryIndexNow();
-        toast.success("Reconnected to Telegram.");
+        toast.success(t("recovery.reconnected", "Reconnected to Telegram."));
       }
     } finally {
       setRetrying(false);
@@ -60,26 +62,54 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
         targetPath,
         extraSummary: `recovery_banner: ${lastRestoreError}`,
       });
-      toast.success("Diagnostics saved (secrets redacted).");
+      toast.success(
+        t("recovery.diagnosticsSaved", "Diagnostics saved (secrets redacted).")
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not export diagnostics.");
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : t("recovery.diagnosticsFailed", "Could not export diagnostics.")
+      );
     } finally {
       setExporting(false);
     }
   };
 
   const handleSignInAgain = async () => {
-    const { hasActiveTransfersInFlight } = await import("@/lib/telegram/accounts");
+    const [
+      { hasActiveTransfersInFlight },
+      { logoutTelegram },
+      { useFileStore },
+      { useEncryptionStore },
+      { resetCachedPremiumStatus },
+      { clearThumbnailMemoryCache },
+    ] = await Promise.all([
+      import("@/lib/telegram/accounts"),
+      import("@/lib/telegram/logout"),
+      import("@/stores/fileStore"),
+      import("@/lib/secure/e2ee"),
+      import("@/lib/telegram/sessionState"),
+      import("@/lib/files/thumbnails"),
+    ]);
     if (hasActiveTransfersInFlight()) {
-      toast.warning("Wait for active uploads, downloads, or backups to finish before signing out.");
+      toast.warning(
+        t(
+          "recovery.transfersInFlight",
+          "Wait for active uploads, downloads, or backups to finish before signing out."
+        )
+      );
       return;
     }
-    const { logoutTelegram } = await import("@/lib/telegram/logout");
     await logoutTelegram().catch(() => {});
     if (isTauriRuntime()) {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("clear_session").catch(() => {});
     }
+    resetCachedPremiumStatus();
+    clearThumbnailMemoryCache();
+    useEncryptionStore.getState().resetSessionOnLogout();
+    useFileStore.getState().resetForAccountSwitch();
     logout();
     navigate("/auth");
   };
@@ -97,11 +127,13 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
         />
         <div className="min-w-0 space-y-0.5">
           <p className="text-sm font-semibold text-rose-900 dark:text-rose-100">
-            Could not connect to Telegram
+            {t("recovery.title", "Could not connect to Telegram")}
           </p>
           <p className="text-xs text-rose-800/90 dark:text-rose-200/80 break-words">
-            Direct TCP and WSS fallback failed. Retry, configure a proxy, export redacted
-            diagnostics, or sign in again.
+            {t(
+              "recovery.body",
+              "Direct TCP and WSS fallback failed. Retry, configure a proxy, export redacted diagnostics, or sign in again."
+            )}
           </p>
         </div>
       </div>
@@ -118,17 +150,19 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
             weight="bold"
             className={cn("h-3.5 w-3.5 mr-1.5", retrying && "animate-spin")}
           />
-          {retrying ? "Retrying…" : "Retry Route"}
+          {retrying
+            ? t("recovery.retrying", "Retrying…")
+            : t("recovery.retry", "Retry Route")}
         </Button>
 
         <Button
           size="sm"
           variant="outline"
-          onClick={() => navigate("/settings?tab=network")}
+          onClick={() => navigate("/settings?section=network")}
           className="border-rose-300 dark:border-rose-800 bg-white/80 dark:bg-transparent text-rose-900 dark:text-rose-100"
         >
           <GearSix weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
-          Network & Proxy
+          {t("recovery.networkProxy", "Network & Proxy")}
         </Button>
 
         {isTauriRuntime() && (
@@ -140,7 +174,9 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
             className="border-rose-300 dark:border-rose-800 bg-white/80 dark:bg-transparent text-rose-900 dark:text-rose-100"
           >
             <DownloadSimple weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
-            {exporting ? "Exporting…" : "Export Diagnostics"}
+            {exporting
+              ? t("recovery.exporting", "Exporting…")
+              : t("recovery.exportDiagnostics", "Export Diagnostics")}
           </Button>
         )}
 
@@ -151,7 +187,7 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
           className="text-rose-800 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/40"
         >
           <SignOut weight="duotone" className="h-3.5 w-3.5 mr-1.5" />
-          Sign in Again
+          {t("recovery.signInAgain", "Sign in Again")}
         </Button>
       </div>
     </div>

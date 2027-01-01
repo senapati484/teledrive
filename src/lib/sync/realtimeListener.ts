@@ -25,6 +25,7 @@ interface RealtimeState {
   teardownUnsub: (() => void) | null;
   nativeUnlisten: (() => void) | null;
   debounceTimer: ReturnType<typeof setTimeout> | null;
+  generation: number;
   lastTickAt: number;
   inFlight: boolean;
   pendingFollowUp: boolean;
@@ -39,6 +40,7 @@ const state: RealtimeState = {
   teardownUnsub: null,
   nativeUnlisten: null,
   debounceTimer: null,
+  generation: 0,
   lastTickAt: 0,
   inFlight: false,
   pendingFollowUp: false,
@@ -160,6 +162,7 @@ export function startRealtimeChannelSync(channelId: string): void {
   }
 
   stopRealtimeChannelSync();
+  const gen = ++state.generation;
 
   // Pure native Rust mode: never attach a GramJS handler on the same auth_key.
   if (getMtprotoBackendMode() === "rust") {
@@ -171,14 +174,14 @@ export function startRealtimeChannelSync(channelId: string): void {
     void (async () => {
       if (!(await isNativeMtprotoAvailable())) return;
       const creds = getActiveNativeCredentials();
-      if (!creds || state.channelId !== canonical) return;
+      if (!creds || state.generation !== gen || state.channelId !== canonical) return;
       try {
         const unlisten = await listenNativeRemoteUpdates((delta) => {
-          if (delta.channelId === state.targetRawId) {
+          if (state.generation === gen && delta.channelId === state.targetRawId) {
             scheduleRealtimeTick();
           }
         });
-        if (state.channelId !== canonical) {
+        if (state.generation !== gen || state.channelId !== canonical) {
           unlisten();
           return;
         }
@@ -204,7 +207,7 @@ export function startRealtimeChannelSync(channelId: string): void {
         import("telegram"),
         import("telegram/events"),
       ]);
-      if (state.channelId !== canonical) return;
+      if (state.generation !== gen || state.channelId !== canonical) return;
       let client: any;
       try {
         client = getClient();

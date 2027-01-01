@@ -252,6 +252,10 @@ async function resolveActiveChannelId(): Promise<string | null> {
   return channelId;
 }
 
+export function invalidateUploadChannelCache(): void {
+  cachedChannelEntry = null;
+}
+
 export function hasPendingUploadIndexSave(): boolean {
   return indexSaveDebounceTimer !== null;
 }
@@ -969,6 +973,9 @@ export async function processQueue(): Promise<void> {
                       tmpThumbPath = null;
                     }
                   }
+                }
+                if (control.controller.signal.aborted) {
+                  throwIfControlAborted();
                 }
                 const nativeRes = await uploadFileNative(creds, {
                   transferId: item.id,

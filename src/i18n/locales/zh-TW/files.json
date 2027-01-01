@@ -33,7 +33,7 @@
       "file": "檔案"
     },
     "sort": {
-      "label": "排序：{{排序}}",
+      "label": "排序：{{sort}}",
       "short": {
         "nameAsc": "姓名（A-Z）",
         "nameDesc": "姓名（Z-A）",
@@ -135,7 +135,7 @@
       "folders": "資料夾",
       "foldersPartial": "資料夾（{{shown}} 個，共 {{total}} 個）",
       "files": "檔案",
-      "filesPartial": "檔案（{{show}} 個，共 {{total}} 個）"
+      "filesPartial": "檔案（{{shown}} 個，共 {{total}} 個）"
     },
     "columns": {
       "name": "姓名",

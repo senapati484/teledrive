@@ -610,6 +610,9 @@ export async function downloadFileFromTelegram(
           });
         });
         try {
+          if (cancelled) {
+            throw new DOMException("Download cancelled", "AbortError");
+          }
           const bytes = await downloadFileNative(
             nativeCtx.creds,
             {

@@ -12,10 +12,13 @@ describe("ConnectionRecoveryBanner contract", () => {
       "utf8"
     );
     expect(src).toContain("restoreSession()");
-    expect(src).toContain('navigate("/settings?tab=network")');
+    expect(src).toContain('navigate("/settings?section=network")');
     expect(src).toContain('"export_diagnostics"');
     expect(src).toContain("hasActiveTransfersInFlight()");
     expect(src).toContain("secrets redacted");
+    expect(src).toContain("useTranslation");
+    expect(src).toContain("resetSessionOnLogout()");
+    expect(src).toContain("resetForAccountSwitch()");
 
     const layout = fs.readFileSync(
       path.join(root, "src/components/layout/DriveLayout.tsx"),

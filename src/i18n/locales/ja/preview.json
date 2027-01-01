@@ -11,11 +11,11 @@
     "openedInSystemViewer": "システム ビューアでドキュメントを開きました。",
     "systemViewerFailed": "システム ビューアを開けませんでした。代わりにファイルをダウンロードしています...",
     "saved": "「{{name}}」は正常に保存されました。",
-    "saveFailed": "保存に失敗しました: {{メッセージ}}",
+    "saveFailed": "保存に失敗しました: {{message}}",
     "unknownError": "不明なエラー",
     "copied": "クリップボードにコピーされました",
     "jsonFormatted": "JSON形式",
-    "invalidJson": "無効な JSON: {{メッセージ}}"
+    "invalidJson": "無効な JSON: {{message}}"
   },
   "topbar": {
     "editing": "編集",
@@ -104,14 +104,14 @@
     "openInSystem": "システムアプリで開く"
   },
   "status": {
-    "words_one": "{{カウント, 数値}} 単語",
-    "words_other": "{{カウント, 数値}} 単語",
+    "words_one": "{{count, number}} 単語",
+    "words_other": "{{count, number}} 単語",
     "readingTime_one": "{{count}} 分で読みました",
     "readingTime_other": "{{count}} 分で読みました",
-    "rows_one": "{{カウント, 数値}} 行",
-    "rows_other": "{{カウント, 数値}} 行",
-    "lines_one": "{{カウント, 数値}} 行",
-    "lines_other": "{{カウント, 数値}} 行",
+    "rows_one": "{{count, number}} 行",
+    "rows_other": "{{count, number}} 行",
+    "lines_one": "{{count, number}} 行",
+    "lines_other": "{{count, number}} 行",
     "wrapOn": "ラップ: オン",
     "wrapOff": "ラップ: オフ",
     "cursor": "Ln {{line}}、Col {{col}}",
@@ -158,13 +158,13 @@
     "filterPlaceholder_one": "{{count}} 行をフィルタリング…",
     "filterPlaceholder_other": "{{count}} 行をフィルタリング…",
     "clear": "クリア",
-    "rowsShown_one": "{{count}} 行中 {{表示}}",
-    "rowsShown_other": "{{count}} 行中 {{表示}}",
+    "rowsShown_one": "{{count}} 行中 {{shown}}",
+    "rowsShown_other": "{{count}} 行中 {{shown}}",
     "columns_one": "{{count}} 列",
     "columns_other": "{{count}} 列",
     "empty": "空のデータセット",
-    "columnFallback": "列 {{文字}}",
-    "cellTitle": "{{値}} (クリックしてコピー)"
+    "columnFallback": "列 {{letter}}",
+    "cellTitle": "{{value}} (クリックしてコピー)"
   },
   "codeEditor": {
     "loading": "エディターを読み込み中…"

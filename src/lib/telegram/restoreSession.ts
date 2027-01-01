@@ -84,12 +84,12 @@ export async function restoreSession(): Promise<boolean> {
 
 async function restoreSessionInner(epoch: number): Promise<boolean> {
   const isStale = () => epoch !== restoreEpoch;
+  let activeAccountId: string | null = null;
   logger.log("restoreSession: Starting session restoration...");
   try {
     // ── 1. Load the session token from the file-backed store ──────────────────
     let sessionString: string | null = null;
     let phoneNumber: string = "";
-    let activeAccountId: string | null = null;
     let storedApiId: number | null = null;
     let storedApiHash: string | null = null;
 
@@ -163,11 +163,13 @@ async function restoreSessionInner(epoch: number): Promise<boolean> {
     }
     const wantPureRust = isPureRustBootEnabled();
     const nativeAvailable = wantPureRust ? await isNativeMtprotoAvailable() : false;
+    const isStrippedBuild =
+      typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" && __TAURI_GRAMJS_STRIPPED__;
     if (isStale()) return false;
     if (wantPureRust && !nativeAvailable) {
-      if (explicitEngine === "pure-rust") {
+      if (isStrippedBuild || explicitEngine === "pure-rust") {
         throw new Error(
-          "Pure-Rust MTProto mode is explicitly enabled, but this binary was built without native-mtproto. Launch with `npm run tauri:dev:native`."
+          "Temporary network/IPC error probing native MTProto engine; please retry."
         );
       }
       setRuntimeGramJsFallback(true);
@@ -260,7 +262,7 @@ async function restoreSessionInner(epoch: number): Promise<boolean> {
 
     if (!isNetworkError) {
       logger.warn("restoreSession: Authentication failure or invalid credentials, clearing session...", error);
-      const currentActiveId = useAuthStore.getState().activeAccountId;
+      const currentActiveId = useAuthStore.getState().activeAccountId ?? activeAccountId;
       if (currentActiveId) {
         await removeSavedAccountRecord(currentActiveId).catch(() => {});
       } else {

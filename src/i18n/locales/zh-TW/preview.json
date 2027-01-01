@@ -158,12 +158,12 @@
     "filterPlaceholder_one": "過濾 {{count}} 行...",
     "filterPlaceholder_other": "過濾 {{count}} 行...",
     "clear": "清除",
-    "rowsShown_one": "{{show}}（共 {{count}} 行）",
-    "rowsShown_other": "{{show}} 行，共 {{count}} 行",
+    "rowsShown_one": "{{shown}}（共 {{count}} 行）",
+    "rowsShown_other": "{{shown}} 行，共 {{count}} 行",
     "columns_one": "{{count}} 列",
     "columns_other": "{{count}} 列",
     "empty": "空資料集",
-    "columnFallback": "第 {{字母}} 列",
+    "columnFallback": "第 {{letter}} 列",
     "cellTitle": "{{value}}（點選複製）"
   },
   "codeEditor": {

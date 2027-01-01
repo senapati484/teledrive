@@ -47,7 +47,6 @@ import {
   cancelNativeUpload,
   getMtprotoBackendMode,
   isNativeMtprotoAvailable,
-  isPureRustBootEnabled,
   listenNativeUploadProgress,
   listenNativeUploadRetry,
   uploadFileNative,
@@ -149,11 +148,15 @@ async function hashLocalFile(absPath: string): Promise<string> {
 function interruptibleSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve();
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener("abort", () => {
+    const onAbort = () => {
       clearTimeout(t);
       resolve();
-    }, { once: true });
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -369,8 +372,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
     };
   }
 
-  const usingPureRustSession =
-    isPureRustBootEnabled() && Boolean(getActiveNativeCredentials());
+  const usingPureRustSession = getMtprotoBackendMode() === "rust";
   if (!usingPureRustSession) {
     try {
       const { getClient } = await import("../telegram/client");
@@ -819,6 +821,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
             }),
             isPremium: Boolean(useAuthStore.getState().isPremium),
             sourceKey: transferId,
+            checkpointKey: `backup:${channelId}:${target.folderPath}:${target.fileName}:${file.size}`,
           });
           const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
           const firstSeg = orderedSegs[0];
@@ -978,6 +981,9 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           i--; // retry the same file
           continue;
         }
+      }
+      if (opts.signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+        break;
       }
       filesFailed++;
       const msg = err instanceof Error ? err.message : String(err);

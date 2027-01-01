@@ -976,7 +976,7 @@ export default function AuthPage() {
         stored.codeLength > 0 ? stored.codeLength : DEFAULT_CODE_LENGTH;
       setOtp(Array.from({ length }, () => ""));
 
-      if (stored.tempSession) {
+      if (stored.tempSession && !isPureRustBootEnabled()) {
         try {
           const { initClient } = await loadGramJsClientModule();
           await initClient(configApiId, configApiHash, stored.tempSession);
@@ -1435,6 +1435,12 @@ export default function AuthPage() {
       applySentCode(info, formattedPhone, client.session.save() as unknown as string);
     } catch (err: any) {
       if (getErrorCode(err) === "SESSION_PASSWORD_NEEDED") {
+        if (nativeAuthActiveRef.current || isPureRustBootEnabled()) {
+          setError(null);
+          setLastError(null);
+          setStep("password");
+          return;
+        }
         const { getClient } = await loadGramJsClientModule();
         const client = getClient();
         const nowMs = Date.now();
@@ -2794,7 +2800,7 @@ export default function AuthPage() {
                                       getErrorMessage(err, t("errors.bootstrapFailed"))
                                     );
                                   });
-                                } else {
+                                } else if (!isPureRustBootEnabled()) {
                                   void loadGramJsClientModule()
                                     .then(({ getClient }) => completeAuthentication(getClient()))
                                     .catch((err: unknown) => {
@@ -2802,6 +2808,8 @@ export default function AuthPage() {
                                         getErrorMessage(err, t("errors.bootstrapFailed"))
                                       );
                                     });
+                                } else {
+                                  setStep("phone");
                                 }
                               } catch {
                                 setStep("phone");
@@ -2906,7 +2914,7 @@ export default function AuthPage() {
                                   getErrorMessage(err, t("errors.bootstrapFailed"))
                                 );
                               });
-                            } else {
+                            } else if (!isPureRustBootEnabled()) {
                               void loadGramJsClientModule()
                                 .then(({ getClient }) => completeAuthentication(getClient()))
                                 .catch((err: unknown) => {
@@ -2914,6 +2922,8 @@ export default function AuthPage() {
                                     getErrorMessage(err, t("errors.bootstrapFailed"))
                                   );
                                 });
+                            } else {
+                              setStep("phone");
                             }
                           } catch {
                             setStep("phone");
