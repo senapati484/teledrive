@@ -113,10 +113,10 @@ export default function WhatsNewDialog() {
           e.preventDefault();
           contentRef.current?.focus();
         }}
-        className="w-[calc(100%-2rem)] max-w-[496px] sm:max-w-[520px] p-0 gap-0 rounded-[22px] border border-[#e0e3e7] dark:border-white/[0.09] ring-0 bg-white dark:bg-[#0a0a0a] shadow-[0_24px_60px_-16px_rgba(15,23,42,0.18),0_4px_16px_-4px_rgba(15,23,42,0.06)] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.88)] max-h-[90dvh] sm:max-h-[84vh] flex flex-col overflow-hidden"
+        className="w-[calc(100%-1.5rem)] sm:w-[calc(100%-2rem)] max-w-[460px] sm:max-w-[496px] p-0 sm:p-0 gap-0 rounded-[20px] border border-[#e0e3e7] dark:border-white/[0.09] ring-0 bg-white dark:bg-[#0a0a0a] shadow-[0_24px_60px_-16px_rgba(15,23,42,0.18),0_4px_16px_-4px_rgba(15,23,42,0.06)] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.88)] max-h-[calc(100dvh-1.5rem)] sm:max-h-[85dvh] flex flex-col overflow-hidden"
       >
         {/* ── Header ── */}
-        <div className="px-4.5 pt-4.5 pb-3.5 sm:px-6 sm:pt-6 sm:pb-4.5 shrink-0">
+        <div className="px-4 pt-4 pb-3 sm:px-6 sm:pt-5 sm:pb-4 shrink-0">
           <div className="flex items-start justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
               <img
@@ -130,20 +130,20 @@ export default function WhatsNewDialog() {
               <div className="min-w-0 flex-1">
                 <DialogTitle
                   dir="auto"
-                  className="text-[17px] sm:text-[19px] font-semibold tracking-[-0.02em] text-[#1f1f1f] dark:text-[#e3e3e3] leading-tight pr-0 text-left"
+                  className="text-[16.5px] sm:text-[18px] font-semibold tracking-[-0.02em] text-[#1f1f1f] dark:text-[#e3e3e3] leading-tight pr-0 text-left"
                 >
                   {t("whatsNew.title")}
                 </DialogTitle>
                 <DialogDescription
                   dir="auto"
-                  className="mt-0.5 sm:mt-1 text-[12.5px] sm:text-[13px] text-[#444746] dark:text-[#8e918f] leading-snug text-left"
+                  className="mt-0.5 sm:mt-1 text-[12px] sm:text-[13px] text-[#444746] dark:text-[#8e918f] leading-snug text-left"
                 >
                   {versionToken && versionIdx >= 0 ? (
                     <>
                       {rawSubtitle.slice(0, versionIdx)}
                       <span
                         dir="ltr"
-                        className="inline-flex items-center align-[-0.05em] whitespace-nowrap font-mono tabular-nums text-[11.5px] font-medium px-1.5 py-[3px] rounded-md bg-[#edf2fc] dark:bg-[#004a77]/50 text-[#0b57d0] dark:text-[#a8c7fa] border border-[#0b57d0]/15 dark:border-[#a8c7fa]/25 leading-none"
+                        className="inline-flex items-center align-[-0.05em] whitespace-nowrap font-mono tabular-nums text-[11px] sm:text-[11.5px] font-medium px-1.5 py-[3px] rounded-md bg-[#edf2fc] dark:bg-[#004a77]/50 text-[#0b57d0] dark:text-[#a8c7fa] border border-[#0b57d0]/15 dark:border-[#a8c7fa]/25 leading-none"
                       >
                         {versionToken}
                       </span>
@@ -168,7 +168,7 @@ export default function WhatsNewDialog() {
         </div>
 
         {/* ── Feature Highlights List ── */}
-        <div className="px-4 sm:px-6 pb-3.5 sm:pb-4 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
+        <div className="min-h-0 px-4 sm:px-6 pb-4 sm:pb-5 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
           <ul className="rounded-2xl bg-[#f8fafd] dark:bg-[#111214] border border-[#e0e3e7]/90 dark:border-white/[0.08] divide-y divide-[#e0e3e7]/80 dark:divide-white/[0.07] overflow-hidden motion-safe:animate-[slideUpFadeIn_0.28s_cubic-bezier(0.16,1,0.3,1)_both]">
             {features.map((feature, i) => {
               const { title, description, iconKey } = parseFeatureItem(feature, i);
@@ -176,7 +176,7 @@ export default function WhatsNewDialog() {
               return (
                 <li
                   key={i}
-                  className="flex items-start gap-3 sm:gap-3.5 px-3.5 py-2.5 sm:px-4 sm:py-3.5 transition-colors duration-150 hover:bg-[#edf2fc]/60 dark:hover:bg-white/[0.03]"
+                  className="flex items-start gap-3 sm:gap-3.5 px-3.5 py-3 sm:px-4 sm:py-3.5 transition-colors duration-150 hover:bg-[#edf2fc]/60 dark:hover:bg-white/[0.03]"
                 >
                   <div className="h-8.5 w-8.5 sm:h-9 sm:w-9 rounded-[10px] sm:rounded-[11px] bg-white dark:bg-[#161719] border border-[#e0e3e7]/90 dark:border-white/[0.08] text-[#0b57d0] dark:text-[#a8c7fa] flex items-center justify-center shrink-0 mt-0.5">
                     <Icon weight="duotone" className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
@@ -184,14 +184,14 @@ export default function WhatsNewDialog() {
                   <div className="min-w-0 flex-1">
                     <h3
                       dir="auto"
-                      className="text-[13px] sm:text-[14px] font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] leading-[1.32] sm:leading-[1.35] tracking-[-0.01em] text-left"
+                      className="text-[13px] sm:text-[13.5px] font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] leading-[1.35] tracking-[-0.01em] text-left"
                     >
                       {title}
                     </h3>
                     {description && (
                       <p
                         dir="auto"
-                        className="mt-0.5 text-[12px] sm:text-[12.5px] text-[#444746] dark:text-[#8e918f] leading-[1.42] sm:leading-[1.5] text-left"
+                        className="mt-0.5 text-[12px] sm:text-[12.5px] text-[#444746] dark:text-[#8e918f] leading-[1.45] sm:leading-[1.48] text-left"
                       >
                         {description}
                       </p>
@@ -205,7 +205,7 @@ export default function WhatsNewDialog() {
 
         {/* ── Footer Actions ── */}
         <DialogFooter
-          className={`px-4 py-3 sm:px-6 sm:py-4 border-t border-[#e0e3e7]/75 dark:border-white/[0.07] bg-[#f8fafd]/65 dark:bg-[#0d0e10] flex flex-col-reverse sm:flex-row sm:items-center gap-2 sm:gap-2.5 shrink-0 ${
+          className={`px-4 py-3 sm:px-6 sm:py-3.5 border-t border-[#e0e3e7]/80 dark:border-white/[0.08] bg-[#f8fafd] dark:bg-[#111214] flex flex-col-reverse sm:flex-row sm:items-center gap-2 sm:gap-2.5 shrink-0 ${
             starredAt ? "sm:justify-end" : "sm:justify-between"
           }`}
         >
@@ -213,7 +213,7 @@ export default function WhatsNewDialog() {
             <button
               type="button"
               onClick={handleStar}
-              className="w-full sm:w-auto h-11 sm:h-9.5 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-[#e0e3e7] dark:border-white/[0.12] bg-white hover:bg-[#f0f4f9] dark:bg-[#111214] dark:hover:bg-white/[0.06] text-[#1f1f1f] dark:text-[#e3e3e3] text-[13.5px] sm:text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0d0e10] cursor-pointer active:translate-y-px"
+              className="w-full sm:w-auto h-11 sm:h-9 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-[#e0e3e7] dark:border-white/[0.12] bg-white hover:bg-[#f0f4f9] dark:bg-[#161719] dark:hover:bg-white/[0.06] text-[#1f1f1f] dark:text-[#e3e3e3] text-[13.5px] sm:text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#f8fafd] dark:focus-visible:ring-offset-[#111214] cursor-pointer active:translate-y-px"
             >
               <Star weight="duotone" className="h-4 w-4 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
               <span dir="auto" className="truncate">{starButtonText}</span>
@@ -222,7 +222,7 @@ export default function WhatsNewDialog() {
 
           <Button
             onClick={dismiss}
-            className="w-full sm:w-auto sm:min-w-[104px] h-11 sm:h-9.5 px-6 rounded-lg text-[13.5px] sm:text-[13px] font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0d0e10] cursor-pointer border-0 active:translate-y-px"
+            className="w-full sm:w-auto sm:min-w-[96px] h-11 sm:h-9 px-5 rounded-lg text-[13.5px] sm:text-[13px] font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-[#f8fafd] dark:focus-visible:ring-offset-[#111214] cursor-pointer border-0 active:translate-y-px"
           >
             <span dir="auto">{t("whatsNew.close")}</span>
           </Button>
