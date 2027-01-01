@@ -6,6 +6,7 @@ import {
   isNativeMtprotoAvailable,
   isPureRustBootEnabled,
   runNativeSmokeTest,
+  setRuntimeGramJsFallback,
 } from "./nativeBackend";
 import { DEFAULT_PROXY_SETTINGS, getProxySettings } from "./proxy";
 import { logger } from "@/lib/logger";
@@ -36,7 +37,53 @@ import {
  * Credentials (API ID / API Hash) are still read from the Stronghold vault so
  * users who configure custom credentials retain that preference.
  */
+export function isTransientRestoreError(message: string): boolean {
+  const errorMsg = (message || "").toLowerCase();
+  return (
+    /time\s*out|timed\s*out/i.test(errorMsg) ||
+    errorMsg.includes("network") ||
+    errorMsg.includes("fetch") ||
+    errorMsg.includes("connect") ||
+    errorMsg.includes("disconnect") ||
+    errorMsg.includes("socket") ||
+    errorMsg.includes("dns") ||
+    errorMsg.includes("resolve") ||
+    errorMsg.includes("etimedout") ||
+    errorMsg.includes("enotfound") ||
+    errorMsg.includes("econnrefused") ||
+    errorMsg.includes("econnreset") ||
+    errorMsg.includes("handshake") ||
+    errorMsg.includes("proxy") ||
+    errorMsg.includes("unreachable") ||
+    errorMsg.includes("socks") ||
+    errorMsg.includes("tls") ||
+    errorMsg.includes("flood_wait") ||
+    errorMsg.includes("rate limit") ||
+    errorMsg.includes("built without native-mtproto")
+  );
+}
+
+let inFlightRestore: Promise<boolean> | null = null;
+let restoreEpoch = 0;
+
+/** Invalidates any in-flight `restoreSession()` after logout or account switch. */
+export function cancelInFlightRestore(): void {
+  restoreEpoch += 1;
+}
+
 export async function restoreSession(): Promise<boolean> {
+  if (inFlightRestore) return inFlightRestore;
+  const run = restoreSessionInner(++restoreEpoch);
+  inFlightRestore = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightRestore === run) inFlightRestore = null;
+  }
+}
+
+async function restoreSessionInner(epoch: number): Promise<boolean> {
+  const isStale = () => epoch !== restoreEpoch;
   logger.log("restoreSession: Starting session restoration...");
   try {
     // ── 1. Load the session token from the file-backed store ──────────────────
@@ -116,27 +163,32 @@ export async function restoreSession(): Promise<boolean> {
     }
     const wantPureRust = isPureRustBootEnabled();
     const nativeAvailable = wantPureRust ? await isNativeMtprotoAvailable() : false;
+    if (isStale()) return false;
     if (wantPureRust && !nativeAvailable) {
       if (explicitEngine === "pure-rust") {
         throw new Error(
           "Pure-Rust MTProto mode is explicitly enabled, but this binary was built without native-mtproto. Launch with `npm run tauri:dev:native`."
         );
       }
+      setRuntimeGramJsFallback(true);
       logger.warn(
         "[restoreSession] Binary was built without native-mtproto; falling back to legacy GramJS. Launch with `npm run tauri:dev:native` for Pure-Rust."
       );
     }
     if (wantPureRust && nativeAvailable) {
+      setRuntimeGramJsFallback(false);
       const proxySettings = await getProxySettings().catch(() => ({
         ...DEFAULT_PROXY_SETTINGS,
         enabled: false,
         proxyType: "direct" as const,
       }));
+      if (isStale()) return false;
       const smoke = await runNativeSmokeTest({
         apiId,
         sessionString,
         proxySettings,
       });
+      if (isStale()) return false;
       if (!smoke.ok) {
         throw new Error("AUTH_KEY_UNREGISTERED");
       }
@@ -166,10 +218,13 @@ export async function restoreSession(): Promise<boolean> {
 
     clearNativeSessionCredentials();
     const { initClient, getClient } = await import("./client");
+    if (isStale()) return false;
     await initClient(apiId, apiHash, sessionString);
+    if (isStale()) return false;
     const client = getClient();
 
     const isAuthorized = await client.isUserAuthorized();
+    if (isStale()) return false;
     await logVaultState(`RESTORE_AUTH_CHECK: isAuthorized=${isAuthorized}`);
 
     if (isAuthorized) {
@@ -200,29 +255,8 @@ export async function restoreSession(): Promise<boolean> {
     const errorStr = `RESTORE_EXC: ${error?.message ?? "no_msg"}\nStack: ${error?.stack ?? "no_stack"}`;
     await logVaultState(errorStr);
     
-    // Check if this error is due to a network connection failure (e.g. offline)
-    const errorMsg = (error?.message || "").toLowerCase();
-    const isNetworkError =
-      errorMsg.includes("timeout") ||
-      errorMsg.includes("network") ||
-      errorMsg.includes("fetch") ||
-      errorMsg.includes("connect") ||
-      errorMsg.includes("disconnect") ||
-      errorMsg.includes("socket") ||
-      errorMsg.includes("dns") ||
-      errorMsg.includes("resolve") ||
-      errorMsg.includes("etimedout") ||
-      errorMsg.includes("enotfound") ||
-      errorMsg.includes("econnrefused") ||
-      errorMsg.includes("econnreset") ||
-      errorMsg.includes("handshake") ||
-      errorMsg.includes("proxy") ||
-      errorMsg.includes("unreachable") ||
-      errorMsg.includes("socks") ||
-      errorMsg.includes("tls") ||
-      errorMsg.includes("flood_wait") ||
-      errorMsg.includes("rate limit") ||
-      errorMsg.includes("built without native-mtproto");
+    if (isStale()) return false;
+    const isNetworkError = isTransientRestoreError(error?.message || "");
 
     if (!isNetworkError) {
       logger.warn("restoreSession: Authentication failure or invalid credentials, clearing session...", error);

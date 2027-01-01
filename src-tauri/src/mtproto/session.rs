@@ -210,6 +210,11 @@ pub fn to_session_data(imported: &ImportedSession) -> SessionData {
         }
     } else if let Ok(ip) = imported.server_address.parse::<IpAddr>() {
         match ip {
+            IpAddr::V4(v4) if v4.is_loopback() => {
+                if let Some(canon) = canonical_dc_ipv4(mapped_dc) {
+                    dc_opt.ipv4 = canon;
+                }
+            }
             IpAddr::V4(v4) => dc_opt.ipv4 = SocketAddrV4::new(v4, imported.port),
             IpAddr::V6(v6) => dc_opt.ipv6 = SocketAddrV6::new(v6, imported.port, 0, 0),
         }
@@ -314,6 +319,29 @@ mod tests {
             data.dc_options.get(&4).unwrap().ipv4,
             canonical_dc_ipv4(4).unwrap()
         );
+    }
+
+    #[test]
+    fn heals_loopback_proxy_sessions_to_canonical_dc_ipv4() {
+        let host = b"127.0.0.1";
+        let mut raw = Vec::with_capacity(1 + 2 + host.len() + 2 + 256);
+        raw.push(2);
+        raw.extend_from_slice(&(host.len() as i16).to_be_bytes());
+        raw.extend_from_slice(host);
+        raw.extend_from_slice(&51234u16.to_be_bytes());
+        raw.extend_from_slice(&expected_key());
+
+        let encoded = format!("1{}", encode_base64(&raw));
+        let imported = decode_gramjs_string_session(&encoded).expect("decode loopback session");
+        assert_eq!(imported.server_address, "127.0.0.1");
+        assert_eq!(imported.port, 51234);
+
+        let data = to_session_data(&imported);
+        assert_eq!(data.home_dc, 2);
+        let dc2 = data.dc_options.get(&2).unwrap();
+        assert!(!dc2.ipv4.ip().is_loopback());
+        assert_eq!(dc2.ipv4, canonical_dc_ipv4(2).unwrap());
+        assert_eq!(dc2.auth_key, Some(expected_key()));
     }
 
     #[test]

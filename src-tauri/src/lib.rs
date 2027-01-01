@@ -3554,4 +3554,70 @@ mod tests {
         assert!(!is_temp_preview_cache_filename("thumb_-1004372075300_5509.jpg"));
         assert!(!is_temp_preview_cache_filename("img_4a288e7a65e142609d4bf4ed_320.jpg"));
     }
+
+    #[test]
+    fn read_file_chunk_enforces_exact_eof_boundaries() {
+        use tauri::ipc::IpcResponse;
+        let dir = temp_path("read-file-chunk-bounds");
+        std::fs::create_dir_all(&dir).unwrap();
+        let chunk_sz: usize = 512 * 1024;
+        for (name, len) in [
+            ("empty.bin", 0usize),
+            ("under.bin", chunk_sz - 1),
+            ("exact.bin", chunk_sz),
+            ("over.bin", chunk_sz + 1),
+        ] {
+            let p = dir.join(name);
+            let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&p, &data).unwrap();
+            let path_str = p.to_string_lossy().into_owned();
+
+            // Reading 0 bytes at offset 0 succeeds on every size including 0.
+            let zero_res = tauri::async_runtime::block_on(read_file_chunk(path_str.clone(), 0, 0))
+                .expect("zero read");
+            match zero_res.body().expect("zero body") {
+                tauri::ipc::InvokeResponseBody::Raw(b) => assert!(b.is_empty()),
+                _ => panic!("expected raw body"),
+            }
+
+            // Reading past EOF fails cleanly instead of panicking or truncating silently.
+            let oob = tauri::async_runtime::block_on(read_file_chunk(
+                path_str.clone(),
+                0,
+                (len as u64) + 1,
+            ));
+            assert!(oob.is_err(), "{name} should reject length past EOF");
+
+            if len > 0 {
+                let first_len = (chunk_sz.min(len)) as u64;
+                let res = tauri::async_runtime::block_on(read_file_chunk(
+                    path_str.clone(),
+                    0,
+                    first_len,
+                ))
+                .expect("first chunk");
+                match res.body().expect("first body") {
+                    tauri::ipc::InvokeResponseBody::Raw(b) => {
+                        assert_eq!(b.as_slice(), &data[..first_len as usize]);
+                    }
+                    _ => panic!("expected raw body"),
+                }
+                if len > chunk_sz {
+                    let tail = tauri::async_runtime::block_on(read_file_chunk(
+                        path_str,
+                        chunk_sz as u64,
+                        (len - chunk_sz) as u64,
+                    ))
+                    .expect("tail chunk");
+                    match tail.body().expect("tail body") {
+                        tauri::ipc::InvokeResponseBody::Raw(b) => {
+                            assert_eq!(b.as_slice(), &data[chunk_sz..]);
+                        }
+                        _ => panic!("expected raw body"),
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

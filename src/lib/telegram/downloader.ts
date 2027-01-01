@@ -562,12 +562,20 @@ export async function downloadFileFromTelegram(
           messageId,
         });
         onProgress?.(5);
+        const isContentUri = targetPath.startsWith("content://");
+        const downloadDest = isContentUri
+          ? await (await import("@tauri-apps/api/core")).invoke<string>("get_preview_cache_path", {
+              fileName: `dl_stage_${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${messageId}.bin`,
+            })
+          : targetPath;
+        const copyController = new AbortController();
         let cancelled = false;
         let lastTickAt = Date.now();
         let lastTickBytes = 0;
         registerExternalTransferControl(id, {
           cancel: () => {
             cancelled = true;
+            copyController.abort();
             void cancelNativeDownload(id).catch(() => {});
             unregisterExternalTransferControl(id);
             useTransferStore.getState().updateDownload(id, {
@@ -582,7 +590,8 @@ export async function downloadFileFromTelegram(
           const now = Date.now();
           const dt = (now - lastTickAt) / 1000;
           const denom = p.totalBytes > 0 ? p.totalBytes : expectedSize;
-          const pct = denom > 0 ? Math.min(99, Math.round((p.bytesReceived / denom) * 100)) : 5;
+          const cap = isContentUri ? 90 : 99;
+          const pct = denom > 0 ? Math.min(cap, Math.round((p.bytesReceived / denom) * cap)) : 5;
           const speed = dt >= 0.25 ? (p.bytesReceived - lastTickBytes) / dt : undefined;
           if (dt >= 0.25) {
             lastTickAt = now;
@@ -609,9 +618,30 @@ export async function downloadFileFromTelegram(
               plainSize: expectedSize,
               ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
             },
-            targetPath,
+            downloadDest,
             id
           );
+          if (cancelled) {
+            if (isContentUri) {
+              const { remove } = await import("@tauri-apps/plugin-fs");
+              await remove(downloadDest).catch(() => {});
+            }
+            return;
+          }
+          if (isContentUri) {
+            await copyLocalFileToContentUri(
+              downloadDest,
+              targetPath,
+              bytes,
+              copyController.signal,
+              (copied, total) => {
+                if (cancelled || total <= 0) return;
+                const copyPct = Math.min(99, 90 + Math.round((copied / total) * 9));
+                onProgress?.(copyPct);
+                useTransferStore.getState().updateDownload(id, { progress: copyPct });
+              }
+            );
+          }
           if (cancelled) return;
           onProgress?.(100);
           useTransferStore.getState().updateDownload(id, {
@@ -624,6 +654,10 @@ export async function downloadFileFromTelegram(
           toast.success(i18n.t("messages:download.success", { defaultValue: `Saved "${fileName}"` }));
           return;
         } catch (err: any) {
+          if (isContentUri) {
+            const { remove } = await import("@tauri-apps/plugin-fs");
+            await remove(downloadDest).catch(() => {});
+          }
           if (cancelled) return;
           useTransferStore.getState().updateDownload(id, {
             status: "error",
@@ -835,28 +869,39 @@ export async function copyLocalFileToContentUri(
   localPath: string,
   contentUri: string,
   totalBytes: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onCopyProgress?: (copied: number, total: number) => void
 ): Promise<number> {
   const { invoke } = await import("@tauri-apps/api/core");
   const { remove } = await import("@tauri-apps/plugin-fs");
   const CHUNK_BYTES = 512 * 1024;
   let offset = 0;
   try {
-    while (totalBytes <= 0 || offset < totalBytes) {
+    if (totalBytes <= 0) {
       if (signal?.aborted) {
         await discardDownloadFile(contentUri);
         throw new DOMException("Download aborted", "AbortError");
       }
+      await finalizeDownloadFile(contentUri);
+      onCopyProgress?.(0, 0);
+      return 0;
+    }
+    while (offset < totalBytes) {
+      if (signal?.aborted) {
+        await discardDownloadFile(contentUri);
+        throw new DOMException("Download aborted", "AbortError");
+      }
+      const length = Math.min(CHUNK_BYTES, totalBytes - offset);
       const raw = await invoke<ArrayBuffer | Uint8Array | number[]>("read_file_chunk", {
         path: localPath,
         offset,
-        length: CHUNK_BYTES,
+        length,
       });
       const chunk = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
       if (chunk.length === 0) break;
       await writeDownloadChunk(contentUri, chunk, offset > 0);
       offset += chunk.length;
-      if (chunk.length < CHUNK_BYTES) break;
+      onCopyProgress?.(offset, totalBytes);
     }
     await finalizeDownloadFile(contentUri);
     return offset;
