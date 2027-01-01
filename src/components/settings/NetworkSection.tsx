@@ -238,8 +238,8 @@ export default function NetworkSection() {
             type="button"
             role="switch"
             aria-checked={pureRustEnabled && Boolean(nativeAvailable)}
-            aria-label={t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine (Preview)")}
-            disabled={!nativeAvailable}
+            aria-label={t("network.nativeEngine.pureRustTitle", "Pure-Rust MTProto Engine")}
+            disabled={!nativeAvailable && !pureRustEnabled}
             onClick={handleTogglePureRust}
             className={cn(
               "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed",

@@ -29,6 +29,7 @@ import {
 } from "@/lib/telegram/channelManager";
 import { bootstrapTeleDrive, stopIndexRetries } from "@/lib/telegram/bootstrap";
 import { logoutTelegram } from "@/lib/telegram/logout";
+import { cancelInFlightRestore } from "@/lib/telegram/restoreSession";
 import { clearThumbnailMemoryCache } from "@/lib/files/thumbnails";
 import { stopRemoteSync } from "@/lib/sync/remoteSync";
 import { flushAllQueues } from "@/lib/storage/indexQueue";
@@ -409,6 +410,7 @@ export async function switchToAccount(
 
   const prevAuth = useAuthStore.getState();
   const previousAccountId = prevAuth.activeAccountId ?? snapshot.activeAccountId;
+  cancelInFlightRestore();
 
   // Flush any pending remote index saves & cache for the outgoing account
   try {
@@ -660,6 +662,7 @@ export async function signOutAccount(
       "Wait for active uploads, downloads, or backups to finish before signing out.",
     );
   }
+  cancelInFlightRestore();
 
   try {
     await flushAllQueues();

@@ -14,7 +14,11 @@ import {
 } from "./sessionState";
 import { clearThumbnailMemoryCache } from "../files/thumbnails";
 import { useEncryptionStore } from "../secure/e2ee";
-import { isPureRustBootEnabled, shutdownNativeRuntime } from "./nativeBackend";
+import {
+  getMtprotoBackendMode,
+  shutdownNativeRuntime,
+} from "./nativeBackend";
+import { cancelInFlightRestore } from "./restoreSession";
 
 const LOGOUT_TIMEOUT_MS = 6000;
 
@@ -34,6 +38,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 export async function logoutTelegram(): Promise<void> {
+  cancelInFlightRestore();
   try {
     const futureAuthToken = await withTimeout(rpcLogOut(), LOGOUT_TIMEOUT_MS);
     if (futureAuthToken) {
@@ -50,7 +55,7 @@ export async function logoutTelegram(): Promise<void> {
       .then((m) => m.clearNativeWebdavCatalog())
       .catch(() => {});
     await clearPendingLogin();
-    if (isPureRustBootEnabled()) {
+    if (getMtprotoBackendMode() === "rust") {
       clearNativeSessionCredentials();
       await shutdownNativeRuntime().catch(() => {});
     } else {

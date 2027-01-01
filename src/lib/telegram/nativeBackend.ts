@@ -47,7 +47,23 @@ export function setPureRustBootEnabled(enabled: boolean): void {
   }
 }
 
+let runtimeGramJsFallback = false;
+
+/**
+ * Activated by `restoreSession` when a Tauri binary was built without
+ * `native-mtproto` and safely degraded to GramJS so every downstream caller
+ * agrees on `"gramjs"` mode instead of throwing against missing commands.
+ */
+export function setRuntimeGramJsFallback(active: boolean): void {
+  runtimeGramJsFallback = active;
+}
+
+export function isRuntimeGramJsFallback(): boolean {
+  return runtimeGramJsFallback;
+}
+
 export function getMtprotoBackendMode(): MtprotoBackendMode {
+  if (runtimeGramJsFallback) return "gramjs";
   if (typeof localStorage === "undefined") return "gramjs";
   try {
     if (HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH) {

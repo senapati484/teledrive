@@ -3,6 +3,8 @@
 //! Exports a 100% GramJS-compatible `StringSession` string on completion so
 //! multi-account switching and rollback to GramJS remain completely lossless.
 
+use std::collections::HashMap;
+use std::net::SocketAddrV4;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -55,12 +57,28 @@ struct PendingAuth {
     handle: SenderPoolHandle,
     runner_task: JoinHandle<()>,
     session: Arc<MemorySession>,
+    canonical_dcs: HashMap<i32, SocketAddrV4>,
     _bridge: Option<ProxyBridge>,
     api_id: i32,
     api_hash: String,
     phone: Option<String>,
     login_token: Option<LoginToken>,
     password_token: Option<PasswordToken>,
+}
+
+fn resolve_export_endpoint(
+    dc_id: i32,
+    current_ipv4: SocketAddrV4,
+    canonical_dcs: &HashMap<i32, SocketAddrV4>,
+) -> SocketAddrV4 {
+    if !current_ipv4.ip().is_loopback() {
+        return current_ipv4;
+    }
+    canonical_dcs
+        .get(&dc_id)
+        .copied()
+        .or_else(|| session::canonical_dc_ipv4(dc_id))
+        .unwrap_or(current_ipv4)
 }
 
 impl PendingAuth {
@@ -83,8 +101,9 @@ impl PendingAuth {
         let auth_key = dc_opt
             .auth_key
             .ok_or_else(|| "Missing auth key after login.".to_string())?;
-        let server_addr = dc_opt.ipv4.ip().to_string();
-        let port = dc_opt.ipv4.port();
+        let export_addr = resolve_export_endpoint(dc_id, dc_opt.ipv4, &self.canonical_dcs);
+        let server_addr = export_addr.ip().to_string();
+        let port = export_addr.port();
         let session_string =
             session::encode_gramjs_string_session(dc_id, &server_addr, port, &auth_key)?;
 
@@ -139,6 +158,11 @@ async fn start_pending_auth(
     proxy_settings: ProxySettings,
 ) -> Result<PendingAuth, String> {
     let mut session_data = SessionData::default();
+    let canonical_dcs: HashMap<i32, SocketAddrV4> = session_data
+        .dc_options
+        .iter()
+        .map(|(&dc_id, opt)| (dc_id, opt.ipv4))
+        .collect();
     let use_bridge = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
     let bridge = if use_bridge {
         let mut b = ProxyBridge::new(proxy_settings.clone());
@@ -183,6 +207,7 @@ async fn start_pending_auth(
         handle,
         runner_task,
         session: mem_session,
+        canonical_dcs,
         _bridge: bridge,
         api_id,
         api_hash,
@@ -405,5 +430,24 @@ mod tests {
         assert!(!token_part.contains('+'));
         assert!(!token_part.contains('/'));
         assert!(!token_part.contains('='));
+    }
+
+    #[test]
+    fn resolve_export_endpoint_heals_loopback_to_canonical_dc() {
+        let mut canonical = HashMap::new();
+        let dc2 = SocketAddrV4::new(std::net::Ipv4Addr::new(149, 154, 167, 51), 443);
+        canonical.insert(2, dc2);
+
+        let proxy_addr = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 54321);
+        assert_eq!(resolve_export_endpoint(2, proxy_addr, &canonical), dc2);
+
+        // Falls back to built-in canonical DC map when absent from pending map.
+        let dc4_fallback = resolve_export_endpoint(4, proxy_addr, &canonical);
+        assert!(!dc4_fallback.ip().is_loopback());
+        assert_eq!(dc4_fallback, session::canonical_dc_ipv4(4).unwrap());
+
+        // Non-loopback endpoints remain untouched.
+        let custom = SocketAddrV4::new(std::net::Ipv4Addr::new(91, 108, 56, 130), 443);
+        assert_eq!(resolve_export_endpoint(5, custom, &canonical), custom);
     }
 }
