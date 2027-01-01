@@ -1,10 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { findRepoRoot, readRepoFile } from "../../__tests__/repoRoot";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
-const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+const root = findRepoRoot(import.meta.url);
+const read = (rel: string) => readRepoFile(root, rel);
 
 describe("Phase 3 remediation contracts", () => {
   it("resets stale nativeResults in SearchBar and routes FileBrowser search via nativeSearch", () => {

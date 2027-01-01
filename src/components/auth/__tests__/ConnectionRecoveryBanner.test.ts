@@ -1,15 +1,13 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { findRepoRoot, readRepoFile } from "../../../lib/__tests__/repoRoot";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const root = findRepoRoot(import.meta.url);
 
 describe("ConnectionRecoveryBanner contract", () => {
   it("provides Retry, Network & Proxy, secret-redacted Export Diagnostics, and guarded Sign in Again", () => {
-    const src = fs.readFileSync(
-      path.join(root, "src/components/auth/ConnectionRecoveryBanner.tsx"),
-      "utf8"
+    const src = readRepoFile(
+      root,
+      "src/components/auth/ConnectionRecoveryBanner.tsx"
     );
     expect(src).toContain("restoreSession()");
     expect(src).toContain('navigate("/settings?section=network")');
@@ -20,10 +18,7 @@ describe("ConnectionRecoveryBanner contract", () => {
     expect(src).toContain("resetSessionOnLogout()");
     expect(src).toContain("resetForAccountSwitch()");
 
-    const layout = fs.readFileSync(
-      path.join(root, "src/components/layout/DriveLayout.tsx"),
-      "utf8"
-    );
+    const layout = readRepoFile(root, "src/components/layout/DriveLayout.tsx");
     expect(layout).toContain("<ConnectionRecoveryBanner />");
   });
 });

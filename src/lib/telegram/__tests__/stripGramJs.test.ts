@@ -1,39 +1,28 @@
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { findRepoRoot, readRepoFile } from "../../__tests__/repoRoot";
 import { Buffer as StubBuffer, getClient, uploadFileToTelegram } from "../gramjsStub";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
+const root = findRepoRoot(import.meta.url);
 
 describe("Step 3 GramJS stripping contracts", () => {
   it("futureAuth.ts does not import the Node buffer package", () => {
-    const src = fs.readFileSync(
-      path.join(root, "src/lib/telegram/futureAuth.ts"),
-      "utf8"
-    );
+    const src = readRepoFile(root, "src/lib/telegram/futureAuth.ts");
     expect(src).not.toMatch(/from\s+["'](?:node:)?buffer["']/);
     expect(src).not.toContain("Buffer.from");
   });
 
   it("vite.config.ts conditionally strips GramJS and nodePolyfills for Tauri builds", () => {
-    const viteCfg = fs.readFileSync(path.join(root, "vite.config.ts"), "utf8");
+    const viteCfg = readRepoFile(root, "vite.config.ts");
     expect(viteCfg).toContain("process.env.TAURI_ENV_PLATFORM");
     expect(viteCfg).toContain("stripGramJsForTauri");
     expect(viteCfg).toContain("isTauriBuild");
   });
 
   it("gates reassertGramJsLayer behind non-rust backend mode", () => {
-    const indexQueue = fs.readFileSync(
-      path.join(root, "src/lib/storage/indexQueue.ts"),
-      "utf8"
-    );
+    const indexQueue = readRepoFile(root, "src/lib/storage/indexQueue.ts");
     expect(indexQueue).toContain('getMtprotoBackendMode() !== "rust"');
 
-    const thumbnails = fs.readFileSync(
-      path.join(root, "src/lib/files/thumbnails.ts"),
-      "utf8"
-    );
+    const thumbnails = readRepoFile(root, "src/lib/files/thumbnails.ts");
     expect(thumbnails).toContain('getMtprotoBackendMode() !== "rust"');
   });
 
