@@ -20,8 +20,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
 use crate::mtproto::proxy_bridge::ProxyBridge;
+use crate::mtproto::runtime::prepare_session_bridge;
 use crate::mtproto::session;
-use crate::proxy::{ProxySettings, ProxyType};
+use crate::proxy::ProxySettings;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,24 +164,10 @@ async fn start_pending_auth(
         .iter()
         .map(|(&dc_id, opt)| (dc_id, opt.ipv4))
         .collect();
-    let use_bridge = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
-    let bridge = if use_bridge {
-        let mut b = ProxyBridge::new(proxy_settings.clone());
-        let dc_ids: Vec<i32> = session_data.dc_options.keys().copied().collect();
-        for dc_id in dc_ids {
-            if let Some(dc_opt) = session_data.dc_options.get_mut(&dc_id) {
-                let target_host = dc_opt.ipv4.ip().to_string();
-                let target_port = dc_opt.ipv4.port();
-                dc_opt.ipv4 = b.bind_dc(dc_id, target_host, target_port).await?;
-            }
-        }
-        Some(b)
-    } else {
-        None
-    };
+    let (bridge, use_abridged, _route) =
+        prepare_session_bridge(&mut session_data, &proxy_settings, true).await?;
 
     let mem_session = Arc::new(MemorySession::from(session_data));
-    let is_mtproxy = use_bridge && proxy_settings.proxy_type == ProxyType::Mtproxy;
     let params = ConnectionParams {
         device_model: "TeleDrive Native".to_string(),
         system_version: std::env::consts::OS.to_string(),
@@ -189,7 +176,7 @@ async fn start_pending_auth(
         lang_code: "en".to_string(),
         use_ipv6: false,
         retry_policy: Box::new(NoRetries),
-        transport: if is_mtproxy {
+        transport: if use_abridged {
             Box::new(|| Box::new(transport::Abridged::new()))
         } else {
             Box::new(|| Box::new(transport::Full::new()))

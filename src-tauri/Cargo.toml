@@ -39,6 +39,9 @@ native-mtproto = [
     "dep:grammers-mtsender",
     "dep:grammers-session",
     "dep:grammers-tl-types",
+    "dep:tokio-tungstenite",
+    "dep:rustls",
+    "dep:futures-util",
 ]
 
 [dependencies]
@@ -67,6 +70,9 @@ grammers-mtproto = { version = "0.12.0", optional = true, default-features = fal
 grammers-mtsender = { version = "0.12.0", optional = true, default-features = false }
 grammers-session = { version = "0.12.0", optional = true, default-features = false }
 grammers-tl-types = { version = "0.12.0", optional = true, default-features = false }
+tokio-tungstenite = { version = "0.30.0", optional = true, default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["sink", "std"] }
 
 # Tray icons, autostart, and single-instance locking are desktop-only; keep them
 # off mobile builds so the underlying platform crates are never pulled into Android/iOS.

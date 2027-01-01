@@ -21,7 +21,7 @@ use grammers_tl_types as tl;
 use serde::Serialize;
 use tauri::Manager;
 
-use crate::proxy::{ProxySettings, ProxyType};
+use crate::proxy::ProxySettings;
 
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -53,28 +53,10 @@ pub async fn run_smoke_test(
     let mut session_data = session::to_session_data(&imported);
     let home_dc = session_data.home_dc;
 
-    let use_bridge = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
-    let route_label = if use_bridge {
-        format!("{:?}", proxy_settings.proxy_type).to_ascii_lowercase()
-    } else {
-        "direct".to_string()
-    };
-
-    let mut bridge = if use_bridge {
-        let mut b = proxy_bridge::ProxyBridge::new(proxy_settings.clone());
-        if let Some(dc_opt) = session_data.dc_options.get_mut(&home_dc) {
-            let target_host = dc_opt.ipv4.ip().to_string();
-            let target_port = dc_opt.ipv4.port();
-            let local_addr = b.bind_dc(home_dc, target_host, target_port).await?;
-            dc_opt.ipv4 = local_addr;
-        }
-        Some(b)
-    } else {
-        None
-    };
+    let (mut bridge, use_abridged, route_label) =
+        runtime::prepare_session_bridge(&mut session_data, &proxy_settings, false).await?;
 
     let mem_session = Arc::new(MemorySession::from(session_data));
-    let is_mtproxy = use_bridge && proxy_settings.proxy_type == ProxyType::Mtproxy;
 
     let params = ConnectionParams {
         device_model: "TeleDrive Native M0".to_string(),
@@ -85,7 +67,7 @@ pub async fn run_smoke_test(
         use_ipv6: false,
         // Match PR #309: disable silent FLOOD_WAIT sleeping completely.
         retry_policy: Box::new(NoRetries),
-        transport: if is_mtproxy {
+        transport: if use_abridged {
             Box::new(|| Box::new(transport::Abridged::new()))
         } else {
             Box::new(|| Box::new(transport::Full::new()))

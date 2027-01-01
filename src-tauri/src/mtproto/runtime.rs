@@ -16,9 +16,70 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
-use crate::mtproto::proxy_bridge::ProxyBridge;
+use crate::mtproto::proxy_bridge::{self, ProxyBridge};
 use crate::mtproto::session;
 use crate::proxy::{ProxySettings, ProxyType};
+
+/// Binds a custom proxy bridge when configured, or automatically falls back to
+/// `wss://*.web.telegram.org/apiws` when direct TCP port 443 is unreachable.
+/// Returns `(bridge, use_abridged_transport, route_label)`.
+pub(crate) async fn prepare_session_bridge(
+    session_data: &mut grammers_session::SessionData,
+    proxy_settings: &ProxySettings,
+    all_dcs: bool,
+) -> Result<(Option<ProxyBridge>, bool, String), String> {
+    let use_proxy = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
+    if use_proxy {
+        let mut b = ProxyBridge::new(proxy_settings.clone());
+        let dc_ids: Vec<i32> = if all_dcs {
+            session_data.dc_options.keys().copied().collect()
+        } else {
+            vec![session_data.home_dc]
+        };
+        for dc_id in dc_ids {
+            if let Some(dc_opt) = session_data.dc_options.get_mut(&dc_id) {
+                let target_host = dc_opt.ipv4.ip().to_string();
+                let target_port = dc_opt.ipv4.port();
+                dc_opt.ipv4 = b.bind_dc(dc_id, target_host, target_port).await?;
+            }
+        }
+        let is_mtproxy = proxy_settings.proxy_type == ProxyType::Mtproxy;
+        let label = format!("{:?}", proxy_settings.proxy_type).to_ascii_lowercase();
+        return Ok((Some(b), is_mtproxy, label));
+    }
+
+    let tcp_ok = match session_data.dc_options.get(&session_data.home_dc) {
+        Some(opt) => proxy_bridge::probe_tcp_reachable(opt.ipv4).await,
+        None => true,
+    };
+    if tcp_ok {
+        return Ok((None, false, "direct".to_string()));
+    }
+
+    let mut b = ProxyBridge::new_wss();
+    let dc_ids: Vec<i32> = if all_dcs {
+        session_data.dc_options.keys().copied().collect()
+    } else {
+        vec![session_data.home_dc]
+    };
+    let mut bound_any = false;
+    for dc_id in dc_ids {
+        if proxy_bridge::dc_wss_host(dc_id).is_none() {
+            continue;
+        }
+        if let Some(dc_opt) = session_data.dc_options.get_mut(&dc_id) {
+            let target_host = dc_opt.ipv4.ip().to_string();
+            let target_port = dc_opt.ipv4.port();
+            dc_opt.ipv4 = b.bind_dc(dc_id, target_host, target_port).await?;
+            bound_any = true;
+        }
+    }
+    if bound_any {
+        Ok((Some(b), true, "wss".to_string()))
+    } else {
+        Ok((None, false, "direct".to_string()))
+    }
+}
 
 pub const EVENT_REMOTE_UPDATE: &str = "teledrive-remote-update";
 
@@ -100,9 +161,14 @@ pub struct MtprotoRuntime {
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
     home_dc: i32,
+    route: String,
 }
 
 impl MtprotoRuntime {
+    pub fn route(&self) -> &str {
+        &self.route
+    }
+
     pub async fn connect(
         api_id: i32,
         session_string: &str,
@@ -113,27 +179,10 @@ impl MtprotoRuntime {
         let mut session_data = session::to_session_data(&imported);
         let home_dc = session_data.home_dc;
 
-        let use_bridge = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
-        let bridge = if use_bridge {
-            let mut b = ProxyBridge::new(proxy_settings.clone());
-            // Bind loopback listeners for all known production DCs so cross-DC media
-            // downloads (`FILE_MIGRATE_X`) stay cleanly tunnelled through `proxy.rs`.
-            let dc_ids: Vec<i32> = session_data.dc_options.keys().copied().collect();
-            for dc_id in dc_ids {
-                if let Some(dc_opt) = session_data.dc_options.get_mut(&dc_id) {
-                    let target_host = dc_opt.ipv4.ip().to_string();
-                    let target_port = dc_opt.ipv4.port();
-                    let local_addr = b.bind_dc(dc_id, target_host, target_port).await?;
-                    dc_opt.ipv4 = local_addr;
-                }
-            }
-            Some(b)
-        } else {
-            None
-        };
+        let (bridge, use_abridged, route) =
+            prepare_session_bridge(&mut session_data, &proxy_settings, true).await?;
 
         let mem_session = Arc::new(MemorySession::from(session_data));
-        let is_mtproxy = use_bridge && proxy_settings.proxy_type == ProxyType::Mtproxy;
 
         let params = ConnectionParams {
             device_model: "TeleDrive Native".to_string(),
@@ -144,7 +193,7 @@ impl MtprotoRuntime {
             use_ipv6: false,
             // Match PR #309: never sleep silently on FLOOD_WAIT.
             retry_policy: Box::new(NoRetries),
-            transport: if is_mtproxy {
+            transport: if use_abridged {
                 Box::new(|| Box::new(transport::Abridged::new()))
             } else {
                 Box::new(|| Box::new(transport::Full::new()))
@@ -179,6 +228,7 @@ impl MtprotoRuntime {
             _bridge: AsyncMutex::new(bridge),
             exported_dcs: AsyncMutex::new(HashSet::new()),
             home_dc,
+            route,
         })
     }
 
@@ -283,6 +333,12 @@ pub async fn get_or_connect_with_app(
     let rt = Arc::new(
         MtprotoRuntime::connect(api_id, session_string, proxy_settings, app_handle).await?,
     );
+    if rt.route() == "wss" {
+        eprintln!(
+            "[teledrive-mtproto] direct TCP port 443 unreachable; connected via WSS /apiws (DC{})",
+            rt.home_dc
+        );
+    }
     *slot = Some(SharedState {
         key,
         runtime: Arc::clone(&rt),
