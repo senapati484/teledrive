@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowsClockwise as FolderSync,
@@ -31,69 +31,24 @@ import { useSupportStore } from "@/stores/supportStore";
 
 const GITHUB_URL = "https://github.com/senapati484/teledrive";
 
-const ICON_CONFIG: Record<
-  WhatsNewIconKey,
-  {
-    icon: typeof Sparkles;
-    containerClass: string;
-  }
-> = {
-  security: {
-    icon: ShieldCheck,
-    containerClass:
-      "bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400 border border-emerald-500/20 dark:border-emerald-400/25",
-  },
-  transfer: {
-    icon: Layers,
-    containerClass:
-      "bg-sky-500/10 text-sky-600 dark:bg-sky-400/15 dark:text-sky-400 border border-sky-500/20 dark:border-sky-400/25",
-  },
-  speed: {
-    icon: Zap,
-    containerClass:
-      "bg-amber-500/10 text-amber-600 dark:bg-amber-400/15 dark:text-amber-400 border border-amber-500/20 dark:border-amber-400/25",
-  },
-  preview: {
-    icon: Eye,
-    containerClass:
-      "bg-purple-500/10 text-purple-600 dark:bg-purple-400/15 dark:text-purple-400 border border-purple-500/20 dark:border-purple-400/25",
-  },
-  sync: {
-    icon: FolderSync,
-    containerClass:
-      "bg-blue-500/10 text-[#0B57D0] dark:bg-blue-400/15 dark:text-[#8ab4f8] border border-blue-500/20 dark:border-blue-400/25",
-  },
-  mobile: {
-    icon: Smartphone,
-    containerClass:
-      "bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-400 border border-indigo-500/20 dark:border-indigo-400/25",
-  },
-  code: {
-    icon: FileCode2,
-    containerClass:
-      "bg-rose-500/10 text-rose-600 dark:bg-rose-400/15 dark:text-rose-400 border border-rose-500/20 dark:border-rose-400/25",
-  },
-  language: {
-    icon: Globe,
-    containerClass:
-      "bg-teal-500/10 text-teal-600 dark:bg-teal-400/15 dark:text-teal-400 border border-teal-500/20 dark:border-teal-400/25",
-  },
-  dnd: {
-    icon: MousePointerClick,
-    containerClass:
-      "bg-cyan-500/10 text-cyan-600 dark:bg-cyan-400/15 dark:text-cyan-400 border border-cyan-500/20 dark:border-cyan-400/25",
-  },
-  sparkle: {
-    icon: Sparkles,
-    containerClass:
-      "bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-400 border border-blue-500/20 dark:border-blue-400/25",
-  },
+const ICON_MAP: Record<WhatsNewIconKey, typeof Sparkles> = {
+  security: ShieldCheck,
+  transfer: Layers,
+  speed: Zap,
+  preview: Eye,
+  sync: FolderSync,
+  mobile: Smartphone,
+  code: FileCode2,
+  language: Globe,
+  dnd: MousePointerClick,
+  sparkle: Sparkles,
 };
 
 export default function WhatsNewDialog() {
-  const { t } = useTranslation("support");
+  const { t } = useTranslation(["support", "settings"]);
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const lastSeenVersion = useSupportStore((s) => s.lastSeenVersion);
   const starredAt = useSupportStore((s) => s.starredAt);
@@ -131,7 +86,7 @@ export default function WhatsNewDialog() {
     try {
       await runtimeOpenUrl(GITHUB_URL);
     } catch {
-      toast.error("Failed to open link.");
+      toast.error(t("settings:about.toasts.openLinkFailed"));
     }
     markStarred();
     dismiss();
@@ -144,41 +99,68 @@ export default function WhatsNewDialog() {
   const rawStarButton = t("whatsNew.starButton");
   const starButtonText = rawStarButton.replace(/^[⭐\s]+/, "").trim() || rawStarButton;
 
+  const versionToken = version ? `v${version}` : null;
+  const rawSubtitle = t("whatsNew.subtitle", { defaultValue: "" });
+  const versionIdx = versionToken ? rawSubtitle.indexOf(versionToken) : -1;
+
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) dismiss(); }}>
       <DialogContent
+        ref={contentRef}
+        tabIndex={-1}
         showCloseButton={false}
-        className="w-[calc(100%-2rem)] max-w-[480px] sm:max-w-[500px] p-0 gap-0 rounded-2xl border border-slate-200/90 dark:border-white/[0.08] bg-white dark:bg-[#0e1015] shadow-2xl shadow-slate-900/15 dark:shadow-[0_25px_70px_-15px_rgba(0,0,0,0.85)] max-h-[86dvh] sm:max-h-[84vh] flex flex-col overflow-hidden"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          contentRef.current?.focus();
+        }}
+        className="w-[calc(100%-2rem)] max-w-[496px] sm:max-w-[520px] p-0 gap-0 rounded-[22px] border border-[#e0e3e7] dark:border-white/[0.09] ring-0 bg-white dark:bg-[#0a0a0a] shadow-[0_24px_60px_-16px_rgba(15,23,42,0.18),0_4px_16px_-4px_rgba(15,23,42,0.06)] dark:shadow-[0_28px_72px_-16px_rgba(0,0,0,0.88)] max-h-[90dvh] sm:max-h-[84vh] flex flex-col overflow-hidden"
       >
         {/* ── Header ── */}
-        <div className="relative px-5 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-4.5 border-b border-slate-100 dark:border-white/[0.06] bg-gradient-to-b from-blue-500/[0.04] via-blue-500/[0.01] to-transparent shrink-0">
-          <div className="relative flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0 flex-1">
-              <div className="h-10 w-10 rounded-2xl bg-gradient-to-tr from-[#0B57D0] via-[#1a73e8] to-sky-400 flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0 mt-0.5">
-                <Sparkles weight="duotone" className="h-5 w-5 text-white" />
-              </div>
-              <div className="space-y-0.5 min-w-0 flex-1">
-                <div className="flex items-center gap-2 flex-wrap min-w-0">
-                  <DialogTitle className="text-base sm:text-lg font-bold tracking-tight text-foreground leading-snug">
-                    {t("whatsNew.title")}
-                  </DialogTitle>
-                  {version && (
-                    <span className="inline-flex items-center gap-1.5 bg-blue-500/10 dark:bg-blue-400/15 text-[#0B57D0] dark:text-[#8ab4f8] border border-blue-500/20 dark:border-blue-400/25 font-mono text-[11px] px-2.5 py-0.5 rounded-full font-semibold tracking-wide shrink-0">
-                      <span className="h-1.5 w-1.5 rounded-full bg-blue-500 dark:bg-blue-400 animate-pulse" />
-                      {t("whatsNew.badge", { version })}
-                    </span>
+        <div className="px-4.5 pt-4.5 pb-3.5 sm:px-6 sm:pt-6 sm:pb-4.5 shrink-0">
+          <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+            <div className="flex items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
+              <img
+                src="/teledrive.png"
+                alt=""
+                width={38}
+                height={38}
+                draggable={false}
+                className="h-9 w-9 sm:h-9.5 sm:w-9.5 shrink-0 object-contain select-none"
+              />
+              <div className="min-w-0 flex-1">
+                <DialogTitle
+                  dir="auto"
+                  className="text-[17px] sm:text-[19px] font-semibold tracking-[-0.02em] text-[#1f1f1f] dark:text-[#e3e3e3] leading-tight pr-0 text-left"
+                >
+                  {t("whatsNew.title")}
+                </DialogTitle>
+                <DialogDescription
+                  dir="auto"
+                  className="mt-0.5 sm:mt-1 text-[12.5px] sm:text-[13px] text-[#444746] dark:text-[#8e918f] leading-snug text-left"
+                >
+                  {versionToken && versionIdx >= 0 ? (
+                    <>
+                      {rawSubtitle.slice(0, versionIdx)}
+                      <span
+                        dir="ltr"
+                        className="inline-flex items-center align-[-0.05em] whitespace-nowrap font-mono tabular-nums text-[11.5px] font-medium px-1.5 py-[3px] rounded-md bg-[#edf2fc] dark:bg-[#004a77]/50 text-[#0b57d0] dark:text-[#a8c7fa] border border-[#0b57d0]/15 dark:border-[#a8c7fa]/25 leading-none"
+                      >
+                        {versionToken}
+                      </span>
+                      {rawSubtitle.slice(versionIdx + versionToken.length)}
+                    </>
+                  ) : (
+                    rawSubtitle
                   )}
-                </div>
-                <DialogDescription className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 font-normal leading-snug">
-                  {t("whatsNew.subtitle", "Highlights in this release")}
                 </DialogDescription>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={dismiss}
-              aria-label="Close"
-              className="h-8 w-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0 -mr-1 -mt-0.5"
+              aria-label={t("whatsNew.close")}
+              className="h-11 w-11 -mr-2.5 -mt-2 sm:h-9 sm:w-9 sm:-mr-1.5 sm:-mt-1 rounded-full flex items-center justify-center text-[#444746] hover:text-[#1f1f1f] dark:text-[#8e918f] dark:hover:text-[#e3e3e3] hover:bg-[#f0f4f9] dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0a0a0a] transition-colors cursor-pointer shrink-0"
             >
               <X weight="bold" className="h-4 w-4" />
             </button>
@@ -186,54 +168,63 @@ export default function WhatsNewDialog() {
         </div>
 
         {/* ── Feature Highlights List ── */}
-        <div className="px-3.5 py-3 sm:px-5 sm:py-3.5 flex-1 overflow-y-auto overscroll-contain custom-scrollbar space-y-1">
-          {features.map((feature, i) => {
-            const { title, description, iconKey } = parseFeatureItem(feature, i);
-            const conf = ICON_CONFIG[iconKey] ?? ICON_CONFIG.sparkle;
-            const Icon = conf.icon;
-            return (
-              <div
-                key={i}
-                className="group relative flex items-start gap-3.5 p-2.5 sm:p-3 rounded-2xl transition-colors duration-150 hover:bg-muted/70"
-              >
-                <div
-                  className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 transition-transform duration-150 group-hover:scale-105 shadow-2xs ${conf.containerClass}`}
+        <div className="px-4 sm:px-6 pb-3.5 sm:pb-4 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
+          <ul className="rounded-2xl bg-[#f8fafd] dark:bg-[#111214] border border-[#e0e3e7]/90 dark:border-white/[0.08] divide-y divide-[#e0e3e7]/80 dark:divide-white/[0.07] overflow-hidden motion-safe:animate-[slideUpFadeIn_0.28s_cubic-bezier(0.16,1,0.3,1)_both]">
+            {features.map((feature, i) => {
+              const { title, description, iconKey } = parseFeatureItem(feature, i);
+              const Icon = ICON_MAP[iconKey] ?? Sparkles;
+              return (
+                <li
+                  key={i}
+                  className="flex items-start gap-3 sm:gap-3.5 px-3.5 py-2.5 sm:px-4 sm:py-3.5 transition-colors duration-150 hover:bg-[#edf2fc]/60 dark:hover:bg-white/[0.03]"
                 >
-                  <Icon weight="duotone" className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="text-[13px] sm:text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 leading-snug tracking-[-0.01em]">
-                    {title}
+                  <div className="h-8.5 w-8.5 sm:h-9 sm:w-9 rounded-[10px] sm:rounded-[11px] bg-white dark:bg-[#161719] border border-[#e0e3e7]/90 dark:border-white/[0.08] text-[#0b57d0] dark:text-[#a8c7fa] flex items-center justify-center shrink-0 mt-0.5">
+                    <Icon weight="duotone" className="h-[17px] w-[17px] sm:h-[18px] sm:w-[18px]" />
                   </div>
-                  {description && (
-                    <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400 leading-relaxed font-normal">
-                      {description}
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+                  <div className="min-w-0 flex-1">
+                    <h3
+                      dir="auto"
+                      className="text-[13px] sm:text-[14px] font-semibold text-[#1f1f1f] dark:text-[#e3e3e3] leading-[1.32] sm:leading-[1.35] tracking-[-0.01em] text-left"
+                    >
+                      {title}
+                    </h3>
+                    {description && (
+                      <p
+                        dir="auto"
+                        className="mt-0.5 text-[12px] sm:text-[12.5px] text-[#444746] dark:text-[#8e918f] leading-[1.42] sm:leading-[1.5] text-left"
+                      >
+                        {description}
+                      </p>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
 
         {/* ── Footer Actions ── */}
-        <DialogFooter className="px-5 py-3.5 sm:px-6 sm:py-4 border-t border-slate-100 dark:border-white/[0.06] bg-slate-50/50 dark:bg-white/[0.01] flex flex-col-reverse sm:flex-row gap-2.5 shrink-0">
+        <DialogFooter
+          className={`px-4 py-3 sm:px-6 sm:py-4 border-t border-[#e0e3e7]/75 dark:border-white/[0.07] bg-[#f8fafd]/65 dark:bg-[#0d0e10] flex flex-col-reverse sm:flex-row sm:items-center gap-2 sm:gap-2.5 shrink-0 ${
+            starredAt ? "sm:justify-end" : "sm:justify-between"
+          }`}
+        >
           {!starredAt && (
             <button
               type="button"
               onClick={handleStar}
-              className="w-full sm:flex-1 h-9.5 px-4 flex items-center justify-center gap-2 rounded-lg border border-slate-200/90 dark:border-white/10 bg-white hover:bg-slate-50 dark:bg-white/[0.03] dark:hover:bg-white/[0.07] text-slate-700 dark:text-slate-200 text-xs sm:text-[13px] font-semibold transition-[transform,background-color,border-color] cursor-pointer active:scale-[0.98] shadow-2xs hover:border-slate-300 dark:hover:border-white/20"
+              className="w-full sm:w-auto h-11 sm:h-9.5 px-4 inline-flex items-center justify-center gap-2 rounded-lg border border-[#e0e3e7] dark:border-white/[0.12] bg-white hover:bg-[#f0f4f9] dark:bg-[#111214] dark:hover:bg-white/[0.06] text-[#1f1f1f] dark:text-[#e3e3e3] text-[13.5px] sm:text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0d0e10] cursor-pointer active:translate-y-px"
             >
-              <Star weight="fill" className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              <span className="truncate">{starButtonText || "Star on GitHub"}</span>
+              <Star weight="duotone" className="h-4 w-4 text-[#0b57d0] dark:text-[#a8c7fa] shrink-0" />
+              <span dir="auto" className="truncate">{starButtonText}</span>
             </button>
           )}
 
           <Button
             onClick={dismiss}
-            className="w-full sm:flex-1 h-9.5 rounded-lg text-xs sm:text-[13px] font-semibold bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] shadow-xs active:scale-[0.98] transition-[transform,background-color] cursor-pointer border-0"
+            className="w-full sm:w-auto sm:min-w-[104px] h-11 sm:h-9.5 px-6 rounded-lg text-[13.5px] sm:text-[13px] font-semibold bg-[#0b57d0] hover:bg-[#0842a0] dark:bg-[#a8c7fa] dark:hover:bg-[#7cacf8] text-white dark:text-[#003258] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0] dark:focus-visible:ring-[#a8c7fa] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#0d0e10] cursor-pointer border-0 active:translate-y-px"
           >
-            {t("whatsNew.close")}
+            <span dir="auto">{t("whatsNew.close")}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

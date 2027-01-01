@@ -95,6 +95,32 @@ export function parseFeatureItem(
   ) {
     iconKey = "preview";
   } else if (
+    lower.includes("transfer") ||
+    lower.includes("transfert") ||
+    lower.includes("transfers") ||
+    lower.includes("transferencia") ||
+    lower.includes("segment") ||
+    lower.includes("segmen") ||
+    lower.includes("resumable") ||
+    lower.includes("reanudable") ||
+    lower.includes("reprenable") ||
+    lower.includes("retomáve") ||
+    lower.includes("передач") ||
+    lower.includes("трансфер") ||
+    lower.includes("ट्रांसफर") ||
+    lower.includes("सेगमेंट") ||
+    lower.includes("分割") ||
+    lower.includes("分片") ||
+    lower.includes("分段") ||
+    lower.includes("断点") ||
+    lower.includes("斷點") ||
+    lower.includes("checkpoint") ||
+    lower.includes("dedup") ||
+    lower.includes("استئناف") ||
+    lower.includes("نقل ملفات")
+  ) {
+    iconKey = "transfer";
+  } else if (
     lower.includes("vault") ||
     lower.includes("coffre") ||
     lower.includes("bóveda") ||
@@ -131,32 +157,6 @@ export function parseFeatureItem(
     lower.includes("قفل")
   ) {
     iconKey = "security";
-  } else if (
-    lower.includes("transfer") ||
-    lower.includes("transfert") ||
-    lower.includes("transfers") ||
-    lower.includes("transferencia") ||
-    lower.includes("segment") ||
-    lower.includes("segmen") ||
-    lower.includes("resumable") ||
-    lower.includes("reanudable") ||
-    lower.includes("reprenable") ||
-    lower.includes("retomáve") ||
-    lower.includes("передач") ||
-    lower.includes("трансфер") ||
-    lower.includes("ट्रांसफर") ||
-    lower.includes("सेगमेंट") ||
-    lower.includes("分割") ||
-    lower.includes("分片") ||
-    lower.includes("分段") ||
-    lower.includes("断点") ||
-    lower.includes("斷點") ||
-    lower.includes("checkpoint") ||
-    lower.includes("dedup") ||
-    lower.includes("استئناف") ||
-    lower.includes("نقل ملفات")
-  ) {
-    iconKey = "transfer";
   } else if (
     lower.includes("fast") ||
     lower.includes("speed") ||

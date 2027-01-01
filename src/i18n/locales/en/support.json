@@ -14,7 +14,7 @@
       "Resumable >2/4 GB Transfers & Recovery — Checkpoint resume, auto-splitting, SHA-256 deduplication & hardened channel index recovery",
       "Pipelined Raw-IPC Streaming — Faster adaptive chunk workers, zero-overhead binary IPC, IndexedDB cache & Catalog v3 startup",
       "Universal Previews & Grid Thumbnails — Native DOCX, ODT, RTF, EPUB, XLSX/ODS, PPTX/ODP, ZIP/TAR, HTML & PDF/video thumbnails",
-      "Cross-Platform Sync, Proxy & UI Polish — SOCKS5/HTTP/MTProto proxy setup, launch at login & balanced UI across all 11 languages"
+      "Cross-Platform Sync, Proxy & UI Polish — SOCKS5/HTTP/MTProto proxy setup, launch at login & balanced UI across all 13 languages"
     ],
     "starCta": "Love the update? Give us a ⭐",
     "starButton": "⭐ Star on GitHub",

@@ -14,7 +14,7 @@
       ">2/4 GB 断点续传与目录恢复 — 支持上传断点恢复、自动分段、SHA-256 秒传去重及强化频道索引恢复",
       "极速冷启动与 Raw-IPC 并发流 — 自适应分块调度、二进制零开销 IPC、IndexedDB 本地缓存与 Catalog v3",
       "全格式内置预览与网格缩略图 — 原生预览 DOCX、ODT、RTF、EPUB、XLSX/ODS、PPTX/ODP、ZIP/TAR、HTML 与 PDF/视频缩略图",
-      "多端同步、代理配置与界面优化 — 支持 SOCKS5/HTTP/MTProto 代理、开机自启及覆盖 11 种语言的响应式布局"
+      "多端同步、代理配置与界面优化 — 支持 SOCKS5/HTTP/MTProto 代理、开机自启及覆盖 13 种语言的响应式布局"
     ],
     "starCta": "喜欢这次更新吗？给我们一颗 ⭐ 吧",
     "starButton": "⭐ 在 GitHub 上点赞",
