@@ -69,9 +69,6 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Set up Python for DMG packaging (macOS)
         if: matrix.os_name == 'macos'
         uses: actions/setup-python@v7
@@ -93,7 +90,11 @@ jobs:
           if [ "${{ matrix.os_name }}" = "macos" ]; then
             python3 -m pip install --upgrade pip || true
             python3 -m pip install --break-system-packages dmgbuild ds_store mac_alias 2>/dev/null || python3 -m pip install dmgbuild ds_store mac_alias || true
-            APP_PATH=$(find src-tauri/target -name "TeleDrive.app" -type d 2>/dev/null | head -n 1)
+            if [ -d "src-tauri/target/universal-apple-darwin/release/bundle/macos/TeleDrive.app" ]; then
+              APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/TeleDrive.app"
+            else
+              APP_PATH=$(find src-tauri/target -name "TeleDrive.app" -type d 2>/dev/null | head -n 1)
+            fi
             DMG_FALLBACK=$(find src-tauri/target -name "*.dmg" -not -name "rw.*" 2>/dev/null | head -n 1)
 
             if [ -d "$APP_PATH" ] && python3 -c "import dmgbuild" 2>/dev/null; then
@@ -226,9 +227,6 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Initialize Android project
         run: npm run tauri android init -- --ci --skip-targets-install
 
@@ -306,9 +304,6 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
-
-      - name: Build frontend
-        run: npm run build
 
       - name: Ensure Xcode build environment
         run: |

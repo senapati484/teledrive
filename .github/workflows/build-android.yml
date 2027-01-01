@@ -89,9 +89,6 @@ jobs:
         run: npm ci
         working-directory: .
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Initialize Android project
         run: npm run tauri android init -- --ci --skip-targets-install
 
@@ -166,6 +163,6 @@ jobs:
           path: |
             release-dist/apk/*.apk
             src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 

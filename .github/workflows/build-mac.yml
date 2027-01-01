@@ -46,9 +46,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build frontend
-        run: npm run build
-
       - name: Set up Python and dmgbuild for polished DMG packaging
         uses: actions/setup-python@v7
         with:
@@ -56,8 +53,8 @@ jobs:
 
       - name: Install dmgbuild
         run: |
-          python3 -m pip install --upgrade pip
-          python3 -m pip install dmgbuild ds_store mac_alias
+          python3 -m pip install --upgrade pip || true
+          python3 -m pip install --break-system-packages dmgbuild ds_store mac_alias 2>/dev/null || python3 -m pip install dmgbuild ds_store mac_alias
 
       - name: Build Tauri macOS app
         env:
@@ -81,7 +78,11 @@ jobs:
           mkdir -p "$DIST_DIR"
 
           echo "Locating built TeleDrive.app..."
-          APP_PATH=$(find src-tauri/target -name "TeleDrive.app" -type d 2>/dev/null | head -n 1)
+          if [ -d "src-tauri/target/universal-apple-darwin/release/bundle/macos/TeleDrive.app" ]; then
+            APP_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/TeleDrive.app"
+          else
+            APP_PATH=$(find src-tauri/target -name "TeleDrive.app" -type d 2>/dev/null | head -n 1)
+          fi
 
           DMG_FALLBACK=$(find src-tauri/target -name "*.dmg" -not -name "rw.*" 2>/dev/null | head -n 1)
 
