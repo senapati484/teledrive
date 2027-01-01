@@ -9,6 +9,8 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+declare const __TAURI_GRAMJS_STRIPPED__: boolean | undefined;
+
 declare module "heic2any" {
   interface Heic2AnyOptions {
     blob: Blob;

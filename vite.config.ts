@@ -126,6 +126,9 @@ function phosphorDirectImports() {
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
+  define: {
+    __TAURI_GRAMJS_STRIPPED__: JSON.stringify(isTauriBuild),
+  },
   plugins: [
     ...(isTauriBuild ? [stripGramJsForTauri()] : []),
     phosphorDirectImports(),

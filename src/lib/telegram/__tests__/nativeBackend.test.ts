@@ -77,6 +77,12 @@ describe("nativeBackend", () => {
     expect(isPureRustBootEnabled()).toBe(true);
     expect(getMtprotoBackendMode()).toBe("rust");
     expect(store.get("teledrive_mtproto_engine")).toBe("pure-rust");
+
+    // In stripped Tauri builds, a stale "gramjs" preference cannot trap boot on stubs.
+    setPureRustBootEnabled(false);
+    vi.stubGlobal("__TAURI_GRAMJS_STRIPPED__", true);
+    expect(isPureRustBootEnabled()).toBe(true);
+    expect(getMtprotoBackendMode()).toBe("rust");
     vi.unstubAllGlobals();
   });
 

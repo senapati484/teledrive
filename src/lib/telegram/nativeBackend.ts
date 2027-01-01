@@ -30,6 +30,12 @@ export const HYBRID_RUST_BLOCKED_BY_LAYER_MISMATCH = true;
 
 export function isPureRustBootEnabled(): boolean {
   if (!isTauriRuntime()) return false;
+  if (
+    typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" &&
+    __TAURI_GRAMJS_STRIPPED__
+  ) {
+    return true;
+  }
   if (typeof localStorage === "undefined") return false;
   try {
     return localStorage.getItem(PURE_RUST_BOOT_KEY) !== "gramjs";
