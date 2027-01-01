@@ -36,8 +36,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck & build
-        run: npm run build
+      - name: Typecheck & build (web + Tauri-stripped)
+        run: npm run build && TAURI_ENV_PLATFORM=darwin npm run build
 
       - name: Test
         run: npm test
@@ -61,8 +61,8 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      - name: Cargo check
-        run: cargo check --all-targets --manifest-path src-tauri/Cargo.toml
+      - name: Cargo check (no default features)
+        run: cargo check --all-targets --no-default-features --manifest-path src-tauri/Cargo.toml
 
-      - name: Cargo check & test (native-mtproto)
-        run: cargo check --all-targets --features native-mtproto --manifest-path src-tauri/Cargo.toml && cargo test --lib --features native-mtproto --manifest-path src-tauri/Cargo.toml
+      - name: Cargo check & test (default native-mtproto)
+        run: cargo check --all-targets --manifest-path src-tauri/Cargo.toml && cargo test --lib --manifest-path src-tauri/Cargo.toml

@@ -6,28 +6,27 @@ mount` can use it as a drive letter. The feature is **opt-in** and disabled by
 default.
 
 ```
-┌──────────────────┐   HTTP/1.1 (127.0.0.1)   ┌─────────────────────────────┐
-│ RaiDrive / rclone│ ───────────────────────► │ Rust WebDAV socket (webdav) │
-└──────────────────┘ ◄─────────────────────── └──────────────┬──────────────┘
-                                                             │ Tauri event
-                                                             │ + temp files
-                                                  ┌──────────▼──────────────┐
-                                                  │ TypeScript bridge       │
-                                                  │ catalog / IndexQueue    │
-                                                  │ uploader / downloader   │
-                                                  └──────────┬──────────────┘
-                                                             │ MTProto
-                                                  ┌──────────▼──────────────┐
-                                                  │ Telegram private channel│
-                                                  └─────────────────────────┘
+┌──────────────────┐   HTTP/1.1 (127.0.0.1)   ┌──────────────────────────────────┐
+│ RaiDrive / rclone│ ───────────────────────► │ Rust WebDAV socket (webdav.rs)   │
+└──────────────────┘ ◄─────────────────────── └───────────┬──────────────────────┘
+                                                          │
+                       synced PROPFIND/HEAD/GET/Range     ├──► webdav_native.rs
+                       (Pure-Rust MTProto + TDE1 decrypt) │    (direct Rust catalog)
+                                                          │
+                       mutations / unsynced fallback      └──► TypeScript bridge
+                                                               (IndexQueue / uploader)
+                                                          │
+                                                          ▼
+                                               Telegram private channel
 ```
 
-The Rust side owns the socket, HTTP parsing, Basic auth, and temp files.
-It never speaks MTProto and never starts a second Telegram client: each request
-is emitted to the TypeScript handler, which performs catalog, lock, download, upload
-and E2EE work through the same modules the UI uses. Request bodies are streamed
-to `<app data>/webdav_tmp`, and `GET`/`Range` bytes are materialised there by the
-existing pipelined downloader — no base64 payloads cross the IPC boundary.
+The Rust side owns the socket, HTTP parsing, Basic auth, temp files (`0600` on
+Unix), and — when the native MTProto runtime is active (`default = ["native-mtproto"]`)
+— serves synced `PROPFIND`, `HEAD`, `GET`, and `Range` requests directly via
+`src-tauri/src/webdav_native.rs` (including `TDE1` decryption and `plain_size`
+content-length parity). Mutations (`PUT`/`MKCOL`/`DELETE`/`MOVE`/`COPY`) and
+unsynced reads fall back to the TypeScript bridge (`src/lib/webdav/handler.ts`),
+streaming bodies through `<app data>/webdav_tmp` with no base64 IPC payloads.
 
 ## Enable it
 
@@ -163,11 +162,8 @@ sudo mount -t davfs http://127.0.0.1:8747/ /mnt/teledrive
 - **Bounded uploads.** At most **2 concurrent WebDAV `PUT`s** are accepted
   (`DEFAULT_MAX_CONCURRENT_PUTS` in `src-tauri/src/webdav.rs`); further PUTs
   wait up to 10 s and then receive `429 Too Many Requests` with
-  `Retry-After: 2`. Each upload pipelines three MTProto parts, so this keeps at
-  most six large part RPCs in flight for the mount. A shared six-permit
-  semaphore in the uploader also bounds fan-out across in-app and WebDAV
-  uploads. The limiter also caps temp-disk use to two in-flight `PUT` bodies.
-  A Telegram `FLOOD_WAIT` longer than 10 s aborts the PUT with
+  `Retry-After: 2`. The limiter also caps temp-disk use to two in-flight `PUT`
+  bodies. A Telegram `FLOOD_WAIT` longer than 10 s aborts the PUT with
   `503 + Retry-After: <flood seconds>` instead of holding the request for the
   full cooldown; shorter waits are still absorbed by the uploader.
 - **Metadata local-ack + background commit.** MKCOL/DELETE/MOVE/COPY apply
@@ -177,11 +173,9 @@ sudo mount -t davfs http://127.0.0.1:8747/ /mnt/teledrive
   warning), so a Telegram cooldown never surfaces as `EACCES` or a slow
   response. Deleted messages, tombstones and COPY clones are reconciled when
   that background commit eventually succeeds.
-- **Conservative, adaptive edit pacing.** Rate-limited metadata saves use a
-  token bucket starting at **1 edit per 5 s with a burst of 1**
-  (`DEFAULT_METADATA_EDIT_INTERVAL_MS`). A `FLOOD_WAIT` raises the interval up
-  to 30 s and persists the cooldown; mutations coalesce while waiting instead
-  of emitting one edit each.
+- **Adaptive edit pacing.** Index writes are serialized and coalesced through
+  `IndexQueue`, backing off automatically whenever Telegram returns `FLOOD_WAIT`
+  so burst mutations collapse into fewer edits.
 - **PUT remains durable.** WebDAV `PUT` waits for its bounded catalog commit
   (2 concurrent uploads). While the index is cooling down it returns
   `503 + Retry-After` capped at 10 s (never Telegram's 261–300 s flood value),
