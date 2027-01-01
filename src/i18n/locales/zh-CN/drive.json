@@ -115,7 +115,7 @@
     "liveSyncTitle": "实时多设备同步",
     "backupSnapshotTitle": "备份快照正在进行中",
     "saveFailed": "保存失败",
-    "retryingIn": "{{秒}}秒后重试",
+    "retryingIn": "{{seconds}}秒后重试",
     "synced": "已同步",
     "backupInProgress": "备份正在进行中",
     "syncing": "正在同步",
@@ -158,7 +158,7 @@
     "placeholder": "在云端硬盘中搜索",
     "matchingHeader": "匹配文件和文件夹",
     "folder": "文件夹",
-    "fileIn": "文件 • {{位置}}",
+    "fileIn": "文件 • {{location}}",
     "noResults": "没有找到匹配的文件",
     "close": "关闭搜索"
   },
@@ -186,7 +186,7 @@
   },
   "backup": {
     "scanning": "正在扫描文件夹...",
-    "backingUp": "正在备份 — {{上传}} / {{总计}}",
+    "backingUp": "正在备份 — {{uploaded}} / {{total}}",
     "completeUploaded_one": "备份完成 — 已上传 {{count}} 个文件",
     "completeUploaded_other": "备份完成 — 已上传 {{count}} 个文件",
     "completeNothingChanged": "备份完成 — 没有任何变化",

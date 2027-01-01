@@ -249,8 +249,12 @@ async function executeSyncPass(): Promise<void> {
     // 2. Upload new/modified local files sequentially (gentle on Telegram FLOOD_WAIT).
     if (plan.uploads.length > 0) {
       const encState = useEncryptionStore.getState();
-      const shouldEncrypt =
-        encState.configured && encState.encryptNewUploads && Boolean(encState.masterKey);
+      const shouldEncrypt = encState.configured && encState.encryptNewUploads;
+      if (shouldEncrypt && !encState.masterKey) {
+        throw new Error(
+          "Encryption vault is locked — unlock TeleDrive before syncing new files."
+        );
+      }
       let dirtyIndex = false;
       let manifestDirty = false;
 
@@ -427,6 +431,11 @@ async function executeSyncPass(): Promise<void> {
           }
           await removeSyncTempFile(canonicalRoot, tempRel).catch(() => {});
 
+          const encSalt = download.remoteFile.enc?.s;
+          const resolvedKey =
+            (encSalt && encState.keysBySalt?.[encSalt]) ||
+            encState.masterKey ||
+            undefined;
           await streamFileToLocalPath(
             channelId,
             download.remoteFile.messageId,
@@ -437,7 +446,7 @@ async function executeSyncPass(): Promise<void> {
             {
               segments: download.remoteFile.segments,
               enc: download.remoteFile.enc,
-              encryptionKey: encState.masterKey ?? undefined,
+              encryptionKey: resolvedKey,
             }
           );
 
@@ -482,7 +491,13 @@ async function executeSyncPass(): Promise<void> {
     }
 
     // 4. Opt-in recoverable deletions (TeleDrive Trash / `.teledrive-trash/<date>`).
-    if (plan.trashRemote.length > 0 && loadSyncFolderConfig().syncDeletes) {
+    if (
+      plan.trashRemote.length > 0 &&
+      loadSyncFolderConfig().enabled &&
+      loadSyncFolderConfig().syncDeletes &&
+      isReadyToSync() &&
+      (await resolveChannelId()) === channelId
+    ) {
       const idsToTrash = new Set(plan.trashRemote.map((t) => t.remoteFile.id));
       const updatedFiles = useFileStore.getState().files.map((f) =>
         idsToTrash.has(f.id) ? { ...f, trashed: true } : f
@@ -514,12 +529,13 @@ async function executeSyncPass(): Promise<void> {
       saveSyncManifest(channelId, canonicalRoot, manifest);
     }
 
-    store.setState({
+    const freshStore = useSyncFolderStore.getState();
+    freshStore.setState({
       lastSyncAt: Date.now(),
       lastError: firstError,
-      uploadedCount: store.uploadedCount + uploaded,
-      downloadedCount: store.downloadedCount + downloaded,
-      trashedCount: store.trashedCount + trashed,
+      uploadedCount: freshStore.uploadedCount + uploaded,
+      downloadedCount: freshStore.downloadedCount + downloaded,
+      trashedCount: freshStore.trashedCount + trashed,
       conflictCount: conflicts,
       skippedDeletes,
     });

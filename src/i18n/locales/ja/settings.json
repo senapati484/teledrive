@@ -137,7 +137,7 @@
       "onChange": "ファイルが変更されたとき"
     },
     "lastBackup": "最後のバックアップ:",
-    "lastBackupAgo": "{{時間}}前",
+    "lastBackupAgo": "{{time}}前",
     "never": "一度もない",
     "lastResult": {
       "uploaded_one": "{{count}} 個アップロードされました、",

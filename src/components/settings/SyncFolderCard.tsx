@@ -106,14 +106,20 @@ export default function SyncFolderCard() {
 
   useEffect(() => {
     if (!supported) return;
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
     void listen<string[]>(SYNC_FOLDER_CHANGE_EVENT, (event) => {
       const count = Array.isArray(event.payload) ? event.payload.length : 0;
       setRecentEventsCount((prev) => prev + Math.max(count, 1));
     }).then((dispose) => {
-      unlisten = dispose;
+      if (cancelled) {
+        dispose();
+      } else {
+        unlisten = dispose;
+      }
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [supported]);

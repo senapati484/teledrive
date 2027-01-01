@@ -115,7 +115,7 @@
     "liveSyncTitle": "即時多裝置同步",
     "backupSnapshotTitle": "備份快照正在進行中",
     "saveFailed": "儲存失敗",
-    "retryingIn": "{{秒}}秒後重試",
+    "retryingIn": "{{seconds}}秒後重試",
     "synced": "已同步",
     "backupInProgress": "備份正在進行中",
     "syncing": "正在同步",
@@ -158,7 +158,7 @@
     "placeholder": "在雲端硬碟中搜索",
     "matchingHeader": "匹配檔案和資料夾",
     "folder": "資料夾",
-    "fileIn": "檔案 • {{位置}}",
+    "fileIn": "檔案 • {{location}}",
     "noResults": "沒有找到匹配的檔案",
     "close": "關閉搜尋"
   },
@@ -186,7 +186,7 @@
   },
   "backup": {
     "scanning": "正在掃描資料夾...",
-    "backingUp": "正在備份 — {{上傳}} / {{總計}}",
+    "backingUp": "正在備份 — {{uploaded}} / {{total}}",
     "completeUploaded_one": "備份完成 — 已上傳 {{count}} 個檔案",
     "completeUploaded_other": "備份完成 — 已上傳 {{count}} 個檔案",
     "completeNothingChanged": "備份完成 — 沒有任何變化",

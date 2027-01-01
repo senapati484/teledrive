@@ -33,7 +33,7 @@
       "file": "ファイル"
     },
     "sort": {
-      "label": "並べ替え: {{並べ替え}}",
+      "label": "並べ替え: {{sort}}",
       "short": {
         "nameAsc": "名前 (A ～ Z)",
         "nameDesc": "名前 (Z-A)",
@@ -58,7 +58,7 @@
       "archived": "アーカイブ済み",
       "backups": "バックアップ",
       "myDrive": "私のドライブ",
-      "searchResults": "「{{クエリ}}」の検索結果"
+      "searchResults": "「{{query}}」の検索結果"
     },
     "systemApp": {
       "preparing": "システム アプリケーション用に「{{name}}」を準備しています...",
@@ -133,9 +133,9 @@
     },
     "sections": {
       "folders": "フォルダー",
-      "foldersPartial": "フォルダ ({{合計}} 個中 {{表示}})",
+      "foldersPartial": "フォルダ ({{total}} 個中 {{shown}})",
       "files": "ファイル",
-      "filesPartial": "ファイル（{{total}}中{{表示}}）"
+      "filesPartial": "ファイル（{{total}}中{{shown}}）"
     },
     "columns": {
       "name": "名前",

@@ -47,10 +47,14 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
     }
     let cancelled = false;
     setNativeResults(null);
-    void queryNativeSearchIndex(searchableFiles, deferredQuery, { limit: 5 }).then((res) => {
-      if (cancelled) return;
-      setNativeResults(res);
-    });
+    void queryNativeSearchIndex(searchableFiles, deferredQuery, { limit: 5 })
+      .then((res) => {
+        if (cancelled) return;
+        setNativeResults(res);
+      })
+      .catch(() => {
+        if (!cancelled) setNativeResults(null);
+      });
     return () => {
       cancelled = true;
     };
