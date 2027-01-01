@@ -87,6 +87,120 @@ async fn get_vault_state(app: tauri::AppHandle, lines: Option<usize>) -> Result<
     .map_err(|e| format!("get_vault_state task join error: {e}"))?
 }
 
+/// Redacts session tokens, credentials, phone numbers, and secrets before
+/// exporting a diagnostics bundle to a user-selected file.
+pub(crate) fn redact_diagnostics_text(input: &str) -> String {
+    let mut out = Vec::new();
+    for line in input.lines() {
+        let lower = line.to_ascii_lowercase();
+        let has_secret_key = [
+            "sessionstring",
+            "session_string",
+            "auth_key",
+            "authkey",
+            "apihash",
+            "api_hash",
+            "password",
+            "e2eekey",
+            "secret=",
+            "secret\":",
+            "bearer ",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+        if has_secret_key {
+            out.push("[REDACTED_SECRET_LINE]".to_string());
+            continue;
+        }
+        // Scrub long base64/token blobs (e.g. GramJS StringSession) and E.164 phone numbers.
+        let mut tokens = Vec::new();
+        for tok in line.split_whitespace() {
+            let trimmed = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'));
+            let is_phone = trimmed.starts_with('+')
+                && trimmed.len() >= 8
+                && trimmed.len() <= 16
+                && trimmed[1..].chars().all(|c| c.is_ascii_digit());
+            let is_long_token = trimmed.len() >= 80
+                && trimmed
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-'));
+            if is_phone {
+                tokens.push("[REDACTED_PHONE]");
+            } else if is_long_token {
+                tokens.push("[REDACTED_TOKEN]");
+            } else {
+                tokens.push(tok);
+            }
+        }
+        out.push(tokens.join(" "));
+    }
+    out.join("\n")
+}
+
+#[tauri::command]
+async fn export_diagnostics(
+    app: tauri::AppHandle,
+    target_path: String,
+    extra_summary: Option<String>,
+) -> Result<(), String> {
+    let log_path = if let Ok(data_dir) = app.path().app_data_dir() {
+        data_dir.join("vault_state.log")
+    } else {
+        PathBuf::from("vault_state.log")
+    };
+    #[cfg(feature = "native-mtproto")]
+    let active_route = mtproto::runtime::active_route()
+        .await
+        .unwrap_or_else(|| "none".to_string());
+    #[cfg(not(feature = "native-mtproto"))]
+    let active_route = "gramjs".to_string();
+
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let os = std::env::consts::OS.to_string();
+    let arch = std::env::consts::ARCH.to_string();
+    let dest = normalize_local_file_path(&target_path)?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let tail = match std::fs::File::open(&log_path) {
+            Ok(mut file) => {
+                let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+                let start = len.saturating_sub(VAULT_LOG_TAIL_BYTES);
+                if start > 0 {
+                    let _ = file.seek(SeekFrom::Start(start));
+                }
+                let mut buf = Vec::with_capacity((len - start) as usize);
+                let _ = file.read_to_end(&mut buf);
+                let text = String::from_utf8_lossy(&buf);
+                let sliced = if start > 0 {
+                    text.split_once('\n').map(|(_, rest)| rest).unwrap_or(&text)
+                } else {
+                    &text
+                };
+                sliced.lines().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")
+            }
+            Err(_) => "(no vault_state.log yet)".to_string(),
+        };
+
+        let mut report = String::with_capacity(tail.len() + 512);
+        report.push_str("=== TeleDrive Diagnostics ===\n");
+        report.push_str(&format!("version: {version}\n"));
+        report.push_str(&format!("os: {os} ({arch})\n"));
+        report.push_str(&format!("active_mtproto_route: {active_route}\n"));
+        if let Some(extra) = extra_summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            report.push_str(&format!("context: {extra}\n"));
+        }
+        report.push_str("\n--- vault_state.log (tail, redacted) ---\n");
+        report.push_str(&tail);
+        report.push('\n');
+
+        let redacted = redact_diagnostics_text(&report);
+        atomic_write_with_perms(&dest, redacted.as_bytes(), true)
+    })
+    .await
+    .map_err(|e| format!("export_diagnostics task join error: {e}"))?
+}
+
 static SESSION_LOCK: Mutex<()> = Mutex::new(());
 
 fn lock_session() -> Result<std::sync::MutexGuard<'static, ()>, String> {
@@ -3019,6 +3133,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             log_vault_state,
             get_vault_state,
+            export_diagnostics,
             save_session,
             save_account_session,
             load_accounts,
@@ -3094,6 +3209,8 @@ pub fn run() {
             mtproto::mtproto_gzip_decompress,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_auth_send_code,
+            #[cfg(feature = "native-mtproto")]
+            mtproto::mtproto_auth_resend_code,
             #[cfg(feature = "native-mtproto")]
             mtproto::mtproto_auth_sign_in,
             #[cfg(feature = "native-mtproto")]
@@ -3632,5 +3749,28 @@ mod tests {
             }
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn redact_diagnostics_text_strips_secrets_tokens_and_phones() {
+        let session = format!("1{}", "A".repeat(120));
+        let input = format!(
+            "ok line: DC2 route=wss\n\
+             sessionString={session}\n\
+             apiHash=abcdef123456\n\
+             password: my-secret\n\
+             user +919876543210 connected with {session}\n\
+             proxy secret=\"deadbeef\"\n"
+        );
+        let redacted = redact_diagnostics_text(&input);
+        assert!(redacted.contains("ok line: DC2 route=wss"));
+        assert!(!redacted.contains(&session));
+        assert!(!redacted.contains("abcdef123456"));
+        assert!(!redacted.contains("my-secret"));
+        assert!(!redacted.contains("+919876543210"));
+        assert!(!redacted.contains("deadbeef"));
+        assert!(redacted.contains("[REDACTED_SECRET_LINE]"));
+        assert!(redacted.contains("[REDACTED_PHONE]"));
+        assert!(redacted.contains("[REDACTED_TOKEN]"));
     }
 }

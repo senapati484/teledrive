@@ -26,6 +26,7 @@ import {
   type IconWeight,
 } from "@phosphor-icons/react";
 import { DriveSidebar } from "./DriveSidebar";
+import { ConnectionRecoveryBanner } from "@/components/auth/ConnectionRecoveryBanner";
 import { MobileBottomNav } from "./MobileBottomNav";
 import { computeStorageBreakdown } from "@/lib/files/storageBreakdown";
 import { NewActionButton } from "./NewActionButton";
@@ -1163,6 +1164,7 @@ export default function DriveLayout() {
           className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden bg-surface dark:bg-surface md:mr-3 md:mb-3 lg:mr-4 lg:mb-4 md:rounded-[20px] md:border md:border-slate-200/60 md:dark:border-white/[0.08] md:shadow-xs border-0 pb-[calc(var(--mobile-dock-clearance)+1.5rem)] md:pb-[var(--safe-area-bottom,0px)] relative z-10"
         >
           <IndexLoadBanner />
+          <ConnectionRecoveryBanner />
           {/* Pull to refresh spinner — GPU transform only while dragging */}
           {(pullProgress > 0 || isRefreshing) && (
             <div

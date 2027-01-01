@@ -8,8 +8,9 @@ use std::net::SocketAddrV4;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use grammers_client::client::{LoginToken, PasswordToken};
+use grammers_client::client::PasswordToken;
 use grammers_client::{Client, SignInError};
+use grammers_mtsender::InvocationError;
 use grammers_mtproto::transport;
 use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool, SenderPoolHandle};
 use grammers_session::storages::MemorySession;
@@ -34,6 +35,29 @@ pub struct AuthUserProfile {
     pub is_premium: bool,
     pub session_string: String,
     pub dc_id: i32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentCodeMeta {
+    pub delivery: String,
+    pub type_name: String,
+    pub code_length: i32,
+    pub phone_code_hash: String,
+    pub next_delivery: Option<String>,
+    pub next_type_name: Option<String>,
+    pub timeout_seconds: i32,
+    pub email_pattern: Option<String>,
+    pub reset_available_period: Option<i32>,
+    pub reset_pending_date: Option<i32>,
+    pub fragment_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum SendCodeOutcome {
+    Sent { meta: SentCodeMeta },
+    Authorized { profile: AuthUserProfile },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -63,8 +87,71 @@ struct PendingAuth {
     api_id: i32,
     api_hash: String,
     phone: Option<String>,
-    login_token: Option<LoginToken>,
+    phone_code_hash: Option<String>,
     password_token: Option<PasswordToken>,
+}
+
+fn map_sent_code_meta(sc: tl::types::auth::SentCode) -> SentCodeMeta {
+    use tl::enums::auth::{CodeType as CT, SentCodeType as SCT};
+    let (delivery, type_name, code_length, email_pattern, reset_available_period, reset_pending_date, fragment_url) =
+        match sc.r#type {
+            SCT::App(t) => ("app", "auth.SentCodeTypeApp", t.length, None, None, None, None),
+            SCT::Sms(t) => ("sms", "auth.SentCodeTypeSms", t.length, None, None, None, None),
+            SCT::FirebaseSms(t) => ("sms", "auth.SentCodeTypeFirebaseSms", t.length, None, None, None, None),
+            SCT::Call(t) => ("call", "auth.SentCodeTypeCall", t.length, None, None, None, None),
+            SCT::FlashCall(_) => ("call", "auth.SentCodeTypeFlashCall", 0, None, None, None, None),
+            SCT::MissedCall(t) => ("call", "auth.SentCodeTypeMissedCall", t.length, None, None, None, None),
+            SCT::EmailCode(t) => (
+                "email",
+                "auth.SentCodeTypeEmailCode",
+                t.length,
+                Some(t.email_pattern),
+                t.reset_available_period,
+                t.reset_pending_date,
+                None,
+            ),
+            SCT::SetUpEmailRequired(_) => (
+                "emailSetup",
+                "auth.SentCodeTypeSetUpEmailRequired",
+                0,
+                None,
+                None,
+                None,
+                None,
+            ),
+            SCT::FragmentSms(t) => (
+                "fragment",
+                "auth.SentCodeTypeFragmentSms",
+                t.length,
+                None,
+                None,
+                None,
+                Some(t.url),
+            ),
+            SCT::SmsWord(_) => ("sms", "auth.SentCodeTypeSmsWord", 0, None, None, None, None),
+            SCT::SmsPhrase(_) => ("sms", "auth.SentCodeTypeSmsPhrase", 0, None, None, None, None),
+        };
+    let (next_delivery, next_type_name) = match sc.next_type {
+        Some(CT::Sms) => (Some("sms".to_string()), Some("auth.CodeTypeSms".to_string())),
+        Some(CT::Call) => (Some("call".to_string()), Some("auth.CodeTypeCall".to_string())),
+        Some(CT::FlashCall) => (Some("call".to_string()), Some("auth.CodeTypeFlashCall".to_string())),
+        Some(CT::MissedCall) => (Some("call".to_string()), Some("auth.CodeTypeMissedCall".to_string())),
+        Some(CT::FragmentSms) => (Some("fragment".to_string()), Some("auth.CodeTypeFragmentSms".to_string())),
+        None => (None, None),
+    };
+    SentCodeMeta {
+        delivery: delivery.to_string(),
+        type_name: type_name.to_string(),
+        code_length,
+        phone_code_hash: sc.phone_code_hash,
+        next_delivery,
+        next_type_name,
+        timeout_seconds: sc.timeout.unwrap_or(0),
+        email_pattern,
+        reset_available_period,
+        reset_pending_date,
+        fragment_url,
+    }
 }
 
 fn resolve_export_endpoint(
@@ -199,7 +286,7 @@ async fn start_pending_auth(
         api_id,
         api_hash,
         phone: None,
-        login_token: None,
+        phone_code_hash: None,
         password_token: None,
     })
 }
@@ -218,21 +305,124 @@ pub async fn send_code(
     api_hash: String,
     phone: String,
     proxy_settings: ProxySettings,
-) -> Result<(), String> {
+    logout_tokens: Option<Vec<Vec<u8>>>,
+) -> Result<SendCodeOutcome, String> {
     let mut slot = auth_slot().lock().await;
     if let Some(prev) = slot.take() {
         prev.shutdown().await;
     }
     let mut pending = start_pending_auth(api_id, api_hash.clone(), proxy_settings).await?;
-    let token = pending
+    let clean_tokens = logout_tokens
+        .map(|list| list.into_iter().filter(|t| !t.is_empty()).take(5).collect::<Vec<_>>())
+        .filter(|list| !list.is_empty());
+
+    let req = tl::functions::auth::SendCode {
+        phone_number: phone.clone(),
+        api_id,
+        api_hash,
+        settings: tl::types::CodeSettings {
+            allow_flashcall: false,
+            current_number: false,
+            allow_app_hash: false,
+            allow_missed_call: true,
+            allow_firebase: false,
+            logout_tokens: clean_tokens,
+            token: None,
+            app_sandbox: None,
+            unknown_number: false,
+        }
+        .into(),
+    };
+
+    let sent = match pending.client.invoke(&req).await {
+        Ok(sc) => sc,
+        Err(InvocationError::Rpc(err)) if err.code == 303 => {
+            let old_dc = pending.session.home_dc_id().unwrap_or(2);
+            let new_dc = err
+                .value
+                .ok_or_else(|| format!("DC migrate error missing target DC: {err}"))?
+                as i32;
+            pending.handle.disconnect_from_dc(old_dc);
+            let _ = pending.session.set_home_dc_id(new_dc).await;
+            pending
+                .client
+                .invoke(&req)
+                .await
+                .map_err(|e| format!("auth.SendCode after DC migrate failed: {e}"))?
+        }
+        Err(e) => return Err(format!("auth.SendCode failed: {e}")),
+    };
+
+    match sent {
+        tl::enums::auth::SentCode::Code(sc) => {
+            let meta = map_sent_code_meta(sc);
+            pending.phone = Some(phone);
+            pending.phone_code_hash = Some(meta.phone_code_hash.clone());
+            *slot = Some(pending);
+            Ok(SendCodeOutcome::Sent { meta })
+        }
+        tl::enums::auth::SentCode::Success(success) => match success.authorization {
+            tl::enums::auth::Authorization::Authorization(_) => {
+                let profile = pending.export_profile(&phone).await?;
+                pending.shutdown().await;
+                Ok(SendCodeOutcome::Authorized { profile })
+            }
+            tl::enums::auth::Authorization::SignUpRequired(_) => {
+                pending.shutdown().await;
+                Err("SIGN_UP_REQUIRED".to_string())
+            }
+        },
+        tl::enums::auth::SentCode::PaymentRequired(_) => {
+            pending.shutdown().await;
+            Err("Telegram requires payment verification for this phone number.".to_string())
+        }
+    }
+}
+
+pub async fn resend_code(reason: Option<String>) -> Result<SendCodeOutcome, String> {
+    let mut slot = auth_slot().lock().await;
+    let pending = slot
+        .as_mut()
+        .ok_or_else(|| "No active login session. Call send_code first.".to_string())?;
+    let phone = pending
+        .phone
+        .clone()
+        .ok_or_else(|| "Missing phone number for resend.".to_string())?;
+    let phone_code_hash = pending
+        .phone_code_hash
+        .clone()
+        .ok_or_else(|| "Missing phone_code_hash for resend.".to_string())?;
+
+    let sent = pending
         .client
-        .request_login_code(&phone, &api_hash)
+        .invoke(&tl::functions::auth::ResendCode {
+            phone_number: phone.clone(),
+            phone_code_hash,
+            reason,
+        })
         .await
-        .map_err(|e| format!("request_login_code failed: {e}"))?;
-    pending.phone = Some(phone);
-    pending.login_token = Some(token);
-    *slot = Some(pending);
-    Ok(())
+        .map_err(|e| format!("auth.ResendCode failed: {e}"))?;
+
+    match sent {
+        tl::enums::auth::SentCode::Code(sc) => {
+            let meta = map_sent_code_meta(sc);
+            pending.phone_code_hash = Some(meta.phone_code_hash.clone());
+            Ok(SendCodeOutcome::Sent { meta })
+        }
+        tl::enums::auth::SentCode::Success(success) => match success.authorization {
+            tl::enums::auth::Authorization::Authorization(_) => {
+                let profile = pending.export_profile(&phone).await?;
+                if let Some(done) = slot.take() {
+                    done.shutdown().await;
+                }
+                Ok(SendCodeOutcome::Authorized { profile })
+            }
+            tl::enums::auth::Authorization::SignUpRequired(_) => Err("SIGN_UP_REQUIRED".to_string()),
+        },
+        tl::enums::auth::SentCode::PaymentRequired(_) => {
+            Err("Telegram requires payment verification for this phone number.".to_string())
+        }
+    }
 }
 
 pub async fn sign_in_code(code: String) -> Result<AuthOutcome, String> {
@@ -240,35 +430,46 @@ pub async fn sign_in_code(code: String) -> Result<AuthOutcome, String> {
     let pending = slot
         .as_mut()
         .ok_or_else(|| "No active login session. Call send_code first.".to_string())?;
-    let token = pending
-        .login_token
-        .take()
-        .ok_or_else(|| "Missing login token.".to_string())?;
+    let phone = pending
+        .phone
+        .clone()
+        .ok_or_else(|| "Missing phone number.".to_string())?;
+    let phone_code_hash = pending
+        .phone_code_hash
+        .clone()
+        .ok_or_else(|| "Missing phone_code_hash.".to_string())?;
 
-    match pending.client.sign_in(&token, code.trim()).await {
-        Ok(_) => {
-            let phone = pending.phone.clone().unwrap_or_default();
+    match pending
+        .client
+        .invoke(&tl::functions::auth::SignIn {
+            phone_number: phone.clone(),
+            phone_code_hash,
+            phone_code: Some(code.trim().to_string()),
+            email_verification: None,
+        })
+        .await
+    {
+        Ok(tl::enums::auth::Authorization::Authorization(_)) => {
             let profile = pending.export_profile(&phone).await?;
             if let Some(done) = slot.take() {
                 done.shutdown().await;
             }
             Ok(AuthOutcome::Authorized { profile })
         }
-        Err(SignInError::PasswordRequired(pw_token)) => {
+        Ok(tl::enums::auth::Authorization::SignUpRequired(_)) => Ok(AuthOutcome::SignUpRequired),
+        Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
+            let tl::enums::account::Password::Password(pw) = pending
+                .client
+                .invoke(&tl::functions::account::GetPassword {})
+                .await
+                .map_err(|pe| format!("account.GetPassword failed: {pe}"))?;
+            let pw_token = PasswordToken::new(pw);
             let hint = pw_token.hint().map(str::to_string);
             pending.password_token = Some(pw_token);
             Ok(AuthOutcome::PasswordRequired { hint })
         }
-        Err(SignInError::SignUpRequired) => Ok(AuthOutcome::SignUpRequired),
-        Err(SignInError::InvalidCode) => {
-            pending.login_token = Some(token);
-            Ok(AuthOutcome::InvalidCode)
-        }
-        Err(SignInError::InvalidPassword(pw_token)) => {
-            pending.password_token = Some(pw_token);
-            Err("Invalid 2FA password.".to_string())
-        }
-        Err(SignInError::Other(e)) => Err(format!("sign_in failed: {e}")),
+        Err(e) if e.is("PHONE_CODE_*") => Ok(AuthOutcome::InvalidCode),
+        Err(e) => Err(format!("sign_in failed: {e}")),
     }
 }
 
@@ -436,5 +637,23 @@ mod tests {
         // Non-loopback endpoints remain untouched.
         let custom = SocketAddrV4::new(std::net::Ipv4Addr::new(91, 108, 56, 130), 443);
         assert_eq!(resolve_export_endpoint(5, custom, &canonical), custom);
+    }
+
+    #[test]
+    fn maps_sent_code_metadata_and_next_delivery() {
+        let sc = tl::types::auth::SentCode {
+            r#type: tl::enums::auth::SentCodeType::Sms(tl::types::auth::SentCodeTypeSms {
+                length: 6,
+            }),
+            phone_code_hash: "hash-123".to_string(),
+            next_type: Some(tl::enums::auth::CodeType::Call),
+            timeout: Some(45),
+        };
+        let meta = map_sent_code_meta(sc);
+        assert_eq!(meta.delivery, "sms");
+        assert_eq!(meta.code_length, 6);
+        assert_eq!(meta.phone_code_hash, "hash-123");
+        assert_eq!(meta.next_delivery.as_deref(), Some("call"));
+        assert_eq!(meta.timeout_seconds, 45);
     }
 }

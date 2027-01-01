@@ -346,6 +346,12 @@ pub async fn get_or_connect_with_app(
     Ok(rt)
 }
 
+/// Returns the active shared runtime route label (`"direct"`, `"wss"`, `"mtproxy"`, `"socks5"`, `"http"`).
+pub async fn active_route() -> Option<String> {
+    let slot = shared_slot().lock().await;
+    slot.as_ref().map(|s| s.runtime.route().to_string())
+}
+
 /// Tears down the shared native runtime cleanly (called on `auth.LogOut`).
 pub async fn shutdown_shared() {
     let prev = {

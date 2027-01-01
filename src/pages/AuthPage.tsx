@@ -38,10 +38,12 @@ import {
   nativeAuthCancel,
   nativeAuthCheckPassword,
   nativeAuthExportQr,
+  nativeAuthResendCode,
   nativeAuthSendCode,
   nativeAuthSignIn,
   runNativeSmokeTest,
   type NativeAuthUserProfile,
+  type NativeSentCodeMeta,
 } from "@/lib/telegram/nativeBackend";
 import {
   saveSecret,
@@ -1324,44 +1326,45 @@ export default function AuthPage() {
             "Pure-Rust MTProto mode is enabled, but this binary was built without native-mtproto."
           );
         }
-        const activeProxy = await getProxySettings().catch(() => ({
-          ...DEFAULT_PROXY_SETTINGS,
-          enabled: false,
-          proxyType: "direct" as const,
-        }));
-        await nativeAuthSendCode(
+        const [activeProxy, logoutTokens] = await Promise.all([
+          getProxySettings().catch(() => ({
+            ...DEFAULT_PROXY_SETTINGS,
+            enabled: false,
+            proxyType: "direct" as const,
+          })),
+          loadLogoutTokens(),
+        ]);
+        const outcome = await nativeAuthSendCode(
           configApiId,
           configApiHash,
           formattedPhone,
-          activeProxy
+          activeProxy,
+          logoutTokens
         );
         nativeAuthActiveRef.current = true;
+        if (outcome.status === "authorized") {
+          await completeNativeAuthentication(outcome.profile);
+          return;
+        }
+        const meta: NativeSentCodeMeta = outcome.meta;
         recordCodeRequest(formattedPhone, Date.now());
-        const nowMs = Date.now();
-        const nativePending: PendingLogin = {
-          phone: formattedPhone,
-          tempSession: "",
-          phoneCodeHash: "native-rust",
-          delivery: "unknown",
-          typeName: "",
-          codeLength: DEFAULT_CODE_LENGTH,
-          nextDelivery: null,
-          nextTypeName: null,
-          timeoutSeconds: 0,
-          emailPattern: null,
-          resetAvailablePeriod: null,
-          resetPendingDate: null,
-          fragmentUrl: null,
-          sentAt: nowMs,
-          resendAt: 0,
-          expiresAt: nowMs + PENDING_CODE_TTL_MS,
-          floodUntil: 0,
-          requiresPassword: false,
-        };
-        pendingRef.current = nativePending;
-        setPending(nativePending);
-        setOtp(Array.from({ length: DEFAULT_CODE_LENGTH }, () => ""));
-        setStep("otp");
+        applySentCode(
+          {
+            delivery: meta.delivery,
+            typeName: meta.typeName,
+            codeLength: meta.codeLength,
+            phoneCodeHash: meta.phoneCodeHash,
+            nextDelivery: meta.nextDelivery ?? null,
+            nextTypeName: meta.nextTypeName ?? null,
+            timeoutSeconds: meta.timeoutSeconds,
+            emailPattern: meta.emailPattern ?? null,
+            resetAvailablePeriod: meta.resetAvailablePeriod ?? null,
+            resetPendingDate: meta.resetPendingDate ?? null,
+            fragmentUrl: meta.fragmentUrl ?? null,
+          },
+          formattedPhone,
+          ""
+        );
         return;
       }
 
@@ -1497,12 +1500,31 @@ export default function AuthPage() {
 
     try {
       if (nativeAuthActiveRef.current) {
-        toast.info(
-          t(
-            "otp.resend.unavailableToast",
-            "Code resend is not yet supported in Pure-Rust mode; go back to request a fresh code."
-          )
+        const outcome = await nativeAuthResendCode();
+        if (outcome.status === "authorized") {
+          await completeNativeAuthentication(outcome.profile);
+          return;
+        }
+        const meta: NativeSentCodeMeta = outcome.meta;
+        recordCodeRequest(stored.phone, Date.now());
+        applySentCode(
+          {
+            delivery: meta.delivery,
+            typeName: meta.typeName,
+            codeLength: meta.codeLength,
+            phoneCodeHash: meta.phoneCodeHash,
+            nextDelivery: meta.nextDelivery ?? null,
+            nextTypeName: meta.nextTypeName ?? null,
+            timeoutSeconds: meta.timeoutSeconds,
+            emailPattern: meta.emailPattern ?? null,
+            resetAvailablePeriod: meta.resetAvailablePeriod ?? null,
+            resetPendingDate: meta.resetPendingDate ?? null,
+            fragmentUrl: meta.fragmentUrl ?? null,
+          },
+          stored.phone,
+          ""
         );
+        toast.success(t("otp.resend.successToast"));
         return;
       }
       const [{ Api }, client] = await Promise.all([

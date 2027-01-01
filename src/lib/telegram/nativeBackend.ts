@@ -398,13 +398,48 @@ export async function gzipDecompressNative(
   return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
 }
 
+export interface NativeSentCodeMeta {
+  delivery: "app" | "sms" | "call" | "email" | "emailSetup" | "fragment" | "unknown";
+  typeName: string;
+  codeLength: number;
+  phoneCodeHash: string;
+  nextDelivery?: "sms" | "call" | "fragment" | null;
+  nextTypeName?: string | null;
+  timeoutSeconds: number;
+  emailPattern?: string | null;
+  resetAvailablePeriod?: number | null;
+  resetPendingDate?: number | null;
+  fragmentUrl?: string | null;
+}
+
+export type NativeSendCodeOutcome =
+  | { status: "sent"; meta: NativeSentCodeMeta }
+  | { status: "authorized"; profile: NativeAuthUserProfile };
+
 export async function nativeAuthSendCode(
   apiId: number,
   apiHash: string,
   phone: string,
-  proxySettings: ProxySettings
-): Promise<void> {
-  await invoke("mtproto_auth_send_code", { apiId, apiHash, phone, proxySettings });
+  proxySettings: ProxySettings,
+  logoutTokens?: Uint8Array[]
+): Promise<NativeSendCodeOutcome> {
+  return invoke<NativeSendCodeOutcome>("mtproto_auth_send_code", {
+    apiId,
+    apiHash,
+    phone,
+    proxySettings,
+    ...(logoutTokens && logoutTokens.length > 0
+      ? { logoutTokens: logoutTokens.map((t) => Array.from(t)) }
+      : {}),
+  });
+}
+
+export async function nativeAuthResendCode(
+  reason?: string
+): Promise<NativeSendCodeOutcome> {
+  return invoke<NativeSendCodeOutcome>("mtproto_auth_resend_code", {
+    reason: reason ?? null,
+  });
 }
 
 export async function nativeAuthSignIn(code: string): Promise<NativeAuthOutcome> {
