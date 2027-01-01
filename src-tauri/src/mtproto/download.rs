@@ -5,7 +5,7 @@
 //! batches, `zip_writer::ZipSession` archives, and `media_stream.rs` loopback
 //! HTTP `206` sockets without passing file chunks across WebView IPC.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{BufWriter, Write};
@@ -463,14 +463,18 @@ pub(crate) fn plan_prefetch_slices(
     slices
 }
 
-async fn fetch_single_aligned_bytes(
-    runtime: &MtprotoRuntime,
-    location: &tl::enums::InputFileLocation,
+enum AlignedFetchErr {
+    NeedsAuth(i32),
+    Fatal(String),
+}
+
+async fn fetch_single_aligned_raw(
+    client: grammers_client::Client,
+    location: tl::enums::InputFileLocation,
     mut dc: i32,
     offset: u64,
     limit: i32,
-) -> Result<(Vec<u8>, i32), String> {
-    let mut auth_exported = false;
+) -> Result<(Vec<u8>, i32), AlignedFetchErr> {
     loop {
         let req = tl::functions::upload::GetFile {
             precise: true,
@@ -479,33 +483,65 @@ async fn fetch_single_aligned_bytes(
             offset: offset as i64,
             limit,
         };
-        match runtime.client.invoke_in_dc(dc, &req).await {
+        match client.invoke_in_dc(dc, &req).await {
             Ok(tl::enums::upload::File::File(f)) => return Ok((f.bytes, dc)),
             Ok(tl::enums::upload::File::CdnRedirect(_)) => {
-                return Err("Unexpected Telegram CDN redirect (cdn_supported = false).".to_string());
+                return Err(AlignedFetchErr::Fatal(
+                    "Unexpected Telegram CDN redirect (cdn_supported = false).".to_string(),
+                ));
             }
             Err(InvocationError::Rpc(err)) if err.code == FILE_MIGRATE_CODE => {
                 dc = err.value.unwrap_or(dc as u32) as i32;
                 continue;
             }
-            Err(InvocationError::Rpc(err))
-                if err.name == "AUTH_KEY_UNREGISTERED" && !auth_exported =>
-            {
-                runtime.ensure_auth_for_dc(dc).await?;
-                auth_exported = true;
-                continue;
+            Err(InvocationError::Rpc(err)) if err.name == "AUTH_KEY_UNREGISTERED" => {
+                return Err(AlignedFetchErr::NeedsAuth(dc));
             }
-            Err(e) => return Err(format!("upload.GetFile failed: {e}")),
+            Err(e) => return Err(AlignedFetchErr::Fatal(format!("upload.GetFile failed: {e}"))),
         }
     }
 }
 
+async fn fetch_single_aligned_bytes(
+    runtime: &MtprotoRuntime,
+    location: &tl::enums::InputFileLocation,
+    dc: i32,
+    offset: u64,
+    limit: i32,
+) -> Result<(Vec<u8>, i32), String> {
+    match fetch_single_aligned_raw(runtime.client.clone(), location.clone(), dc, offset, limit)
+        .await
+    {
+        Ok(res) => Ok(res),
+        Err(AlignedFetchErr::NeedsAuth(target_dc)) => {
+            runtime.ensure_auth_for_dc(target_dc).await?;
+            fetch_single_aligned_raw(
+                runtime.client.clone(),
+                location.clone(),
+                target_dc,
+                offset,
+                limit,
+            )
+            .await
+            .map_err(|e| match e {
+                AlignedFetchErr::Fatal(msg) => msg,
+                AlignedFetchErr::NeedsAuth(d) => {
+                    format!("upload.GetFile unauthorized on DC{d} after auth export.")
+                }
+            })
+        }
+        Err(AlignedFetchErr::Fatal(msg)) => Err(msg),
+    }
+}
+
+type PrefetchHandle = tokio::task::JoinHandle<Result<(Vec<u8>, i32), AlignedFetchErr>>;
+
 /// Streams wire bytes `[range_start, range_end]` (inclusive) from a single Telegram
 /// location using 4 KiB-aligned `precise: true` `upload.GetFile` calls.
 ///
-/// First chunk runs immediately for low time-to-first-frame; remaining bytes > 512 KiB
-/// pipeline in bounded batches of `STREAM_PREFETCH_CONCURRENCY` (4 × 512 KiB = 2 MiB max)
-/// and deliver strictly in order while honoring `cancel_rx` between batches.
+/// First chunk runs immediately for low time-to-first-frame; remaining bytes use an
+/// ordered sliding window of up to `STREAM_PREFETCH_CONCURRENCY` (4 desktop / 2 mobile)
+/// in-flight RPCs so slow chunks never create lockstep batch barriers.
 /// Surfaces `FLOOD_WAIT` immediately (zero silent sleep) and handles `FILE_MIGRATE_X`
 /// and one-shot DC auth export.
 pub async fn fetch_location_range<F, Fut>(
@@ -526,132 +562,113 @@ where
     }
     let mut dc = initial_dc;
     let mut current_pos = range_start;
+    let mut next_spawn_pos = range_start;
     let mut first_chunk = true;
+    let mut in_flight: VecDeque<(PrefetchSlice, PrefetchHandle)> =
+        VecDeque::with_capacity(STREAM_PREFETCH_CONCURRENCY);
+
+    let abort_all = |q: &mut VecDeque<(PrefetchSlice, PrefetchHandle)>| {
+        while let Some((_, h)) = q.pop_front() {
+            h.abort();
+        }
+    };
 
     while current_pos <= range_end {
         if cancel_rx.is_some_and(|rx| *rx.borrow()) {
+            abort_all(&mut in_flight);
             return Err("Transfer cancelled.".to_string());
         }
-        let batch_size = if first_chunk { 1 } else { STREAM_PREFETCH_CONCURRENCY };
-        first_chunk = false;
-        let slices = plan_prefetch_slices(current_pos, range_end, batch_size);
-        if slices.is_empty() {
-            break;
+
+        let target_window = if first_chunk {
+            1
+        } else {
+            STREAM_PREFETCH_CONCURRENCY
+        };
+        while in_flight.len() < target_window && next_spawn_pos <= range_end {
+            let mut batch = plan_prefetch_slices(next_spawn_pos, range_end, 1);
+            let Some(sl) = batch.pop() else {
+                break;
+            };
+            next_spawn_pos = next_spawn_pos.saturating_add(sl.take as u64);
+            let client = runtime.client.clone();
+            let loc = location.clone();
+            let task = tokio::spawn(fetch_single_aligned_raw(
+                client,
+                loc,
+                dc,
+                sl.aligned_offset,
+                sl.limit,
+            ));
+            in_flight.push_back((sl, task));
         }
 
-        let results: Vec<Result<(Vec<u8>, i32), String>> = match slices.len() {
-            1 => vec![
-                fetch_single_aligned_bytes(
-                    runtime,
-                    location,
-                    dc,
-                    slices[0].aligned_offset,
-                    slices[0].limit,
-                )
-                .await,
-            ],
-            2 => {
-                let (r0, r1) = tokio::join!(
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[0].aligned_offset,
-                        slices[0].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[1].aligned_offset,
-                        slices[1].limit,
-                    ),
-                );
-                vec![r0, r1]
-            }
-            3 => {
-                let (r0, r1, r2) = tokio::join!(
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[0].aligned_offset,
-                        slices[0].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[1].aligned_offset,
-                        slices[1].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[2].aligned_offset,
-                        slices[2].limit,
-                    ),
-                );
-                vec![r0, r1, r2]
-            }
-            _ => {
-                let (r0, r1, r2, r3) = tokio::join!(
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[0].aligned_offset,
-                        slices[0].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[1].aligned_offset,
-                        slices[1].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[2].aligned_offset,
-                        slices[2].limit,
-                    ),
-                    fetch_single_aligned_bytes(
-                        runtime,
-                        location,
-                        dc,
-                        slices[3].aligned_offset,
-                        slices[3].limit,
-                    ),
-                );
-                vec![r0, r1, r2, r3]
+        let Some((sl, handle)) = in_flight.pop_front() else {
+            break;
+        };
+        first_chunk = false;
+
+        let raw_res = match handle.await {
+            Ok(r) => r,
+            Err(join_err) => {
+                abort_all(&mut in_flight);
+                return Err(format!("Download prefetch task failed: {join_err}"));
             }
         };
+        if cancel_rx.is_some_and(|rx| *rx.borrow()) {
+            abort_all(&mut in_flight);
+            return Err("Transfer cancelled.".to_string());
+        }
 
-        for (sl, res) in slices.into_iter().zip(results) {
-            if cancel_rx.is_some_and(|rx| *rx.borrow()) {
-                return Err("Transfer cancelled.".to_string());
+        let (bytes, resolved_dc) = match raw_res {
+            Ok(ok) => ok,
+            Err(AlignedFetchErr::NeedsAuth(target_dc)) => {
+                if let Err(err) = runtime.ensure_auth_for_dc(target_dc).await {
+                    abort_all(&mut in_flight);
+                    return Err(err);
+                }
+                match fetch_single_aligned_bytes(
+                    runtime,
+                    location,
+                    target_dc,
+                    sl.aligned_offset,
+                    sl.limit,
+                )
+                .await
+                {
+                    Ok(ok) => ok,
+                    Err(err) => {
+                        abort_all(&mut in_flight);
+                        return Err(err);
+                    }
+                }
             }
-            let (bytes, resolved_dc) = res?;
-            dc = resolved_dc;
-            if bytes.len() <= sl.skip {
-                return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
+            Err(AlignedFetchErr::Fatal(err)) => {
+                abort_all(&mut in_flight);
+                return Err(err);
             }
-            let bytes_len = bytes.len();
-            let take = sl.take.min(bytes_len - sl.skip);
-            let chunk = if sl.skip == 0 && take == bytes_len {
-                bytes
-            } else {
-                bytes[sl.skip..sl.skip + take].to_vec()
-            };
-            sink(chunk).await?;
-            current_pos = current_pos.saturating_add(take as u64);
+        };
+        dc = resolved_dc;
 
-            if bytes_len < (sl.limit as usize) && current_pos <= range_end {
-                return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
-            }
+        if bytes.len() <= sl.skip {
+            abort_all(&mut in_flight);
+            return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
+        }
+        let bytes_len = bytes.len();
+        let take = sl.take.min(bytes_len - sl.skip);
+        let chunk = if sl.skip == 0 && take == bytes_len {
+            bytes
+        } else {
+            bytes[sl.skip..sl.skip + take].to_vec()
+        };
+        if let Err(err) = sink(chunk).await {
+            abort_all(&mut in_flight);
+            return Err(err);
+        }
+        current_pos = current_pos.saturating_add(take as u64);
+
+        if bytes_len < (sl.limit as usize) && current_pos <= range_end {
+            abort_all(&mut in_flight);
+            return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
         }
     }
     Ok(())

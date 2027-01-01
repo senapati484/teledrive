@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,9 @@ pub const SAFE_FREE_SEGMENT_BYTES: u64 = 1_900 * 1024 * 1024;
 pub const SAFE_PREMIUM_SEGMENT_BYTES: u64 = 3_800 * 1024 * 1024;
 const MAX_PART_RETRIES: usize = 6;
 const MAX_FLOOD_WAIT_FOR_RETRY: Duration = Duration::from_secs(300);
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
+const CHECKPOINT_SAVE_EVERY_PARTS: i32 = 8;
+const CHECKPOINT_SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedSegment {
@@ -379,6 +382,7 @@ async fn upload_part_with_retry(
     total_parts: i32,
     bytes: Vec<u8>,
 ) -> Result<bool /* hit_throttle */, String> {
+    let mut payload = Some(bytes);
     let mut hit_throttle = false;
     for attempt in 0..MAX_PART_RETRIES {
         cooldown
@@ -388,6 +392,12 @@ async fn upload_part_with_retry(
             return Err("Upload cancelled.".to_string());
         }
 
+        let part_data = if attempt + 1 < MAX_PART_RETRIES {
+            payload.as_ref().cloned().unwrap_or_default()
+        } else {
+            payload.take().unwrap_or_default()
+        };
+
         let rpc_res = if is_big {
             runtime
                 .client
@@ -395,7 +405,7 @@ async fn upload_part_with_retry(
                     file_id,
                     file_part: part_index,
                     file_total_parts: total_parts,
-                    bytes: bytes.clone(),
+                    bytes: part_data,
                 })
                 .await
         } else {
@@ -404,7 +414,7 @@ async fn upload_part_with_retry(
                 .invoke(&tl::functions::upload::SaveFilePart {
                     file_id,
                     file_part: part_index,
-                    bytes: bytes.clone(),
+                    bytes: part_data,
                 })
                 .await
         };
@@ -631,7 +641,7 @@ pub async fn upload_file_native(
         };
         let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0).max(0);
 
-        let mut encryptor = if let Some(key) = e2ee_key.as_ref() {
+        let encryptor = if let Some(key) = e2ee_key.as_ref() {
             let salt = match file_salt_b64
                 .as_deref()
                 .and_then(decode_salt_b64)
@@ -663,6 +673,8 @@ pub async fn upload_file_native(
 
         let mut acked_parts: BTreeSet<i32> = (0..resume_completed_parts).collect();
         let mut last_persisted_prefix = resume_completed_parts;
+        let mut last_cp_save = Instant::now();
+        let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
         let mut part_buf: Vec<u8> = Vec::with_capacity(UPLOAD_CHUNK_SIZE * 2);
         if include_e2ee_header {
             if let Some(enc) = encryptor.as_ref() {
@@ -670,16 +682,23 @@ pub async fn upload_file_native(
             }
         }
 
-        let mut f = File::open(&local_path)
-            .map_err(|e| format!("Failed opening {}: {e}", local_path.display()))?;
-        f.seek(SeekFrom::Start(seg.offset))
-            .map_err(|e| format!("Seek failed: {e}"))?;
+        let mut reader_state = Some((
+            {
+                let mut f = File::open(&local_path)
+                    .map_err(|e| format!("Failed opening {}: {e}", local_path.display()))?;
+                f.seek(SeekFrom::Start(seg.offset))
+                    .map_err(|e| format!("Seek failed: {e}"))?;
+                f
+            },
+            vec![0u8; UPLOAD_CHUNK_SIZE],
+            sha256_hasher,
+            encryptor,
+        ));
 
         let sem = Arc::new(Semaphore::new(current_concurrency));
         let mut in_flight: JoinSet<Result<(i32, usize, bool), String>> = JoinSet::new();
         let mut next_part_index = 0i32;
         let mut plain_left = seg.size;
-        let mut read_buf = vec![0u8; UPLOAD_CHUNK_SIZE];
         let mut seg_wire_sent = (resume_completed_parts as u64) * (UPLOAD_CHUNK_SIZE as u64);
 
         let mut drain_one = |joined: Result<Result<(i32, usize, bool), String>, tokio::task::JoinError>,
@@ -704,8 +723,13 @@ pub async fn upload_file_native(
             }
 
             let prefix = contiguous_prefix_from_acked(&acked_parts);
-            if prefix > last_persisted_prefix {
+            let should_save_cp = prefix > last_persisted_prefix
+                && (prefix - last_persisted_prefix >= CHECKPOINT_SAVE_EVERY_PARTS
+                    || last_cp_save.elapsed() >= CHECKPOINT_SAVE_INTERVAL
+                    || prefix >= total_parts);
+            if should_save_cp {
                 last_persisted_prefix = prefix;
+                last_cp_save = Instant::now();
                 let _ = cp_store.save(
                     UploadCheckpoint {
                         key: cp_key.clone(),
@@ -723,41 +747,57 @@ pub async fn upload_file_native(
                 );
             }
 
-            let _ = app.emit(
-                "mtproto-upload-progress",
-                NativeUploadProgress {
-                    transfer_id: req.transfer_id.clone(),
-                    bytes_sent: global_plain_sent.saturating_add(seg_wire_sent.min(seg.size)),
-                    total_bytes: plain_size,
-                    segment_index: seg.index,
-                    total_segments,
-                    concurrency: *curr_conc,
-                },
-            );
+            let bytes_sent = global_plain_sent.saturating_add(seg_wire_sent.min(seg.size));
+            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL || bytes_sent >= plain_size {
+                last_emit = Instant::now();
+                let _ = app.emit(
+                    "mtproto-upload-progress",
+                    NativeUploadProgress {
+                        transfer_id: req.transfer_id.clone(),
+                        bytes_sent,
+                        total_bytes: plain_size,
+                        segment_index: seg.index,
+                        total_segments,
+                        concurrency: *curr_conc,
+                    },
+                );
+            }
             Ok(())
         };
 
         while plain_left > 0 || !part_buf.is_empty() {
             if plain_left > 0 && part_buf.len() < UPLOAD_CHUNK_SIZE {
                 let want = (plain_left as usize).min(UPLOAD_CHUNK_SIZE);
-                let mut filled = 0usize;
-                while filled < want {
-                    let n = f
-                        .read(&mut read_buf[filled..want])
-                        .map_err(|e| format!("Read failed: {e}"))?;
-                    if n == 0 {
-                        return Err("Unexpected EOF while reading upload file.".to_string());
-                    }
-                    filled += n;
-                }
+                let (mut f, mut read_buf, mut hasher, mut enc_opt) = reader_state
+                    .take()
+                    .ok_or_else(|| "Upload reader state missing.".to_string())?;
+                let mut local_part_buf = std::mem::take(&mut part_buf);
+                let (ret_f, ret_read, ret_hasher, ret_enc, ret_part_buf, filled) =
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let mut filled = 0usize;
+                        while filled < want {
+                            let n = f
+                                .read(&mut read_buf[filled..want])
+                                .map_err(|e| format!("Read failed: {e}"))?;
+                            if n == 0 {
+                                return Err("Unexpected EOF while reading upload file.".to_string());
+                            }
+                            filled += n;
+                        }
+                        hasher.update(&read_buf[..filled]);
+                        if let Some(enc) = enc_opt.as_mut() {
+                            let frame = enc.encrypt_block(&read_buf[..filled])?;
+                            local_part_buf.extend_from_slice(&frame);
+                        } else {
+                            local_part_buf.extend_from_slice(&read_buf[..filled]);
+                        }
+                        Ok::<_, String>((f, read_buf, hasher, enc_opt, local_part_buf, filled))
+                    })
+                    .await
+                    .map_err(|e| format!("Upload read task failed: {e}"))??;
+                reader_state = Some((ret_f, ret_read, ret_hasher, ret_enc));
+                part_buf = ret_part_buf;
                 plain_left -= filled as u64;
-                sha256_hasher.update(&read_buf[..filled]);
-                if let Some(enc) = encryptor.as_mut() {
-                    let frame = enc.encrypt_block(&read_buf[..filled])?;
-                    part_buf.extend_from_slice(&frame);
-                } else {
-                    part_buf.extend_from_slice(&read_buf[..filled]);
-                }
             }
 
             let flush_ready = part_buf.len() >= UPLOAD_CHUNK_SIZE || (plain_left == 0 && !part_buf.is_empty());
@@ -765,7 +805,11 @@ pub async fn upload_file_native(
                 continue;
             }
             let take = part_buf.len().min(UPLOAD_CHUNK_SIZE);
-            let part_bytes: Vec<u8> = part_buf.drain(..take).collect();
+            let part_bytes: Vec<u8> = if part_buf.len() == take {
+                std::mem::take(&mut part_buf)
+            } else {
+                part_buf.drain(..take).collect()
+            };
             if let Some(md5) = md5_hasher.as_mut() {
                 md5.consume(&part_bytes);
             }
@@ -816,6 +860,10 @@ pub async fn upload_file_native(
         while let Some(joined) = in_flight.join_next().await {
             drain_one(joined, &mut current_concurrency, &mut clean_acks)?;
         }
+        let (_, _, ret_hasher, _) = reader_state
+            .take()
+            .ok_or_else(|| "Upload reader state missing.".to_string())?;
+        sha256_hasher = ret_hasher;
 
         if *cancel_rx.borrow() {
             return Err("Upload cancelled.".to_string());
