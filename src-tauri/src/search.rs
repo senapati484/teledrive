@@ -315,6 +315,7 @@ fn query_index(
 }
 
 pub fn clear() {
+    let _serialize = sync_guard().lock().unwrap_or_else(|e| e.into_inner());
     if let Ok(mut guard) = index_state().write() {
         guard.items.clear();
         guard.items.shrink_to_fit();
@@ -325,13 +326,20 @@ pub fn clear() {
 #[tauri::command]
 pub async fn search_index_sync(entries: Vec<SearchEntry>) -> Result<u64, String> {
     if entries.is_empty() {
-        if let Ok(mut guard) = index_state().write() {
+        return tauri::async_runtime::spawn_blocking(|| {
+            let _serialize = sync_guard()
+                .lock()
+                .map_err(|_| "Search sync lock poisoned".to_string())?;
+            let mut guard = index_state()
+                .write()
+                .map_err(|_| "Search index lock poisoned".to_string())?;
             guard.items.clear();
             guard.items.shrink_to_fit();
             guard.generation = guard.generation.wrapping_add(1);
-            return Ok(guard.generation);
-        }
-        return Err("Search index lock poisoned".to_string());
+            Ok(guard.generation)
+        })
+        .await
+        .map_err(|e| format!("search_index_sync join failed: {e}"))?;
     }
     tauri::async_runtime::spawn_blocking(move || {
         let _serialize = sync_guard()
@@ -463,5 +471,26 @@ mod tests {
             query_index(&items, "item", None, None, false, 1000, 50).len(),
             50
         );
+    }
+
+    #[test]
+    fn clear_serializes_with_sync_guard() {
+        let held = sync_guard().lock().unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_flag = std::sync::Arc::clone(&done);
+        let handle = std::thread::spawn(move || {
+            clear();
+            done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        assert!(
+            !done.load(std::sync::atomic::Ordering::SeqCst),
+            "clear() must wait for sync_guard() so in-flight compiles cannot resurrect cleared items"
+        );
+        drop(held);
+        handle.join().unwrap();
+        assert!(done.load(std::sync::atomic::Ordering::SeqCst));
+        let guard = index_state().read().unwrap();
+        assert!(guard.items.is_empty());
     }
 }

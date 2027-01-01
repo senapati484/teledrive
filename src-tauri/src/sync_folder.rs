@@ -134,14 +134,30 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
         .watch(Path::new(&canonical), RecursiveMode::Recursive)
         .map_err(|err| format!("Could not monitor sync folder: {err}"))?;
 
+    const MAX_BATCH_PATHS: usize = 2000;
     // Worker thread exits cleanly when `watcher` is dropped on stop/restart.
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
             let mut batch = BTreeSet::new();
             let mut rescan = false;
             let mut push = |signal: Signal| match signal {
-                Signal::Paths(paths) => batch.extend(paths),
-                Signal::Rescan => rescan = true,
+                Signal::Paths(paths) => {
+                    if rescan {
+                        return;
+                    }
+                    for p in paths {
+                        if batch.len() >= MAX_BATCH_PATHS {
+                            rescan = true;
+                            batch.clear();
+                            return;
+                        }
+                        batch.insert(p);
+                    }
+                }
+                Signal::Rescan => {
+                    rescan = true;
+                    batch.clear();
+                }
             };
             push(first);
             let opened = Instant::now();

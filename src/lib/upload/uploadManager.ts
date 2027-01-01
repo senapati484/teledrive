@@ -779,7 +779,7 @@ export async function processQueue(): Promise<void> {
           // Kick off thumbnail generation in parallel with chunk uploads (bounded to 2
           // concurrent workers) for both File objects and local file paths (including
           // native macOS HEIC/HEIF/DNG/RAW conversion via sips/qlmanage).
-          const thumbPromise: Promise<Uint8Array | null> | undefined =
+          let thumbPromise: Promise<Uint8Array | null> | undefined =
             !shouldEncrypt &&
             !clonedZeroByte &&
             (fileSource instanceof File || typeof fileSource === "string")
@@ -874,6 +874,13 @@ export async function processQueue(): Promise<void> {
                   await finalizeDownloadFile(stagePath);
                   stagedUploadPath = stagePath;
                   effectiveFilePath = stagePath;
+                  if (!thumbPromise && !shouldEncrypt && !clonedZeroByte) {
+                    thumbPromise = runBoundedUploadThumbnail(
+                      effectiveFilePath,
+                      resolvedName,
+                      mimeType
+                    );
+                  }
                 } catch (stageErr) {
                   await discardDownloadFile(stagePath).catch(() => {});
                   throw stageErr;

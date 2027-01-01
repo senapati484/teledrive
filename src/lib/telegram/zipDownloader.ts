@@ -356,7 +356,7 @@ export async function downloadSelectionAsZip(
         const now = Date.now();
         const dt = (now - lastTickAt) / 1000;
         const denom = p.totalBytes > 0 ? p.totalBytes : totalBytes;
-        const pct = denom > 0 ? Math.min(99, Math.round((p.bytesReceived / denom) * 100)) : 0;
+        const pct = denom > 0 ? Math.min(isContentUri ? 90 : 99, Math.round((p.bytesReceived / denom) * (isContentUri ? 90 : 99))) : 0;
         const speed = dt >= 0.25 ? (p.bytesReceived - lastTickBytes) / dt : undefined;
         if (dt >= 0.25) {
           lastTickAt = now;
@@ -381,7 +381,12 @@ export async function downloadSelectionAsZip(
             zipDest,
             targetPath,
             bytesWritten,
-            zipAbortController.signal
+            zipAbortController.signal,
+            (copied, total) => {
+              if ((state as string) === "cancelling" || total <= 0) return;
+              const copyPct = Math.min(99, 90 + Math.round((copied / total) * 9));
+              useTransferStore.getState().updateDownload(jobId, { progress: copyPct });
+            }
           );
         }
       } catch (innerErr) {

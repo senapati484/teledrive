@@ -12,12 +12,13 @@ use grammers_mtsender::InvocationError;
 use grammers_tl_types as tl;
 use serde::Serialize;
 use tauri::AppHandle;
+#[cfg(target_os = "macos")]
 use tokio::sync::Semaphore;
 
 use crate::mtproto::cooldown::{parse_flood_wait_error, CooldownGate};
-use crate::mtproto::download::{
-    self, ChannelRef, NativeFileSpec,
-};
+#[cfg(target_os = "macos")]
+use crate::mtproto::download::NativeFileSpec;
+use crate::mtproto::download::{self, ChannelRef};
 use crate::mtproto::runtime::MtprotoRuntime;
 use crate::{preview_cache_root, sanitize_preview_cache_filename, temp_sibling};
 

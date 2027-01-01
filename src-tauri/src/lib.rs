@@ -2671,17 +2671,21 @@ async fn convert_image_for_preview(
     }
 }
 
+fn is_stage_cache_filename(name: &str) -> bool {
+    name.starts_with("dl_stage_")
+        || name.starts_with("up_stage_")
+        || name.starts_with("zip_stage_")
+}
+
 fn is_temp_preview_cache_filename(name: &str) -> bool {
     name.ends_with(".part")
         || name.contains(".tmp-")
         || name.starts_with("heic_src_")
         || name.starts_with("thumb_src_")
-        || name.starts_with("up_stage_")
         || name.starts_with("up_thumb_")
-        || name.starts_with("dl_stage_")
-        || name.starts_with("zip_stage_")
         || name.starts_with("buf_")
         || name.starts_with("edit_")
+        || is_stage_cache_filename(name)
 }
 
 #[tauri::command]
@@ -2784,16 +2788,21 @@ async fn cleanup_preview_cache(
                 continue;
             }
             let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            let is_temp = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(is_temp_preview_cache_filename)
-                .unwrap_or(false);
+            let file_name_str = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let is_temp = is_temp_preview_cache_filename(file_name_str);
+            let is_stage = is_stage_cache_filename(file_name_str);
             if is_temp {
-                if let Ok(age) = now.duration_since(modified) {
-                    if age > max_part_age {
-                        let _ = std::fs::remove_file(&path);
-                    }
+                let age = now.duration_since(modified).unwrap_or_default();
+                if age > max_part_age {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                // Count staged transfers older than 5 minutes against max_bytes
+                // so aborted uploads/downloads/ZIPs cannot bypass the cache cap.
+                if is_stage && age > Duration::from_secs(300) {
+                    let len = meta.len();
+                    total_bytes = total_bytes.saturating_add(len);
+                    files.push((path, len, modified));
                 }
                 continue;
             }
