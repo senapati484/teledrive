@@ -25,7 +25,7 @@
     "network": "MTProxy, SOCKS5, routage",
     "webdav": "Monter le lecteur WebDAV local",
     "appearance": "Thème, mode sombre, disposition",
-    "language": "12 langues intégrées",
+    "language": "13 langues intégrées",
     "storage": "Cache, recalcul, utilisation",
     "about": "Version, mises à jour, licence"
   },

@@ -25,7 +25,7 @@
     "network": "MTProxy、SOCKS5、路由",
     "webdav": "挂载本地 WebDAV 驱动器",
     "appearance": "主题、深色模式、布局",
-    "language": "12 种内置语言",
+    "language": "13 种内置语言",
     "storage": "缓存、重新计算、用量",
     "about": "版本、更新、许可证"
   },
