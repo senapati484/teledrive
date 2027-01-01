@@ -273,8 +273,16 @@ pub async fn mtproto_auth_send_code(
     api_hash: String,
     phone: String,
     proxy_settings: ProxySettings,
-) -> Result<(), String> {
-    auth::send_code(api_id, api_hash, phone, proxy_settings).await
+    logout_tokens: Option<Vec<Vec<u8>>>,
+) -> Result<auth::SendCodeOutcome, String> {
+    auth::send_code(api_id, api_hash, phone, proxy_settings, logout_tokens).await
+}
+
+#[tauri::command]
+pub async fn mtproto_auth_resend_code(
+    reason: Option<String>,
+) -> Result<auth::SendCodeOutcome, String> {
+    auth::resend_code(reason).await
 }
 
 #[tauri::command]

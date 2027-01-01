@@ -268,6 +268,9 @@ async function restoreSessionInner(epoch: number): Promise<boolean> {
       }
       useAuthStore.getState().logout();
     } else {
+      useAuthStore
+        .getState()
+        .setLastRestoreError(error?.message || "Unable to reach Telegram servers.");
       logger.warn("restoreSession: Network connection failure during restoration (offline launch?), keeping session active:", error);
     }
     return false;

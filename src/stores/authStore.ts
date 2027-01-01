@@ -22,6 +22,7 @@ interface AuthState {
   displayName: string | null;
   username: string | null;
   isPremium: boolean;
+  lastRestoreError: string | null;
   setCredentials: (apiId: number, apiHash: string) => void;
   setSession: (
     sessionString: string,
@@ -29,6 +30,7 @@ interface AuthState {
     profile?: AuthAccountProfile
   ) => void;
   setAccountProfile: (profile: AuthAccountProfile) => void;
+  setLastRestoreError: (error: string | null) => void;
   logout: (options?: { preserveCache?: boolean }) => void;
 }
 
@@ -42,12 +44,14 @@ export const useAuthStore = create<AuthState>((set) => ({
   displayName: null,
   username: null,
   isPremium: false,
+  lastRestoreError: null,
   setCredentials: (apiId, apiHash) => set({ apiId, apiHash }),
   setSession: (sessionString, phoneNumber, profile) =>
     set({
       sessionString,
       phoneNumber,
       isAuthenticated: true,
+      lastRestoreError: null,
       activeAccountId:
         profile?.accountId !== undefined
           ? profile.accountId
@@ -67,6 +71,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       isPremium:
         profile.isPremium !== undefined ? Boolean(profile.isPremium) : state.isPremium,
     })),
+  setLastRestoreError: (error) => set({ lastRestoreError: error }),
   logout: (options) => {
     if (!options?.preserveCache) {
       void clearCachedFilesSnapshot(getActiveCacheChannelId());
@@ -82,6 +87,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       displayName: null,
       username: null,
       isPremium: false,
+      lastRestoreError: null,
     });
   },
 }));
