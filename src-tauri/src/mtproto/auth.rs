@@ -338,19 +338,25 @@ pub async fn send_code(
         Ok(sc) => sc,
         Err(InvocationError::Rpc(err)) if err.code == 303 => {
             let old_dc = pending.session.home_dc_id().unwrap_or(2);
-            let new_dc = err
-                .value
-                .ok_or_else(|| format!("DC migrate error missing target DC: {err}"))?
-                as i32;
+            let Some(new_dc_u32) = err.value else {
+                pending.shutdown().await;
+                return Err(format!("DC migrate error missing target DC: {err}"));
+            };
+            let new_dc = new_dc_u32 as i32;
             pending.handle.disconnect_from_dc(old_dc);
             let _ = pending.session.set_home_dc_id(new_dc).await;
-            pending
-                .client
-                .invoke(&req)
-                .await
-                .map_err(|e| format!("auth.SendCode after DC migrate failed: {e}"))?
+            match pending.client.invoke(&req).await {
+                Ok(sc) => sc,
+                Err(e) => {
+                    pending.shutdown().await;
+                    return Err(format!("auth.SendCode after DC migrate failed: {e}"));
+                }
+            }
         }
-        Err(e) => return Err(format!("auth.SendCode failed: {e}")),
+        Err(e) => {
+            pending.shutdown().await;
+            return Err(format!("auth.SendCode failed: {e}"));
+        }
     };
 
     match sent {

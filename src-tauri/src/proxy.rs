@@ -1832,8 +1832,14 @@ pub async fn proxy_socket_write(
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| "Missing or invalid x-socket-id header.".to_string())?;
 
+    const MAX_PROXY_WRITE_BYTES: usize = 8 * 1024 * 1024;
     let bytes: Vec<u8> = match request.body() {
-        InvokeBody::Raw(raw) => raw.clone(),
+        InvokeBody::Raw(raw) => {
+            if raw.len() > MAX_PROXY_WRITE_BYTES {
+                return Err(format!("Proxy write payload too large ({} bytes).", raw.len()));
+            }
+            raw.clone()
+        }
         InvokeBody::Json(_) => return Err("Expected raw binary payload for proxy_socket_write.".to_string()),
     };
 

@@ -577,7 +577,9 @@ pub fn mtproto_gzip_decompress(
     bytes: Vec<u8>,
     max_output_bytes: Option<usize>,
 ) -> Result<tauri::ipc::Response, String> {
-    let limit = max_output_bytes.unwrap_or(gzip_index::DEFAULT_MAX_GUNZIP_BYTES);
+    let limit = max_output_bytes
+        .unwrap_or(gzip_index::DEFAULT_MAX_GUNZIP_BYTES)
+        .min(gzip_index::DEFAULT_MAX_GUNZIP_BYTES);
     let out = gzip_index::gzip_decompress_bounded(&bytes, limit)?;
     Ok(tauri::ipc::Response::new(out))
 }

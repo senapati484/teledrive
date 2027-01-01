@@ -73,6 +73,19 @@ pub fn cancel_download(transfer_id: &str) -> bool {
     false
 }
 
+/// Signals all in-flight native downloads to cancel (called on app exit).
+pub fn cancel_all_downloads() {
+    let senders: Vec<watch::Sender<bool>> = {
+        let Ok(map) = active_downloads().lock() else {
+            return;
+        };
+        map.values().cloned().collect()
+    };
+    for tx in senders {
+        let _ = tx.send(true);
+    }
+}
+
 fn register_download_cancel(transfer_id: Option<&str>) -> (Option<ActiveDownloadGuard>, Option<watch::Receiver<bool>>) {
     let Some(id) = transfer_id.filter(|s| !s.is_empty()) else {
         return (None, None);
@@ -450,7 +463,7 @@ pub(crate) fn plan_prefetch_slices(
         if max_payload == 0 {
             break;
         }
-        let take = (remaining as usize).min(max_payload);
+        let take = remaining.min(max_payload as u64) as usize;
         slices.push(PrefetchSlice {
             aligned_offset,
             limit,
@@ -475,6 +488,8 @@ async fn fetch_single_aligned_raw(
     offset: u64,
     limit: i32,
 ) -> Result<(Vec<u8>, i32), AlignedFetchErr> {
+    const MAX_FILE_MIGRATE_HOPS: usize = 6;
+    let mut migrate_hops = 0usize;
     loop {
         let req = tl::functions::upload::GetFile {
             precise: true,
@@ -491,6 +506,12 @@ async fn fetch_single_aligned_raw(
                 ));
             }
             Err(InvocationError::Rpc(err)) if err.code == FILE_MIGRATE_CODE => {
+                migrate_hops += 1;
+                if migrate_hops > MAX_FILE_MIGRATE_HOPS {
+                    return Err(AlignedFetchErr::Fatal(format!(
+                        "Exceeded maximum Telegram FILE_MIGRATE redirects ({MAX_FILE_MIGRATE_HOPS})."
+                    )));
+                }
                 dc = err.value.unwrap_or(dc as u32) as i32;
                 continue;
             }
@@ -783,7 +804,7 @@ where
                 let start_off = skip_remaining;
                 skip_remaining = 0;
                 let avail = plain_chunk.len() - start_off;
-                let take = (bytes_remaining as usize).min(avail);
+                let take = bytes_remaining.min(avail as u64) as usize;
                 bytes_remaining -= take as u64;
                 if start_off == 0 && take == plain_chunk.len() {
                     Some(plain_chunk)
@@ -1042,7 +1063,9 @@ pub async fn fetch_thumbnail_batch(
     if message_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let resolved = resolve_segment_locations(&runtime, &channel, &message_ids).await?;
+    const MAX_THUMB_BATCH: usize = 64;
+    let bounded_ids: Vec<i32> = message_ids.into_iter().take(MAX_THUMB_BATCH).collect();
+    let resolved = resolve_segment_locations(&runtime, &channel, &bounded_ids).await?;
     let sem = Arc::new(Semaphore::new(THUMB_CONCURRENCY));
     let mut handles = Vec::with_capacity(resolved.len());
     for seg in resolved {
@@ -1072,7 +1095,7 @@ pub async fn fetch_thumbnail_batch(
             .await;
             ThumbnailBatchItem {
                 message_id: seg.message_id,
-                bytes: if res.is_ok() || !buf.is_empty() {
+                bytes: if res.is_ok() && !buf.is_empty() {
                     Some(buf)
                 } else {
                     None

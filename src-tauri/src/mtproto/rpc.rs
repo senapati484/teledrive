@@ -996,10 +996,16 @@ pub async fn generate_thumbnail_to_cache(
             },
         )
         .await;
-        if (res.is_ok() || !buf.is_empty()) && is_valid_raster_image_bytes(&buf) {
+        if res.is_ok() && !buf.is_empty() && is_valid_raster_image_bytes(&buf) {
             let tmp = temp_sibling(&dest, "jpg")?;
-            fs::write(&tmp, &buf).map_err(|e| format!("Failed writing thumbnail temp: {e}"))?;
-            fs::rename(&tmp, &dest).map_err(|e| format!("Failed committing thumbnail: {e}"))?;
+            fs::write(&tmp, &buf).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("Failed writing thumbnail temp: {e}")
+            })?;
+            fs::rename(&tmp, &dest).map_err(|e| {
+                let _ = fs::remove_file(&tmp);
+                format!("Failed committing thumbnail: {e}")
+            })?;
             return Ok(Some(dest.to_string_lossy().into_owned()));
         }
     }
