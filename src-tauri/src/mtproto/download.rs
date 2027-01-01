@@ -811,92 +811,124 @@ pub async fn download_range_to_path_tracked(
 ) -> Result<u64, String> {
     let (_guard, cancel_rx) = register_download_cancel(transfer_id);
     let key = decode_optional_key(spec.e2ee_key_b64.as_deref())?;
-    let segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
+    let mut segments = resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await?;
     let final_path = normalize_local_file_path(dest_path)?;
     if let Some(parent) = final_path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create parent directory: {e}"))?;
     }
     let part_path: PathBuf = temp_sibling(&final_path, "part")?;
-    let file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&part_path)
-        .map_err(|e| format!("Failed to create download temp file: {e}"))?;
-    let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
-    let mut written = 0u64;
-    let mut last_emit = Instant::now();
 
     let effective_plain_size = if spec.plain_size > 0 {
         spec.plain_size
     } else if key.is_none() {
         segments.iter().map(|s| s.wire_size).sum()
     } else {
-        let _ = fs::remove_file(&part_path);
         return Err("Encrypted download requires known plain_size.".to_string());
     };
 
-    let res = if effective_plain_size > 0 && range_start <= range_end {
-        let clamped_end = range_end.min(effective_plain_size - 1);
-        let expected_total = clamped_end.saturating_sub(range_start).saturating_add(1);
-        if range_start > clamped_end {
-            Err("Requested byte range exceeds file size.".to_string())
-        } else {
-            stream_plaintext_range(
-                runtime,
-                &segments,
-                effective_plain_size,
-                key.as_ref(),
-                range_start,
-                clamped_end,
-                cancel_rx.as_ref(),
-                |chunk| {
-                    let res = writer
-                        .write_all(&chunk)
-                        .map_err(|e| format!("Disk write failed: {e}"));
-                    if res.is_ok() {
-                        written = written.saturating_add(chunk.len() as u64);
-                        if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
-                            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
-                                || written >= expected_total
-                            {
-                                last_emit = Instant::now();
-                                let _ = app_handle.emit(
-                                    "mtproto-download-progress",
-                                    NativeDownloadProgress {
-                                        transfer_id: tid.to_string(),
-                                        bytes_received: written,
-                                        total_bytes: expected_total,
-                                    },
-                                );
+    let mut written = 0u64;
+    let mut res = Ok(());
+    for attempt in 0..2 {
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part_path)
+            .map_err(|e| format!("Failed to create download temp file: {e}"))?;
+        let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
+        written = 0;
+        let mut last_emit = Instant::now();
+
+        let attempt_res = if effective_plain_size > 0 && range_start <= range_end {
+            let clamped_end = range_end.min(effective_plain_size - 1);
+            let expected_total = clamped_end.saturating_sub(range_start).saturating_add(1);
+            if range_start > clamped_end {
+                Err("Requested byte range exceeds file size.".to_string())
+            } else {
+                stream_plaintext_range(
+                    runtime,
+                    &segments,
+                    effective_plain_size,
+                    key.as_ref(),
+                    range_start,
+                    clamped_end,
+                    cancel_rx.as_ref(),
+                    |chunk| {
+                        let write_res = writer
+                            .write_all(&chunk)
+                            .map_err(|e| format!("Disk write failed: {e}"));
+                        if write_res.is_ok() {
+                            written = written.saturating_add(chunk.len() as u64);
+                            if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
+                                if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+                                    || written >= expected_total
+                                {
+                                    last_emit = Instant::now();
+                                    let _ = app_handle.emit(
+                                        "mtproto-download-progress",
+                                        NativeDownloadProgress {
+                                            transfer_id: tid.to_string(),
+                                            bytes_received: written,
+                                            total_bytes: expected_total,
+                                        },
+                                    );
+                                }
                             }
                         }
-                    }
-                    async move { res }
-                },
-            )
-            .await
-        }
-    } else {
-        Ok(())
-    };
+                        async move { write_res }
+                    },
+                )
+                .await
+            }
+        } else {
+            Ok(())
+        };
 
-    if let Err(err) = res.and_then(|_| {
-        writer
+        if let Err(err) = attempt_res {
+            drop(writer);
+            let is_stale_ref = err.contains("FILE_REFERENCE_EXPIRED")
+                || err.contains("FILE_REFERENCE_EMPTY");
+            if attempt == 0 && is_stale_ref {
+                if let Ok(fresh) =
+                    resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await
+                {
+                    segments = fresh;
+                    continue;
+                }
+            }
+            res = Err(err);
+            break;
+        }
+        res = writer
             .flush()
-            .map_err(|e| format!("Disk flush failed: {e}"))
-    }) {
-        drop(writer);
+            .map_err(|e| format!("Disk flush failed: {e}"));
+        break;
+    }
+
+    if let Err(err) = res {
         let _ = fs::remove_file(&part_path);
         return Err(err);
     }
 
-    drop(writer);
-    fs::rename(&part_path, &final_path).map_err(|e| {
-        let _ = fs::remove_file(&part_path);
-        format!("Failed to finalize downloaded file: {e}")
-    })?;
+    if let Err(rename_err) = fs::rename(&part_path, &final_path) {
+        #[cfg(windows)]
+        {
+            let _ = fs::remove_file(&final_path);
+            if fs::rename(&part_path, &final_path).is_err() {
+                if let Err(copy_err) = fs::copy(&part_path, &final_path) {
+                    let _ = fs::remove_file(&part_path);
+                    return Err(format!("Failed to finalize downloaded file: {copy_err}"));
+                }
+                let _ = fs::remove_file(&part_path);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = fs::remove_file(&part_path);
+            return Err(format!("Failed to finalize downloaded file: {rename_err}"));
+        }
+    }
     Ok(written)
 }
 
@@ -931,6 +963,7 @@ pub async fn download_to_path_tracked(
 }
 
 /// Downloads a Telegram file directly to disk via a `.part` sibling + atomic rename.
+#[allow(dead_code)]
 pub async fn download_to_path(
     runtime: &MtprotoRuntime,
     spec: &NativeFileSpec,

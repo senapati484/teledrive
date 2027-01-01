@@ -1088,6 +1088,16 @@ export default function AuthPage() {
               pollTimer = window.setTimeout(() => void pollQr(), 2000);
             } catch (err: any) {
               if (stopped || !isSubscribed) return;
+              const msg = String(err?.message ?? err ?? "");
+              const isTransientQrErr =
+                /time\s*out|timed\s*out|network|disconnect|socket|flood_wait|unreachable|reset|dns|tls|proxy/i.test(
+                  msg
+                );
+              if (isTransientQrErr) {
+                logger.warn("Transient native QR poll error; retrying:", msg);
+                pollTimer = window.setTimeout(() => void pollQr(), 3000);
+                return;
+              }
               logger.error("Native QR Login error:", err);
               showError(err);
               setQrLoading(false);

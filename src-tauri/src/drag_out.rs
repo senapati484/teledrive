@@ -136,7 +136,7 @@ pub async fn start_native_file_drag(
     #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = (app, window, paths);
-        return Err("Native drag-out is only supported on desktop.".to_string());
+        Err("Native drag-out is only supported on desktop.".to_string())
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

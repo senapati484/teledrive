@@ -71,6 +71,7 @@ import {
   type DateRangeFilter,
   type SizeRangeFilter,
 } from "@/lib/search/searchEngine";
+import { queryNativeSearchIndex } from "@/lib/search/nativeSearch";
 import { getFileCategory } from "@/lib/files/fileUtils";
 import { computeFolderItemCounts, getFullFolderPath, isGalleryVideo } from "@/lib/files/storageBreakdown";
 import { isEditableFile } from "@/lib/files/editableTypes";
@@ -792,6 +793,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
   const [mobileContextFile, setMobileContextFile] = useState<TeleFile | null>(null);
   const [dateRangeFilter, setDateRangeFilter] = useState<DateRangeFilter>("all");
   const [sizeRangeFilter, setSizeRangeFilter] = useState<SizeRangeFilter>("all");
+  const [nativeSearchResults, setNativeSearchResults] = useState<TeleFile[] | null>(null);
 
   const {
     dragOverId,
@@ -1105,15 +1107,36 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
     }
   }, [mode, folderEntriesIndex, folderPath, dedupedActiveFiles, files]);
 
+  useEffect(() => {
+    if (mode !== "search" || !searchQuery.trim()) {
+      setNativeSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    setNativeSearchResults(null);
+    void queryNativeSearchIndex(dedupedActiveFiles, searchQuery, {
+      filters: { dateRange: dateRangeFilter, sizeRange: sizeRangeFilter },
+      limit: 500,
+    }).then((res) => {
+      if (!cancelled) setNativeSearchResults(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, dedupedActiveFiles, searchQuery, dateRangeFilter, sizeRangeFilter]);
+
   // Full filtered + sorted display list — optimized for folder navigation
   const { displayFiles, folders, regularFiles } = useMemo(() => {
     let filtered: TeleFile[];
 
     if (mode === "search") {
-      filtered = fuzzySearch(dedupedActiveFiles, searchQuery, {
-        dateRange: dateRangeFilter,
-        sizeRange: sizeRangeFilter,
-      });
+      filtered =
+        nativeSearchResults !== null
+          ? nativeSearchResults
+          : fuzzySearch(dedupedActiveFiles, searchQuery, {
+              dateRange: dateRangeFilter,
+              sizeRange: sizeRangeFilter,
+            });
     } else {
       // Always copy before sorting so we never mutate the bucket arrays
       // inside folderEntriesIndex (which are themselves memoized; mutating
@@ -1160,7 +1183,7 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       folders: nextFolders,
       regularFiles: nextRegularFiles,
     };
-  }, [dedupedActiveFiles, activeSortBy, filterType, dateRangeFilter, sizeRangeFilter, indexedFiles, mode, searchQuery]);
+  }, [dedupedActiveFiles, activeSortBy, filterType, dateRangeFilter, sizeRangeFilter, indexedFiles, mode, searchQuery, nativeSearchResults]);
 
   // Keep total display count ref fresh for the bounded scroll handler
   const totalDisplayCount =

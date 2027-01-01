@@ -40,15 +40,16 @@ export default function SearchBar({ autoFocus, onBlur }: { autoFocus?: boolean; 
 
   // Use Rust native trigram index on Tauri when available; keep JS fallback for web.
   useEffect(() => {
-    if (!inTauri || !deferredQuery.trim()) {
+    const trimmed = deferredQuery.trim();
+    if (!inTauri || !trimmed) {
       setNativeResults(null);
       return;
     }
     let cancelled = false;
+    setNativeResults(null);
     void queryNativeSearchIndex(searchableFiles, deferredQuery, { limit: 5 }).then((res) => {
-      if (!cancelled && res !== null) {
-        setNativeResults(res);
-      }
+      if (cancelled) return;
+      setNativeResults(res);
     });
     return () => {
       cancelled = true;

@@ -89,12 +89,16 @@ export function BackupProgressOverlay() {
   if (status === "idle") return null;
 
   const transfer = status === "uploading" ? rawTransfer : null;
-  const percent = transfer && transfer.total > 0
-    ? Math.min(100, Math.floor(100 * transfer.sent / transfer.total))
-    :
-    total > 0
-      ? Math.min(100, Math.round((uploaded / total) * 100))
+  const fileFraction =
+    transfer && transfer.total > 0
+      ? Math.min(1, Math.max(0, transfer.sent / transfer.total))
       : 0;
+  const percent =
+    total > 0
+      ? Math.min(100, Math.round(((uploaded + fileFraction) / total) * 100))
+      : transfer && transfer.total > 0
+        ? Math.min(100, Math.floor(fileFraction * 100))
+        : 0;
 
   const isActive = status === "walking" || status === "uploading";
 

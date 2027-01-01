@@ -244,6 +244,16 @@ export function LockScreen() {
 
   const handleForgotConfirm = async () => {
     setForgotDialogOpen(false);
+    const { hasActiveTransfersInFlight } = await import("@/lib/telegram/accounts");
+    if (hasActiveTransfersInFlight()) {
+      setErrorMessage(
+        t(
+          "security.lockScreen.transfersInFlight",
+          "Wait for active uploads, downloads, or backups to finish before resetting."
+        )
+      );
+      return;
+    }
     await resetAppLockOnLogout();
     const [{ logoutTelegram }, { useFileStore }, { invoke }] = await Promise.all([
       import("@/lib/telegram/logout"),

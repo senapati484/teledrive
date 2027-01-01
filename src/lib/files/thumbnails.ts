@@ -861,6 +861,28 @@ function toUint8Array(raw: unknown): Uint8Array | null {
  * 2. Batches Telegram `getMessages` (`<= 20` IDs/RPC) and downloads compact `doc.thumbs`/`photo.sizes`.
  * 3. Falls back safely (`<= 3 MiB` raster images, 2-worker limit) when legacy uploads lack `doc.thumbs`.
  */
+let inFlightChannelScan: Promise<void> | null = null;
+
+async function scanNativeChannelsOnce(
+  creds: NonNullable<ReturnType<typeof getActiveNativeCredentials>>
+): Promise<void> {
+  if (inFlightChannelScan) return inFlightChannelScan;
+  const run = (async () => {
+    for (const folder of [0, 1]) {
+      const channels = await listChannelsNative(creds, 200, folder).catch(() => []);
+      for (const info of channels) {
+        cacheNativeChannelRef(info);
+      }
+    }
+  })();
+  inFlightChannelScan = run;
+  try {
+    await run;
+  } finally {
+    if (inFlightChannelScan === run) inFlightChannelScan = null;
+  }
+}
+
 export function requestFileThumbnails(
   files: TeleFile[],
   onResolved: (fileId: string, url: string) => void
@@ -939,16 +961,8 @@ export function requestFileThumbnails(
             if (cancelled) break;
             let ref = getCachedNativeChannelRef(channelId);
             if (!ref) {
-              for (const folder of [0, 1]) {
-                const channels = await listChannelsNative(creds, 200, folder).catch(() => []);
-                for (const info of channels) {
-                  cacheNativeChannelRef(info);
-                  if (canonicalChannelId(info.channelId) === canonicalChannelId(channelId)) {
-                    ref = { channelId: info.channelId, accessHash: info.accessHash };
-                  }
-                }
-                if (ref) break;
-              }
+              await scanNativeChannelsOnce(creds);
+              ref = getCachedNativeChannelRef(channelId);
             }
             if (!ref) {
               for (const f of channelFiles) {
