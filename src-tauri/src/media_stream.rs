@@ -287,6 +287,16 @@ async fn write_simple_response(
     Ok(())
 }
 
+const STREAM_CORS_HEADERS: &str = "\
+Access-Control-Allow-Origin: *\r\n\
+Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+Access-Control-Allow-Headers: Range\r\n\
+Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length\r\n";
+
+fn is_preflight_method(method: &str) -> bool {
+    method == "OPTIONS"
+}
+
 async fn handle_connection(
     mut socket: TcpStream,
     registry: Arc<MediaStreamRegistry>,
@@ -298,6 +308,11 @@ async fn handle_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("");
+
+    if is_preflight_method(method) {
+        let extra = format!("{STREAM_CORS_HEADERS}Access-Control-Max-Age: 600\r\n");
+        return write_simple_response(&mut socket, "204 No Content", &extra, b"").await;
+    }
 
     if method != "GET" && method != "HEAD" {
         return write_simple_response(&mut socket, "405 Method Not Allowed", "", b"").await;
@@ -346,7 +361,7 @@ async fn handle_connection(
         }
         RangeParseResult::Partial { start, end } => ("206 Partial Content", start, end, true),
         RangeParseResult::Invalid => {
-            let extra = format!("Content-Range: bytes */{total}\r\n");
+            let extra = format!("{STREAM_CORS_HEADERS}Content-Range: bytes */{total}\r\n");
             return write_simple_response(
                 &mut socket,
                 "416 Range Not Satisfiable",
@@ -365,7 +380,7 @@ async fn handle_connection(
          Accept-Ranges: bytes\r\n\
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Access-Control-Allow-Origin: *\r\n\
+         {STREAM_CORS_HEADERS}\
          Connection: close\r\n",
         stream.mime
     );
@@ -931,5 +946,13 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn cors_headers_expose_range_metadata_for_pdf_streaming() {
+        assert!(is_preflight_method("OPTIONS"));
+        assert!(!is_preflight_method("GET"));
+        assert!(STREAM_CORS_HEADERS.contains("Access-Control-Allow-Headers: Range"));
+        assert!(STREAM_CORS_HEADERS.contains("Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length"));
     }
 }
