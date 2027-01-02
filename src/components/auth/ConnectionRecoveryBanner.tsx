@@ -109,8 +109,8 @@ export const ConnectionRecoveryBanner = React.memo(function ConnectionRecoveryBa
     resetCachedPremiumStatus();
     clearThumbnailMemoryCache();
     useEncryptionStore.getState().resetSessionOnLogout();
-    useFileStore.getState().resetForAccountSwitch();
     logout();
+    useFileStore.getState().resetForAccountSwitch();
     navigate("/auth");
   };
 

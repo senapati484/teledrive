@@ -218,6 +218,8 @@ async fn export_diagnostics(
     let os = std::env::consts::OS.to_string();
     let arch = std::env::consts::ARCH.to_string();
     let dest = normalize_local_file_path(&target_path)?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, &dest)?;
 
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{Read, Seek, SeekFrom};
@@ -590,6 +592,9 @@ async fn load_session(app: tauri::AppHandle) -> Result<serde_json::Value, String
 /// Clears the active session entry without erasing other saved accounts (removes all only if empty).
 #[tauri::command]
 async fn clear_session(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(ws) = app.try_state::<webdav::WebdavState>() {
+        ws.clear_native_catalog();
+    }
     let session_path = get_session_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(mgr) = app
@@ -2140,8 +2145,62 @@ fn put_local_stream_reader(
     }
 }
 
-#[tauri::command]
-async fn read_file_chunk(
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn ensure_mobile_allowed_path(app: &AppHandle, raw: &Path) -> Result<(), String> {
+    if raw
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+        || !raw.is_absolute()
+    {
+        return Err(format!(
+            "Refusing invalid mobile file path: {}",
+            raw.display()
+        ));
+    }
+    let allowed_dirs: Vec<PathBuf> = [
+        app.path().app_data_dir().ok(),
+        app.path().app_local_data_dir().ok(),
+        app.path().app_cache_dir().ok(),
+        #[cfg(target_os = "ios")]
+        Some(std::env::temp_dir()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let in_allowed_dir = allowed_dirs.iter().any(|dir| {
+        if !raw.starts_with(dir) {
+            return false;
+        }
+        let cdir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.clone());
+        if let Ok(canon) = std::fs::canonicalize(raw) {
+            return canon.starts_with(&cdir);
+        }
+        // For new write destinations, canonicalize the deepest existing ancestor to defeat symlink escapes.
+        let mut ancestor = raw.parent();
+        while let Some(a) = ancestor {
+            if let Ok(ca) = std::fs::canonicalize(a) {
+                return ca.starts_with(&cdir);
+            }
+            ancestor = a.parent();
+        }
+        true
+    });
+    if in_allowed_dir {
+        return Ok(());
+    }
+    #[cfg(target_os = "android")]
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        if is_allowed_android_storage_path(raw, &data_dir) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Mobile file access is restricted to TeleDrive app storage: {}",
+        raw.display()
+    ))
+}
+
+async fn read_file_chunk_inner(
     path: String,
     offset: u64,
     length: u64,
@@ -2215,14 +2274,29 @@ async fn read_file_chunk(
     .map_err(|e| format!("read_file_chunk join failed: {e}"))?
 }
 
+#[tauri::command]
+async fn read_file_chunk(
+    #[allow(unused)] app: AppHandle,
+    path: String,
+    offset: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, Path::new(&path))?;
+    read_file_chunk_inner(path, offset, length).await
+}
+
 /// Reads at most `max_bytes` (capped at 8 MiB) from the start of a local file,
 /// returning raw binary IPC bytes so oversized offline previews never load the
 /// entire file into WebView RAM.
 #[tauri::command]
 async fn read_file_prefix(
+    #[allow(unused)] app: AppHandle,
     path: String,
     max_bytes: u64,
 ) -> Result<tauri::ipc::Response, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, Path::new(&path))?;
     use std::io::Read;
     tauri::async_runtime::spawn_blocking(move || {
         const MAX_PREFIX: u64 = 8 * 1024 * 1024;
@@ -2293,7 +2367,9 @@ fn hash_file_sync(path: &Path) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn hash_file(path: String) -> Result<String, String> {
+async fn hash_file(#[allow(unused)] app: AppHandle, path: String) -> Result<String, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, Path::new(&path))?;
     tauri::async_runtime::spawn_blocking(move || hash_file_sync(Path::new(&path)))
         .await
         .map_err(|e| format!("hash_file join failed: {e}"))?
@@ -2303,7 +2379,13 @@ async fn hash_file(path: String) -> Result<String, String> {
 /// capability scope limits, and Windows WebView2 payload drops.
 /// Automatically creates parent directories if needed.
 #[tauri::command]
-async fn write_file_binary(path: String, data: Vec<u8>) -> Result<(), String> {
+async fn write_file_binary(
+    #[allow(unused)] app: AppHandle,
+    path: String,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, Path::new(&path))?;
     if data.len() > MAX_WRITE_CHUNK_BYTES * 4 {
         return Err(format!("Binary payload too large ({} bytes)", data.len()));
     }
@@ -2687,8 +2769,13 @@ fn parse_raw_write_chunk_headers(
 }
 
 #[tauri::command]
-async fn write_file_chunk_raw(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+async fn write_file_chunk_raw(
+    #[allow(unused)] app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
     let (path, append) = parse_raw_write_chunk_headers(request.headers())?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, Path::new(&path))?;
     let bytes: Vec<u8> = match request.body() {
         tauri::ipc::InvokeBody::Raw(raw) => {
             if raw.len() > MAX_WRITE_CHUNK_BYTES {
@@ -2748,6 +2835,8 @@ async fn write_file_chunk(
         return Err("content:// URIs are only supported on Android".to_string());
     }
 
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ensure_mobile_allowed_path(&app, &normalize_local_file_path(&path)?)?;
     tauri::async_runtime::spawn_blocking(move || {
         write_file_chunk_sync(&path, &bytes, append, done, discard, sync)
     })
@@ -3138,32 +3227,139 @@ async fn cleanup_preview_cache(
     .map_err(|e| format!("cleanup_preview_cache join error: {e}"))?
 }
 
+/// Removes all files from `preview_cache/` (including decrypted previews, staged
+/// uploads/downloads, and edit temporaries) plus any preserved WinFsp failed
+/// staging files on logout or account switch.
+#[tauri::command]
+async fn clear_preview_cache_all(app: AppHandle) -> Result<(), String> {
+    let root = preview_cache_root(&app)?;
+    let app_data = app.path().app_data_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                    if meta.file_type().is_file() || meta.file_type().is_symlink() {
+                        let _ = std::fs::remove_file(&path);
+                    } else if meta.file_type().is_dir() {
+                        let _ = std::fs::remove_dir_all(&path);
+                    }
+                }
+            }
+        }
+        if let Some(data_dir) = app_data {
+            webdav_mount::purge_failed_staging_dir(&data_dir.join("winfsp_staging"));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("clear_preview_cache_all join error: {e}"))?
+}
+
+fn is_blocked_viewer_extension(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "exe"
+            | "msi"
+            | "msp"
+            | "msix"
+            | "bat"
+            | "cmd"
+            | "com"
+            | "scr"
+            | "pif"
+            | "ps1"
+            | "psm1"
+            | "vbs"
+            | "vbe"
+            | "wsf"
+            | "wsh"
+            | "hta"
+            | "lnk"
+            | "url"
+            | "reg"
+            | "inf"
+            | "cpl"
+            | "gadget"
+            | "js"
+            | "jse"
+            | "mjs"
+            | "cjs"
+            | "app"
+            | "dmg"
+            | "pkg"
+            | "command"
+            | "tool"
+            | "workflow"
+            | "action"
+            | "scpt"
+            | "applescript"
+            | "terminal"
+            | "inetloc"
+            | "webloc"
+            | "fileloc"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "csh"
+            | "ksh"
+            | "run"
+            | "py"
+            | "rb"
+            | "pl"
+            | "jar"
+            | "jnlp"
+            | "desktop"
+            | "deb"
+            | "rpm"
+            | "apk"
+            | "ipa"
+            | "dll"
+            | "so"
+            | "dylib"
+            | "appimage"
+    )
+}
+
+fn is_path_in_app_storage(app: &tauri::AppHandle, canon: &Path) -> bool {
+    let allowed = [
+        app.path().app_data_dir().ok(),
+        app.path().app_local_data_dir().ok(),
+        app.path().app_cache_dir().ok(),
+    ];
+    allowed.into_iter().flatten().any(|dir| {
+        let cdir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        canon.starts_with(&cdir)
+    })
+}
+
 /// Opens any file with the host system's default viewer application.
 /// Uses tauri-plugin-opener on every platform so we never route a
 /// user/Telegram-controlled filename through a shell (`cmd /C start`), which
 /// is vulnerable to command injection on Windows.
 #[tauri::command]
 fn open_file_in_system_viewer(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let canon = std::fs::canonicalize(&path)
+        .map_err(|e| format!("File not found for system viewer: {e}"))?;
+    if !canon.is_file() {
+        return Err("System viewer requires a regular file on disk.".to_string());
+    }
+    if is_blocked_viewer_extension(&canon) {
+        return Err(
+            "Refusing to launch executable, script, or installer files directly from TeleDrive."
+                .to_string(),
+        );
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    {
-        let canon = std::fs::canonicalize(&path)
-            .map_err(|e| format!("File not found for system viewer: {e}"))?;
-        let allowed = [
-            app.path().app_data_dir().ok(),
-            app.path().app_local_data_dir().ok(),
-            app.path().app_cache_dir().ok(),
-        ];
-        let in_app_dir = allowed.into_iter().flatten().any(|dir| {
-            let cdir = std::fs::canonicalize(&dir).unwrap_or(dir);
-            canon.starts_with(&cdir)
-        });
-        if !in_app_dir {
-            return Err("Refusing to open file outside TeleDrive app storage.".to_string());
-        }
+    if !is_path_in_app_storage(&app, &canon) {
+        return Err("Refusing to open file outside TeleDrive app storage.".to_string());
     }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_path(&path, None::<&str>)
+        .open_path(canon.to_string_lossy().as_ref(), None::<&str>)
         .map_err(|e| format!("Failed to open file in system viewer: {e}"))
 }
 
@@ -3174,11 +3370,15 @@ fn open_file_in_system_viewer(app: tauri::AppHandle, path: String) -> Result<(),
 fn quick_look_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let _ = app;
         let canonical = std::fs::canonicalize(&path)
             .map_err(|e| format!("File not found on disk for Quick Look: {e}"))?;
         if !canonical.is_file() {
             return Err("Quick Look requires a regular file on disk.".into());
+        }
+        if !is_path_in_app_storage(&app, &canonical) {
+            return Err(
+                "Quick Look is restricted to staged TeleDrive cache and offline files.".into(),
+            );
         }
         let mut child = std::process::Command::new("/usr/bin/qlmanage")
             .arg("-p")
@@ -3482,6 +3682,7 @@ pub fn run() {
             get_preview_cache_path,
             check_preview_cache,
             cleanup_preview_cache,
+            clear_preview_cache_all,
             drag_out::stage_file_for_drag,
             drag_out::start_native_file_drag,
             ios_lazy_picker::ios_pick_photos_lazy,
@@ -3942,7 +4143,7 @@ mod tests {
             let path_str = p.to_string_lossy().into_owned();
 
             // Reading 0 bytes at offset 0 succeeds on every size including 0.
-            let zero_res = tauri::async_runtime::block_on(read_file_chunk(path_str.clone(), 0, 0))
+            let zero_res = tauri::async_runtime::block_on(read_file_chunk_inner(path_str.clone(), 0, 0))
                 .expect("zero read");
             match zero_res.body().expect("zero body") {
                 tauri::ipc::InvokeResponseBody::Raw(b) => assert!(b.is_empty()),
@@ -3950,7 +4151,7 @@ mod tests {
             }
 
             // Reading past EOF fails cleanly instead of panicking or truncating silently.
-            let oob = tauri::async_runtime::block_on(read_file_chunk(
+            let oob = tauri::async_runtime::block_on(read_file_chunk_inner(
                 path_str.clone(),
                 0,
                 (len as u64) + 1,
@@ -3959,7 +4160,7 @@ mod tests {
 
             if len > 0 {
                 let first_len = (chunk_sz.min(len)) as u64;
-                let res = tauri::async_runtime::block_on(read_file_chunk(
+                let res = tauri::async_runtime::block_on(read_file_chunk_inner(
                     path_str.clone(),
                     0,
                     first_len,
@@ -3972,7 +4173,7 @@ mod tests {
                     _ => panic!("expected raw body"),
                 }
                 if len > chunk_sz {
-                    let tail = tauri::async_runtime::block_on(read_file_chunk(
+                    let tail = tauri::async_runtime::block_on(read_file_chunk_inner(
                         path_str,
                         chunk_sz as u64,
                         (len - chunk_sz) as u64,

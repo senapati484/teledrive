@@ -435,6 +435,13 @@ export async function switchToAccount(
   await import("../cache/settings")
     .then((m) => m.clearDiskCache())
     .catch(() => {});
+  await import("../runtime/bridge")
+    .then(async ({ isTauriRuntime }) => {
+      if (!isTauriRuntime()) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("clear_preview_cache_all");
+    })
+    .catch(() => {});
 
   const isStrippedBuild =
     typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" && __TAURI_GRAMJS_STRIPPED__;

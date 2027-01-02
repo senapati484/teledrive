@@ -157,7 +157,8 @@ export async function cloneTelegramFileMessages(
       nativeChannel,
       segs.map((s) => Number(s.messageId)),
       destinationFolder,
-      fileName
+      fileName,
+      Boolean(existing.enc?.v === 1)
     );
     const primary = cloned[0];
     if (!primary) {

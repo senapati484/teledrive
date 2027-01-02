@@ -641,7 +641,8 @@ export async function cloneMessagesNative(
   channel: NativeChannelRef,
   sourceMessageIds: number[],
   folderPath: string,
-  fileName: string
+  fileName: string,
+  encrypted = false
 ): Promise<NativeClonedSegment[]> {
   return invoke<NativeClonedSegment[]>("mtproto_clone_messages", {
     apiId: creds.apiId,
@@ -651,6 +652,7 @@ export async function cloneMessagesNative(
     sourceMessageIds,
     folderPath,
     fileName,
+    encrypted,
   });
 }
 

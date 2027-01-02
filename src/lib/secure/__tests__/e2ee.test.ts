@@ -336,5 +336,91 @@ describe("multi-device account vault sync & isolation", () => {
     expect(other.vaultMetadata).toBeNull();
     expect(useEncryptionStore.getState().configured).toBe(false);
   });
+
+  it("preserves retired legacy auto keys after upgrading to passphrase and isolates concurrent unlock prompts", async () => {
+    const channelId = "-100LEGACYAUTO";
+    const autoKey = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      true,
+      ["encrypt", "decrypt"]
+    );
+    const autoKeyRaw = new Uint8Array(await crypto.subtle.exportKey("raw", autoKey));
+    const autoKeyB64 = btoa(String.fromCharCode(...autoKeyRaw));
+    const iv = new Uint8Array(12);
+    iv.fill(7);
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        autoKey,
+        new TextEncoder().encode("TELEDRIVE_E2EE_V1_OK")
+      )
+    );
+    const autoSalt = "AAAAAAAAAAAAAAAAAAAAAA==";
+    const autoMeta = {
+      v: 1 as const,
+      vaultId: "legacy-auto-vault",
+      saltB64: autoSalt,
+      canaryIvB64: btoa(String.fromCharCode(...iv)),
+      canaryCtB64: btoa(String.fromCharCode(...ct)),
+      mode: "auto" as const,
+      accountKeyB64: autoKeyB64,
+      encryptNewUploads: false,
+      updatedAt: 1000,
+    };
+
+    await useEncryptionStore.getState().syncFromRemoteMetadata(channelId, autoMeta);
+    expect(useEncryptionStore.getState().keysBySalt[autoSalt]).toBeDefined();
+
+    // Upgrade legacy auto vault -> passphrase vault (C-2)
+    await useEncryptionStore.getState().setupPassphrase("new-strong-pass-456", {
+      encryptNewUploads: true,
+      rememberKey: false,
+    });
+    const newCfg = useEncryptionStore.getState().config!;
+    expect(newCfg.mode).toBe("passphrase");
+
+    // Simulate full restart receiving passphrase-only remote metadata (no accountKeyB64)
+    useEncryptionStore.getState().resetSessionOnLogout();
+    await useEncryptionStore.getState().syncFromRemoteMetadata(channelId, {
+      v: 1,
+      vaultId: newCfg.vaultId!,
+      saltB64: newCfg.saltB64,
+      canaryIvB64: newCfg.canaryIvB64,
+      canaryCtB64: newCfg.canaryCtB64,
+      mode: "passphrase",
+      encryptNewUploads: false,
+      updatedAt: newCfg.updatedAt!,
+    });
+    // Retired auto key MUST still be available after restart!
+    expect(useEncryptionStore.getState().keysBySalt[autoSalt]).toBeDefined();
+
+    // H-12: concurrent requestUnlock calls must NOT overwrite pendingUnlockSalt,
+    // and explicit targetSalt=null must verify against the active vault canary.
+    const saltA = btoa("saltA-0123456789");
+    const saltB = btoa("saltB-0123456789");
+    const pA = requireEncryptionKey(saltA);
+    await Promise.resolve();
+    const pB = requireEncryptionKey(saltB);
+    await Promise.resolve();
+    expect(useEncryptionStore.getState().pendingUnlockSalt).toBe(saltA);
+
+    const hijackedAttempt = await useEncryptionStore
+      .getState()
+      .unlockWithPassphrase("wrong-vault-pass", false, null);
+    expect(hijackedAttempt).toBe(false);
+    expect(useEncryptionStore.getState().keysBySalt[saltA]).toBeUndefined();
+
+    // Unlocking saltA advances the queue to saltB
+    const okA = await useEncryptionStore
+      .getState()
+      .unlockWithPassphrase("pass-for-A", false, saltA);
+    expect(okA).toBe(true);
+    await expect(pA).resolves.toBeDefined();
+    expect(useEncryptionStore.getState().pendingUnlockSalt).toBe(saltB);
+
+    useEncryptionStore.getState().cancelUnlockPrompt();
+    await expect(pB).rejects.toThrow(EncryptionError);
+    expect(useEncryptionStore.getState().unlockPromptOpen).toBe(false);
+  });
 });
 

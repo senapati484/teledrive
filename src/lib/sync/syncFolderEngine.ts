@@ -286,6 +286,12 @@ async function executeSyncPass(): Promise<void> {
               throw new Error("Native Rust session unavailable for sync upload.");
             }
             const nativeChannel = await resolveNativeChannelRef(creds, channelId);
+            const e2eeSaltB64 = shouldEncrypt ? (encState.config?.saltB64 ?? null) : null;
+            if (shouldEncrypt && (!encState.masterKey || !e2eeSaltB64)) {
+              throw new Error(
+                "Encryption key or master salt unavailable for sync upload."
+              );
+            }
             let e2eeKeyB64: string | undefined;
             if (shouldEncrypt && encState.masterKey) {
               e2eeKeyB64 = await exportEncryptionKeyB64(encState.masterKey);
@@ -320,11 +326,14 @@ async function executeSyncPass(): Promise<void> {
                     size: s.size,
                   }))
                 : undefined;
+            if (nativeRes.encrypted && !e2eeSaltB64) {
+              throw new Error("Encrypted sync upload completed without a master salt.");
+            }
             enc =
-              nativeRes.encrypted && (encState.config?.saltB64 ?? nativeRes.fileSaltB64)
+              nativeRes.encrypted && e2eeSaltB64
                 ? {
                     v: 1,
-                    s: (encState.config?.saltB64 ?? nativeRes.fileSaltB64)!,
+                    s: e2eeSaltB64,
                     plainSize: nativeRes.plainSize,
                   }
                 : undefined;

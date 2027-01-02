@@ -1825,6 +1825,11 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
         const creds = getActiveNativeCredentials();
         if (!creds) throw new Error("Native Rust session unavailable.");
         const nativeChannel = await resolveNativeChannelRef(creds, currentFile.channelId);
+        if (encryptionKey && !encryptionSaltB64) {
+          throw new Error(
+            "Encryption master salt unavailable; refusing to save edited ciphertext."
+          );
+        }
         let e2eeKeyB64: string | undefined;
         if (encryptionKey) {
           if (typeof crypto === "undefined" || !crypto.subtle) {
@@ -1870,11 +1875,14 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
                   size: s.size,
                 }))
               : undefined;
+          if (nativeRes.encrypted && !encryptionSaltB64) {
+            throw new Error("Encrypted upload completed without a master salt.");
+          }
           newEnc =
-            nativeRes.encrypted && (encryptionSaltB64 ?? nativeRes.fileSaltB64)
+            nativeRes.encrypted && encryptionSaltB64
               ? {
                   v: 1,
-                  s: (encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
+                  s: encryptionSaltB64,
                   plainSize: nativeRes.plainSize,
                 }
               : undefined;

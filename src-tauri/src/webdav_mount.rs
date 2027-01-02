@@ -64,6 +64,14 @@ impl WriteStaging {
     fn ensure_file(&mut self) -> std::io::Result<&mut std::fs::File> {
         if self.file.is_none() {
             static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
+            if let Ok(meta) = std::fs::symlink_metadata(&self.staging_dir) {
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "Refusing to use symlinked or non-directory WinFsp staging path",
+                    ));
+                }
+            }
             std::fs::create_dir_all(&self.staging_dir)?;
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -250,6 +258,28 @@ pub fn cleanup_stale_staging_dir(staging_dir: &Path) {
                 continue;
             }
             let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Removes preserved `mount-failed-*` plaintext staging files and `.keep` markers on logout/account switch.
+pub fn purge_failed_staging_dir(staging_dir: &Path) {
+    if let Ok(meta) = std::fs::symlink_metadata(staging_dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return;
+        }
+    }
+    let Ok(entries) = std::fs::read_dir(staging_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with("mount-failed-") || name_str.ends_with(".keep") {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
@@ -725,12 +755,13 @@ mod win_impl {
     use windows::Win32::Security::PSECURITY_DESCRIPTOR;
     use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
     use windows::Win32::System::LibraryLoader::{
-        GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+        LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
     use windows::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
     };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use winfsp::constants::FspCleanupFlags;
     use winfsp::filesystem::{
         DirBuffer, DirInfo, DirMarker, FileInfo, FileSecurity, FileSystemContext,
@@ -739,13 +770,58 @@ mod win_impl {
     use winfsp::host::{FileSystemHost, FineGuard};
     use winfsp::{FspError, U16CStr};
 
-    const ROOT_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;WD)";
+    // Fallback grants only SYSTEM and Administrators — never Everyone (WD).
+    const FALLBACK_ROOT_SDDL: &str = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
+
+    fn current_user_sid_string() -> Option<String> {
+        use windows::core::PWSTR;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+
+        unsafe {
+            let mut token = windows::Win32::Foundation::HANDLE::default();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+                return None;
+            }
+            let mut needed = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+            if needed == 0 {
+                let _ = CloseHandle(token);
+                return None;
+            }
+            let mut buf = vec![0u8; needed as usize];
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buf.as_mut_ptr() as *mut _),
+                needed,
+                &mut needed,
+            )
+            .is_ok();
+            let _ = CloseHandle(token);
+            if !ok {
+                return None;
+            }
+            let token_user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut sid_pwstr = PWSTR::null();
+            if ConvertSidToStringSidW(token_user.User.Sid, &mut sid_pwstr).is_err()
+                || sid_pwstr.is_null()
+            {
+                return None;
+            }
+            let sid = sid_pwstr.to_string().ok();
+            let _ = LocalFree(Some(HLOCAL(sid_pwstr.0 as *mut _)));
+            sid.filter(|s| s.starts_with("S-1-"))
+        }
+    }
 
     pub fn make_root_security() -> Vec<u8> {
-        let wide: Vec<u16> = ROOT_SDDL
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
+        let sddl = match current_user_sid_string() {
+            Some(sid) => format!("O:{sid}G:{sid}D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{sid})"),
+            None => FALLBACK_ROOT_SDDL.to_string(),
+        };
+        let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         let mut size = 0u32;
         unsafe {
@@ -813,16 +889,9 @@ mod win_impl {
             if GetModuleHandleW(PCWSTR(wide_name.as_ptr())).is_ok() {
                 return true;
             }
-            // Probe default DLL search directories and release the temporary refcount.
-            if let Ok(module) =
-                LoadLibraryExW(PCWSTR(wide_name.as_ptr()), None, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
-            {
-                let _ = FreeLibrary(module);
-                return true;
-            }
         }
-        // Probe the full path from the registry using per-call search flags only;
-        // avoid mutating process-global DLL directories (SetDefaultDllDirectories).
+        // Only load WinFsp from its verified HKLM InstallDir (never from the
+        // writable application directory via LOAD_LIBRARY_SEARCH_DEFAULT_DIRS).
         if let Some(dll_path) = find_winfsp_dll() {
             let wide_dll: Vec<u16> = dll_path
                 .as_os_str()
@@ -844,34 +913,24 @@ mod win_impl {
     }
 
     pub fn init_winfsp() -> Result<(), String> {
-        // Acquire an owned module reference before winfsp_init() so a concurrent
-        // check_winfsp_installed() probe cannot unload the DLL between a
-        // GetModuleHandleW check and WinFsp's own LoadLibraryW call.
-        let dll_name = crate::webdav_mount::winfsp_dll_name_for_arch(std::env::consts::ARCH);
-        let wide_name: Vec<u16> = dll_name.encode_utf16().chain(std::iter::once(0)).collect();
-        let preload_guard = unsafe {
-            LoadLibraryExW(
-                PCWSTR(wide_name.as_ptr()),
-                None,
-                LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-            )
-            .ok()
-            .or_else(|| {
-                find_winfsp_dll().and_then(|dll_path| {
-                    let wide_dll: Vec<u16> = dll_path
-                        .as_os_str()
-                        .encode_wide()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    LoadLibraryExW(
-                        PCWSTR(wide_dll.as_ptr()),
-                        None,
-                        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
-                    )
-                    .ok()
-                })
-            })
-        };
+        // Acquire an owned module reference strictly from HKLM InstallDir before
+        // winfsp_init() so a concurrent check_winfsp_installed() probe cannot
+        // unload the DLL and the writable app directory is never searched.
+        let preload_guard = find_winfsp_dll().and_then(|dll_path| {
+            let wide_dll: Vec<u16> = dll_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe {
+                LoadLibraryExW(
+                    PCWSTR(wide_dll.as_ptr()),
+                    None,
+                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+                .ok()
+            }
+        });
         let Some(module) = preload_guard else {
             return Err("WinFsp is not installed. Please install WinFsp from https://winfsp.dev/ to mount TeleDrive as a Windows drive.".to_string());
         };
@@ -970,10 +1029,17 @@ mod win_impl {
     }
 
     impl TeleDriveFs {
-        pub fn new(port: u16, username: &str, password: &str) -> Self {
+        pub fn new(
+            port: u16,
+            username: &str,
+            password: &str,
+            staging_base_dir: Option<PathBuf>,
+        ) -> Self {
             let creds = format!("{username}:{password}");
             let auth_header = format!("Basic {}", encode_base64(creds.as_bytes()));
-            let staging_dir = std::env::temp_dir().join("teledrive-winfsp-staging");
+            let staging_dir = staging_base_dir
+                .map(|d| d.join("winfsp_staging"))
+                .unwrap_or_else(|| std::env::temp_dir().join("teledrive-winfsp-staging"));
             cleanup_stale_staging_dir(&staging_dir);
             Self {
                 conn: Arc::new(Mutex::new((port, auth_header))),
@@ -1835,7 +1901,8 @@ pub async fn start_webdav_mount(
 
         let target_mount = normalize_mount_point(&target_mount);
 
-        let fs = TeleDriveFs::new(port, &username, &password);
+        let staging_base = app.path().app_data_dir().ok();
+        let fs = TeleDriveFs::new(port, &username, &password, staging_base);
         let conn = fs.conn.clone();
 
         let mut params = VolumeParams::default();

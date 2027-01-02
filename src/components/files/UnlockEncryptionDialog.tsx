@@ -22,6 +22,7 @@ export function UnlockEncryptionDialog() {
   const { t } = useTranslation("settings");
   const open = useEncryptionStore((s) => s.unlockPromptOpen);
   const rememberDefault = useEncryptionStore((s) => s.rememberKey);
+  const pendingUnlockSalt = useEncryptionStore((s) => s.pendingUnlockSalt);
   const unlockWithPassphrase = useEncryptionStore((s) => s.unlockWithPassphrase);
   const cancelUnlockPrompt = useEncryptionStore((s) => s.cancelUnlockPrompt);
 
@@ -45,7 +46,7 @@ export function UnlockEncryptionDialog() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const ok = await unlockWithPassphrase(passphrase, remember);
+      const ok = await unlockWithPassphrase(passphrase, remember, pendingUnlockSalt);
       if (!ok) {
         setErrorMsg(
           t("encryption.errors.wrongPassphrase", "Incorrect passphrase. Please try again.")

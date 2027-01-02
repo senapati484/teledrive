@@ -819,6 +819,12 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           throw new DOMException("Backup aborted", "AbortError");
         }
         try {
+          const e2eeSaltB64 = shouldEncrypt ? (encState.config?.saltB64 ?? null) : null;
+          if (shouldEncrypt && (!encState.masterKey || !e2eeSaltB64)) {
+            throw new Error(
+              "Encryption key or master salt is unavailable; refusing to upload unverified ciphertext."
+            );
+          }
           const e2eeKeyB64 =
             shouldEncrypt && encState.masterKey
               ? await exportEncryptionKeyB64(encState.masterKey)
@@ -856,6 +862,9 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           });
           const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
           const firstSeg = orderedSegs[0];
+          if (nativeRes.encrypted && !e2eeSaltB64) {
+            throw new Error("Encrypted upload completed without a master salt.");
+          }
           upload = {
             message: { id: firstSeg?.messageId ?? 0 },
             hash: nativeRes.plainSha256Hex,
@@ -867,11 +876,11 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
                   })),
                 }
               : {}),
-            ...(nativeRes.encrypted && (encState.config?.saltB64 ?? nativeRes.fileSaltB64)
+            ...(nativeRes.encrypted && e2eeSaltB64
               ? {
                   enc: {
                     v: 1 as const,
-                    s: (encState.config?.saltB64 ?? nativeRes.fileSaltB64)!,
+                    s: e2eeSaltB64,
                     plainSize: nativeRes.plainSize,
                   },
                 }
@@ -940,6 +949,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         uploadedAt: new Date().toISOString(),
         ...(contentHash ? { hash: contentHash } : {}),
         ...(segments ? { segments } : {}),
+        ...(uploadedEnc ? { enc: uploadedEnc } : {}),
         ...(previousMessageIds.length > 0 ? { previousMessageIds } : {}),
         ...(versions.length > 0 ? { versions } : {}),
       };
@@ -1451,6 +1461,7 @@ export function retireVersions(
       uploadedAt: prior.uploadedAt,
       ...(prior.hash ? { hash: prior.hash } : {}),
       ...(prior.segments ? { segments: prior.segments } : {}),
+      ...(prior.enc ? { enc: prior.enc } : {}),
     },
     ...(prior.versions ?? []),
   ].filter(

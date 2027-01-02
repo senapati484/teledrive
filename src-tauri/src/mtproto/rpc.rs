@@ -500,6 +500,7 @@ pub async fn clone_messages(
     source_message_ids: &[i32],
     folder_path: &str,
     file_name: &str,
+    encrypted: bool,
 ) -> Result<Vec<NativeClonedSegment>, String> {
     if source_message_ids.is_empty() {
         return Err("Source file has no live Telegram messages to clone.".to_string());
@@ -558,16 +559,21 @@ pub async fn clone_messages(
         let (input_doc, size) = docs_by_id
             .remove(&src_id)
             .ok_or_else(|| "Source document missing on Telegram; falling back to upload.".to_string())?;
-        let fallback_caption = format!(
-            "teledrive_file:{}",
-            serde_json::json!({ "folder": folder_path })
-        );
+        let fallback_caption = if encrypted {
+            String::new()
+        } else {
+            format!(
+                "teledrive_file:{}",
+                serde_json::json!({ "folder": folder_path })
+            )
+        };
         let caption = crate::mtproto::upload::build_segment_caption(
             &fallback_caption,
-            folder_path,
-            file_name,
+            if encrypted { "/" } else { folder_path },
+            if encrypted { "blob.bin" } else { file_name },
             idx as u32,
             total_segs,
+            encrypted,
         );
         let random_id = random_i64()?;
         let updates = invoke_rpc(

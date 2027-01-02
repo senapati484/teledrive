@@ -233,15 +233,28 @@ pub(crate) fn build_segment_caption(
     file_name: &str,
     seg_index: u32,
     total_segments: u32,
+    encrypted: bool,
 ) -> String {
     if total_segments <= 1 {
-        return fallback_caption.to_string();
+        return if encrypted {
+            String::new()
+        } else {
+            fallback_caption.to_string()
+        };
     }
     let prefix = if seg_index == 0 {
         "teledrive_file:"
     } else {
         "teledrive_file_part:"
     };
+    if encrypted {
+        let payload = serde_json::json!({
+            "folder": "/",
+            "seg": seg_index,
+            "totalSegs": total_segments,
+        });
+        return format!("{prefix}{payload}");
+    }
     let normalized = {
         let trimmed = folder_path.trim().replace('\\', "/");
         if trimmed.is_empty() || trimmed == "/" {
@@ -283,6 +296,40 @@ pub(crate) fn build_segment_caption(
             Some(pos) => candidate[..pos].to_string(),
         };
     }
+}
+
+fn read_next_upload_chunk(
+    f: &mut impl Read,
+    read_buf: &mut Vec<u8>,
+    hasher: &mut Sha256,
+    enc_opt: &mut Option<Tde1StreamEncryptor>,
+    local_part_buf: &mut Vec<u8>,
+    want: usize,
+) -> Result<usize, String> {
+    if read_buf.len() < want {
+        read_buf.resize(UPLOAD_CHUNK_SIZE.max(want), 0);
+    }
+    let mut filled = 0usize;
+    while filled < want {
+        let n = f
+            .read(&mut read_buf[filled..want])
+            .map_err(|e| format!("Read failed: {e}"))?;
+        if n == 0 {
+            return Err("Unexpected EOF while reading upload file.".to_string());
+        }
+        filled += n;
+    }
+    hasher.update(&read_buf[..filled]);
+    if let Some(enc) = enc_opt.as_mut() {
+        enc.encrypt_block_into(&read_buf[..filled], local_part_buf)?;
+    } else if local_part_buf.is_empty() && filled == read_buf.len() {
+        // Zero-copy transfer to the outgoing part buffer while keeping `read_buf`
+        // sized at `UPLOAD_CHUNK_SIZE` for subsequent chunk reads.
+        *local_part_buf = std::mem::replace(read_buf, vec![0u8; UPLOAD_CHUNK_SIZE]);
+    } else {
+        local_part_buf.extend_from_slice(&read_buf[..filled]);
+    }
+    Ok(filled)
 }
 
 fn decode_salt_b64(raw: &str) -> Option<[u8; 16]> {
@@ -631,6 +678,8 @@ pub async fn upload_file_native(
         .map_err(|e| format!("Failed to resolve app data dir for checkpoints: {e}"))?
         .join(CHECKPOINTS_FILE_NAME);
     let cp_store = CheckpointStore::new(cp_path);
+    let can_resume = req.checkpoint_key.as_deref().is_some_and(|s| !s.is_empty())
+        || req.source_key.as_deref().is_some_and(|s| !s.is_empty());
     let cp_key = req
         .checkpoint_key
         .as_deref()
@@ -645,10 +694,15 @@ pub async fn upload_file_native(
                 req.source_key.as_deref(),
             )
         });
-    let existing_cp = cp_store.load(&cp_key, now_unix_ms()).filter(|cp| {
-        cp.encrypted == encrypted
-            && cp.max_plain_segment_bytes.unwrap_or(max_plain_seg) == max_plain_seg
-    });
+    let existing_cp = if can_resume {
+        cp_store.load(&cp_key, now_unix_ms()).filter(|cp| {
+            cp.encrypted == encrypted
+                && cp.max_plain_segment_bytes.unwrap_or(max_plain_seg) == max_plain_seg
+                && (!encrypted || cp.block_size == Some(E2EE_DEFAULT_BLOCK_SIZE))
+        })
+    } else {
+        None
+    };
 
     let segments = plan_file_segments(plain_size, max_plain_seg);
     let total_segments = segments.len() as u32;
@@ -973,7 +1027,8 @@ pub async fn upload_file_native(
                 && (prefix - last_persisted_prefix >= CHECKPOINT_SAVE_EVERY_PARTS
                     || last_cp_save.elapsed() >= CHECKPOINT_SAVE_INTERVAL
                     || prefix >= total_parts);
-            if should_save_cp
+            if can_resume
+                && should_save_cp
                 && (prefix >= total_parts
                     || last_cp_task.as_ref().is_none_or(|t| t.inner().is_finished()))
             {
@@ -987,6 +1042,11 @@ pub async fn upload_file_native(
                     total_parts,
                     completed_parts: prefix,
                     file_salt_b64: file_salt_b64.clone(),
+                    block_size: if encrypted {
+                        Some(E2EE_DEFAULT_BLOCK_SIZE)
+                    } else {
+                        None
+                    },
                     completed_segments: completed_segments.clone(),
                     max_plain_segment_bytes: Some(max_plain_seg),
                     encrypted,
@@ -1024,24 +1084,14 @@ pub async fn upload_file_native(
                 let mut local_part_buf = std::mem::take(&mut part_buf);
                 let (ret_f, ret_read, ret_hasher, ret_enc, ret_part_buf, filled) =
                     tauri::async_runtime::spawn_blocking(move || {
-                        let mut filled = 0usize;
-                        while filled < want {
-                            let n = f
-                                .read(&mut read_buf[filled..want])
-                                .map_err(|e| format!("Read failed: {e}"))?;
-                            if n == 0 {
-                                return Err("Unexpected EOF while reading upload file.".to_string());
-                            }
-                            filled += n;
-                        }
-                        hasher.update(&read_buf[..filled]);
-                        if let Some(enc) = enc_opt.as_mut() {
-                            enc.encrypt_block_into(&read_buf[..filled], &mut local_part_buf)?;
-                        } else if local_part_buf.is_empty() && filled == read_buf.len() {
-                            std::mem::swap(&mut local_part_buf, &mut read_buf);
-                        } else {
-                            local_part_buf.extend_from_slice(&read_buf[..filled]);
-                        }
+                        let filled = read_next_upload_chunk(
+                            &mut f,
+                            &mut read_buf,
+                            &mut hasher,
+                            &mut enc_opt,
+                            &mut local_part_buf,
+                            want,
+                        )?;
                         Ok::<_, String>((f, read_buf, hasher, enc_opt, local_part_buf, filled))
                     })
                     .await
@@ -1117,22 +1167,20 @@ pub async fn upload_file_native(
             return Err("Upload cancelled.".to_string());
         }
 
-        let seg_file_name = build_segment_file_name(&req.file_name, seg.index, total_segments);
-        let seg_caption = if encrypted {
-            if total_segments <= 1 {
-                String::new()
-            } else {
-                build_segment_caption("", "/", &req.file_name, seg.index, total_segments)
-            }
+        let wire_base_name = if encrypted {
+            "blob.bin"
         } else {
-            build_segment_caption(
-                &req.caption,
-                &req.folder_path,
-                &req.file_name,
-                seg.index,
-                total_segments,
-            )
+            &req.file_name
         };
+        let seg_file_name = build_segment_file_name(wire_base_name, seg.index, total_segments);
+        let seg_caption = build_segment_caption(
+            &req.caption,
+            &req.folder_path,
+            wire_base_name,
+            seg.index,
+            total_segments,
+            encrypted,
+        );
 
         let input_file = if is_big {
             tl::enums::InputFile::Big(tl::types::InputFileBig {
@@ -1333,31 +1381,40 @@ pub async fn upload_file_native(
         });
         global_plain_sent = global_plain_sent.saturating_add(seg.size);
 
+        if can_resume {
+            let store_bg = cp_store.clone();
+            let cp = UploadCheckpoint {
+                key: cp_key.clone(),
+                segment_index: seg.index + 1,
+                file_id_str: String::new(),
+                total_parts: 0,
+                completed_parts: 0,
+                file_salt_b64: file_salt_b64.clone(),
+                block_size: if encrypted {
+                    Some(E2EE_DEFAULT_BLOCK_SIZE)
+                } else {
+                    None
+                },
+                completed_segments: completed_segments.clone(),
+                max_plain_segment_bytes: Some(max_plain_seg),
+                encrypted,
+                updated_at: now_unix_ms(),
+            };
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = store_bg.save(cp, now_unix_ms());
+            })
+            .await;
+        }
+    }
+
+    if can_resume {
+        let clear_key = cp_key.clone();
         let store_bg = cp_store.clone();
-        let cp = UploadCheckpoint {
-            key: cp_key.clone(),
-            segment_index: seg.index + 1,
-            file_id_str: String::new(),
-            total_parts: 0,
-            completed_parts: 0,
-            file_salt_b64: file_salt_b64.clone(),
-            completed_segments: completed_segments.clone(),
-            max_plain_segment_bytes: Some(max_plain_seg),
-            encrypted,
-            updated_at: now_unix_ms(),
-        };
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            let _ = store_bg.save(cp, now_unix_ms());
+            let _ = store_bg.clear(&clear_key);
         })
         .await;
     }
-
-    let clear_key = cp_key.clone();
-    let store_bg = cp_store.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let _ = store_bg.clear(&clear_key);
-    })
-    .await;
     let plain_sha256_hex = to_hex_lower(&sha256_hasher.finalize());
 
     Ok(NativeUploadResult {
@@ -1429,13 +1486,62 @@ mod tests {
         assert_eq!(build_segment_file_name("big.bin", 0, 2), "big.bin.part001");
         assert_eq!(build_segment_file_name("big.bin", 1, 2), "big.bin.part002");
 
-        let cap0 = build_segment_caption("fallback", "/Videos", "big.bin", 0, 2);
+        let cap0 = build_segment_caption("fallback", "/Videos", "big.bin", 0, 2, false);
         assert!(cap0.starts_with("teledrive_file:"));
         assert!(cap0.contains("\"seg\":0") && cap0.contains("\"totalSegs\":2"));
+        assert!(cap0.contains("\"name\":\"big.bin\""));
 
-        let cap1 = build_segment_caption("fallback", "/Videos", "big.bin", 1, 2);
+        let cap1 = build_segment_caption("fallback", "/Videos", "big.bin", 1, 2, false);
         assert!(cap1.starts_with("teledrive_file_part:"));
         assert!(cap1.contains("\"seg\":1") && cap1.contains("\"totalSegs\":2"));
+
+        // Encrypted single- and multi-segment captions must never leak file names or folders.
+        assert_eq!(
+            build_segment_caption("secret caption", "/Private", "secret.pdf", 0, 1, true),
+            ""
+        );
+        let enc_cap0 = build_segment_caption("secret", "/Private", "secret.pdf", 0, 2, true);
+        assert!(enc_cap0.starts_with("teledrive_file:"));
+        assert!(enc_cap0.contains("\"folder\":\"/\""));
+        assert!(!enc_cap0.contains("Private") && !enc_cap0.contains("secret") && !enc_cap0.contains("\"name\""));
+    }
+
+    #[test]
+    fn reads_multi_chunk_plain_uploads_without_shrinking_read_buf() {
+        for total_len in [
+            UPLOAD_CHUNK_SIZE,
+            UPLOAD_CHUNK_SIZE + 1,
+            UPLOAD_CHUNK_SIZE * 2,
+            UPLOAD_CHUNK_SIZE * 3 + 17,
+        ] {
+            let input: Vec<u8> = (0..total_len).map(|i| (i % 251) as u8).collect();
+            let mut cursor = std::io::Cursor::new(&input);
+            let mut read_buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+            let mut hasher = Sha256::new();
+            let mut enc_opt = None;
+            let mut out = Vec::with_capacity(total_len);
+            let mut left = total_len;
+            while left > 0 {
+                let want = left.min(UPLOAD_CHUNK_SIZE);
+                let mut part_buf = Vec::new();
+                let filled = read_next_upload_chunk(
+                    &mut cursor,
+                    &mut read_buf,
+                    &mut hasher,
+                    &mut enc_opt,
+                    &mut part_buf,
+                    want,
+                )
+                .unwrap();
+                assert_eq!(filled, want);
+                assert_eq!(read_buf.len(), UPLOAD_CHUNK_SIZE);
+                out.extend_from_slice(&part_buf);
+                left -= filled;
+            }
+            assert_eq!(out, input);
+            let expected_hash = to_hex_lower(&Sha256::digest(&input));
+            assert_eq!(to_hex_lower(&hasher.finalize()), expected_hash);
+        }
     }
 
     #[test]

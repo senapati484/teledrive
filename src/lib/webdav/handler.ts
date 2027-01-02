@@ -583,10 +583,11 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     const encryption = deps.encryption();
     const encSalt = file.enc?.v === 1 ? file.enc.s : undefined;
     const saltKey = encSalt ? encryption.keysBySalt?.[encSalt] ?? null : null;
-    const masterForFile =
-      encSalt && encryption.saltB64 && encSalt !== encryption.saltB64
-        ? null
-        : encryption.masterKey;
+    const masterForFile = encSalt
+      ? encryption.saltB64 === encSalt
+        ? encryption.masterKey
+        : null
+      : encryption.masterKey;
     const resolvedKey = saltKey ?? masterForFile;
     if (isEncrypted && !resolvedKey) {
       throw new WebdavError(403, "Encryption is enabled and the vault is locked");
@@ -765,6 +766,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     };
 
     let replaced: TeleFile[] = [];
+    let replacedMsgIds: number[] = [];
     let commitDeferred = false;
     try {
       const committed = await commitFiles(channelId, (current) => {
@@ -777,6 +779,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         );
         const removedIds = new Set(replaced.map((entry) => entry.id));
         const base = current.filter((entry) => !removedIds.has(entry.id));
+        replacedMsgIds = unreferencedMessageIds(replaced, [...base, newFile]);
         return deps.reconstructMissingFolders([...base, newFile], channelId).healedFiles;
       });
       commitDeferred = committed.deferred;
@@ -787,14 +790,19 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       // according to its eventual outcome instead.
       const deferred = scheduleCommitCleanup(
         err,
-        () => {
+        async () => {
+          if ((await deps.getChannelId()) !== channelId) return;
           const ids = unreferencedMessageIds(replaced, deps.getFiles());
-          return ids.length > 0 ? deps.deleteMessages(channelId, ids) : Promise.resolve();
+          if (ids.length > 0) {
+            deps.recordDeletedMessages(channelId, ids);
+            await deps.deleteMessages(channelId, ids);
+          }
         },
-        () => {
+        async () => {
+          if ((await deps.getChannelId()) !== channelId) return;
           const otherFiles = deps.getFiles().filter((entry) => entry.id !== newFile.id);
           const ids = unreferencedMessageIds([newFile], otherFiles);
-          return ids.length > 0 ? deps.deleteMessages(channelId, ids) : Promise.resolve();
+          if (ids.length > 0) await deps.deleteMessages(channelId, ids);
         }
       );
       if (!deferred) {
@@ -803,8 +811,16 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       throw err;
     }
 
+    if (replacedMsgIds.length > 0) {
+      deps.recordDeletedMessages(channelId, replacedMsgIds);
+    }
     if (replaced.length > 0 && !commitDeferred) {
       const ids = unreferencedMessageIds(replaced, deps.getFiles());
+      const liveSet = new Set(ids);
+      const reappeared = replacedMsgIds.filter((id) => !liveSet.has(id));
+      if (reappeared.length > 0) {
+        deps.clearDeletedMessages(channelId, reappeared);
+      }
       if (ids.length > 0) {
         await deps.deleteMessages(channelId, ids).catch(() => {});
       }
@@ -884,10 +900,11 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
     }
 
     const removedIds = new Set(targets.map((entry) => entry.id));
+    let actuallyRemoved: TeleFile[] = [];
     let ids: number[] = [];
     const { commit } = await commitMetadataBackground(channelId, (current) => {
       const remaining = current.filter((entry) => !removedIds.has(entry.id));
-      const actuallyRemoved = current.filter((entry) => removedIds.has(entry.id));
+      actuallyRemoved = current.filter((entry) => removedIds.has(entry.id));
       ids = unreferencedMessageIds(actuallyRemoved, remaining);
       return remaining;
     });
@@ -895,8 +912,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
       deps.recordDeletedMessages(channelId, ids);
     }
     void commit.then(
-      () => {
-        const liveUnreferenced = unreferencedMessageIds(targets, deps.getFiles());
+      async () => {
+        if ((await deps.getChannelId()) !== channelId) return;
+        const liveUnreferenced = unreferencedMessageIds(actuallyRemoved, deps.getFiles());
         const liveSet = new Set(liveUnreferenced);
         const reappeared = ids.filter((id) => !liveSet.has(id));
         if (reappeared.length > 0) {
@@ -948,6 +966,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
 
     let existed = Boolean(destinationNode);
     let replaced: TeleFile[] = [];
+    let replacedMsgIds: number[] = [];
     {
       try {
         const { commit } = await commitMetadataBackground(channelId, (current) => {
@@ -979,12 +998,22 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
             };
           });
 
+          replacedMsgIds = unreferencedMessageIds(replaced, moved);
           return deps.reconstructMissingFolders(moved, channelId).healedFiles;
         });
+        if (replacedMsgIds.length > 0) {
+          deps.recordDeletedMessages(channelId, replacedMsgIds);
+        }
         void commit.then(
-          () => {
+          async () => {
             if (replaced.length === 0) return;
+            if ((await deps.getChannelId()) !== channelId) return;
             const liveUnreferenced = unreferencedMessageIds(replaced, deps.getFiles());
+            const liveSet = new Set(liveUnreferenced);
+            const reappeared = replacedMsgIds.filter((id) => !liveSet.has(id));
+            if (reappeared.length > 0) {
+              deps.clearDeletedMessages(channelId, reappeared);
+            }
             if (liveUnreferenced.length === 0) return;
             return deps.deleteMessages(channelId, liveUnreferenced).catch(() => {});
           },
@@ -1104,6 +1133,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
 
     let existed = false;
     let replaced: TeleFile[] = [];
+    let replacedMsgIds: number[] = [];
     {
       let commitPromise: Promise<void> | null = null;
       try {
@@ -1138,6 +1168,7 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
             });
           }
 
+          replacedMsgIds = unreferencedMessageIds(replaced, [...base, ...created]);
           return deps.reconstructMissingFolders(
             [...base, ...folders, ...created],
             channelId
@@ -1151,15 +1182,25 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
         }
         throw err;
       }
+      if (replacedMsgIds.length > 0) {
+        deps.recordDeletedMessages(channelId, replacedMsgIds);
+      }
       const partial = created.flatMap((entry) => messageIds([entry]));
       void commitPromise.then(
-        () => {
+        async () => {
+          if ((await deps.getChannelId()) !== channelId) return;
           const liveReplaced = unreferencedMessageIds(replaced, deps.getFiles());
+          const liveSet = new Set(liveReplaced);
+          const reappeared = replacedMsgIds.filter((id) => !liveSet.has(id));
+          if (reappeared.length > 0) {
+            deps.clearDeletedMessages(channelId, reappeared);
+          }
           if (liveReplaced.length === 0) return;
           return deps.deleteMessages(channelId, liveReplaced).catch(() => {});
         },
-        (err) => {
+        async (err) => {
           if (deps.isDeferredError(err)) return;
+          if ((await deps.getChannelId()) !== channelId) return;
           const createdIds = new Set(created.map((entry) => entry.id));
           const otherFiles = deps.getFiles().filter((entry) => !createdIds.has(entry.id));
           const liveCreated = unreferencedMessageIds(created, otherFiles);
