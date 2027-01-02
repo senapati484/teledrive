@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "常规",
     "network": "网络与代理",
-    "webdav": "网络驱动器"
+    "webdav": "网络驱动器",
+    "cache": "磁盘缓存"
   },
   "navSub": {
     "account": "Telegram 会话、同步、账户",
@@ -27,6 +28,7 @@
     "appearance": "主题、深色模式、布局",
     "language": "13 种内置语言",
     "storage": "缓存、重新计算、用量",
+    "cache": "LRU 缓存、1 MB 预览、上限",
     "about": "版本、更新、许可证"
   },
   "groups": {
@@ -619,6 +621,34 @@
       "linux": "在文件/Nautilus 或 Dolphin 中打开 dav:// 地址，或在终端中挂载：",
       "vlc": "在 VLC 中打开网络串流（Cmd+N 或 Ctrl+N），粘贴挂载 URL，并输入用户名和密码。",
       "copyCommand": "复制命令"
+    }
+  },
+  "cache": {
+    "title": "本地磁盘缓存",
+    "description": "可选地使用 LRU 策略在本地缓存访问过的 WebDAV 文件，以加快重复读取速度。",
+    "enable": {
+      "title": "启用本地磁盘缓存",
+      "description": "在磁盘上缓存访问过的文件及 1 MB 头部/尾部预览。禁用时不会创建任何本地缓存文件。"
+    },
+    "maxSizeLabel": "最大缓存大小",
+    "directoryLabel": "缓存目录",
+    "directoryPlaceholder": "默认应用缓存文件夹",
+    "browse": "浏览",
+    "apply": "应用",
+    "statsTitle": "缓存使用情况",
+    "clearButton": "清除缓存",
+    "stats": {
+      "usedSize": "已缓存大小",
+      "fileCount": "已缓存文件",
+      "previewSize": "预览缓存 (1 MB)"
+    },
+    "toasts": {
+      "enabled": "已启用本地磁盘缓存。",
+      "disabled": "已禁用本地磁盘缓存。",
+      "saved": "磁盘缓存设置已保存。",
+      "saveFailed": "无法更新磁盘缓存设置。",
+      "cleared": "磁盘缓存已清除。",
+      "clearFailed": "清除磁盘缓存失败。"
     }
   }
 }

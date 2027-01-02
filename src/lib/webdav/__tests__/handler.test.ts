@@ -1104,4 +1104,177 @@ describe("WebDAV handler", () => {
     );
     expect(response.status).toBe(502);
   });
+
+  it("serves repeated GETs from disk cache, rejects locked encrypted cache hits, and invalidates on PUT/MOVE/DELETE", async () => {
+    const { deps } = makeDeps(baseFiles());
+    const stored = new Map<string, { etag: string; len: number }>();
+    const invalidated: Array<{ path: string; scope: string }> = [];
+    let downloadCalls = 0;
+
+    deps.downloadRange = async (_channelId, _file, start, end) => {
+      downloadCalls += 1;
+      return end - start + 1;
+    };
+    deps.getCacheScope = (channelId) => `acct-1::${channelId}`;
+    deps.cache = {
+      lookupRange: async ({ scope, path, etag, start, end }) => {
+        const hit = stored.get(`${scope}|${path}`);
+        if (!hit || hit.etag !== etag) return null;
+        return end - start + 1;
+      },
+      storeFromRange: async ({ scope, path, etag, start, end }) => {
+        stored.set(`${scope}|${path}`, { etag, len: end - start + 1 });
+      },
+      invalidate: async (path, scope) => {
+        invalidated.push({ path, scope });
+        stored.delete(`${scope}|${path}`);
+      },
+    };
+
+    const handler = createWebdavHandler(deps);
+
+    const get1 = await handler.handle(
+      request({ id: 1, method: "GET", path: "/Docs/a.txt", outputPath: "C:/tmp/out1.bin" })
+    );
+    expect(get1.status).toBe(200);
+    expect(downloadCalls).toBe(1);
+    expect(stored.has("acct-1::chan|/Docs/a.txt")).toBe(true);
+
+    const get2 = await handler.handle(
+      request({ id: 2, method: "GET", path: "/Docs/a.txt", outputPath: "C:/tmp/out2.bin" })
+    );
+    expect(get2.status).toBe(200);
+    expect(downloadCalls).toBe(1);
+
+    const moved = await handler.handle(
+      request({ id: 3, method: "MOVE", path: "/Docs/a.txt", destination: "/Docs/a-moved.txt" })
+    );
+    expect(moved.status).toBe(201);
+    expect(invalidated).toEqual([
+      { path: "/Docs/a.txt", scope: "acct-1::chan" },
+      { path: "/Docs/a-moved.txt", scope: "acct-1::chan" },
+    ]);
+    expect(stored.has("acct-1::chan|/Docs/a.txt")).toBe(false);
+
+    deps.getFiles().push({
+      ...fileEntry("locked.txt", "/Docs", {
+        id: "locked-id",
+        messageId: 700,
+        enc: { v: 1, s: "salt", plainSize: 100 },
+      }),
+    });
+    stored.set("acct-1::chan|/Docs/locked.txt", { etag: "any", len: 100 });
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: null,
+      saltB64: "salt",
+    });
+    const lockedGet = await handler.handle(
+      request({ id: 4, method: "GET", path: "/Docs/locked.txt", outputPath: "C:/tmp/locked.bin" })
+    );
+    expect(lockedGet.status).toBe(403);
+    expect(downloadCalls).toBe(1);
+
+    const fakeKey = { type: "secret" } as CryptoKey;
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: fakeKey,
+      saltB64: "salt",
+    });
+    stored.delete("acct-1::chan|/Docs/locked.txt");
+    const unlockedEncGet = await handler.handle(
+      request({ id: 40, method: "GET", path: "/Docs/locked.txt", outputPath: "C:/tmp/unlocked.bin" })
+    );
+    expect(unlockedEncGet.status).toBe(200);
+    expect(downloadCalls).toBe(2);
+    expect(stored.has("acct-1::chan|/Docs/locked.txt")).toBe(false);
+
+    deps.encryption = () => ({
+      configured: false,
+      encryptNewUploads: false,
+      masterKey: null,
+      saltB64: null,
+    });
+    const putResp = await handler.handle(
+      request({
+        id: 5,
+        method: "PUT",
+        path: "/Docs/a-moved.txt",
+        bodyPath: "C:/tmp/body.bin",
+        contentLength: 10,
+      })
+    );
+    expect(putResp.status).toBe(204);
+    expect(invalidated).toContainEqual({ path: "/Docs/a-moved.txt", scope: "acct-1::chan" });
+
+    const delResp = await handler.handle(
+      request({ id: 6, method: "DELETE", path: "/Docs/a-moved.txt" })
+    );
+    expect(delResp.status).toBe(204);
+    expect(
+      invalidated.filter((i) => i.path === "/Docs/a-moved.txt" && i.scope === "acct-1::chan").length
+    ).toBeGreaterThanOrEqual(3);
+
+    const copyResp = await handler.handle(
+      request({ id: 7, method: "COPY", path: "/Docs/Nested/b.txt", destination: "/Docs/copy-dest.txt" })
+    );
+    expect(copyResp.status).toBe(201);
+    expect(invalidated).toContainEqual({ path: "/Docs/copy-dest.txt", scope: "acct-1::chan" });
+  });
+
+  it("allows encrypted files readable via keysBySalt without masterKey and bypasses disk cache", async () => {
+    const { deps } = makeDeps(baseFiles());
+    const stored = new Map<string, { etag: string; len: number }>();
+    const downloadKeys: Array<CryptoKey | null> = [];
+    let lookupCalls = 0;
+    let storeCalls = 0;
+
+    const legacyKey = { type: "secret" } as CryptoKey;
+    deps.getFiles().push(
+      fileEntry("legacy-secret.txt", "/Docs", {
+        id: "legacy-enc-id",
+        messageId: 701,
+        enc: { v: 1, s: "legacy-salt", plainSize: 10 },
+      })
+    );
+    deps.encryption = () => ({
+      configured: true,
+      encryptNewUploads: true,
+      masterKey: null,
+      saltB64: null,
+      keysBySalt: { "legacy-salt": legacyKey },
+    });
+    deps.getCacheScope = (channelId) => `acct-1::${channelId}`;
+    stored.set("acct-1::chan|/Docs/legacy-secret.txt", { etag: "any", len: 10 });
+    deps.cache = {
+      lookupRange: async () => {
+        lookupCalls += 1;
+        return 10;
+      },
+      storeFromRange: async () => {
+        storeCalls += 1;
+      },
+      invalidate: async () => {},
+    };
+    deps.downloadRange = async (_channelId, _file, start, end, _target, key) => {
+      downloadKeys.push(key);
+      return end - start + 1;
+    };
+
+    const handler = createWebdavHandler(deps);
+    const resp = await handler.handle(
+      request({
+        id: 1,
+        method: "GET",
+        path: "/Docs/legacy-secret.txt",
+        outputPath: "C:/tmp/legacy-out.bin",
+      })
+    );
+    expect(resp.status).toBe(200);
+    expect(downloadKeys).toEqual([legacyKey]);
+    expect(lookupCalls).toBe(0);
+    expect(storeCalls).toBe(0);
+  });
 });

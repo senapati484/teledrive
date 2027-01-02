@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "Allgemein",
     "network": "Netzwerk & Proxy",
-    "webdav": "Netzlaufwerk"
+    "webdav": "Netzlaufwerk",
+    "cache": "Festplattencache"
   },
   "navSub": {
     "account": "Telegram-Sitzung, Sync, Konten",
@@ -27,6 +28,7 @@
     "appearance": "Design, Dunkelmodus, Layout",
     "language": "13 integrierte Sprachen",
     "storage": "Cache, Neuberechnung, Nutzung",
+    "cache": "LRU-Cache, 1-MB-Vorschauen, Limits",
     "about": "Version, Updates, Lizenz"
   },
   "groups": {
@@ -619,6 +621,34 @@
       "linux": "Öffne die Adresse dav:// in Dateien/Nautilus oder Dolphin oder binde sie im Terminal ein:",
       "vlc": "Öffne in VLC den Netzwerkstream (Cmd+N oder Strg+N), füge die Mount-URL ein und gib Benutzername und Passwort ein.",
       "copyCommand": "Befehl kopieren"
+    }
+  },
+  "cache": {
+    "title": "Lokaler Festplattencache",
+    "description": "Speichert abgerufene WebDAV-Dateien optional lokal mit LRU-Verdrängung für schnellere wiederholte Lesezugriffe.",
+    "enable": {
+      "title": "Lokalen Festplattencache aktivieren",
+      "description": "Speichert abgerufene Dateien sowie 1-MB-Kopf-/Endvorschauen auf der Festplatte. Bei Deaktivierung werden keine Cache-Dateien erstellt."
+    },
+    "maxSizeLabel": "Maximale Cache-Größe",
+    "directoryLabel": "Cache-Verzeichnis",
+    "directoryPlaceholder": "Standard-App-Cache-Ordner",
+    "browse": "Durchsuchen",
+    "apply": "Übernehmen",
+    "statsTitle": "Cache-Nutzung",
+    "clearButton": "Cache leeren",
+    "stats": {
+      "usedSize": "Belegte Größe",
+      "fileCount": "Zwangsgeladene Dateien",
+      "previewSize": "Vorschau-Cache (1 MB)"
+    },
+    "toasts": {
+      "enabled": "Lokaler Festplattencache aktiviert.",
+      "disabled": "Lokaler Festplattencache deaktiviert.",
+      "saved": "Cache-Einstellungen gespeichert.",
+      "saveFailed": "Cache-Einstellungen konnten nicht aktualisiert werden.",
+      "cleared": "Festplattencache geleert.",
+      "clearFailed": "Festplattencache konnte nicht geleert werden."
     }
   }
 }

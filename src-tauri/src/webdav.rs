@@ -448,10 +448,15 @@ fn apply_settings(
             pending: state.pending.clone(),
             next_id: state.next_id.clone(),
         });
-        let bridge: Arc<dyn WebdavBridge> = Arc::new(crate::webdav_native::HybridWebdavBridge::new(
-            state.native_catalog.clone(),
-            event_bridge,
-        ));
+        let cache = app
+            .try_state::<crate::cache::CacheState>()
+            .and_then(|s| s.manager(app).ok());
+        let bridge: Arc<dyn WebdavBridge> =
+            Arc::new(crate::webdav_native::HybridWebdavBridge::with_cache(
+                state.native_catalog.clone(),
+                cache,
+                event_bridge,
+            ));
         match start_server_with_limits_and_tracker(
             ServerConfig {
                 port: settings.port,
@@ -655,6 +660,7 @@ pub fn webdav_bridge_response(
 
 #[tauri::command]
 pub async fn webdav_sync_catalog(
+    app: AppHandle,
     state: State<'_, WebdavState>,
     snapshot: crate::webdav_native::NativeCatalogSnapshot,
 ) -> Result<(), String> {
@@ -662,9 +668,20 @@ pub async fn webdav_sync_catalog(
         return Err("WebDAV catalog exceeds maximum supported file count (100,000)".to_string());
     }
     let catalog = state.native_catalog.clone();
-    tauri::async_runtime::spawn_blocking(move || catalog.set(snapshot))
-        .await
-        .map_err(|e| format!("webdav_sync_catalog join failed: {e}"))?;
+    let app_for_cache = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some((scope, stale_paths)) = catalog.set_and_collect_invalidations(snapshot) {
+            if let Some(cache_state) = app_for_cache.try_state::<crate::cache::CacheState>() {
+                if let Ok(mgr) = cache_state.manager(&app_for_cache) {
+                    for path in stale_paths {
+                        let _ = mgr.invalidate_path(&scope, &path);
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("webdav_sync_catalog join failed: {e}"))?;
     Ok(())
 }
 

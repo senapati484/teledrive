@@ -29,6 +29,9 @@ vi.mock("@/lib/telegram/proxy", () => ({
 vi.mock("@/lib/webdav/settings", () => ({
   isWebdavSupported: () => false,
 }));
+vi.mock("@/lib/cache/settings", () => ({
+  isDiskCacheSupported: () => false,
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -45,6 +48,7 @@ vi.mock("@/components/settings/TelegramAccountSection", () => ({
 vi.mock("@/components/settings/GeneralSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/NetworkSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/WebdavSection", () => ({ default: () => null }));
+vi.mock("@/components/settings/CacheSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/AppearanceSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/LanguageSection", () => ({ default: () => null }));
 vi.mock("@/components/settings/StorageSection", () => ({ default: () => null }));

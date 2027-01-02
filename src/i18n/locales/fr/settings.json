@@ -14,7 +14,8 @@
     "security": "Security & App Lock",
     "general": "Général",
     "network": "Réseau et proxy",
-    "webdav": "Lecteur réseau"
+    "webdav": "Lecteur réseau",
+    "cache": "Cache disque"
   },
   "navSub": {
     "account": "Session Telegram, synchro, comptes",
@@ -27,6 +28,7 @@
     "appearance": "Thème, mode sombre, disposition",
     "language": "13 langues intégrées",
     "storage": "Cache, recalcul, utilisation",
+    "cache": "Cache LRU, aperçus 1 Mo, limites",
     "about": "Version, mises à jour, licence"
   },
   "groups": {
@@ -664,6 +666,34 @@
       "linux": "Ouvrez l'adresse dav:// dans Fichiers/Nautilus ou Dolphin, ou montez-la depuis un terminal :",
       "vlc": "Ouvrez Flux réseau (Cmd+N ou Ctrl+N) dans VLC, collez l'URL de montage et saisissez votre identifiant et mot de passe.",
       "copyCommand": "Copier la commande"
+    }
+  },
+  "cache": {
+    "title": "Cache disque local",
+    "description": "Met en cache localement les fichiers WebDAV consultés avec éviction LRU pour accélérer les lectures répétées.",
+    "enable": {
+      "title": "Activer le cache disque local",
+      "description": "Met en cache les fichiers consultés et des aperçus de 1 Mo (début/fin) sur le disque. Lorsqu’il est désactivé, aucun fichier de cache n’est créé."
+    },
+    "maxSizeLabel": "Taille maximale du cache",
+    "directoryLabel": "Dossier du cache",
+    "directoryPlaceholder": "Dossier de cache par défaut de l’application",
+    "browse": "Parcourir",
+    "apply": "Appliquer",
+    "statsTitle": "Utilisation du cache",
+    "clearButton": "Vider le cache",
+    "stats": {
+      "usedSize": "Taille en cache",
+      "fileCount": "Fichiers en cache",
+      "previewSize": "Cache d’aperçu (1 Mo)"
+    },
+    "toasts": {
+      "enabled": "Cache disque local activé.",
+      "disabled": "Cache disque local désactivé.",
+      "saved": "Paramètres du cache enregistrés.",
+      "saveFailed": "Impossible de mettre à jour les paramètres du cache.",
+      "cleared": "Cache disque vidé.",
+      "clearFailed": "Échec du vidage du cache disque."
     }
   }
 }

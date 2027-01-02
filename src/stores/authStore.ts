@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { clearDiskCache } from "../lib/cache/settings";
 import {
   clearCachedFilesSnapshot,
   getActiveCacheChannelId,
@@ -75,6 +76,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: (options) => {
     if (!options?.preserveCache) {
       void clearCachedFilesSnapshot(getActiveCacheChannelId());
+      void clearDiskCache().catch(() => {});
     }
     setActiveCacheChannelId(null);
     set({

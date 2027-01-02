@@ -429,6 +429,12 @@ export async function switchToAccount(
   clearRpcPeerCache();
   useEncryptionStore.getState().resetSessionOnLogout();
   useFileStore.getState().resetForAccountSwitch();
+  await import("../webdav/nativeCatalogSync")
+    .then((m) => m.clearNativeWebdavCatalog())
+    .catch(() => {});
+  await import("../cache/settings")
+    .then((m) => m.clearDiskCache())
+    .catch(() => {});
 
   const isStrippedBuild =
     typeof __TAURI_GRAMJS_STRIPPED__ !== "undefined" && __TAURI_GRAMJS_STRIPPED__;

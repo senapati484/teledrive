@@ -92,6 +92,8 @@ pub struct NativeCatalogFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeCatalogSnapshot {
+    #[serde(default)]
+    pub account_id: Option<String>,
     pub api_id: i32,
     pub session_string: String,
     pub proxy_settings: ProxySettings,
@@ -205,11 +207,56 @@ impl Drop for ActiveWebdavDownloadGuard<'_> {
 }
 
 impl NativeCatalogStore {
+    #[cfg(test)]
     pub fn set(&self, snapshot: NativeCatalogSnapshot) {
         let normalized = Arc::new(snapshot.normalized());
         match self.snapshot.write() {
             Ok(mut guard) => *guard = Some(normalized),
             Err(poisoned) => *poisoned.into_inner() = Some(normalized),
+        }
+    }
+
+    pub fn set_and_collect_invalidations(
+        &self,
+        snapshot: NativeCatalogSnapshot,
+    ) -> Option<(String, Vec<String>)> {
+        let normalized = Arc::new(snapshot.normalized());
+        let prev = match self.snapshot.write() {
+            Ok(mut guard) => guard.replace(Arc::clone(&normalized)),
+            Err(poisoned) => poisoned.into_inner().replace(Arc::clone(&normalized)),
+        }?;
+
+        let prev_scope = cache_scope(&prev);
+        let next_scope = cache_scope(&normalized);
+        if prev_scope.is_empty() {
+            return None;
+        }
+        if prev_scope != next_scope {
+            return Some((prev_scope, vec!["/".to_string()]));
+        }
+
+        let mut next_files: HashMap<String, String> = HashMap::new();
+        for file in &normalized.files {
+            if is_visible(file) && !is_folder_entry(file) {
+                next_files.insert(full_path_of(file), etag_for_file(file));
+            }
+        }
+
+        let mut stale = Vec::new();
+        for file in &prev.files {
+            if !is_visible(file) || is_folder_entry(file) {
+                continue;
+            }
+            let path = full_path_of(file);
+            let prev_etag = etag_for_file(file);
+            if next_files.get(&path) != Some(&prev_etag) {
+                stale.push(path);
+            }
+        }
+        if stale.is_empty() {
+            None
+        } else {
+            Some((prev_scope, stale))
         }
     }
 
@@ -256,12 +303,26 @@ impl NativeCatalogStore {
 /// to `fallback` (`EventBridge`).
 pub struct HybridWebdavBridge {
     catalog: Arc<NativeCatalogStore>,
+    cache: Option<Arc<crate::cache::CacheManager>>,
     fallback: Arc<dyn WebdavBridge>,
 }
 
 impl HybridWebdavBridge {
+    #[cfg(test)]
     pub fn new(catalog: Arc<NativeCatalogStore>, fallback: Arc<dyn WebdavBridge>) -> Self {
-        Self { catalog, fallback }
+        Self::with_cache(catalog, None, fallback)
+    }
+
+    pub fn with_cache(
+        catalog: Arc<NativeCatalogStore>,
+        cache: Option<Arc<crate::cache::CacheManager>>,
+        fallback: Arc<dyn WebdavBridge>,
+    ) -> Self {
+        Self {
+            catalog,
+            cache,
+            fallback,
+        }
     }
 }
 
@@ -278,21 +339,36 @@ impl WebdavBridge for HybridWebdavBridge {
                 let Some(snapshot) = self.catalog.get() else {
                     return self.fallback.handle(request);
                 };
-                handle_get_or_head(&snapshot, request, true, None)
+                handle_get_or_head(&snapshot, request, true, None, None, None)
             }
             "GET" => {
+                // Capture generation before reading the catalog snapshot so a
+                // clear/scope transition between snapshot and store cannot be
+                // bypassed by capturing the post-clear generation later.
+                let pre_download_gen = self.cache.as_deref().and_then(|c| c.generation().ok());
                 let Some(snapshot) = self.catalog.get() else {
                     return self.fallback.handle(request);
                 };
                 #[cfg(feature = "native-mtproto")]
                 {
-                    handle_get_or_head(&snapshot, request, false, Some(&self.catalog))
+                    handle_get_or_head(
+                        &snapshot,
+                        request,
+                        false,
+                        Some(&self.catalog),
+                        self.cache.as_deref(),
+                        pre_download_gen,
+                    )
                 }
                 #[cfg(not(feature = "native-mtproto"))]
                 {
-                    // Check metadata (404 / 405 / 416 / 0-byte) natively, and only
-                    // delegate actual Telegram byte transfers when built without native-mtproto.
-                    if let Some(meta_resp) = try_handle_get_without_body(&snapshot, request) {
+                    let _ = pre_download_gen;
+                    // Check metadata (404 / 405 / 416 / 0-byte) and disk cache
+                    // natively, and only delegate actual Telegram byte transfers
+                    // when built without native-mtproto.
+                    if let Some(meta_resp) =
+                        try_handle_get_without_body(&snapshot, request, self.cache.as_deref())
+                    {
                         meta_resp
                     } else {
                         self.fallback.handle(request)
@@ -878,10 +954,98 @@ fn handle_propfind(snapshot: &NativeCatalogSnapshot, request: &BridgeRequest) ->
     xml_response(build_propfind_xml(&nodes), 207)
 }
 
+fn cache_scope(snapshot: &NativeCatalogSnapshot) -> String {
+    if snapshot.channel_id == 0 {
+        return String::new();
+    }
+    let chan = snapshot.channel_id.to_string();
+    if let Some(acct) = snapshot
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return crate::cache::build_scope(acct, &chan);
+    }
+    String::new()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_cache_lookup_for_file(
+    cache: Option<&crate::cache::CacheManager>,
+    snapshot: &NativeCatalogSnapshot,
+    file: &NativeCatalogFile,
+    path: &str,
+    etag: &str,
+    size: u64,
+    start: u64,
+    end: u64,
+    output_path: &str,
+) -> Option<u64> {
+    // Never serve or store unencrypted disk cache entries for E2EE files.
+    if file.encrypted {
+        return None;
+    }
+    let cache = cache?;
+    let scope = cache_scope(snapshot);
+    if scope.is_empty() {
+        return None;
+    }
+    cache
+        .lookup_range(
+            &scope,
+            path,
+            etag,
+            size,
+            start,
+            end,
+            std::path::Path::new(output_path),
+        )
+        .ok()
+        .flatten()
+}
+
+#[cfg(feature = "native-mtproto")]
+#[allow(clippy::too_many_arguments)]
+fn try_cache_store_for_file(
+    cache: Option<&crate::cache::CacheManager>,
+    snapshot: &NativeCatalogSnapshot,
+    file: &NativeCatalogFile,
+    path: &str,
+    etag: &str,
+    size: u64,
+    start: u64,
+    end: u64,
+    source_path: &str,
+    expected_generation: Option<u64>,
+) {
+    if file.encrypted {
+        return;
+    }
+    let Some(cache) = cache else {
+        return;
+    };
+    let scope = cache_scope(snapshot);
+    if scope.is_empty() {
+        return;
+    }
+    let _ = cache.store_from_range_with_generation(
+        &scope,
+        path,
+        etag,
+        size,
+        start,
+        end,
+        std::path::Path::new(source_path),
+        expected_generation,
+    );
+}
+
 #[cfg(not(feature = "native-mtproto"))]
 fn try_handle_get_without_body(
     snapshot: &NativeCatalogSnapshot,
     request: &BridgeRequest,
+    cache: Option<&crate::cache::CacheManager>,
 ) -> Option<BridgeResponse> {
     let path = match normalize_virtual_path(&request.path) {
         Ok(p) => p,
@@ -891,7 +1055,7 @@ fn try_handle_get_without_body(
         return Some(text_response(404, "Not found", &[]));
     };
     let Some(file) = node.file.filter(|_| !node.is_folder) else {
-        return Some(handle_get_or_head(snapshot, request, true, None));
+        return Some(handle_get_or_head(snapshot, request, true, None, None, None));
     };
     let size = if file.plain_size > 0 {
         file.plain_size
@@ -901,7 +1065,56 @@ fn try_handle_get_without_body(
     if size == 0
         || parse_range_header(request.range.as_deref(), size) == ParsedRange::Unsatisfiable
     {
-        return Some(handle_get_or_head(snapshot, request, true, None));
+        return Some(handle_get_or_head(snapshot, request, true, None, None, None));
+    }
+    if !file.encrypted {
+        if let Some(output_path) = request.output_path.as_deref().filter(|s| !s.is_empty()) {
+            let parsed = parse_range_header(request.range.as_deref(), size);
+            let (status, start, end) = match parsed {
+                ParsedRange::ByteRange { start, end } => (206, start, end),
+                ParsedRange::None => (200, 0, size.saturating_sub(1)),
+                ParsedRange::Unsatisfiable => return None,
+            };
+            let length = end.saturating_sub(start).saturating_add(1);
+            let etag = etag_for_file(file);
+            if try_cache_lookup_for_file(
+                cache,
+                snapshot,
+                file,
+                &path,
+                &etag,
+                size,
+                start,
+                end,
+                output_path,
+            ) == Some(length)
+            {
+                let mut headers = HashMap::with_capacity(6);
+                headers.insert(
+                    "Content-Type".to_string(),
+                    if file.mime.is_empty() {
+                        "application/octet-stream".to_string()
+                    } else {
+                        file.mime.clone()
+                    },
+                );
+                headers.insert("ETag".to_string(), etag);
+                headers.insert("Last-Modified".to_string(), format_http_date(file.uploaded_at));
+                headers.insert("Accept-Ranges".to_string(), "bytes".to_string());
+                if status == 206 {
+                    headers.insert(
+                        "Content-Range".to_string(),
+                        format!("bytes {start}-{end}/{size}"),
+                    );
+                }
+                return Some(BridgeResponse {
+                    status,
+                    headers,
+                    body: None,
+                    body_path: Some(output_path.to_string()),
+                });
+            }
+        }
     }
     None
 }
@@ -912,6 +1125,9 @@ fn handle_get_or_head(
     is_head: bool,
     #[cfg(feature = "native-mtproto")] store: Option<&NativeCatalogStore>,
     #[cfg(not(feature = "native-mtproto"))] _store: Option<&NativeCatalogStore>,
+    cache: Option<&crate::cache::CacheManager>,
+    #[cfg(feature = "native-mtproto")] pre_download_gen: Option<u64>,
+    #[cfg(not(feature = "native-mtproto"))] _pre_download_gen: Option<u64>,
 ) -> BridgeResponse {
     let path = match normalize_virtual_path(&request.path) {
         Ok(p) => p,
@@ -1000,6 +1216,27 @@ fn handle_get_or_head(
         return text_response(403, "Encryption is enabled and the vault is locked", &[]);
     }
 
+    let etag = etag_for_file(file);
+    let started = Instant::now();
+    if let Some(cached_len) =
+        try_cache_lookup_for_file(cache, snapshot, file, &path, &etag, size, start, end, output_path)
+    {
+        if cached_len == length {
+            if request.debug_timing {
+                headers.insert(
+                    "Server-Timing".to_string(),
+                    format!("cache;dur={}", started.elapsed().as_millis()),
+                );
+            }
+            return BridgeResponse {
+                status,
+                headers,
+                body: None,
+                body_path: Some(output_path.to_string()),
+            };
+        }
+    }
+
     #[cfg(feature = "native-mtproto")]
     {
         let message_ids: Vec<i32> = if !file.segments.is_empty() {
@@ -1026,7 +1263,6 @@ fn handle_get_or_head(
             e2ee_key_b64: file_key,
         };
 
-        let started = Instant::now();
         let api_id = snapshot.api_id;
         let session_string = snapshot.session_string.clone();
         let proxy_settings = snapshot.proxy_settings.clone();
@@ -1064,6 +1300,18 @@ fn handle_get_or_head(
 
         match fetch_result {
             Ok(written) if written == length => {
+                try_cache_store_for_file(
+                    cache,
+                    snapshot,
+                    file,
+                    &path,
+                    &etag,
+                    size,
+                    start,
+                    end,
+                    output_path,
+                    pre_download_gen,
+                );
                 if request.debug_timing {
                     headers.insert(
                         "Server-Timing".to_string(),
@@ -1087,7 +1335,7 @@ fn handle_get_or_head(
     }
     #[cfg(not(feature = "native-mtproto"))]
     {
-        let _ = (output_path, Instant::now());
+        let _ = (output_path, started);
         text_response(503, "Native MTProto is disabled in this build", &[])
     }
 }
@@ -1142,6 +1390,7 @@ mod tests {
 
     fn sample_snapshot() -> NativeCatalogSnapshot {
         NativeCatalogSnapshot {
+            account_id: Some("+15550001".to_string()),
             api_id: 12345,
             session_string: "dummy".to_string(),
             proxy_settings: ProxySettings::default(),
@@ -1274,7 +1523,7 @@ mod tests {
     fn head_and_range_headers_match_protocol_spec() {
         let snap = sample_snapshot();
         let mut r = req("HEAD", "/hello & <world>.txt");
-        let resp = handle_get_or_head(&snap, &r, true, None);
+        let resp = handle_get_or_head(&snap, &r, true, None, None, None);
         assert_eq!(resp.status, 200);
         assert_eq!(resp.headers.get("Content-Length").map(String::as_str), Some("10"));
         assert_eq!(resp.headers.get("ETag").map(String::as_str), Some("\"abc123-10\""));
@@ -1284,7 +1533,7 @@ mod tests {
         );
 
         r.range = Some("bytes=2-5".to_string());
-        let partial = handle_get_or_head(&snap, &r, true, None);
+        let partial = handle_get_or_head(&snap, &r, true, None, None, None);
         assert_eq!(partial.status, 206);
         assert_eq!(
             partial.headers.get("Content-Range").map(String::as_str),
@@ -1293,7 +1542,7 @@ mod tests {
         assert_eq!(partial.headers.get("Content-Length").map(String::as_str), Some("4"));
 
         r.range = Some("bytes=99-120".to_string());
-        let bad = handle_get_or_head(&snap, &r, true, None);
+        let bad = handle_get_or_head(&snap, &r, true, None, None, None);
         assert_eq!(bad.status, 416);
         assert_eq!(
             bad.headers.get("Content-Range").map(String::as_str),
@@ -1378,7 +1627,7 @@ mod tests {
             Some("legacy-key")
         );
 
-        let head = handle_get_or_head(&snap, &req("HEAD", "/secret.bin"), true, None);
+        let head = handle_get_or_head(&snap, &req("HEAD", "/secret.bin"), true, None, None, None);
         assert_eq!(head.status, 200);
         assert_eq!(head.headers.get("Content-Length").map(String::as_str), Some("900"));
 
@@ -1390,7 +1639,157 @@ mod tests {
         let locked = locked.normalized();
         let mut get_req = req("GET", "/secret.bin");
         get_req.output_path = Some("/tmp/unused-webdav-out.bin".to_string());
-        let resp = handle_get_or_head(&locked, &get_req, false, None);
+        let resp = handle_get_or_head(&locked, &get_req, false, None, None, None);
         assert_eq!(resp.status, 403);
+    }
+
+    #[test]
+    fn hybrid_bridge_serves_non_e2ee_cache_hits_and_bypasses_e2ee_files() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "teledrive-webdav-native-cache-{}-{nanos}",
+            std::process::id()
+        ));
+        let cache_dir = root.join("cache");
+        let settings_path = root.join("cache_settings.json");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let cache = Arc::new(crate::cache::CacheManager::new(
+            cache_dir.clone(),
+            settings_path,
+        ));
+        cache
+            .set_settings(crate::cache::CacheSettings {
+                enabled: true,
+                max_size_mb: 10,
+                cache_dir: cache_dir.to_string_lossy().to_string(),
+            })
+            .unwrap();
+
+        let mut snap = sample_snapshot();
+        snap.e2ee_key_b64 = Some("unlocked-master-key".to_string());
+        snap.files.push(NativeCatalogFile {
+            id: "enc-cached".to_string(),
+            name: "secret.txt".to_string(),
+            folder_path: "/".to_string(),
+            mime: "text/plain".to_string(),
+            size: 10,
+            plain_size: 10,
+            uploaded_at: 1_700_000_200_000,
+            message_id: 99,
+            hash: Some("enc123".to_string()),
+            segments: vec![],
+            encrypted: true,
+            enc_salt: None,
+            trashed: false,
+            archived: false,
+        });
+        let snap = snap.normalized();
+
+        let scope = cache_scope(&snap);
+        let plain_src = root.join("plain_src.bin");
+        std::fs::write(&plain_src, b"0123456789").unwrap();
+        cache
+            .store_from_range(
+                &scope,
+                "/hello & <world>.txt",
+                "\"abc123-10\"",
+                10,
+                0,
+                9,
+                &plain_src,
+            )
+            .unwrap();
+        cache
+            .store_from_range(&scope, "/secret.txt", "\"enc123-10\"", 10, 0, 9, &plain_src)
+            .unwrap();
+
+        let store = Arc::new(NativeCatalogStore::default());
+        store.set(snap);
+
+        let fallback_calls = Arc::new(AtomicUsize::new(0));
+        let fc = fallback_calls.clone();
+        let bridge = HybridWebdavBridge::with_cache(
+            store,
+            Some(cache),
+            Arc::new(move |_: &BridgeRequest| {
+                fc.fetch_add(1, Ordering::SeqCst);
+                BridgeResponse {
+                    status: 599,
+                    ..BridgeResponse::default()
+                }
+            }),
+        );
+
+        let out_plain = root.join("out_plain.bin");
+        let mut get_plain = req("GET", "/hello & <world>.txt");
+        get_plain.range = Some("bytes=2-5".to_string());
+        get_plain.output_path = Some(out_plain.to_string_lossy().to_string());
+        let resp_plain = bridge.handle(&get_plain);
+        assert_eq!(resp_plain.status, 206);
+        assert_eq!(std::fs::read(&out_plain).unwrap(), b"2345");
+        assert_eq!(fallback_calls.load(Ordering::SeqCst), 0);
+
+        let catalog_snap = bridge.catalog.get().unwrap();
+        let node = node_for_path(&catalog_snap, "/secret.txt").unwrap();
+        let enc_file = node.file.unwrap();
+        let out_enc = root.join("out_enc.bin");
+        assert_eq!(
+            try_cache_lookup_for_file(
+                bridge.cache.as_deref(),
+                &catalog_snap,
+                enc_file,
+                "/secret.txt",
+                "\"enc123-10\"",
+                10,
+                0,
+                9,
+                &out_enc.to_string_lossy(),
+            ),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn catalog_update_collects_changed_and_removed_paths_for_invalidation() {
+        let store = NativeCatalogStore::default();
+        assert!(store.set_and_collect_invalidations(sample_snapshot()).is_none());
+
+        let mut next = sample_snapshot();
+        next.files[0].hash = Some("updated-hash".to_string());
+        next.files.remove(1);
+        let inv = store
+            .set_and_collect_invalidations(next)
+            .expect("expected invalidations");
+        assert_eq!(inv.0, "+15550001::-1001001");
+        assert!(inv.1.contains(&"/hello & <world>.txt".to_string()));
+        assert!(inv.1.contains(&"/Photos/2026/photo.jpg".to_string()));
+    }
+
+    #[test]
+    fn scope_change_invalidates_outgoing_scope_and_missing_account_id_fails_closed() {
+        let mut missing_acct = sample_snapshot();
+        missing_acct.account_id = None;
+        assert_eq!(cache_scope(&missing_acct), "");
+
+        let mut blank_acct = sample_snapshot();
+        blank_acct.account_id = Some("   ".to_string());
+        assert_eq!(cache_scope(&blank_acct), "");
+
+        let store = NativeCatalogStore::default();
+        assert!(store.set_and_collect_invalidations(sample_snapshot()).is_none());
+
+        let mut switched_acct = sample_snapshot();
+        switched_acct.account_id = Some("+15550002".to_string());
+        let inv = store
+            .set_and_collect_invalidations(switched_acct)
+            .expect("expected outgoing scope invalidation");
+        assert_eq!(inv.0, "+15550001::-1001001");
+        assert_eq!(inv.1, vec!["/".to_string()]);
     }
 }

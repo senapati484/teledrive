@@ -8,6 +8,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 pub mod biometrics;
 use biometrics::{authenticate_device_owner, check_biometrics_available};
+pub mod cache;
 mod desktop_settings;
 mod drag_out;
 mod ios_lazy_picker;
@@ -590,6 +591,12 @@ async fn load_session(app: tauri::AppHandle) -> Result<serde_json::Value, String
 async fn clear_session(app: tauri::AppHandle) -> Result<(), String> {
     let session_path = get_session_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(mgr) = app
+            .try_state::<cache::CacheState>()
+            .and_then(|s| s.manager(&app).ok())
+        {
+            let _ = mgr.clear_cache();
+        }
         let _guard = lock_session()?;
         let mut state = read_session_store_at(&session_path)?;
         if let Some(active_id) = state.active_account_id.clone() {
@@ -3342,6 +3349,7 @@ pub fn run() {
 
     builder
         .manage(proxy::ProxySocketState::default())
+        .manage(cache::CacheState::default())
         .manage(webdav::WebdavState::default())
         .invoke_handler(tauri::generate_handler![
             log_vault_state,
@@ -3496,6 +3504,14 @@ pub fn run() {
             webdav::webdav_bridge_response,
             webdav::webdav_sync_catalog,
             webdav::webdav_clear_catalog,
+            cache::get_cache_settings,
+            cache::set_cache_settings,
+            cache::clear_cache,
+            cache::get_cache_stats,
+            cache::cache_get_generation,
+            cache::cache_lookup_range,
+            cache::cache_store_range,
+            cache::cache_invalidate_path,
             proxy::get_proxy_settings,
             proxy::save_proxy_settings,
             proxy::test_proxy_connection,
@@ -3522,6 +3538,7 @@ pub fn run() {
             #[cfg(not(mobile))]
             setup_desktop_shell(app)?;
 
+            cache::initialize(app.handle());
             webdav::initialize(app.handle());
 
             #[cfg(debug_assertions)]
@@ -3541,6 +3558,7 @@ pub fn run() {
             match &_event {
                 tauri::RunEvent::Exit => {
                     webdav::shutdown(_app_handle);
+                    cache::flush_on_exit(_app_handle);
                     #[cfg(desktop)]
                     backup_watch::stop_all();
                     #[cfg(desktop)]

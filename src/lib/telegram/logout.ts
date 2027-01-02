@@ -54,6 +54,9 @@ export async function logoutTelegram(): Promise<void> {
     await import("../webdav/nativeCatalogSync")
       .then((m) => m.clearNativeWebdavCatalog())
       .catch(() => {});
+    await import("../cache/settings")
+      .then((m) => m.clearDiskCache())
+      .catch(() => {});
     await clearPendingLogin();
     if (getMtprotoBackendMode() === "rust") {
       clearNativeSessionCredentials();
