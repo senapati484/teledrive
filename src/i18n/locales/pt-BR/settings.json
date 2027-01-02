@@ -21,7 +21,7 @@
     "account": "Sessão do Telegram, sincronização, contas",
     "backup": "Pastas, agendamento, regras",
     "people": "Agrupamento local de rostos",
-    "security": "Bloqueio do app, biometria, proteção de privacidade",
+    "security": "Bloqueio do app, biometria, criptografia",
     "general": "Notificações, transferências, inicialização",
     "network": "MTProxy, SOCKS5, roteamento",
     "webdav": "Montar unidade WebDAV local",
@@ -338,7 +338,7 @@
     "description": "Criptografe arquivos localmente com AES-256-GCM antes de sair do seu dispositivo.",
     "setupTitle": "Defina sua frase secreta",
     "setupHint": "O TeleDrive nunca envia ou armazena sua frase remotamente. Guarde um backup seguro.",
-    "newPassphrasePlaceholder": "Criar frase secreta (mín. 6 caracteres)",
+    "newPassphrasePlaceholder": "Criar frase secreta (mín. {{min}} caracteres)",
     "confirmPassphrasePlaceholder": "Confirmar frase secreta",
     "passphrasePlaceholder": "Digite sua frase secreta",
     "encryptNewByDefault": "Criptografar novos envios automaticamente",
@@ -367,7 +367,7 @@
       "description": "Arquivos já criptografados permanecerão protegidos e pedirão sua frase original ao abrir."
     },
     "errors": {
-      "tooShort": "A frase secreta deve ter pelo menos 6 caracteres.",
+      "tooShort": "A frase secreta deve ter pelo menos {{min}} caracteres.",
       "mismatch": "As frases secretas não coincidem.",
       "wrongPassphrase": "Frase secreta incorreta. Tente novamente.",
       "setupFailed": "Falha ao configurar a criptografia.",

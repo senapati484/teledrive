@@ -21,7 +21,7 @@
     "account": "Sesión de Telegram, sincronización, cuentas",
     "backup": "Carpetas, programación, reglas",
     "people": "Agrupación local de rostros",
-    "security": "Bloqueo, biometría, escudo de privacidad",
+    "security": "Bloqueo, biometría, cifrado",
     "general": "Notificaciones, transferencias, inicio",
     "network": "MTProxy, SOCKS5, enrutamiento",
     "webdav": "Montar unidad WebDAV local",
@@ -357,7 +357,7 @@
     "description": "Cifra archivos localmente con AES-256-GCM antes de salir de tu dispositivo. Serán ilegibles en Telegram.",
     "setupTitle": "Configura tu frase de cifrado",
     "setupHint": "TeleDrive nunca envía ni guarda tu frase en servidores. Guárdala bien: no se puede recuperar si se pierde.",
-    "newPassphrasePlaceholder": "Crear frase secreta (mín. 6 caracteres)",
+    "newPassphrasePlaceholder": "Crear frase secreta (mín. {{min}} caracteres)",
     "confirmPassphrasePlaceholder": "Confirmar frase secreta",
     "passphrasePlaceholder": "Introduce tu frase de cifrado",
     "encryptNewByDefault": "Cifrar automáticamente los nuevos archivos subidos",
@@ -386,7 +386,7 @@
       "description": "Los archivos ya cifrados en Telegram seguirán cifrados y pedirán tu frase original al abrirlos."
     },
     "errors": {
-      "tooShort": "La frase debe tener al menos 6 caracteres.",
+      "tooShort": "La frase debe tener al menos {{min}} caracteres.",
       "mismatch": "Las frases no coinciden.",
       "wrongPassphrase": "Frase incorrecta. Inténtalo de nuevo.",
       "setupFailed": "Error al configurar el cifrado.",

@@ -9,6 +9,7 @@ import {
 } from "@phosphor-icons/react";
 import { useAppLockStore } from "@/stores/appLockStore";
 import { ChangePasscodeDialog } from "./ChangePasscodeDialog";
+import { EncryptionCard } from "./EncryptionCard";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -362,6 +363,9 @@ export default function SecuritySection() {
           </div>
         </div>
       )}
+
+      {/* Zero-Knowledge TDE1 File Encryption (passphrase-only) */}
+      <EncryptionCard />
 
       {/* Change Passcode Modal */}
       <ChangePasscodeDialog

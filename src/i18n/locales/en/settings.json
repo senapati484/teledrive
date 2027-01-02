@@ -22,7 +22,7 @@
     "account": "Telegram session, sync, accounts",
     "backup": "Folders, schedule, rules",
     "people": "On-device face grouping",
-    "security": "App lock, biometrics, privacy shield",
+    "security": "App lock, biometrics, encryption",
     "general": "Notifications, transfers, startup",
     "network": "MTProxy, SOCKS5, routing",
     "webdav": "Mount local WebDAV drive",
@@ -428,8 +428,8 @@
     "title": "Zero-Knowledge Encryption (E2EE)",
     "description": "Encrypt files locally using AES-256-GCM before any bytes leave your device. Files appear unreadable inside Telegram.",
     "setupTitle": "Set Your Encryption Passphrase",
-    "setupHint": "TeleDrive never sends or stores your passphrase remotely. Keep a backup — lost passphrases cannot be recovered.",
-    "newPassphrasePlaceholder": "Create passphrase (min. 6 characters)",
+    "setupHint": "TeleDrive never sends or stores your passphrase remotely. Keep a backup — lost passphrases cannot be recovered. Telegram can still see message timestamps, sizes, and catalog metadata.",
+    "newPassphrasePlaceholder": "Create passphrase (min. {{min}} characters)",
     "confirmPassphrasePlaceholder": "Confirm passphrase",
     "passphrasePlaceholder": "Enter encryption passphrase",
     "encryptNewByDefault": "Encrypt all newly uploaded files automatically",
@@ -458,7 +458,7 @@
       "description": "Existing encrypted files in Telegram remain encrypted and will ask for your original passphrase whenever opened."
     },
     "errors": {
-      "tooShort": "Passphrase must be at least 6 characters long.",
+      "tooShort": "Passphrase must be at least {{min}} characters long.",
       "mismatch": "Passphrases do not match.",
       "wrongPassphrase": "Incorrect passphrase. Please try again.",
       "setupFailed": "Failed to set up encryption.",

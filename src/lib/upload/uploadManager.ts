@@ -29,7 +29,7 @@ import {
   listenNativeUploadRetry,
   uploadFileNative,
 } from "../telegram/nativeBackend";
-import { requireEncryptionKey, useEncryptionStore } from "../secure/e2ee";
+import { exportEncryptionKeyB64, requireEncryptionKey, useEncryptionStore } from "../secure/e2ee";
 import { resolveNativeChannelRef } from "../telegram/rpcClient";
 import { buildUploadCaption } from "../storage/channelFileParser";
 import { shouldThrottleOnRetry } from "../telegram/rateLimit";
@@ -700,7 +700,11 @@ export async function processQueue(): Promise<void> {
             : getMimeFromExtension(item.name);
 
           const encState = useEncryptionStore.getState();
-          const shouldEncrypt = Boolean(encState.configured && encState.encryptNewUploads);
+          const shouldEncrypt = Boolean(
+            encState.configured &&
+              encState.encryptNewUploads &&
+              (encState.config?.mode ?? "passphrase") === "passphrase"
+          );
           let encryptionKey: CryptoKey | null = null;
           let encryptionSaltB64: string | null = null;
           if (shouldEncrypt) {
@@ -829,15 +833,7 @@ export async function processQueue(): Promise<void> {
               const nativeChannel = await resolveNativeChannelRef(creds, activeChannelId);
               let e2eeKeyB64: string | undefined;
               if (shouldEncrypt && encryptionKey) {
-                if (typeof crypto === "undefined" || !crypto.subtle) {
-                  throw new Error(
-                    "WebCrypto SubtleCrypto is required to export the active encryption key."
-                  );
-                }
-                const raw = new Uint8Array(await crypto.subtle.exportKey("raw", encryptionKey));
-                let bin = "";
-                for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
-                e2eeKeyB64 = btoa(bin);
+                e2eeKeyB64 = await exportEncryptionKeyB64(encryptionKey);
               }
               let stagedUploadPath: string | null = null;
               let effectiveFilePath: string;
@@ -985,13 +981,15 @@ export async function processQueue(): Promise<void> {
                   folderPath: destinationFolder,
                   filePath: effectiveFilePath,
                   fileName: shouldEncrypt ? `${item.id}.tde` : resolvedName,
-                  mimeType,
-                  caption: buildUploadCaption({
-                    folderPath: destinationFolder,
-                    fileName: resolvedName,
-                    seg: 0,
-                    totalSegs: 1,
-                  }),
+                  mimeType: shouldEncrypt ? "application/octet-stream" : mimeType,
+                  caption: shouldEncrypt
+                    ? ""
+                    : buildUploadCaption({
+                        folderPath: destinationFolder,
+                        fileName: resolvedName,
+                        seg: 0,
+                        totalSegs: 1,
+                      }),
                   isPremium: Boolean(useAuthStore.getState().isPremium),
                   ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
                   sourceKey: String(sourceKey ?? ""),

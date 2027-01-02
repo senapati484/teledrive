@@ -1787,7 +1787,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       const newFile = new File([bytes], currentFile.name, { type: currentFile.mime });
       const wasEncrypted = currentFile.enc?.v === 1;
       const encState = useEncryptionStore.getState();
-      const shouldEncrypt = wasEncrypted || (encState.configured && encState.encryptNewUploads);
+      const shouldEncrypt =
+        wasEncrypted ||
+        Boolean(
+          encState.configured &&
+            encState.encryptNewUploads &&
+            (encState.config?.mode ?? "passphrase") === "passphrase"
+        );
       let encryptionKey: CryptoKey | null = null;
       let encryptionSaltB64: string | null = null;
       if (shouldEncrypt) {
@@ -1842,13 +1848,15 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             folderPath: currentFile.folderPath ?? "/",
             filePath: tmpPath,
             fileName: encryptionKey ? `${currentFile.id}.tde` : currentFile.name,
-            mimeType: currentFile.mime || "text/plain",
-            caption: buildUploadCaption({
-              folderPath: currentFile.folderPath ?? "/",
-              fileName: currentFile.name,
-              seg: 0,
-              totalSegs: 1,
-            }),
+            mimeType: encryptionKey ? "application/octet-stream" : (currentFile.mime || "text/plain"),
+            caption: encryptionKey
+              ? ""
+              : buildUploadCaption({
+                  folderPath: currentFile.folderPath ?? "/",
+                  fileName: currentFile.name,
+                  seg: 0,
+                  totalSegs: 1,
+                }),
             isPremium: Boolean(useAuthStore.getState().isPremium),
             ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           });

@@ -21,7 +21,7 @@
     "account": "Telegram 会话、同步、账户",
     "backup": "文件夹、计划、规则",
     "people": "本地人脸分组",
-    "security": "应用锁、生物识别、隐私保护",
+    "security": "应用锁、生物识别、加密",
     "general": "通知、传输、启动",
     "network": "MTProxy、SOCKS5、路由",
     "webdav": "挂载本地 WebDAV 驱动器",
@@ -333,7 +333,7 @@
     "description": "文件在离开设备前于本地使用 AES-256-GCM 加密，Telegram 频道内无法查看明文。",
     "setupTitle": "设置加密口令",
     "setupHint": "TeleDrive 绝不会上传或保存您的口令。请妥善备份，丢失无法找回。",
-    "newPassphrasePlaceholder": "创建口令（至少 6 个字符）",
+    "newPassphrasePlaceholder": "创建口令（至少 {{min}} 个字符）",
     "confirmPassphrasePlaceholder": "确认口令",
     "passphrasePlaceholder": "输入加密口令",
     "encryptNewByDefault": "自动加密所有新上传的文件",
@@ -362,7 +362,7 @@
       "description": "Telegram 中已加密的文件仍会保持加密状态，打开时将提示输入原口令。"
     },
     "errors": {
-      "tooShort": "口令长度至少需要 6 个字符。",
+      "tooShort": "口令长度至少需要 {{min}} 个字符。",
       "mismatch": "两次输入的口令不一致。",
       "wrongPassphrase": "口令不正确，请重试。",
       "setupFailed": "设置加密失败。",

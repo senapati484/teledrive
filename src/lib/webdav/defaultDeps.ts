@@ -5,7 +5,7 @@ import type { TeleFile, TeleFileSegment } from "../types";
 import { logger } from "../logger";
 import { toast } from "sonner";
 import { buildCacheScope, isDiskCacheSupported } from "../cache/settings";
-import { useEncryptionStore } from "../secure/e2ee";
+import { exportEncryptionKeyB64, useEncryptionStore } from "../secure/e2ee";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "../secure/vault";
 import {
   deleteTelegramMessage,
@@ -103,31 +103,24 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
         const nativeChannel = await resolveNativeChannelRef(creds, args.channelId);
         let e2eeKeyB64: string | undefined;
         if (args.encryptionKey) {
-          if (typeof crypto === "undefined" || !crypto.subtle) {
-            throw new Error(
-              "WebCrypto SubtleCrypto is required to export the active encryption key."
-            );
-          }
-          const raw = new Uint8Array(
-            await crypto.subtle.exportKey("raw", args.encryptionKey)
-          );
-          let bin = "";
-          for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
-          e2eeKeyB64 = btoa(bin);
+          e2eeKeyB64 = await exportEncryptionKeyB64(args.encryptionKey);
         }
+        const isEnc = Boolean(e2eeKeyB64);
         const nativeRes = await uploadFileNative(creds, {
           transferId: `webdav:${args.checkpointKey ?? newId()}`,
           channel: nativeChannel,
           folderPath: args.folderPath,
           filePath: args.sourcePath,
-          fileName: args.anonymizedFileName ?? args.name,
-          mimeType: getMimeFromExtension(args.name),
-          caption: buildUploadCaption({
-            folderPath: args.folderPath,
-            fileName: args.name,
-            seg: 0,
-            totalSegs: 1,
-          }),
+          fileName: isEnc ? (args.anonymizedFileName ?? `${newId()}.tde`) : args.name,
+          mimeType: isEnc ? "application/octet-stream" : getMimeFromExtension(args.name),
+          caption: isEnc
+            ? ""
+            : buildUploadCaption({
+                folderPath: args.folderPath,
+                fileName: args.name,
+                seg: 0,
+                totalSegs: 1,
+              }),
           isPremium: Boolean(useAuthStore.getState().isPremium),
           ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
           sourceKey: args.checkpointKey,
@@ -241,8 +234,10 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
     encryption: () => {
       const state = useEncryptionStore.getState();
       return {
-        configured: state.configured,
-        encryptNewUploads: state.encryptNewUploads,
+        configured:
+          state.configured && (state.config?.mode ?? "passphrase") === "passphrase",
+        encryptNewUploads:
+          state.encryptNewUploads && (state.config?.mode ?? "passphrase") === "passphrase",
         masterKey: state.masterKey,
         saltB64: state.config?.saltB64 ?? null,
         keysBySalt: state.keysBySalt,

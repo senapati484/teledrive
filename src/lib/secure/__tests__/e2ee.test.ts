@@ -16,7 +16,6 @@ import {
   computeE2eeSeekPlan,
   deriveMasterKeyFromPassphrase,
   E2EE_BLOCK_SIZE,
-  e2eeConfigKey,
   e2eeRawKey,
   E2EE_HEADER_BYTES,
   encryptedSizeForPlainSize,
@@ -200,71 +199,108 @@ describe("useEncryptionStore lifecycle", () => {
 });
 
 describe("multi-device account vault sync & isolation", () => {
-  it("auto-generates a random key once per account, caches it in scoped vault, and syncs seamlessly to a second device", async () => {
-    // Device A: first login to channel "-1001" with empty metadata
+  it("stays unconfigured on new channels without uploading raw keys to Telegram (C-1)", async () => {
     const device1 = await useEncryptionStore
       .getState()
-      .syncFromRemoteMetadata("-1001", null);
+      .syncFromRemoteMetadata("-100NEW", null);
 
-    expect(device1.needsPublish).toBe(true);
-    expect(device1.vaultMetadata.mode).toBe("auto");
-    expect(device1.vaultMetadata.encryptNewUploads).toBe(false);
-    expect(device1.vaultMetadata.accountKeyB64).toBeTruthy();
-    expect(vaultMap.get(e2eeConfigKey("-1001"))).toBeTruthy();
-    expect(vaultMap.get(e2eeRawKey("-1001"))).toBe(
-      device1.vaultMetadata.accountKeyB64
-    );
-
-    const encKey1 = await requireEncryptionKey(device1.vaultMetadata.saltB64);
-    const enc = new StreamEncryptor(encKey1, E2EE_BLOCK_SIZE);
-    const secretPayload = new TextEncoder().encode("cross-device-payload");
-    const encryptedBlock = await enc.encryptBlock(secretPayload);
-    const wire = new Uint8Array(enc.header.length + encryptedBlock.length);
-    wire.set(enc.header, 0);
-    wire.set(encryptedBlock, enc.header.length);
-
-    // Simulate logging into a completely fresh Device B (empty local vault)
-    vaultMap.clear();
-    if (typeof localStorage !== "undefined") localStorage.clear();
-    useEncryptionStore.getState().resetSessionOnLogout();
-
-    const device2 = await useEncryptionStore
-      .getState()
-      .syncFromRemoteMetadata("-1001", device1.vaultMetadata);
-
-    expect(device2.needsPublish).toBe(false);
-    expect(useEncryptionStore.getState().unlocked).toBe(true);
-    expect(useEncryptionStore.getState().unlockPromptOpen).toBe(false);
-    expect(vaultMap.get(e2eeRawKey("-1001"))).toBe(
-      device1.vaultMetadata.accountKeyB64
-    );
-
-    // Decrypting with Device B's synced key must work with zero prompts
-    const encKey2 = await requireEncryptionKey(device1.vaultMetadata.saltB64);
-    const dec = new StreamDecryptor(encKey2);
-    const out = await dec.pushChunk(wire);
-    dec.finish();
-    expect(out).toEqual(secretPayload);
+    expect(device1.needsPublish).toBe(false);
+    expect(device1.vaultMetadata).toBeNull();
+    expect(useEncryptionStore.getState().configured).toBe(false);
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(false);
+    expect(vaultMap.get(e2eeRawKey("-100NEW"))).toBeUndefined();
   });
 
-  it("isolates persisted vaults across accounts on logout and requires explicit unlock for mismatched legacy salts", async () => {
-    const chanA = await useEncryptionStore
-      .getState()
-      .syncFromRemoteMetadata("-100A", null);
-    const keyA = chanA.vaultMetadata.accountKeyB64!;
+  it("keeps legacy auto vaults decrypt-only and refuses enabling upload encryption in auto mode", async () => {
+    // Prepare a synthetic legacy v2 remote auto vault with an account key.
+    const legacyRaw = new Uint8Array(32).fill(7);
+    const legacyKey = await crypto.subtle.importKey(
+      "raw",
+      legacyRaw,
+      { name: "AES-GCM", length: 256 },
+      true,
+      ["encrypt", "decrypt"]
+    );
+    const iv = new Uint8Array(12).fill(3);
+    const canaryCt = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        legacyKey,
+        new TextEncoder().encode("TELEDRIVE_E2EE_V1_OK")
+      )
+    );
+    const toB64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
+    const legacyRemote = {
+      v: 2 as const,
+      vaultId: "legacy-auto-1",
+      saltB64: toB64(new Uint8Array(16).fill(5)),
+      canaryIvB64: toB64(iv),
+      canaryCtB64: toB64(canaryCt),
+      mode: "auto" as const,
+      accountKeyB64: toB64(legacyRaw),
+      encryptNewUploads: true,
+      updatedAt: 1,
+    };
 
-    // Switch accounts cleanly via resetSessionOnLogout()
+    const synced = await useEncryptionStore
+      .getState()
+      .syncFromRemoteMetadata("-100AUTO", legacyRemote);
+
+    expect(synced.needsPublish).toBe(false);
+    expect(useEncryptionStore.getState().unlocked).toBe(true);
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(false);
+    await expect(useEncryptionStore.getState().setEncryptNewUploads(true)).rejects.toThrow(
+      EncryptionError
+    );
+
+    const encKey = await requireEncryptionKey(legacyRemote.saltB64);
+    const enc = new StreamEncryptor(encKey, E2EE_BLOCK_SIZE);
+    const payload = new TextEncoder().encode("legacy-decrypt-still-works");
+    const block = await enc.encryptBlock(payload);
+    const wire = new Uint8Array(enc.header.length + block.length);
+    wire.set(enc.header, 0);
+    wire.set(block, enc.header.length);
+    const dec = new StreamDecryptor(encKey);
+    const out = await dec.pushChunk(wire);
+    dec.finish();
+    expect(out).toEqual(payload);
+  });
+
+  it("preserves encryptNewUploads across restarts in passphrase mode and enforces min length", async () => {
+    await expect(
+      useEncryptionStore.getState().setupPassphrase("short", { encryptNewUploads: true })
+    ).rejects.toThrow(EncryptionError);
+
+    useEncryptionStore.setState({ activeChannelId: "-100PASS" });
+    await useEncryptionStore.getState().setupPassphrase("strong-pass-123", {
+      encryptNewUploads: true,
+      rememberKey: true,
+    });
+    const cfg = useEncryptionStore.getState().config!;
+    expect(cfg.mode).toBe("passphrase");
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(true);
+    expect(useEncryptionStore.getState().needsRemotePublish).toBe(true);
+
+    // Simulate app restart with remote passphrase metadata (no key material).
     useEncryptionStore.getState().resetSessionOnLogout();
-    expect(useEncryptionStore.getState().masterKey).toBeNull();
-    expect(vaultMap.get(e2eeRawKey("-100A"))).toBe(keyA);
-
-    const chanB = await useEncryptionStore
+    const remotePass = {
+      v: 1 as const,
+      vaultId: cfg.vaultId!,
+      saltB64: cfg.saltB64,
+      canaryIvB64: cfg.canaryIvB64,
+      canaryCtB64: cfg.canaryCtB64,
+      mode: "passphrase" as const,
+      encryptNewUploads: false,
+      updatedAt: cfg.updatedAt!,
+    };
+    await useEncryptionStore
       .getState()
-      .syncFromRemoteMetadata("-100B", null);
-    expect(chanB.vaultMetadata.accountKeyB64).not.toBe(keyA);
-    expect(vaultMap.get(e2eeRawKey("-100A"))).toBe(keyA);
+      .syncFromRemoteMetadata("-100PASS", remotePass);
+    expect(useEncryptionStore.getState().configured).toBe(true);
+    expect(useEncryptionStore.getState().unlocked).toBe(true);
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(true);
 
-    // Asking for an unrecognized historical salt must NEVER silently return channel B's key
+    // Unrecognized historical salt must still prompt instead of using active key.
     const waitPrompt = requireEncryptionKey("legacy-unknown-salt-b64");
     await Promise.resolve();
     expect(useEncryptionStore.getState().unlockPromptOpen).toBe(true);
@@ -285,10 +321,11 @@ describe("multi-device account vault sync & isolation", () => {
       .syncFromRemoteMetadata("-100LEGACY", null);
 
     expect(migrated.needsPublish).toBe(true);
-    expect(migrated.vaultMetadata.mode).toBe("passphrase");
-    expect(migrated.vaultMetadata.saltB64).toBe(legacySalt);
-    expect(migrated.vaultMetadata.accountKeyB64).toBeUndefined();
-    expect(migrated.vaultMetadata.encryptNewUploads).toBe(false);
+    expect(migrated.vaultMetadata?.mode).toBe("passphrase");
+    expect(migrated.vaultMetadata?.saltB64).toBe(legacySalt);
+    expect(migrated.vaultMetadata?.accountKeyB64).toBeUndefined();
+    expect(migrated.vaultMetadata?.encryptNewUploads).toBe(false);
+    expect(useEncryptionStore.getState().encryptNewUploads).toBe(true);
     expect(vaultMap.get(e2eeRawKey("-100LEGACY"))).toBeTruthy();
 
     // Subsequent unrelated channel login must NOT inherit the migrated legacy passphrase
@@ -296,8 +333,8 @@ describe("multi-device account vault sync & isolation", () => {
     const other = await useEncryptionStore
       .getState()
       .syncFromRemoteMetadata("-100OTHER", null);
-    expect(other.vaultMetadata.mode).toBe("auto");
-    expect(other.vaultMetadata.saltB64).not.toBe(legacySalt);
+    expect(other.vaultMetadata).toBeNull();
+    expect(useEncryptionStore.getState().configured).toBe(false);
   });
 });
 

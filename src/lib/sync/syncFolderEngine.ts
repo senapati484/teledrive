@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { logger } from "@/lib/logger";
 import { useAuthStore } from "@/stores/authStore";
 import { useFileStore } from "@/stores/fileStore";
-import { useEncryptionStore } from "@/lib/secure/e2ee";
+import { exportEncryptionKeyB64, useEncryptionStore } from "@/lib/secure/e2ee";
 import { channelIdKey, getSecret, VAULT_KEY_CHANNEL_ID } from "@/lib/secure/vault";
 import { enqueueSave } from "@/lib/storage/indexQueue";
 import { reconstructMissingFolders } from "@/lib/storage/metadataStore";
@@ -250,7 +250,11 @@ async function executeSyncPass(): Promise<void> {
     // 2. Upload new/modified local files sequentially (gentle on Telegram FLOOD_WAIT).
     if (plan.uploads.length > 0) {
       const encState = useEncryptionStore.getState();
-      const shouldEncrypt = encState.configured && encState.encryptNewUploads;
+      const shouldEncrypt = Boolean(
+        encState.configured &&
+          encState.encryptNewUploads &&
+          (encState.config?.mode ?? "passphrase") === "passphrase"
+      );
       if (shouldEncrypt && !encState.masterKey) {
         throw new Error(
           "Encryption vault is locked — unlock TeleDrive before syncing new files."
@@ -284,17 +288,7 @@ async function executeSyncPass(): Promise<void> {
             const nativeChannel = await resolveNativeChannelRef(creds, channelId);
             let e2eeKeyB64: string | undefined;
             if (shouldEncrypt && encState.masterKey) {
-              if (typeof crypto === "undefined" || !crypto.subtle) {
-                throw new Error(
-                  "WebCrypto SubtleCrypto is required to export the active encryption key."
-                );
-              }
-              const raw = new Uint8Array(
-                await crypto.subtle.exportKey("raw", encState.masterKey)
-              );
-              let bin = "";
-              for (let i = 0; i < raw.length; i++) bin += String.fromCharCode(raw[i]);
-              e2eeKeyB64 = btoa(bin);
+              e2eeKeyB64 = await exportEncryptionKeyB64(encState.masterKey);
             }
             const nativeRes = await uploadFileNative(creds, {
               transferId: `sync:${Date.now()}:${upload.fileName}`,
@@ -302,13 +296,16 @@ async function executeSyncPass(): Promise<void> {
               folderPath: upload.folderPath,
               filePath: upload.localFile.absPath,
               fileName: shouldEncrypt && e2eeKeyB64 ? `${uploadFileId}.tde` : upload.fileName,
-              mimeType: getMimeFromExtension(upload.fileName),
-              caption: buildUploadCaption({
-                folderPath: upload.folderPath,
-                fileName: upload.fileName,
-                seg: 0,
-                totalSegs: 1,
-              }),
+              mimeType: shouldEncrypt && e2eeKeyB64 ? "application/octet-stream" : getMimeFromExtension(upload.fileName),
+              caption:
+                shouldEncrypt && e2eeKeyB64
+                  ? ""
+                  : buildUploadCaption({
+                      folderPath: upload.folderPath,
+                      fileName: upload.fileName,
+                      seg: 0,
+                      totalSegs: 1,
+                    }),
               isPremium: Boolean(useAuthStore.getState().isPremium),
               ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
               maxFloodWaitSeconds: 30,

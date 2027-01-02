@@ -32,7 +32,7 @@ Telegram private channels provide high-capacity cloud object storage over MTProt
 | **Network Transport** | Direct TLS MTProto via GramJS (`src/lib/telegram/client.ts`) — zero custom backend |
 | **Directory Metadata** | Gzipped Schema v3 JSON chunks pinned inside the user's channel (`src/lib/storage/indexFormat.ts`) |
 | **Instant Cold Boot** | IndexedDB `teledrive_cache_v1` hydrated pre-render (`src/lib/storage/localIndexCache.ts`) |
-| **Confidentiality** | Legacy `TDE1` AES-256-GCM chunk decryption (`src/lib/secure/e2ee.ts`, `src-tauri/src/mtproto/tde1.rs`); client-side upload encryption toggle is currently disabled in the UI (passphrase-only opt-in planned for v0.2.0) |
+| **Confidentiality** | Opt-in, passphrase-only streaming `TDE1` AES-256-GCM chunk encryption (`src/lib/secure/e2ee.ts`, `src-tauri/src/mtproto/tde1.rs`) under **Settings → Security & App Lock** |
 | **Native I/O & Media** | Rust atomic writers, recursive dir walker, & `asset://` preview cache (`src-tauri/src/lib.rs`) |
 | **Cross-Platform Targets** | macOS (`.dmg`), Windows (`.exe`/`.msi`), Linux (`.AppImage`/`.deb`/`.rpm`), Android (`.apk`), iOS (`.ipa`) |
 
@@ -139,7 +139,7 @@ sequenceDiagram
 
 ### 4.5 Security & `TDE1` Client-Side Encryption
 
-> **Current Status (v0.1.9):** Client-side `TDE1` upload encryption has no UI toggle and `encryptNewUploads` is hardcoded to `false` in `syncFromRemoteMetadata()`, so all new uploads are stored as standard Telegram cloud documents (not client-side encrypted by TeleDrive). Existing `TDE1` files remain transparently decryptable. Note that `"auto"` vault mode stores `accountKeyB64` inside remote channel metadata and is **not** zero-knowledge against Telegram; restoring upload encryption in `v0.2.0` will restrict it strictly to user-chosen `"passphrase"` mode.
+> **Passphrase-Only Mode (v0.1.9):** `TDE1` upload encryption is strictly opt-in under **Settings → Security & App Lock** and only allowed in user-chosen `"passphrase"` mode (min. 8 characters; never in legacy `"auto"` mode). Non-secret vault metadata (`mode: "passphrase"`, salt, and canary — never key material) is synced to chunk 0 so other devices detect the passphrase vault immediately. New accounts never mint or upload raw `accountKeyB64` keys to Telegram; existing legacy `"auto"` vaults remain decrypt-only. When enabled, all Pure-Rust upload paths (uploads, sync folder, device backup, WebDAV, and preview edits) encrypt file contents with `TDE1`, anonymize filenames to `.tde`, set MIME to `application/octet-stream`, omit thumbnails, and send empty single-segment captions (multi-segment captions force `folder: "/"`). Note that Telegram can still observe message timestamps, encrypted sizes, and catalog metadata.
 
 - **Zero-Knowledge `TDE1` Framing ([src/lib/secure/e2ee.ts#L4-L312](../src/lib/secure/e2ee.ts#L4-L312)):**
   - **Key Derivation:** Master key derived via `PBKDF2-SHA256` (`150,000` iterations) with a verified canary check (`TELEDRIVE_E2EE_V1_OK`) before unlocking.

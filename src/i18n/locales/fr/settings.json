@@ -21,7 +21,7 @@
     "account": "Session Telegram, synchro, comptes",
     "backup": "Dossiers, planification, règles",
     "people": "Regroupement local des visages",
-    "security": "Verrouillage, biométrie, écran de confidentialité",
+    "security": "Verrouillage, biométrie, chiffrement",
     "general": "Notifications, transferts, démarrage",
     "network": "MTProxy, SOCKS5, routage",
     "webdav": "Monter le lecteur WebDAV local",
@@ -378,7 +378,7 @@
     "description": "Chiffrez vos fichiers localement en AES-256-GCM avant tout envoi vers Telegram.",
     "setupTitle": "Définir votre phrase secrète",
     "setupHint": "TeleDrive n'envoie ni ne conserve jamais votre phrase à distance. Conservez une sauvegarde.",
-    "newPassphrasePlaceholder": "Créer une phrase secrète (min. 6 caractères)",
+    "newPassphrasePlaceholder": "Créer une phrase secrète (min. {{min}} caractères)",
     "confirmPassphrasePlaceholder": "Confirmer la phrase secrète",
     "passphrasePlaceholder": "Saisissez votre phrase de chiffrement",
     "encryptNewByDefault": "Chiffrer automatiquement tous les nouveaux envois",
@@ -407,7 +407,7 @@
       "description": "Les fichiers déjà chiffrés sur Telegram resteront chiffrés et demanderont votre phrase d'origine."
     },
     "errors": {
-      "tooShort": "La phrase doit contenir au moins 6 caractères.",
+      "tooShort": "La phrase doit contenir au moins {{min}} caractères.",
       "mismatch": "Les phrases ne correspondent pas.",
       "wrongPassphrase": "Phrase incorrecte. Veuillez réessayer.",
       "setupFailed": "Impossible de configurer le chiffrement.",
