@@ -13,17 +13,47 @@ use grammers_client::{Client, SignInError};
 use grammers_mtsender::InvocationError;
 use grammers_mtproto::transport;
 use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool, SenderPoolHandle};
-use grammers_session::storages::MemorySession;
 use grammers_session::{Session, SessionData};
 use grammers_tl_types as tl;
 use serde::Serialize;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
+use crate::mtproto::cooldown::parse_flood_wait_error;
 use crate::mtproto::proxy_bridge::ProxyBridge;
-use crate::mtproto::runtime::prepare_session_bridge;
+use crate::mtproto::runtime::{prepare_session_bridge, PinnedProxySession};
 use crate::mtproto::session;
 use crate::proxy::ProxySettings;
+
+const AUTH_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn format_auth_err(prefix: &str, err: &InvocationError) -> String {
+    if let Some(secs) = parse_flood_wait_error(err) {
+        format!("FLOOD_WAIT_{secs} ({prefix})")
+    } else {
+        format!("{prefix}: {err}")
+    }
+}
+
+static AUTH_CANCEL_HANDLE: OnceLock<std::sync::Mutex<Option<SenderPoolHandle>>> = OnceLock::new();
+
+fn auth_cancel_slot() -> &'static std::sync::Mutex<Option<SenderPoolHandle>> {
+    AUTH_CANCEL_HANDLE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn set_cancel_handle(handle: Option<SenderPoolHandle>) {
+    if let Ok(mut g) = auth_cancel_slot().lock() {
+        *g = handle;
+    }
+}
+
+fn quit_active_cancel_handle() {
+    if let Ok(mut g) = auth_cancel_slot().lock() {
+        if let Some(h) = g.take() {
+            h.quit();
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +97,7 @@ pub enum AuthOutcome {
     PasswordRequired { hint: Option<String> },
     SignUpRequired,
     InvalidCode,
+    CodeExpired,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,11 +112,13 @@ struct PendingAuth {
     client: Client,
     handle: SenderPoolHandle,
     runner_task: JoinHandle<()>,
-    session: Arc<MemorySession>,
+    session: Arc<PinnedProxySession>,
     canonical_dcs: HashMap<i32, SocketAddrV4>,
     _bridge: Option<ProxyBridge>,
     api_id: i32,
     api_hash: String,
+    proxy_settings: ProxySettings,
+    mode: &'static str,
     phone: Option<String>,
     phone_code_hash: Option<String>,
     password_token: Option<PasswordToken>,
@@ -171,8 +204,15 @@ fn resolve_export_endpoint(
 
 impl PendingAuth {
     async fn shutdown(self) {
+        quit_active_cancel_handle();
         self.handle.quit();
-        let _ = tokio::time::timeout(Duration::from_secs(3), self.runner_task).await;
+        let abort_handle = self.runner_task.abort_handle();
+        if tokio::time::timeout(Duration::from_secs(3), self.runner_task)
+            .await
+            .is_err()
+        {
+            abort_handle.abort();
+        }
         drop(self._bridge);
     }
 
@@ -244,6 +284,7 @@ async fn start_pending_auth(
     api_id: i32,
     api_hash: String,
     proxy_settings: ProxySettings,
+    mode: &'static str,
 ) -> Result<PendingAuth, String> {
     let mut session_data = SessionData::default();
     let canonical_dcs: HashMap<i32, SocketAddrV4> = session_data
@@ -251,10 +292,15 @@ async fn start_pending_auth(
         .iter()
         .map(|(&dc_id, opt)| (dc_id, opt.ipv4))
         .collect();
-    let (bridge, use_abridged, _route) =
-        prepare_session_bridge(&mut session_data, &proxy_settings, true).await?;
+    let (bridge, use_abridged, _route, pinned_dcs) =
+        tokio::time::timeout(
+            AUTH_RPC_TIMEOUT,
+            prepare_session_bridge(&mut session_data, &proxy_settings, true),
+        )
+        .await
+        .map_err(|_| "Timed out preparing Telegram connection bridge.".to_string())??;
 
-    let mem_session = Arc::new(MemorySession::from(session_data));
+    let mem_session = Arc::new(PinnedProxySession::new(session_data, &pinned_dcs));
     let params = ConnectionParams {
         device_model: "TeleDrive Native".to_string(),
         system_version: std::env::consts::OS.to_string(),
@@ -273,6 +319,7 @@ async fn start_pending_auth(
 
     let pool = SenderPool::with_configuration(Arc::clone(&mem_session), api_id, params);
     let handle = pool.handle.thin.clone();
+    set_cancel_handle(Some(handle.clone()));
     let client = Client::new(pool.handle);
     let runner_task = tokio::spawn(pool.runner.run());
 
@@ -285,6 +332,8 @@ async fn start_pending_auth(
         _bridge: bridge,
         api_id,
         api_hash,
+        proxy_settings,
+        mode,
         phone: None,
         phone_code_hash: None,
         password_token: None,
@@ -311,7 +360,7 @@ pub async fn send_code(
     if let Some(prev) = slot.take() {
         prev.shutdown().await;
     }
-    let mut pending = start_pending_auth(api_id, api_hash.clone(), proxy_settings).await?;
+    let mut pending = start_pending_auth(api_id, api_hash.clone(), proxy_settings, "phone").await?;
     let clean_tokens = logout_tokens
         .map(|list| list.into_iter().filter(|t| !t.is_empty()).take(5).collect::<Vec<_>>())
         .filter(|list| !list.is_empty());
@@ -334,28 +383,44 @@ pub async fn send_code(
         .into(),
     };
 
-    let sent = match pending.client.invoke(&req).await {
-        Ok(sc) => sc,
-        Err(InvocationError::Rpc(err)) if err.code == 303 => {
+    let sent = match tokio::time::timeout(AUTH_RPC_TIMEOUT, pending.client.invoke(&req)).await {
+        Ok(Ok(sc)) => sc,
+        Err(_) => {
+            pending.shutdown().await;
+            return Err("auth.SendCode timed out.".to_string());
+        }
+        Ok(Err(InvocationError::Rpc(err))) if err.code == 303 => {
             let old_dc = pending.session.home_dc_id().unwrap_or(2);
             let Some(new_dc_u32) = err.value else {
                 pending.shutdown().await;
                 return Err(format!("DC migrate error missing target DC: {err}"));
             };
             let new_dc = new_dc_u32 as i32;
+            if !(1..=5).contains(&new_dc) {
+                pending.shutdown().await;
+                return Err(format!("Invalid Telegram DC migrate target: {new_dc}"));
+            }
             pending.handle.disconnect_from_dc(old_dc);
-            let _ = pending.session.set_home_dc_id(new_dc).await;
-            match pending.client.invoke(&req).await {
-                Ok(sc) => sc,
-                Err(e) => {
+            pending
+                .session
+                .set_home_dc_id(new_dc)
+                .await
+                .map_err(|e| format!("Failed updating home DC to {new_dc}: {e}"))?;
+            match tokio::time::timeout(AUTH_RPC_TIMEOUT, pending.client.invoke(&req)).await {
+                Ok(Ok(sc)) => sc,
+                Err(_) => {
                     pending.shutdown().await;
-                    return Err(format!("auth.SendCode after DC migrate failed: {e}"));
+                    return Err("auth.SendCode after DC migrate timed out.".to_string());
+                }
+                Ok(Err(e)) => {
+                    pending.shutdown().await;
+                    return Err(format_auth_err("auth.SendCode after DC migrate failed", &e));
                 }
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             pending.shutdown().await;
-            return Err(format!("auth.SendCode failed: {e}"));
+            return Err(format_auth_err("auth.SendCode failed", &e));
         }
     };
 
@@ -445,37 +510,42 @@ pub async fn sign_in_code(code: String) -> Result<AuthOutcome, String> {
         .clone()
         .ok_or_else(|| "Missing phone_code_hash.".to_string())?;
 
-    match pending
-        .client
-        .invoke(&tl::functions::auth::SignIn {
+    match tokio::time::timeout(
+        AUTH_RPC_TIMEOUT,
+        pending.client.invoke(&tl::functions::auth::SignIn {
             phone_number: phone.clone(),
             phone_code_hash,
             phone_code: Some(code.trim().to_string()),
             email_verification: None,
-        })
-        .await
+        }),
+    )
+    .await
     {
-        Ok(tl::enums::auth::Authorization::Authorization(_)) => {
+        Err(_) => Err("sign_in timed out.".to_string()),
+        Ok(Ok(tl::enums::auth::Authorization::Authorization(_))) => {
             let profile = pending.export_profile(&phone).await?;
             if let Some(done) = slot.take() {
                 done.shutdown().await;
             }
             Ok(AuthOutcome::Authorized { profile })
         }
-        Ok(tl::enums::auth::Authorization::SignUpRequired(_)) => Ok(AuthOutcome::SignUpRequired),
-        Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
-            let tl::enums::account::Password::Password(pw) = pending
-                .client
-                .invoke(&tl::functions::account::GetPassword {})
-                .await
-                .map_err(|pe| format!("account.GetPassword failed: {pe}"))?;
+        Ok(Ok(tl::enums::auth::Authorization::SignUpRequired(_))) => Ok(AuthOutcome::SignUpRequired),
+        Ok(Err(e)) if e.is("SESSION_PASSWORD_NEEDED") => {
+            let tl::enums::account::Password::Password(pw) = tokio::time::timeout(
+                AUTH_RPC_TIMEOUT,
+                pending.client.invoke(&tl::functions::account::GetPassword {}),
+            )
+            .await
+            .map_err(|_| "account.GetPassword timed out.".to_string())?
+            .map_err(|pe| format!("account.GetPassword failed: {pe}"))?;
             let pw_token = PasswordToken::new(pw);
             let hint = pw_token.hint().map(str::to_string);
             pending.password_token = Some(pw_token);
             Ok(AuthOutcome::PasswordRequired { hint })
         }
-        Err(e) if e.is("PHONE_CODE_*") => Ok(AuthOutcome::InvalidCode),
-        Err(e) => Err(format!("sign_in failed: {e}")),
+        Ok(Err(e)) if e.is("PHONE_CODE_EXPIRED") => Ok(AuthOutcome::CodeExpired),
+        Ok(Err(e)) if e.is("PHONE_CODE_*") => Ok(AuthOutcome::InvalidCode),
+        Ok(Err(e)) => Err(format_auth_err("sign_in failed", &e)),
     }
 }
 
@@ -489,8 +559,9 @@ pub async fn check_password(password: String) -> Result<AuthOutcome, String> {
         .take()
         .ok_or_else(|| "No pending 2FA password challenge.".to_string())?;
 
-    match pending.client.check_password(pw_token, password).await {
-        Ok(_) => {
+    match tokio::time::timeout(AUTH_RPC_TIMEOUT, pending.client.check_password(pw_token, password)).await {
+        Err(_) => Err("check_password timed out.".to_string()),
+        Ok(Ok(_)) => {
             let phone = pending.phone.clone().unwrap_or_default();
             let profile = pending.export_profile(&phone).await?;
             if let Some(done) = slot.take() {
@@ -498,17 +569,17 @@ pub async fn check_password(password: String) -> Result<AuthOutcome, String> {
             }
             Ok(AuthOutcome::Authorized { profile })
         }
-        Err(SignInError::PasswordRequired(next_token)) => {
+        Ok(Err(SignInError::PasswordRequired(next_token))) => {
             let hint = next_token.hint().map(str::to_string);
             pending.password_token = Some(next_token);
             Ok(AuthOutcome::PasswordRequired { hint })
         }
-        Err(SignInError::InvalidPassword(pw_token)) => {
+        Ok(Err(SignInError::InvalidPassword(pw_token))) => {
             pending.password_token = Some(pw_token);
             Err("Invalid 2FA password.".to_string())
         }
-        Err(SignInError::Other(e)) => Err(format!("check_password failed: {e}")),
-        Err(_) => Err("Unexpected 2FA sign-in response.".to_string()),
+        Ok(Err(SignInError::Other(e))) => Err(format_auth_err("check_password failed", &e)),
+        Ok(Err(_)) => Err("Unexpected 2FA sign-in response.".to_string()),
     }
 }
 
@@ -519,8 +590,19 @@ pub async fn export_qr_login(
     proxy_settings: ProxySettings,
 ) -> Result<QrLoginStep, String> {
     let mut slot = auth_slot().lock().await;
+    let needs_reset = slot.as_ref().is_some_and(|p| {
+        p.mode != "qr"
+            || p.api_id != api_id
+            || p.api_hash != api_hash
+            || p.proxy_settings != proxy_settings
+    });
+    if needs_reset {
+        if let Some(prev) = slot.take() {
+            prev.shutdown().await;
+        }
+    }
     if slot.is_none() {
-        let pending = start_pending_auth(api_id, api_hash, proxy_settings).await?;
+        let pending = start_pending_auth(api_id, api_hash, proxy_settings, "qr").await?;
         *slot = Some(pending);
     }
     let Some(pending) = slot.as_mut() else {
@@ -595,13 +677,17 @@ pub async fn export_qr_login(
 }
 
 pub async fn cancel_auth() {
-    let mut slot = auth_slot().lock().await;
-    if let Some(prev) = slot.take() {
-        prev.shutdown().await;
+    // Quit any active SenderPool immediately even if AUTH_SLOT is blocked in an RPC.
+    quit_active_cancel_handle();
+    if let Ok(mut slot) = auth_slot().try_lock() {
+        if let Some(prev) = slot.take() {
+            prev.shutdown().await;
+        }
     }
 }
 
 pub fn cancel_auth_sync() {
+    quit_active_cancel_handle();
     if let Some(slot) = AUTH_SLOT.get() {
         if let Ok(mut guard) = slot.try_lock() {
             if let Some(prev) = guard.take() {

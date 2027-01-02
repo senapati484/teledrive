@@ -25,11 +25,10 @@ const VAULT_LOG_TAIL_BYTES: u64 = 64 * 1024;
 
 #[tauri::command]
 async fn log_vault_state(app: tauri::AppHandle, state: String) {
-    let log_path = if let Ok(data_dir) = app.path().app_data_dir() {
-        data_dir.join("vault_state.log")
-    } else {
-        std::path::PathBuf::from("vault_state.log")
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return;
     };
+    let log_path = data_dir.join("vault_state.log");
     let _ = tauri::async_runtime::spawn_blocking(move || {
         use std::fs::OpenOptions;
         use std::io::Write;
@@ -55,11 +54,10 @@ async fn log_vault_state(app: tauri::AppHandle, state: String) {
 #[tauri::command]
 async fn get_vault_state(app: tauri::AppHandle, lines: Option<usize>) -> Result<String, String> {
     let limit = lines.unwrap_or(200);
-    let log_path = if let Ok(data_dir) = app.path().app_data_dir() {
-        data_dir.join("vault_state.log")
-    } else {
-        std::path::PathBuf::from("vault_state.log")
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return Ok(String::new());
     };
+    let log_path = data_dir.join("vault_state.log");
     tauri::async_runtime::spawn_blocking(move || {
         use std::io::{Read, Seek, SeekFrom};
         let Ok(mut file) = std::fs::File::open(&log_path) else {
@@ -110,6 +108,7 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
             "token=",
             "tg://login",
             "authorization:",
+            "basic ",
             "secret=",
             "secret\":",
             "bearer ",
@@ -660,18 +659,49 @@ pub(crate) fn atomic_write_with_perms(path: &Path, bytes: &[u8], private: bool) 
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
     }
-    if let Err(rename_err) = std::fs::rename(&tmp, path) {
-        std::fs::copy(&tmp, path).map_err(|copy_err| {
-            let _ = std::fs::remove_file(&tmp);
-            format!(
-                "Failed to replace {}: rename={rename_err}; copy={copy_err}",
-                path.display()
-            )
-        })?;
-        let _ = std::fs::remove_file(&tmp);
-    }
+    replace_file_safely(&tmp, path)?;
     if private {
         restrict_permissions(path)?;
+    }
+    Ok(())
+}
+
+/// Replaces `dest` with sibling `tmp` without truncating `dest` on failure.
+/// On Windows, if direct rename fails while `dest` exists, stages `dest` to a
+/// sibling backup, moves `tmp` into place, and restores the backup on error.
+pub(crate) fn replace_file_safely(tmp: &Path, dest: &Path) -> Result<(), String> {
+    if let Err(rename_err) = std::fs::rename(tmp, dest) {
+        #[cfg(windows)]
+        {
+            if dest.exists() {
+                static BAK_SEQ: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let seq = BAK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let bak = temp_sibling(dest, &format!("bak-{}-{seq}", std::process::id()))?;
+                std::fs::rename(dest, &bak).map_err(|bak_err| {
+                    let _ = std::fs::remove_file(tmp);
+                    format!(
+                        "Failed to stage existing {} for replacement: rename={rename_err}; backup={bak_err}",
+                        dest.display()
+                    )
+                })?;
+                if let Err(swap_err) = std::fs::rename(tmp, dest) {
+                    let _ = std::fs::rename(&bak, dest);
+                    let _ = std::fs::remove_file(tmp);
+                    return Err(format!(
+                        "Failed to replace {}: rename={rename_err}; swap={swap_err}",
+                        dest.display()
+                    ));
+                }
+                let _ = std::fs::remove_file(&bak);
+                return Ok(());
+            }
+        }
+        let _ = std::fs::remove_file(tmp);
+        return Err(format!(
+            "Failed to replace {}: rename={rename_err}",
+            dest.display()
+        ));
     }
     Ok(())
 }
@@ -1372,7 +1402,8 @@ fn walk_recursive(root: &Path, current: &Path, run_id: &str, depth: usize, state
             return;
         }
     }
-    let entries = match std::fs::read_dir(current) {
+    let read_path = to_long_fs_path(current);
+    let entries = match std::fs::read_dir(&read_path) {
         Ok(it) => it,
         Err(err) => {
             let code = if err.kind() == std::io::ErrorKind::NotFound {
@@ -1419,7 +1450,7 @@ fn walk_recursive(root: &Path, current: &Path, run_id: &str, depth: usize, state
         if entry_type.is_dir() && matches!(file_name.as_str(), ".git" | "node_modules") {
             continue;
         }
-        let meta = match entry.metadata() {
+        let meta = match std::fs::metadata(to_long_fs_path(&path)) {
             Ok(m) => m,
             Err(_) => continue,
         };
@@ -1485,7 +1516,7 @@ fn is_allowed_android_storage_path(candidate: &Path, data_dir: &Path) -> bool {
         let canon_data = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
         return canon.starts_with(&canon_data)
             || canon.starts_with(Path::new("/storage"))
-            || canon.starts_with(Path::new("/mnt/"));
+            || canon.starts_with(Path::new("/mnt/sdcard"));
     }
 
     true
@@ -1939,8 +1970,15 @@ fn get_app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 const MAX_OPEN_READ_HANDLES: usize =
     if cfg!(any(target_os = "android", target_os = "ios")) { 8 } else { 16 };
 
-type LocalStreamReaderMap =
-    std::collections::HashMap<PathBuf, (std::fs::File, u64, std::time::Instant)>;
+type LocalStreamReaderMap = std::collections::HashMap<
+    PathBuf,
+    (
+        std::fs::File,
+        u64,
+        Option<std::time::SystemTime>,
+        std::time::Instant,
+    ),
+>;
 
 /// Bounded LRU pool of open local reader handles for `read_file_chunk` so
 /// sequential 512 KiB upload reads reuse the OS FD instead of paying
@@ -1950,29 +1988,42 @@ fn local_stream_readers() -> &'static Mutex<LocalStreamReaderMap> {
     READERS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
-fn take_local_stream_reader(path: &Path) -> Option<(std::fs::File, u64)> {
+fn take_local_stream_reader(
+    path: &Path,
+) -> Option<(std::fs::File, u64, Option<std::time::SystemTime>)> {
     local_stream_readers().lock().ok().and_then(|mut map| {
         let now = std::time::Instant::now();
-        map.retain(|_, (_, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
-        map.remove(path).map(|(file, len, _)| (file, len))
+        map.retain(|_, (_, _, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        let (file, len, mtime, _) = map.remove(path)?;
+        // Verify on-disk metadata still matches so replaced/rewritten files never reuse a stale FD.
+        let disk_meta = std::fs::metadata(path).ok()?;
+        if disk_meta.len() != len || disk_meta.modified().ok() != mtime {
+            return None;
+        }
+        Some((file, len, mtime))
     })
 }
 
-fn put_local_stream_reader(path: PathBuf, file: std::fs::File, len: u64) {
+fn put_local_stream_reader(
+    path: PathBuf,
+    file: std::fs::File,
+    len: u64,
+    mtime: Option<std::time::SystemTime>,
+) {
     if let Ok(mut map) = local_stream_readers().lock() {
         let now = std::time::Instant::now();
-        map.retain(|_, (_, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
+        map.retain(|_, (_, _, _, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
         while map.len() >= MAX_OPEN_READ_HANDLES {
             let Some(oldest_key) = map
                 .iter()
-                .min_by_key(|(_, (_, _, last_used))| *last_used)
+                .min_by_key(|(_, (_, _, _, last_used))| *last_used)
                 .map(|(k, _)| k.clone())
             else {
                 break;
             };
             map.remove(&oldest_key);
         }
-        map.insert(path, (file, len, now));
+        map.insert(path, (file, len, mtime, now));
     }
 }
 
@@ -1992,35 +2043,34 @@ async fn read_file_chunk(
         let length = length.min(MAX_CHUNK);
         let open_path = to_long_fs_path(Path::new(&path_owned));
         // Always open fresh at offset 0 so an overwritten file never reuses a stale FD.
-        let (mut file, file_len) = if offset > 0 {
+        let (mut file, file_len, file_mtime) = if offset > 0 {
             if let Some(cached) = take_local_stream_reader(&open_path) {
                 cached
             } else {
                 let f = std::fs::File::open(&open_path)
                     .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
-                let len = f
+                let meta = f
                     .metadata()
-                    .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
-                    .len();
-                (f, len)
+                    .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+                (f, meta.len(), meta.modified().ok())
             }
         } else {
             let f = std::fs::File::open(&open_path)
                 .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
-            let len = f
+            let meta = f
                 .metadata()
-                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
-                .len();
-            (f, len)
+                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+            (f, meta.len(), meta.modified().ok())
         };
         if offset > file_len || offset.saturating_add(length) > file_len {
             // Re-check file metadata in case the file grew since caching the handle.
-            let fresh_len = file
+            let fresh_meta = file
                 .metadata()
-                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?
-                .len();
+                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+            let fresh_len = fresh_meta.len();
+            let fresh_mtime = fresh_meta.modified().ok();
             if offset > fresh_len || offset.saturating_add(length) > fresh_len {
-                put_local_stream_reader(open_path, file, fresh_len);
+                put_local_stream_reader(open_path, file, fresh_len, fresh_mtime);
                 return Err(format!(
                     "read({length} bytes @{offset}) is out of bounds for {path_owned} ({fresh_len} bytes)"
                 ));
@@ -2028,7 +2078,7 @@ async fn read_file_chunk(
             let _ = file.seek(SeekFrom::Start(offset));
             let mut buf = vec![0u8; length as usize];
             let read_res = file.read_exact(&mut buf);
-            put_local_stream_reader(open_path, file, fresh_len);
+            put_local_stream_reader(open_path, file, fresh_len, fresh_mtime);
             read_res.map_err(|e| format!("read({length} bytes @{offset}) failed: {e}"))?;
             return Ok::<tauri::ipc::Response, String>(tauri::ipc::Response::new(buf));
         }
@@ -2038,7 +2088,7 @@ async fn read_file_chunk(
         let read_res = file.read_exact(&mut buf);
         // Only keep the handle pooled while more sequential reads may follow.
         if offset.saturating_add(length) < file_len {
-            put_local_stream_reader(open_path, file, file_len);
+            put_local_stream_reader(open_path, file, file_len, file_mtime);
         }
         read_res.map_err(|e| format!("read({length} bytes @{offset}) failed: {e}"))?;
         Ok::<tauri::ipc::Response, String>(tauri::ipc::Response::new(buf))
@@ -2307,15 +2357,23 @@ fn write_content_uri_chunk_sync(
         if let Ok(mut guard) = handles.lock() {
             guard.remove(uri_str);
         }
+        let mut wt_opts = tauri_plugin_fs::OpenOptions::new();
+        wt_opts.write(true).truncate(true);
         let mut w_opts = tauri_plugin_fs::OpenOptions::new();
         w_opts.write(true);
         let mut rw_opts = tauri_plugin_fs::OpenOptions::new();
         rw_opts.read(true).write(true);
-        let mut wt_opts = tauri_plugin_fs::OpenOptions::new();
-        wt_opts.write(true).truncate(true);
-        let mut f = open_content_uri_modes(app, &url, &[w_opts, rw_opts, wt_opts])?;
-        let _ = f.seek(SeekFrom::Start(0));
-        let _ = f.set_len(0);
+        let mut f = open_content_uri_modes(app, &url, &[wt_opts, w_opts, rw_opts])?;
+        if let Err(seek_err) = f.seek(SeekFrom::Start(0)) {
+            if f.metadata().map(|m| m.len()).unwrap_or(0) > 0 {
+                return Err(format!("Failed to rewind {uri_str} for overwrite: {seek_err}"));
+            }
+        }
+        if let Err(trunc_err) = f.set_len(0) {
+            if f.metadata().map(|m| m.len()).unwrap_or(0) > 0 {
+                return Err(format!("Failed to truncate {uri_str} for overwrite: {trunc_err}"));
+            }
+        }
         f
     };
 
@@ -2466,16 +2524,7 @@ fn write_file_chunk_sync(
     }
     if done {
         drop(file);
-        if let Err(rename_err) = std::fs::rename(&tmp, &p) {
-            std::fs::copy(&tmp, &p).map_err(|copy_err| {
-                let _ = std::fs::remove_file(&tmp);
-                format!(
-                    "Failed to finalize {}: rename={rename_err}; copy={copy_err}",
-                    p.display()
-                )
-            })?;
-            let _ = std::fs::remove_file(&tmp);
-        }
+        replace_file_safely(&tmp, &p)?;
     } else if let Ok(mut writers) = local_stream_writers().lock() {
         let now = std::time::Instant::now();
         writers.retain(|_, (_, last_used)| now.duration_since(*last_used) < STREAM_HANDLE_IDLE_TTL);
@@ -2976,6 +3025,23 @@ async fn cleanup_preview_cache(
 /// is vulnerable to command injection on Windows.
 #[tauri::command]
 fn open_file_in_system_viewer(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let canon = std::fs::canonicalize(&path)
+            .map_err(|e| format!("File not found for system viewer: {e}"))?;
+        let allowed = [
+            app.path().app_data_dir().ok(),
+            app.path().app_local_data_dir().ok(),
+            app.path().app_cache_dir().ok(),
+        ];
+        let in_app_dir = allowed.into_iter().flatten().any(|dir| {
+            let cdir = std::fs::canonicalize(&dir).unwrap_or(dir);
+            canon.starts_with(&cdir)
+        });
+        if !in_app_dir {
+            return Err("Refusing to open file outside TeleDrive app storage.".to_string());
+        }
+    }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
         .open_path(&path, None::<&str>)
@@ -3029,6 +3095,10 @@ fn open_telegram_app(app: tauri::AppHandle, url: String) -> Result<(), String> {
 }
 
 #[cfg(not(mobile))]
+static MAIN_WINDOW_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(mobile))]
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("TeleDrive") {
         let _ = window.show();
@@ -3036,6 +3106,7 @@ fn show_main_window(app: &AppHandle) {
             let _ = window.unminimize();
         }
         let _ = window.set_focus();
+        MAIN_WINDOW_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
         let _ = window.emit("teledrive://window-visibility", true);
     }
 }
@@ -3078,23 +3149,22 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
 
     if let Some(window) = app.get_webview_window("TeleDrive") {
         let handle = window.clone();
-        let was_hidden = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let was_hidden_for_events = was_hidden.clone();
+        MAIN_WINDOW_HIDDEN.store(false, std::sync::atomic::Ordering::Relaxed);
         window.on_window_event(move |event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                was_hidden_for_events.store(true, std::sync::atomic::Ordering::Relaxed);
+                MAIN_WINDOW_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
                 let _ = handle.emit("teledrive://window-visibility", false);
                 let _ = handle.hide();
             }
             tauri::WindowEvent::Resized(_) => {
                 let minimized = handle.is_minimized().unwrap_or(false);
                 if minimized {
-                    if !was_hidden_for_events.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    if !MAIN_WINDOW_HIDDEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         let _ = handle.emit("teledrive://window-visibility", false);
                     }
                 } else if handle.is_visible().unwrap_or(true)
-                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed)
+                    && MAIN_WINDOW_HIDDEN.swap(false, std::sync::atomic::Ordering::Relaxed)
                 {
                     let _ = handle.emit("teledrive://window-visibility", true);
                 }
@@ -3102,7 +3172,7 @@ fn setup_desktop_shell(app: &tauri::App) -> tauri::Result<()> {
             tauri::WindowEvent::Focused(true)
                 if handle.is_visible().unwrap_or(true)
                     && !handle.is_minimized().unwrap_or(false)
-                    && was_hidden_for_events.swap(false, std::sync::atomic::Ordering::Relaxed) =>
+                    && MAIN_WINDOW_HIDDEN.swap(false, std::sync::atomic::Ordering::Relaxed) =>
             {
                 let _ = handle.emit("teledrive://window-visibility", true);
             }

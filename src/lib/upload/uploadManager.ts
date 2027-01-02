@@ -662,8 +662,10 @@ export async function processQueue(): Promise<void> {
 
           // Ensure Telegram client is connected before starting the upload
           // (skipped in pure-Rust mode where no GramJS client is instantiated).
-          const usingPureRustSession =
-            getMtprotoBackendMode() === "rust" && Boolean(getActiveNativeCredentials());
+          const usingPureRustSession = getMtprotoBackendMode() === "rust";
+          if (usingPureRustSession && !getActiveNativeCredentials()) {
+            throw new Error("Native Pure-Rust session credentials are unavailable. Please sign in again.");
+          }
           if (!usingPureRustSession) {
             const { getClient } = await import("../telegram/client");
             const client = getClient();
@@ -1033,11 +1035,7 @@ export async function processQueue(): Promise<void> {
 
             if (!usedNativeRust) {
             if (getMtprotoBackendMode() === "rust") {
-              throw new Error(
-                shouldEncrypt
-                  ? "Encrypted upload via uploadManager is not yet wired to native Rust."
-                  : "Pure-Rust upload did not complete."
-              );
+              throw new Error("Pure-Rust upload did not complete.");
             }
             const { uploadFileToTelegram } = await import("../telegram/uploader");
             const uploadResult = await uploadFileToTelegram(

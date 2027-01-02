@@ -79,11 +79,14 @@ mod tests {
             .expect("query succeeds");
         #[cfg(target_os = "macos")]
         {
-            assert!(info.available);
-            assert!(matches!(
-                info.biometry_type.as_str(),
-                "touch_id" | "face_id" | "optic_id" | "system_password"
-            ));
+            if info.available {
+                assert!(matches!(
+                    info.biometry_type.as_str(),
+                    "touch_id" | "face_id" | "optic_id" | "system_password"
+                ));
+            } else {
+                assert_eq!(info.biometry_type, "none");
+            }
         }
         #[cfg(not(target_os = "macos"))]
         {

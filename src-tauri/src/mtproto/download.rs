@@ -5,11 +5,12 @@
 //! batches, `zip_writer::ZipSession` archives, and `media_stream.rs` loopback
 //! HTTP `206` sockets without passing file chunks across WebView IPC.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{watch, Semaphore};
 
+use crate::mtproto::cooldown::parse_flood_wait_error;
 use crate::mtproto::runtime::MtprotoRuntime;
 use crate::mtproto::tde1::{self, Tde1StreamDecryptor};
 use crate::zip_writer::ZipSession;
@@ -35,6 +37,17 @@ const THUMB_CONCURRENCY: usize = 4;
 const FILE_MIGRATE_CODE: i32 = 303;
 const GET_MESSAGES_BATCH: usize = 100;
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
+const DOWNLOAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+static PART_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn format_invocation_error(prefix: &str, err: &InvocationError) -> String {
+    if let Some(secs) = parse_flood_wait_error(err) {
+        format!("FLOOD_WAIT_{secs} ({prefix})")
+    } else {
+        format!("{prefix}: {err}")
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,12 +65,15 @@ fn active_downloads() -> &'static Mutex<HashMap<String, watch::Sender<bool>>> {
 
 struct ActiveDownloadGuard {
     id: String,
+    tx: watch::Sender<bool>,
 }
 
 impl Drop for ActiveDownloadGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = active_downloads().lock() {
-            map.remove(&self.id);
+            if map.get(&self.id).is_some_and(|cur| cur.same_channel(&self.tx)) {
+                map.remove(&self.id);
+            }
         }
     }
 }
@@ -92,9 +108,9 @@ fn register_download_cancel(transfer_id: Option<&str>) -> (Option<ActiveDownload
     };
     let (tx, rx) = watch::channel(false);
     if let Ok(mut map) = active_downloads().lock() {
-        map.insert(id.to_string(), tx);
+        map.insert(id.to_string(), tx.clone());
     }
-    (Some(ActiveDownloadGuard { id: id.to_string() }), Some(rx))
+    (Some(ActiveDownloadGuard { id: id.to_string(), tx }), Some(rx))
 }
 
 fn de_i64_str_or_num<'de, D>(deserializer: D) -> Result<i64, D::Error>
@@ -408,11 +424,10 @@ pub async fn resolve_segment_locations(
                 .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
                 .collect(),
         };
-        let resp = runtime
-            .client
-            .invoke(&req)
+        let resp = tokio::time::timeout(DOWNLOAD_RPC_TIMEOUT, runtime.client.invoke(&req))
             .await
-            .map_err(|e| format!("channels.GetMessages failed: {e}"))?;
+            .map_err(|_| "channels.GetMessages timed out.".to_string())?
+            .map_err(|e| format_invocation_error("channels.GetMessages failed", &e))?;
         let messages = match resp {
             tl::enums::messages::Messages::ChannelMessages(cm) => cm.messages,
             tl::enums::messages::Messages::Messages(mm) => mm.messages,
@@ -447,6 +462,31 @@ pub(crate) struct PrefetchSlice {
 
 /// Plans up to `max_chunks` contiguous 4 KiB-aligned `upload.GetFile` slices
 /// covering `[start_pos, range_end]` (inclusive).
+const DISK_WRITE_QUEUE_DEPTH: usize = 4;
+
+fn next_prefetch_slice(pos: u64, range_end: u64) -> Option<PrefetchSlice> {
+    if pos > range_end {
+        return None;
+    }
+    let aligned_offset = (pos / MIN_ALIGN_BYTES) * MIN_ALIGN_BYTES;
+    let skip = (pos - aligned_offset) as usize;
+    let remaining = range_end - pos + 1;
+    let limit = aligned_chunk_limit(remaining + (skip as u64));
+    let max_payload = (limit as usize).saturating_sub(skip);
+    if max_payload == 0 {
+        return None;
+    }
+    let take = remaining.min(max_payload as u64) as usize;
+    Some(PrefetchSlice {
+        aligned_offset,
+        limit,
+        skip,
+        take,
+        end_pos: pos.saturating_add(take as u64),
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn plan_prefetch_slices(
     start_pos: u64,
     range_end: u64,
@@ -454,24 +494,12 @@ pub(crate) fn plan_prefetch_slices(
 ) -> Vec<PrefetchSlice> {
     let mut slices = Vec::with_capacity(max_chunks);
     let mut pos = start_pos;
-    while pos <= range_end && slices.len() < max_chunks {
-        let aligned_offset = (pos / MIN_ALIGN_BYTES) * MIN_ALIGN_BYTES;
-        let skip = (pos - aligned_offset) as usize;
-        let remaining = range_end - pos + 1;
-        let limit = aligned_chunk_limit(remaining + (skip as u64));
-        let max_payload = (limit as usize).saturating_sub(skip);
-        if max_payload == 0 {
+    while slices.len() < max_chunks {
+        let Some(sl) = next_prefetch_slice(pos, range_end) else {
             break;
-        }
-        let take = remaining.min(max_payload as u64) as usize;
-        slices.push(PrefetchSlice {
-            aligned_offset,
-            limit,
-            skip,
-            take,
-            end_pos: pos.saturating_add(take as u64),
-        });
-        pos = pos.saturating_add(take as u64);
+        };
+        pos = sl.end_pos;
+        slices.push(sl);
     }
     slices
 }
@@ -498,7 +526,10 @@ async fn fetch_single_aligned_raw(
             offset: offset as i64,
             limit,
         };
-        match client.invoke_in_dc(dc, &req).await {
+        let inv = tokio::time::timeout(DOWNLOAD_RPC_TIMEOUT, client.invoke_in_dc(dc, &req))
+            .await
+            .map_err(|_| AlignedFetchErr::Fatal(format!("upload.GetFile timed out on DC{dc}.")))?;
+        match inv {
             Ok(tl::enums::upload::File::File(f)) => return Ok((f.bytes, dc)),
             Ok(tl::enums::upload::File::CdnRedirect(_)) => {
                 return Err(AlignedFetchErr::Fatal(
@@ -512,13 +543,18 @@ async fn fetch_single_aligned_raw(
                         "Exceeded maximum Telegram FILE_MIGRATE redirects ({MAX_FILE_MIGRATE_HOPS})."
                     )));
                 }
-                dc = err.value.unwrap_or(dc as u32) as i32;
+                let Some(next_dc) = err.value else {
+                    return Err(AlignedFetchErr::Fatal(
+                        "Telegram returned FILE_MIGRATE without a target DC.".to_string(),
+                    ));
+                };
+                dc = next_dc as i32;
                 continue;
             }
             Err(InvocationError::Rpc(err)) if err.name == "AUTH_KEY_UNREGISTERED" => {
                 return Err(AlignedFetchErr::NeedsAuth(dc));
             }
-            Err(e) => return Err(AlignedFetchErr::Fatal(format!("upload.GetFile failed: {e}"))),
+            Err(e) => return Err(AlignedFetchErr::Fatal(format_invocation_error("upload.GetFile failed", &e))),
         }
     }
 }
@@ -526,52 +562,59 @@ async fn fetch_single_aligned_raw(
 async fn fetch_single_aligned_bytes(
     runtime: &MtprotoRuntime,
     location: &tl::enums::InputFileLocation,
-    dc: i32,
+    mut dc: i32,
     offset: u64,
     limit: i32,
 ) -> Result<(Vec<u8>, i32), String> {
-    match fetch_single_aligned_raw(runtime.client.clone(), location.clone(), dc, offset, limit)
-        .await
-    {
-        Ok(res) => Ok(res),
-        Err(AlignedFetchErr::NeedsAuth(target_dc)) => {
-            runtime.ensure_auth_for_dc(target_dc).await?;
-            fetch_single_aligned_raw(
-                runtime.client.clone(),
-                location.clone(),
-                target_dc,
-                offset,
-                limit,
-            )
+    const MAX_AUTH_EXPORTS: usize = 4;
+    let mut exported_dcs = HashSet::new();
+    loop {
+        match fetch_single_aligned_raw(runtime.client.clone(), location.clone(), dc, offset, limit)
             .await
-            .map_err(|e| match e {
-                AlignedFetchErr::Fatal(msg) => msg,
-                AlignedFetchErr::NeedsAuth(d) => {
-                    format!("upload.GetFile unauthorized on DC{d} after auth export.")
+        {
+            Ok(res) => return Ok(res),
+            Err(AlignedFetchErr::NeedsAuth(target_dc)) => {
+                if exported_dcs.len() >= MAX_AUTH_EXPORTS || !exported_dcs.insert(target_dc) {
+                    return Err(format!(
+                        "upload.GetFile unauthorized on DC{target_dc} after auth export."
+                    ));
                 }
-            })
+                runtime.invalidate_dc_auth(target_dc).await;
+                runtime.ensure_auth_for_dc(target_dc).await?;
+                dc = target_dc;
+            }
+            Err(AlignedFetchErr::Fatal(msg)) => return Err(msg),
         }
-        Err(AlignedFetchErr::Fatal(msg)) => Err(msg),
     }
 }
 
 type PrefetchHandle = tokio::task::JoinHandle<Result<(Vec<u8>, i32), AlignedFetchErr>>;
 
+/// Aborts all queued prefetch RPC tasks if the caller returns early or is aborted
+/// (e.g., video/PDF seek cancelling `serve_native_stream_range`).
+struct InFlightQueue(VecDeque<(PrefetchSlice, PrefetchHandle)>);
+
+impl Drop for InFlightQueue {
+    fn drop(&mut self) {
+        while let Some((_, h)) = self.0.pop_front() {
+            h.abort();
+        }
+    }
+}
+
 /// Streams wire bytes `[range_start, range_end]` (inclusive) from a single Telegram
 /// location using 4 KiB-aligned `precise: true` `upload.GetFile` calls.
-///
-/// First chunk runs immediately for low time-to-first-frame; remaining bytes use an
-/// ordered sliding window of up to `STREAM_PREFETCH_CONCURRENCY` (4 desktop / 2 mobile)
-/// in-flight RPCs so slow chunks never create lockstep batch barriers.
-/// Surfaces `FLOOD_WAIT` immediately (zero silent sleep) and handles `FILE_MIGRATE_X`
-/// and one-shot DC auth export.
-pub async fn fetch_location_range<F, Fut>(
+/// When `allow_short_eof` is true (e.g. bounded thumbnail reads where exact size is
+/// unknown), returning fewer bytes than `limit` terminates cleanly as EOF.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_location_range_opts<F, Fut>(
     runtime: &MtprotoRuntime,
     location: &tl::enums::InputFileLocation,
     initial_dc: i32,
     range_start: u64,
     range_end: u64,
     cancel_rx: Option<&watch::Receiver<bool>>,
+    allow_short_eof: bool,
     mut sink: F,
 ) -> Result<(), String>
 where
@@ -585,18 +628,10 @@ where
     let mut current_pos = range_start;
     let mut next_spawn_pos = range_start;
     let mut first_chunk = true;
-    let mut in_flight: VecDeque<(PrefetchSlice, PrefetchHandle)> =
-        VecDeque::with_capacity(STREAM_PREFETCH_CONCURRENCY);
-
-    let abort_all = |q: &mut VecDeque<(PrefetchSlice, PrefetchHandle)>| {
-        while let Some((_, h)) = q.pop_front() {
-            h.abort();
-        }
-    };
+    let mut in_flight = InFlightQueue(VecDeque::with_capacity(STREAM_PREFETCH_CONCURRENCY));
 
     while current_pos <= range_end {
         if cancel_rx.is_some_and(|rx| *rx.borrow()) {
-            abort_all(&mut in_flight);
             return Err("Transfer cancelled.".to_string());
         }
 
@@ -605,12 +640,11 @@ where
         } else {
             STREAM_PREFETCH_CONCURRENCY
         };
-        while in_flight.len() < target_window && next_spawn_pos <= range_end {
-            let mut batch = plan_prefetch_slices(next_spawn_pos, range_end, 1);
-            let Some(sl) = batch.pop() else {
+        while in_flight.0.len() < target_window && next_spawn_pos <= range_end {
+            let Some(sl) = next_prefetch_slice(next_spawn_pos, range_end) else {
                 break;
             };
-            next_spawn_pos = next_spawn_pos.saturating_add(sl.take as u64);
+            next_spawn_pos = sl.end_pos;
             let client = runtime.client.clone();
             let loc = location.clone();
             let task = tokio::spawn(fetch_single_aligned_raw(
@@ -620,58 +654,68 @@ where
                 sl.aligned_offset,
                 sl.limit,
             ));
-            in_flight.push_back((sl, task));
+            in_flight.0.push_back((sl, task));
         }
 
-        let Some((sl, handle)) = in_flight.pop_front() else {
+        let Some((sl, handle)) = in_flight.0.pop_front() else {
             break;
         };
         first_chunk = false;
 
-        let raw_res = match handle.await {
-            Ok(r) => r,
-            Err(join_err) => {
-                abort_all(&mut in_flight);
-                return Err(format!("Download prefetch task failed: {join_err}"));
+        let raw_res = if let Some(rx) = cancel_rx {
+            let mut cancel_watch = rx.clone();
+            let mut handle = handle;
+            tokio::select! {
+                res = &mut handle => match res {
+                    Ok(r) => r,
+                    Err(join_err) => return Err(format!("Download prefetch task failed: {join_err}")),
+                },
+                _ = cancel_watch.changed() => {
+                    if *cancel_watch.borrow() {
+                        handle.abort();
+                        return Err("Transfer cancelled.".to_string());
+                    }
+                    match handle.await {
+                        Ok(r) => r,
+                        Err(join_err) => return Err(format!("Download prefetch task failed: {join_err}")),
+                    }
+                }
+            }
+        } else {
+            match handle.await {
+                Ok(r) => r,
+                Err(join_err) => {
+                    return Err(format!("Download prefetch task failed: {join_err}"));
+                }
             }
         };
+
         if cancel_rx.is_some_and(|rx| *rx.borrow()) {
-            abort_all(&mut in_flight);
             return Err("Transfer cancelled.".to_string());
         }
 
         let (bytes, resolved_dc) = match raw_res {
             Ok(ok) => ok,
             Err(AlignedFetchErr::NeedsAuth(target_dc)) => {
-                if let Err(err) = runtime.ensure_auth_for_dc(target_dc).await {
-                    abort_all(&mut in_flight);
-                    return Err(err);
-                }
-                match fetch_single_aligned_bytes(
+                runtime.invalidate_dc_auth(target_dc).await;
+                runtime.ensure_auth_for_dc(target_dc).await?;
+                fetch_single_aligned_bytes(
                     runtime,
                     location,
                     target_dc,
                     sl.aligned_offset,
                     sl.limit,
                 )
-                .await
-                {
-                    Ok(ok) => ok,
-                    Err(err) => {
-                        abort_all(&mut in_flight);
-                        return Err(err);
-                    }
-                }
+                .await?
             }
-            Err(AlignedFetchErr::Fatal(err)) => {
-                abort_all(&mut in_flight);
-                return Err(err);
-            }
+            Err(AlignedFetchErr::Fatal(err)) => return Err(err),
         };
         dc = resolved_dc;
 
         if bytes.len() <= sl.skip {
-            abort_all(&mut in_flight);
+            if allow_short_eof {
+                return Ok(());
+            }
             return Err("Unexpected EOF from Telegram upload.GetFile.".to_string());
         }
         let bytes_len = bytes.len();
@@ -681,18 +725,43 @@ where
         } else {
             bytes[sl.skip..sl.skip + take].to_vec()
         };
-        if let Err(err) = sink(chunk).await {
-            abort_all(&mut in_flight);
-            return Err(err);
-        }
+        sink(chunk).await?;
         current_pos = current_pos.saturating_add(take as u64);
 
         if bytes_len < (sl.limit as usize) && current_pos <= range_end {
-            abort_all(&mut in_flight);
+            if allow_short_eof {
+                return Ok(());
+            }
             return Err("Telegram returned fewer bytes than requested before EOF.".to_string());
         }
     }
     Ok(())
+}
+
+pub async fn fetch_location_range<F, Fut>(
+    runtime: &MtprotoRuntime,
+    location: &tl::enums::InputFileLocation,
+    initial_dc: i32,
+    range_start: u64,
+    range_end: u64,
+    cancel_rx: Option<&watch::Receiver<bool>>,
+    sink: F,
+) -> Result<(), String>
+where
+    F: FnMut(Vec<u8>) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    fetch_location_range_opts(
+        runtime,
+        location,
+        initial_dc,
+        range_start,
+        range_end,
+        cancel_rx,
+        false,
+        sink,
+    )
+    .await
 }
 
 /// Streams wire bytes `[wire_start, wire_end]` (inclusive) across ordered segments.
@@ -855,7 +924,8 @@ pub async fn download_range_to_path_tracked(
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create parent directory: {e}"))?;
     }
-    let part_path: PathBuf = temp_sibling(&final_path, "part")?;
+    let seq = PART_SEQ.fetch_add(1, Ordering::Relaxed);
+    let part_path: PathBuf = temp_sibling(&final_path, &format!("{}-{seq}.part", std::process::id()))?;
 
     let effective_plain_size = if spec.plain_size > 0 {
         spec.plain_size
@@ -868,23 +938,37 @@ pub async fn download_range_to_path_tracked(
     let mut written = 0u64;
     let mut res = Ok(());
     for attempt in 0..2 {
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&part_path)
-            .map_err(|e| format!("Failed to create download temp file: {e}"))?;
-        let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
         written = 0;
         let mut last_emit = Instant::now();
 
-        let attempt_res = if effective_plain_size > 0 && range_start <= range_end {
+        let (attempt_res, flush_res) = if effective_plain_size > 0 && range_start <= range_end {
             let clamped_end = range_end.min(effective_plain_size - 1);
             let expected_total = clamped_end.saturating_sub(range_start).saturating_add(1);
             if range_start > clamped_end {
-                Err("Requested byte range exceeds file size.".to_string())
+                (Err("Requested byte range exceeds file size.".to_string()), Ok(()))
             } else {
-                stream_plaintext_range(
+                let file = OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(true)
+                    .open(&part_path)
+                    .map_err(|e| format!("Failed to create download temp file: {e}"))?;
+                let (chunk_tx, mut chunk_rx) =
+                    tokio::sync::mpsc::channel::<Vec<u8>>(DISK_WRITE_QUEUE_DEPTH);
+                let writer_task = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+                    let mut writer = BufWriter::with_capacity(DISK_BUF_BYTES, file);
+                    while let Some(chunk) = chunk_rx.blocking_recv() {
+                        writer
+                            .write_all(&chunk)
+                            .map_err(|e| format!("Disk write failed: {e}"))?;
+                    }
+                    writer
+                        .flush()
+                        .and_then(|_| writer.get_ref().sync_all())
+                        .map_err(|e| format!("Disk flush failed: {e}"))
+                });
+
+                let stream_res = stream_plaintext_range(
                     runtime,
                     &segments,
                     effective_plain_size,
@@ -893,40 +977,73 @@ pub async fn download_range_to_path_tracked(
                     clamped_end,
                     cancel_rx.as_ref(),
                     |chunk| {
-                        let write_res = writer
-                            .write_all(&chunk)
-                            .map_err(|e| format!("Disk write failed: {e}"));
-                        if write_res.is_ok() {
-                            written = written.saturating_add(chunk.len() as u64);
-                            if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
+                        let chunk_len = chunk.len() as u64;
+                        let tx = chunk_tx.clone();
+                        let next_written = written.saturating_add(chunk_len);
+                        written = next_written;
+                        let emit_now = match (app, transfer_id) {
+                            (Some(app_handle), Some(tid))
                                 if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
-                                    || written >= expected_total
-                                {
-                                    last_emit = Instant::now();
-                                    let _ = app_handle.emit(
-                                        "mtproto-download-progress",
-                                        NativeDownloadProgress {
-                                            transfer_id: tid.to_string(),
-                                            bytes_received: written,
-                                            total_bytes: expected_total,
-                                        },
-                                    );
-                                }
+                                    || next_written >= expected_total =>
+                            {
+                                last_emit = Instant::now();
+                                Some((app_handle.clone(), tid.to_string()))
                             }
+                            _ => None,
+                        };
+                        async move {
+                            tx.send(chunk)
+                                .await
+                                .map_err(|_| "Disk writer stopped unexpectedly.".to_string())?;
+                            if let Some((app_handle, tid)) = emit_now {
+                                let _ = app_handle.emit(
+                                    "mtproto-download-progress",
+                                    NativeDownloadProgress {
+                                        transfer_id: tid,
+                                        bytes_received: next_written,
+                                        total_bytes: expected_total,
+                                    },
+                                );
+                            }
+                            Ok(())
                         }
-                        async move { write_res }
                     },
                 )
                 .await
+                .and_then(|()| {
+                    if written != expected_total {
+                        Err(format!(
+                            "Incomplete download: wrote {written} of {expected_total} bytes."
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                });
+
+                drop(chunk_tx);
+                let disk_res = writer_task
+                    .await
+                    .map_err(|e| format!("Disk writer task failed: {e}"))
+                    .and_then(|r| r);
+                (stream_res, disk_res)
             }
         } else {
-            Ok(())
+            let file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&part_path)
+                .map_err(|e| format!("Failed to create download temp file: {e}"))?;
+            let sync_res = file
+                .sync_all()
+                .map_err(|e| format!("Disk flush failed: {e}"));
+            (Ok(()), sync_res)
         };
 
         if let Err(err) = attempt_res {
-            drop(writer);
             let is_stale_ref = err.contains("FILE_REFERENCE_EXPIRED")
-                || err.contains("FILE_REFERENCE_EMPTY");
+                || err.contains("FILE_REFERENCE_EMPTY")
+                || err.contains("FILEREF_UPGRADE_NEEDED");
             if attempt == 0 && is_stale_ref {
                 if let Ok(fresh) =
                     resolve_segment_locations(runtime, &spec.channel, &spec.message_ids).await
@@ -938,9 +1055,7 @@ pub async fn download_range_to_path_tracked(
             res = Err(err);
             break;
         }
-        res = writer
-            .flush()
-            .map_err(|e| format!("Disk flush failed: {e}"));
+        res = flush_res;
         break;
     }
 
@@ -949,23 +1064,9 @@ pub async fn download_range_to_path_tracked(
         return Err(err);
     }
 
-    if let Err(rename_err) = fs::rename(&part_path, &final_path) {
-        #[cfg(windows)]
-        {
-            let _ = fs::remove_file(&final_path);
-            if fs::rename(&part_path, &final_path).is_err() {
-                if let Err(copy_err) = fs::copy(&part_path, &final_path) {
-                    let _ = fs::remove_file(&part_path);
-                    return Err(format!("Failed to finalize downloaded file: {copy_err}"));
-                }
-                let _ = fs::remove_file(&part_path);
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = fs::remove_file(&part_path);
-            return Err(format!("Failed to finalize downloaded file: {rename_err}"));
-        }
+    if let Err(err) = crate::replace_file_safely(&part_path, &final_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(err);
     }
     Ok(written)
 }
@@ -1080,13 +1181,14 @@ pub async fn fetch_thumbnail_batch(
                 };
             };
             let mut buf = Vec::new();
-            let res = fetch_location_range(
+            let res = fetch_location_range_opts(
                 &rt,
                 &thumb_loc,
                 seg.dc_id,
                 0,
                 (128 * 1024) - 1,
                 None,
+                true,
                 |chunk| {
                     buf.extend_from_slice(&chunk);
                     async { Ok(()) }
@@ -1124,24 +1226,28 @@ pub async fn zip_download_entries_tracked(
 ) -> Result<u64, String> {
     let (_guard, cancel_rx) = register_download_cancel(transfer_id);
     let dest = normalize_local_file_path(dest_zip_path)?;
-    let mut zip = ZipSession::open(dest)?;
+    let mut zip_opt = Some(ZipSession::open(dest)?);
     let mut total_bytes = 0u64;
     let grand_total: u64 = entries.iter().map(|e| e.file.plain_size).sum();
     let mut last_emit = Instant::now();
 
     for entry in entries {
         if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
-            zip.abort();
+            if let Some(z) = zip_opt.take() {
+                z.abort();
+            }
             return Err("Transfer cancelled.".to_string());
         }
         let key = match decode_optional_key(entry.file.e2ee_key_b64.as_deref()) {
             Ok(k) => k,
             Err(e) => {
-                zip.abort();
+                if let Some(z) = zip_opt.take() {
+                    z.abort();
+                }
                 return Err(e);
             }
         };
-        let segments = match resolve_segment_locations(
+        let mut segments = match resolve_segment_locations(
             runtime,
             &entry.file.channel,
             &entry.file.message_ids,
@@ -1150,63 +1256,176 @@ pub async fn zip_download_entries_tracked(
         {
             Ok(s) => s,
             Err(e) => {
-                zip.abort();
+                if let Some(z) = zip_opt.take() {
+                    z.abort();
+                }
                 return Err(e);
             }
         };
-        if let Err(e) = zip.begin_entry(
-            &entry.entry_name,
-            entry.mtime_unix,
-            Some(entry.file.plain_size),
-        ) {
-            zip.abort();
+        let effective_plain_size = if entry.file.plain_size > 0 {
+            entry.file.plain_size
+        } else if key.is_none() {
+            segments.iter().map(|s| s.wire_size).sum()
+        } else {
+            if let Some(z) = zip_opt.take() {
+                z.abort();
+            }
+            return Err("Encrypted ZIP entry requires known plain_size.".to_string());
+        };
+        let entry_name = entry.entry_name.clone();
+        let mtime_unix = entry.mtime_unix;
+        let mut zip = zip_opt
+            .take()
+            .ok_or_else(|| "ZIP session missing unexpectedly.".to_string())?;
+        let (ret_zip, begin_res) = tauri::async_runtime::spawn_blocking(move || {
+            let r = zip.begin_entry(&entry_name, mtime_unix, Some(effective_plain_size));
+            (zip, r)
+        })
+        .await
+        .map_err(|e| format!("ZIP begin_entry task failed: {e}"))?;
+        if let Err(e) = begin_res {
+            ret_zip.abort();
             return Err(e);
         }
-        if entry.file.plain_size > 0 {
-            let res = stream_plaintext_range(
-                runtime,
-                &segments,
-                entry.file.plain_size,
-                key.as_ref(),
-                0,
-                entry.file.plain_size - 1,
-                cancel_rx.as_ref(),
-                |chunk| {
-                    let res = zip.write_chunk(&chunk);
-                    if res.is_ok() {
-                        total_bytes = total_bytes.saturating_add(chunk.len() as u64);
-                        if let (Some(app_handle), Some(tid)) = (app, transfer_id) {
-                            if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
-                                || total_bytes >= grand_total
+        zip_opt = Some(ret_zip);
+
+        if effective_plain_size > 0 {
+            let mut entry_written = 0u64;
+            let mut attempt_err: Option<String> = None;
+            for attempt in 0..2 {
+                let before_total = total_bytes;
+                let mut z = zip_opt
+                    .take()
+                    .ok_or_else(|| "ZIP session missing unexpectedly.".to_string())?;
+                let (chunk_tx, mut chunk_rx) =
+                    tokio::sync::mpsc::channel::<Vec<u8>>(DISK_WRITE_QUEUE_DEPTH);
+                // Pipeline slicing-by-8 CRC-32 + disk writes on a blocking thread alongside prefetch.
+                let writer_task = tauri::async_runtime::spawn_blocking(move || {
+                    let mut write_err = None;
+                    while let Some(chunk) = chunk_rx.blocking_recv() {
+                        if let Err(e) = z.write_chunk(&chunk) {
+                            write_err = Some(e);
+                            break;
+                        }
+                    }
+                    (z, write_err)
+                });
+                let res = stream_plaintext_range(
+                    runtime,
+                    &segments,
+                    effective_plain_size,
+                    key.as_ref(),
+                    0,
+                    effective_plain_size - 1,
+                    cancel_rx.as_ref(),
+                    |chunk| {
+                        let chunk_len = chunk.len() as u64;
+                        let tx = chunk_tx.clone();
+                        entry_written = entry_written.saturating_add(chunk_len);
+                        total_bytes = total_bytes.saturating_add(chunk_len);
+                        let cur_total = total_bytes;
+                        let emit_now = match (app, transfer_id) {
+                            (Some(app_handle), Some(tid))
+                                if last_emit.elapsed() >= PROGRESS_EMIT_INTERVAL
+                                    || cur_total >= grand_total =>
                             {
                                 last_emit = Instant::now();
+                                Some((app_handle.clone(), tid.to_string()))
+                            }
+                            _ => None,
+                        };
+                        async move {
+                            tx.send(chunk)
+                                .await
+                                .map_err(|_| "ZIP writer stopped unexpectedly.".to_string())?;
+                            if let Some((app_handle, tid)) = emit_now {
                                 let _ = app_handle.emit(
                                     "mtproto-download-progress",
                                     NativeDownloadProgress {
-                                        transfer_id: tid.to_string(),
-                                        bytes_received: total_bytes,
-                                        total_bytes: grand_total,
+                                        transfer_id: tid,
+                                        bytes_received: cur_total,
+                                        total_bytes: grand_total.max(cur_total),
                                     },
                                 );
                             }
+                            Ok(())
                         }
+                    },
+                )
+                .await;
+                drop(chunk_tx);
+                let (ret_zip, write_err) = writer_task
+                    .await
+                    .map_err(|e| format!("ZIP writer task failed: {e}"))?;
+                zip_opt = Some(ret_zip);
+                let combined_res = match (res, write_err) {
+                    (_, Some(we)) => Err(we),
+                    (Err(e), None) => Err(e),
+                    (Ok(()), None) => Ok(()),
+                };
+                match combined_res {
+                    Ok(()) => {
+                        if entry_written != effective_plain_size {
+                            attempt_err = Some(format!(
+                                "Truncated ZIP entry '{}': expected {effective_plain_size} bytes, got {entry_written}.",
+                                entry.entry_name
+                            ));
+                        } else {
+                            attempt_err = None;
+                        }
+                        break;
                     }
-                    async move { res }
-                },
-            )
-            .await;
-            if let Err(e) = res {
-                zip.abort();
+                    Err(e) => {
+                        let stale_ref = e.contains("FILE_REFERENCE_EXPIRED")
+                            || e.contains("FILE_REFERENCE_EMPTY")
+                            || e.contains("FILEREF_UPGRADE_NEEDED");
+                        // Only retry before any bytes of this entry were written to the ZIP stream.
+                        if attempt == 0 && stale_ref && total_bytes == before_total {
+                            if let Ok(fresh) = resolve_segment_locations(
+                                runtime,
+                                &entry.file.channel,
+                                &entry.file.message_ids,
+                            )
+                            .await
+                            {
+                                segments = fresh;
+                                continue;
+                            }
+                        }
+                        attempt_err = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = attempt_err {
+                if let Some(z) = zip_opt.take() {
+                    z.abort();
+                }
                 return Err(e);
             }
         }
-        if let Err(e) = zip.end_entry() {
-            zip.abort();
+        let mut zip = zip_opt
+            .take()
+            .ok_or_else(|| "ZIP session missing unexpectedly.".to_string())?;
+        let (ret_zip, end_res) = tauri::async_runtime::spawn_blocking(move || {
+            let r = zip.end_entry();
+            (zip, r)
+        })
+        .await
+        .map_err(|e| format!("ZIP end_entry task failed: {e}"))?;
+        if let Err(e) = end_res {
+            ret_zip.abort();
             return Err(e);
         }
+        zip_opt = Some(ret_zip);
     }
 
-    zip.finish()?;
+    let zip = zip_opt
+        .take()
+        .ok_or_else(|| "ZIP session missing unexpectedly.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || zip.finish())
+        .await
+        .map_err(|e| format!("ZIP finish task failed: {e}"))??;
     Ok(total_bytes)
 }
 

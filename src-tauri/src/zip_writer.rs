@@ -28,8 +28,8 @@ const SIG_ZIP64_EOCD: u32 = 0x0606_4b50;
 const SIG_ZIP64_LOCATOR: u32 = 0x0706_4b50;
 const SIG_EOCD: u32 = 0x0605_4b50;
 
-const CRC32_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
+const CRC32_SLICE8: [[u32; 256]; 8] = {
+    let mut tables = [[0u32; 256]; 8];
     let mut i = 0;
     while i < 256 {
         let mut crc = i as u32;
@@ -42,16 +42,40 @@ const CRC32_TABLE: [u32; 256] = {
             }
             j += 1;
         }
-        table[i] = crc;
+        tables[0][i] = crc;
         i += 1;
     }
-    table
+    let mut t = 1;
+    while t < 8 {
+        let mut k = 0;
+        while k < 256 {
+            let prev = tables[t - 1][k];
+            tables[t][k] = (prev >> 8) ^ tables[0][(prev & 0xFF) as usize];
+            k += 1;
+        }
+        t += 1;
+    }
+    tables
 };
 
+/// Slicing-by-8 IEEE 802.3 CRC-32 update (~5-8x faster than byte-at-a-time, zero dependencies).
 fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
-    for &b in data {
+    let (chunks, tail) = data.as_chunks::<8>();
+    for chunk in chunks {
+        let lo = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) ^ crc;
+        let hi = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        crc = CRC32_SLICE8[7][(lo & 0xFF) as usize]
+            ^ CRC32_SLICE8[6][((lo >> 8) & 0xFF) as usize]
+            ^ CRC32_SLICE8[5][((lo >> 16) & 0xFF) as usize]
+            ^ CRC32_SLICE8[4][(lo >> 24) as usize]
+            ^ CRC32_SLICE8[3][(hi & 0xFF) as usize]
+            ^ CRC32_SLICE8[2][((hi >> 8) & 0xFF) as usize]
+            ^ CRC32_SLICE8[1][((hi >> 16) & 0xFF) as usize]
+            ^ CRC32_SLICE8[0][(hi >> 24) as usize];
+    }
+    for &b in tail {
         let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
-        crc = (crc >> 8) ^ CRC32_TABLE[idx];
+        crc = (crc >> 8) ^ CRC32_SLICE8[0][idx];
     }
     crc
 }
@@ -106,11 +130,49 @@ struct ActiveEntry {
 pub(crate) struct ZipSession {
     final_path: PathBuf,
     temp_path: PathBuf,
-    writer: BufWriter<File>,
+    writer: Option<BufWriter<File>>,
     offset: u64,
     entries: Vec<FinishedEntry>,
     current: Option<ActiveEntry>,
     uses_zip64: bool,
+    finished: bool,
+}
+
+impl Drop for ZipSession {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.writer.take();
+            let _ = fs::remove_file(&self.temp_path);
+        }
+    }
+}
+
+fn validate_zip_entry_name(name: &str) -> Result<String, String> {
+    if name.contains('\0') {
+        return Err("ZIP entry name contains NUL byte".to_string());
+    }
+    let normalized = name.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Err("ZIP entry name is empty".to_string());
+    }
+    let parts: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Err("ZIP entry name is empty".to_string());
+    }
+    for (i, part) in parts.iter().enumerate() {
+        if *part == "." || *part == ".." {
+            return Err(format!("ZIP entry name contains invalid segment: {part}"));
+        }
+        if i == 0
+            && part.len() == 2
+            && part.as_bytes()[0].is_ascii_alphabetic()
+            && part.as_bytes()[1] == b':'
+        {
+            return Err("ZIP entry name must not contain a drive prefix".to_string());
+        }
+    }
+    Ok(parts.join("/"))
 }
 
 impl ZipSession {
@@ -119,7 +181,9 @@ impl ZipSession {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
         }
-        let temp_path = temp_sibling(&final_path, "part")?;
+        static ZIP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = ZIP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp_path = temp_sibling(&final_path, &format!("{}-{seq}.part", std::process::id()))?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -129,16 +193,19 @@ impl ZipSession {
         Ok(Self {
             final_path,
             temp_path,
-            writer: BufWriter::with_capacity(WRITER_BUF_BYTES, file),
+            writer: Some(BufWriter::with_capacity(WRITER_BUF_BYTES, file)),
             offset: 0,
             entries: Vec::new(),
             current: None,
             uses_zip64: false,
+            finished: false,
         })
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.writer
+            .as_mut()
+            .ok_or_else(|| "ZIP session already closed".to_string())?
             .write_all(bytes)
             .map_err(|e| format!("ZIP write failed: {e}"))?;
         self.offset = self.offset.saturating_add(bytes.len() as u64);
@@ -154,12 +221,14 @@ impl ZipSession {
         if self.current.is_some() {
             return Err("Previous ZIP entry was not closed".to_string());
         }
+        let name = validate_zip_entry_name(name)?;
         let name_bytes = name.as_bytes().to_vec();
         if name_bytes.is_empty() || name_bytes.len() > u16::MAX as usize {
             return Err("Invalid ZIP entry path length".to_string());
         }
         let (dos_time, dos_date) = unix_to_dos_datetime(mtime_unix);
-        let zip64_descriptor = expected_size.is_some_and(|s| s > ZIP32_MAX_U32);
+        // Use ZIP64 descriptor if expected size exceeds ZIP32 OR is unknown (`None`).
+        let zip64_descriptor = expected_size.is_none_or(|s| s > ZIP32_MAX_U32);
         let local_header_offset = self.offset;
         let version_needed: u16 = if zip64_descriptor { 45 } else { 20 };
 
@@ -313,6 +382,8 @@ impl ZipSession {
             cd_buf.extend_from_slice(&extra);
 
             self.writer
+                .as_mut()
+                .ok_or_else(|| "ZIP session already closed".to_string())?
                 .write_all(&cd_buf)
                 .map_err(|e| format!("ZIP central dir write failed: {e}"))?;
             self.offset = self.offset.saturating_add(cd_buf.len() as u64);
@@ -370,10 +441,14 @@ impl ZipSession {
         self.write_all(&eocd)?;
 
         self.writer
+            .as_mut()
+            .ok_or_else(|| "ZIP session already closed".to_string())?
             .flush()
             .map_err(|e| format!("ZIP flush failed: {e}"))?;
         let file = self
             .writer
+            .take()
+            .ok_or_else(|| "ZIP session already closed".to_string())?
             .into_inner()
             .map_err(|e| format!("ZIP finish buffer failed: {e}"))?;
         file.sync_all()
@@ -390,30 +465,37 @@ impl ZipSession {
             })?;
             let _ = fs::remove_file(&self.temp_path);
         }
+        self.finished = true;
         Ok(())
     }
 
-    pub(crate) fn abort(self) {
-        let temp = self.temp_path;
-        drop(self.writer);
-        let _ = fs::remove_file(&temp);
+    pub(crate) fn abort(mut self) {
+        self.finished = true;
+        let _ = self.writer.take();
+        let _ = fs::remove_file(&self.temp_path);
     }
 }
 
+type SharedZipSlot = std::sync::Arc<tokio::sync::Mutex<Option<ZipSession>>>;
+
 static NEXT_ZIP_ID: AtomicU64 = AtomicU64::new(1);
 
-fn sessions() -> &'static Mutex<HashMap<String, ZipSession>> {
-    static SESSIONS: OnceLock<Mutex<HashMap<String, ZipSession>>> = OnceLock::new();
+fn sessions() -> &'static Mutex<HashMap<String, SharedZipSlot>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<String, SharedZipSlot>>> = OnceLock::new();
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 pub fn abort_all() {
-    let drained: Vec<ZipSession> = sessions()
+    let drained: Vec<SharedZipSlot> = sessions()
         .lock()
         .map(|mut map| map.drain().map(|(_, s)| s).collect())
         .unwrap_or_default();
-    for session in drained {
-        session.abort();
+    for slot in drained {
+        if let Ok(mut guard) = slot.try_lock() {
+            if let Some(s) = guard.take() {
+                s.abort();
+            }
+        }
     }
 }
 
@@ -435,11 +517,28 @@ pub async fn zip_writer_open(path: String) -> Result<String, String> {
         .await
         .map_err(|e| format!("zip_writer_open join failed: {e}"))??;
     let id = format!("zip_{}", NEXT_ZIP_ID.fetch_add(1, Ordering::Relaxed));
+    let mut map = sessions()
+        .lock()
+        .map_err(|_| "ZIP session lock poisoned".to_string())?;
+    if map.len() >= MAX_ACTIVE_ZIPS {
+        drop(map);
+        session.abort();
+        return Err("Too many concurrent ZIP exports".to_string());
+    }
+    map.insert(
+        id.clone(),
+        std::sync::Arc::new(tokio::sync::Mutex::new(Some(session))),
+    );
+    Ok(id)
+}
+
+fn get_slot(id: &str) -> Result<SharedZipSlot, String> {
     sessions()
         .lock()
         .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .insert(id.clone(), session);
-    Ok(id)
+        .get(id)
+        .cloned()
+        .ok_or_else(|| format!("Unknown ZIP session {id}"))
 }
 
 #[tauri::command]
@@ -449,23 +548,24 @@ pub async fn zip_writer_begin_entry(
     mtime_unix: Option<i64>,
     expected_size: Option<u64>,
 ) -> Result<(), String> {
-    let mut session = sessions()
-        .lock()
-        .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .remove(&id)
-        .ok_or_else(|| format!("Unknown ZIP session {id}"))?;
-    let res = tauri::async_runtime::spawn_blocking(move || {
+    let slot = get_slot(&id)?;
+    let mut guard = slot.lock().await;
+    let mut session = guard
+        .take()
+        .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
+    let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
         let r = session.begin_entry(&name, mtime_unix, expected_size);
         (session, r)
     })
     .await
     .map_err(|e| format!("zip_writer_begin_entry join failed: {e}"))?;
-    let (session, inner_res) = res;
     if inner_res.is_ok() {
-        if let Ok(mut map) = sessions().lock() {
-            map.insert(id, session);
-        }
+        *guard = Some(session);
     } else {
+        drop(guard);
+        if let Ok(mut map) = sessions().lock() {
+            map.remove(&id);
+        }
         session.abort();
     }
     inner_res
@@ -486,15 +586,31 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
             }
             raw.clone()
         }
-        InvokeBody::Json(_) => {
-            return Err("Expected raw binary body for zip_writer_write_chunk".to_string());
+        InvokeBody::Json(val) => {
+            let arr = val.as_array().ok_or_else(|| {
+                "Expected raw binary body or JSON byte array for zip_writer_write_chunk".to_string()
+            })?;
+            if arr.len() > MAX_WRITE_CHUNK_BYTES {
+                return Err(format!("ZIP chunk too large ({} bytes)", arr.len()));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let n = item
+                    .as_u64()
+                    .ok_or_else(|| "Invalid byte in JSON ZIP chunk".to_string())?;
+                if n > 255 {
+                    return Err("Byte out of range in JSON ZIP chunk".to_string());
+                }
+                out.push(n as u8);
+            }
+            out
         }
     };
-    let mut session = sessions()
-        .lock()
-        .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .remove(&id)
-        .ok_or_else(|| format!("Unknown ZIP session {id}"))?;
+    let slot = get_slot(&id)?;
+    let mut guard = slot.lock().await;
+    let mut session = guard
+        .take()
+        .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
     let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
         let r = session.write_chunk(&bytes);
         (session, r)
@@ -502,10 +618,12 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
     .await
     .map_err(|e| format!("zip_writer_write_chunk join failed: {e}"))?;
     if inner_res.is_ok() {
-        if let Ok(mut map) = sessions().lock() {
-            map.insert(id, session);
-        }
+        *guard = Some(session);
     } else {
+        drop(guard);
+        if let Ok(mut map) = sessions().lock() {
+            map.remove(&id);
+        }
         session.abort();
     }
     inner_res
@@ -513,11 +631,11 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
 
 #[tauri::command]
 pub async fn zip_writer_end_entry(id: String) -> Result<(), String> {
-    let mut session = sessions()
-        .lock()
-        .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .remove(&id)
-        .ok_or_else(|| format!("Unknown ZIP session {id}"))?;
+    let slot = get_slot(&id)?;
+    let mut guard = slot.lock().await;
+    let mut session = guard
+        .take()
+        .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
     let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
         let r = session.end_entry();
         (session, r)
@@ -525,10 +643,12 @@ pub async fn zip_writer_end_entry(id: String) -> Result<(), String> {
     .await
     .map_err(|e| format!("zip_writer_end_entry join failed: {e}"))?;
     if inner_res.is_ok() {
-        if let Ok(mut map) = sessions().lock() {
-            map.insert(id, session);
-        }
+        *guard = Some(session);
     } else {
+        drop(guard);
+        if let Ok(mut map) = sessions().lock() {
+            map.remove(&id);
+        }
         session.abort();
     }
     inner_res
@@ -536,11 +656,15 @@ pub async fn zip_writer_end_entry(id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn zip_writer_finish(id: String) -> Result<(), String> {
-    let session = sessions()
-        .lock()
-        .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .remove(&id)
-        .ok_or_else(|| format!("Unknown ZIP session {id}"))?;
+    let slot = get_slot(&id)?;
+    let mut guard = slot.lock().await;
+    let session = guard
+        .take()
+        .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
+    drop(guard);
+    if let Ok(mut map) = sessions().lock() {
+        map.remove(&id);
+    }
     tauri::async_runtime::spawn_blocking(move || session.finish())
         .await
         .map_err(|e| format!("zip_writer_finish join failed: {e}"))?
@@ -548,12 +672,13 @@ pub async fn zip_writer_finish(id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn zip_writer_abort(id: String) -> Result<(), String> {
-    let session = sessions()
-        .lock()
-        .map_err(|_| "ZIP session lock poisoned".to_string())?
-        .remove(&id);
-    if let Some(s) = session {
-        let _ = tauri::async_runtime::spawn_blocking(move || s.abort()).await;
+    let slot = sessions().lock().ok().and_then(|mut map| map.remove(&id));
+    if let Some(slot) = slot {
+        // Wait for any in-flight blocking op to finish, then abort cleanly.
+        let mut guard = slot.lock().await;
+        if let Some(s) = guard.take() {
+            let _ = tauri::async_runtime::spawn_blocking(move || s.abort()).await;
+        }
     }
     Ok(())
 }
@@ -578,6 +703,25 @@ mod tests {
     fn crc32_matches_ieee_standard_vector() {
         let crc = !crc32_update(!0u32, b"123456789");
         assert_eq!(crc, 0xCBF4_3926);
+
+        // Verify slicing-by-8 matches byte-by-byte reference across alignments and lengths.
+        let ref_crc = |data: &[u8]| {
+            let mut c = !0u32;
+            for &b in data {
+                c = (c >> 8) ^ CRC32_SLICE8[0][((c ^ (b as u32)) & 0xFF) as usize];
+            }
+            !c
+        };
+        let mut buf = Vec::with_capacity(4096);
+        let mut seed = 0x9E37_79B9u32;
+        for _ in 0..4096 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            buf.push((seed >> 24) as u8);
+        }
+        for len in 0..=80 {
+            assert_eq!(!crc32_update(!0u32, &buf[..len]), ref_crc(&buf[..len]));
+        }
+        assert_eq!(!crc32_update(!0u32, &buf), ref_crc(&buf));
     }
 
     #[test]
@@ -641,13 +785,28 @@ mod tests {
     #[test]
     fn abort_removes_part_file_without_creating_destination() {
         let dest = temp_zip_path("abort");
-        let part = temp_sibling(&dest, "part").unwrap();
         let mut s = ZipSession::open(dest.clone()).unwrap();
+        let part = s.temp_path.clone();
         s.begin_entry("a.bin", None, Some(3)).unwrap();
         s.write_chunk(b"abc").unwrap();
         assert!(part.exists());
         s.abort();
         assert!(!part.exists());
         assert!(!dest.exists());
+    }
+
+    #[test]
+    fn validates_and_normalizes_zip_entry_names() {
+        assert_eq!(
+            validate_zip_entry_name("folder\\sub/file.txt").unwrap(),
+            "folder/sub/file.txt"
+        );
+        assert_eq!(
+            validate_zip_entry_name("/abs/path.txt").unwrap(),
+            "abs/path.txt"
+        );
+        assert!(validate_zip_entry_name("../evil.txt").is_err());
+        assert!(validate_zip_entry_name("C:/windows/win.ini").is_err());
+        assert!(validate_zip_entry_name("bad\0name.txt").is_err());
     }
 }

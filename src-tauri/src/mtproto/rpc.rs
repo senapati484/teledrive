@@ -983,30 +983,45 @@ pub async fn generate_thumbnail_to_cache(
     // Fast path: Telegram already generated a compact raster thumbnail.
     if let Some(thumb_loc) = seg.thumb_location {
         let mut buf = Vec::new();
-        let res = download::fetch_location_range(
+        let res = download::fetch_location_range_opts(
             &runtime,
             &thumb_loc,
             seg.dc_id,
             0,
             MAX_THUMB_BYTES - 1,
             None,
+            true,
             |chunk| {
                 buf.extend_from_slice(&chunk);
                 async { Ok(()) }
             },
         )
         .await;
-        if res.is_ok() && !buf.is_empty() && is_valid_raster_image_bytes(&buf) {
-            let tmp = temp_sibling(&dest, "jpg")?;
-            fs::write(&tmp, &buf).map_err(|e| {
-                let _ = fs::remove_file(&tmp);
-                format!("Failed writing thumbnail temp: {e}")
-            })?;
-            fs::rename(&tmp, &dest).map_err(|e| {
-                let _ = fs::remove_file(&tmp);
-                format!("Failed committing thumbnail: {e}")
-            })?;
-            return Ok(Some(dest.to_string_lossy().into_owned()));
+        match res {
+            Ok(()) if !buf.is_empty() && is_valid_raster_image_bytes(&buf) => {
+                // Guard against permanently caching a thumbnail truncated right at MAX_THUMB_BYTES.
+                let hit_cap = (buf.len() as u64) >= MAX_THUMB_BYTES;
+                let has_jpeg_eoi = buf.len() >= 2 && buf[buf.len() - 2..] == [0xFF, 0xD9];
+                let has_png_iend = buf.windows(4).rev().take(16).any(|w| w == b"IEND");
+                if !hit_cap || has_jpeg_eoi || has_png_iend {
+                    let tmp = temp_sibling(&dest, "jpg")?;
+                    fs::write(&tmp, &buf).map_err(|e| {
+                        let _ = fs::remove_file(&tmp);
+                        format!("Failed writing thumbnail temp: {e}")
+                    })?;
+                    fs::rename(&tmp, &dest).map_err(|e| {
+                        let _ = fs::remove_file(&tmp);
+                        format!("Failed committing thumbnail: {e}")
+                    })?;
+                    return Ok(Some(dest.to_string_lossy().into_owned()));
+                }
+            }
+            Err(err)
+                if err.contains("FLOOD_WAIT") || err.contains("AUTH_KEY_UNREGISTERED") =>
+            {
+                return Err(err);
+            }
+            _ => {}
         }
     }
 

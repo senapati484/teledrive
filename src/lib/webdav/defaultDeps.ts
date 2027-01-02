@@ -212,7 +212,9 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
       const encState = useEncryptionStore.getState();
       const resolvedKey =
         file.enc?.v === 1 && file.enc.s
-          ? encState.keysBySalt[file.enc.s] ?? encryptionKey ?? encState.masterKey
+          ? encState.keysBySalt[file.enc.s] ??
+            (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null) ??
+            encryptionKey
           : encryptionKey ?? encState.masterKey;
       try {
         return await streamTeleFileRangeToLocalPath(

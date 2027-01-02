@@ -1002,11 +1002,10 @@ fn handle_get_or_head(
     #[cfg(feature = "native-mtproto")]
     {
         let message_ids: Vec<i32> = if !file.segments.is_empty() {
-            file.segments
-                .iter()
-                .map(|s| s.message_id)
-                .filter(|&id| id > 0)
-                .collect()
+            if file.segments.iter().any(|s| s.message_id <= 0) {
+                return text_response(502, "Catalog entry contains invalid segment message id", &[]);
+            }
+            file.segments.iter().map(|s| s.message_id).collect()
         } else if file.message_id > 0 {
             vec![file.message_id]
         } else {

@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use grammers_client::Client;
 use grammers_mtproto::transport;
 use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool};
-use grammers_session::storages::MemorySession;
 use grammers_tl_types as tl;
 use serde::Serialize;
 use tauri::Manager;
@@ -53,10 +52,10 @@ pub async fn run_smoke_test(
     let mut session_data = session::to_session_data(&imported);
     let home_dc = session_data.home_dc;
 
-    let (mut bridge, use_abridged, route_label) =
+    let (mut bridge, use_abridged, route_label, pinned_dcs) =
         runtime::prepare_session_bridge(&mut session_data, &proxy_settings, false).await?;
 
-    let mem_session = Arc::new(MemorySession::from(session_data));
+    let mem_session = Arc::new(runtime::PinnedProxySession::new(session_data, &pinned_dcs));
 
     let params = ConnectionParams {
         device_model: "TeleDrive Native M0".to_string(),
@@ -122,13 +121,19 @@ pub async fn run_smoke_test(
         })
     })
     .await
-    .map_err(|_| "Native MTProto M0 smoke test timed out.".to_string())?;
+    .map_err(|_| "Native MTProto M0 smoke test timed out.".to_string());
 
     handle.quit();
-    let _ = tokio::time::timeout(Duration::from_secs(3), runner_task).await;
+    let abort_handle = runner_task.abort_handle();
+    if tokio::time::timeout(Duration::from_secs(3), runner_task)
+        .await
+        .is_err()
+    {
+        abort_handle.abort();
+    }
     drop(bridge.take());
 
-    result
+    result?
 }
 
 /// Optional Phase 2 M0 Tauri command (only compiled when `--features native-mtproto` is set).

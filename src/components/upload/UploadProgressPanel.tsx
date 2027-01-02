@@ -506,7 +506,15 @@ export function UploadProgressPanel() {
                           void downloadFileFromTelegram(
                             item.channelId,
                             item.messageId,
-                            item.name
+                            item.name,
+                            undefined,
+                            item.segments || item.enc || item.plainSize !== undefined
+                              ? {
+                                  segments: item.segments,
+                                  enc: item.enc,
+                                  plainSize: item.plainSize,
+                                }
+                              : undefined
                           ).catch((err) => logger.error(err));
                         }}
                         className="text-[#0b57d0] dark:text-[#a8c7fa] hover:text-[#0842a0] dark:hover:text-[#d3e3fd] p-1 rounded-full cursor-pointer min-h-[32px] min-w-[32px] sm:min-h-[28px] sm:min-w-[28px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b57d0]/40 dark:focus-visible:ring-[#a8c7fa]/40"
@@ -518,7 +526,8 @@ export function UploadProgressPanel() {
                     )}
 
                     {(item.status === "downloading" ||
-                      item.status === "paused") && (
+                      item.status === "paused") &&
+                      item.supportsPause !== false && (
                       <button
                         onClick={() =>
                           item.status === "paused"

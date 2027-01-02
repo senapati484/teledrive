@@ -821,7 +821,13 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
             }),
             isPremium: Boolean(useAuthStore.getState().isPremium),
             sourceKey: transferId,
-            checkpointKey: `backup:${channelId}:${target.folderPath}:${target.fileName}:${file.size}`,
+            checkpointKey: buildUploadCheckpointKey({
+              channelId,
+              folderPath: target.folderPath,
+              name: target.fileName,
+              size: file.size,
+              sourceKey: `backup:${file.absPath}:${file.mtimeMs}`,
+            }),
           });
           const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
           const firstSeg = orderedSegs[0];

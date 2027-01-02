@@ -23,6 +23,18 @@ describe("normalizeRelativeSyncPath", () => {
         "c:\\users\\alex\\teledrive\\Work\\notes.txt"
       )
     ).toBe("Work/notes.txt");
+    expect(
+      normalizeRelativeSyncPath(
+        "\\\\?\\C:\\Users\\Alex\\TeleDrive",
+        "C:\\Users\\Alex\\TeleDrive\\docs\\a.pdf"
+      )
+    ).toBe("docs/a.pdf");
+    expect(
+      normalizeRelativeSyncPath(
+        "C:\\Users\\Alex\\TeleDrive",
+        "\\\\?\\C:\\Users\\Alex\\TeleDrive\\docs\\b.pdf"
+      )
+    ).toBe("docs/b.pdf");
   });
 
   it("rejects sibling prefix collisions, root itself, and traversal segments", () => {

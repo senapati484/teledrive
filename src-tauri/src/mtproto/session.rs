@@ -65,14 +65,8 @@ pub fn decode_gramjs_string_session(raw: &str) -> Result<ImportedSession, String
         return Err(format!("Invalid Telegram DC id in StringSession: {dc_id}"));
     }
 
-    let (server_address, mut offset) = if payload.len() == 352 {
+    let (server_address, mut offset) = if bytes.len() == 263 {
         // Telethon raw IPv4 format: dc(1) + ipv4(4) + port(2) + key(256) = 263 bytes.
-        if bytes.len() != 263 {
-            return Err(format!(
-                "Invalid Telethon IPv4 StringSession byte length: {}",
-                bytes.len()
-            ));
-        }
         let ip = Ipv4Addr::new(bytes[1], bytes[2], bytes[3], bytes[4]);
         (ip.to_string(), 5usize)
     } else {

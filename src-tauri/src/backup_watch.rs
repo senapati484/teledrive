@@ -1,8 +1,11 @@
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::BTreeSet,
-    path::Path,
-    sync::{mpsc, Mutex},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,15 +18,19 @@ const BATCH_WINDOW: Duration = Duration::from_millis(500);
 const MAX_BATCH_AGE: Duration = Duration::from_secs(5);
 const MAX_BATCH_PATHS: usize = 4096;
 
-fn is_ignored_watch_path(path: &Path) -> bool {
-    for comp in path.components() {
+fn is_ignored_watch_path_in(path: &Path, roots: &[PathBuf]) -> bool {
+    let rel = roots
+        .iter()
+        .find_map(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path);
+    for comp in rel.components() {
         if let Some(name) = comp.as_os_str().to_str() {
             if matches!(name, ".git" | "node_modules") {
                 return true;
             }
         }
     }
-    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+    if let Some(name) = rel.file_name().and_then(|n| n.to_str()) {
         let lower = name.to_ascii_lowercase();
         if lower == ".ds_store" || lower == "thumbs.db" || lower == "desktop.ini" || name.starts_with("._") {
             return true;
@@ -47,15 +54,23 @@ static WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
 pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Vec<String>, String> {
     let mut active = WATCH.lock().map_err(|err| err.to_string())?;
     let event_name = format!("teledrive://backup-change/{id}");
-    let app_data = app.path().app_data_dir().ok();
-    let (tx, rx) = mpsc::channel::<Signal>();
+    let app_data_norm = app.path().app_data_dir().ok().map(|dir| {
+        let s = crate::display_path_string(&dir).replace('\\', "/");
+        if cfg!(windows) { s.to_ascii_lowercase() } else { s }
+    });
+    let watch_roots: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+    let (tx, rx) = mpsc::sync_channel::<Signal>(MAX_BATCH_PATHS);
+    let overflow_rescan = Arc::new(AtomicBool::new(false));
+    let overflow_cb = overflow_rescan.clone();
 
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
         let event = match result {
             Ok(event) if !event.need_rescan() && event.kind.is_access() => return,
             Ok(event) if !event.need_rescan() => event,
             _ => {
-                let _ = tx.send(Signal::Rescan);
+                if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Rescan) {
+                    overflow_cb.store(true, Ordering::Release);
+                }
                 return;
             }
         };
@@ -63,13 +78,19 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
             .paths
             .into_iter()
             .filter(|path| {
-                !app_data.as_ref().is_some_and(|dir| path.starts_with(dir))
-                    && !is_ignored_watch_path(path)
+                let is_app_data = app_data_norm.as_deref().is_some_and(|dir| {
+                    let p = crate::display_path_string(path).replace('\\', "/");
+                    let cmp = if cfg!(windows) { p.to_ascii_lowercase() } else { p };
+                    cmp == dir || cmp.starts_with(&format!("{}/", dir.trim_end_matches('/')))
+                });
+                !is_app_data && !is_ignored_watch_path_in(path, &watch_roots)
             })
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| crate::display_path_string(&path))
             .collect();
         if !paths.is_empty() {
-            let _ = tx.send(Signal::Paths(paths));
+            if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Paths(paths)) {
+                overflow_cb.store(true, Ordering::Release);
+            }
         }
     })
     .map_err(|err| err.to_string())?;
@@ -95,7 +116,8 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
             let mut batch = BTreeSet::new();
-            let mut rescan = false;
+            let mut rescan = overflow_rescan.swap(false, Ordering::AcqRel);
+            let mut disconnected = false;
             let mut push = |signal: Signal| match signal {
                 Signal::Paths(paths) => {
                     if !rescan {
@@ -117,8 +139,18 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
             while opened.elapsed() < MAX_BATCH_AGE {
                 match rx.recv_timeout(BATCH_WINDOW) {
                     Ok(next) => push(next),
-                    Err(_) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
                 }
+            }
+            if disconnected {
+                break;
+            }
+            if overflow_rescan.swap(false, Ordering::AcqRel) {
+                rescan = true;
             }
             let payload: Vec<String> = if rescan {
                 Vec::new()

@@ -15,6 +15,7 @@ describe("FLOOD_WAIT rate limiting & cooldown calculations", () => {
     expect(parseFloodWaitSeconds({ seconds: 208 })).toBe(208);
     expect(parseFloodWaitSeconds({ name: "FloodWaitError", seconds: 45 })).toBe(45);
     expect(parseFloodWaitSeconds("FLOOD_WAIT_60")).toBe(60);
+    expect(parseFloodWaitSeconds("FLOOD_WAIT caused by upload.getFile (value: 30)")).toBe(30);
     expect(parseFloodWaitSeconds(new Error("Random network timeout"))).toBeNull();
   });
 

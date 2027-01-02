@@ -699,6 +699,8 @@ export function manifestEntryToTeleFile(
     messageId: entry.messageId,
     channelId,
     uploadedAt: Number.isFinite(uploadedMs) ? uploadedMs : Date.now(),
+    ...(entry.segments?.length ? { segments: entry.segments } : {}),
+    ...(entry.hash ? { hash: entry.hash } : {}),
     starred: false,
     trashed: false,
     archived: false,

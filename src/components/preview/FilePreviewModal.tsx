@@ -314,6 +314,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
   const imageBlobRetryRef                       = useRef(false);
   const [pdfData, setPdfData]                   = useState<Uint8Array | null>(null);
   const [pdfUrl, setPdfUrl]                     = useState<string | null>(null);
+  const [pdfRetryNonce, setPdfRetryNonce]         = useState(0);
 
   // ── Video preview states & refs ──────────────────────────────────────────
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1034,6 +1035,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           return;
         }
         if (isUnrenderableImage || (isHeicFile && isTauri)) {
+          let localHeicFallbackPath: string | null = null;
           if (isTauri) {
             try {
               const localPath =
@@ -1043,6 +1045,7 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               if (!current || abortController.signal.aborted) return;
               if (localPath) {
                 cachedMediaPathRef.current = localPath;
+                localHeicFallbackPath = isHeicFile ? localPath : null;
                 const convertedPath = await invoke<string | null>(
                   "convert_image_for_preview",
                   { sourcePath: localPath, maxDimension: 2048 }
@@ -1059,6 +1062,34 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
               }
             } catch (convErr) {
               logger.warn("[FilePreviewModal] native image conversion failed:", convErr);
+            }
+          }
+          if (isHeicFile && localHeicFallbackPath) {
+            try {
+              const { readFile } = await import("@tauri-apps/plugin-fs");
+              const localBytes = await readFile(localHeicFallbackPath);
+              if (!current || abortController.signal.aborted) return;
+              setIsConvertingHeic(true);
+              const rawBlob = new Blob([localBytes as any], { type: "image/heic" });
+              const heic2anyModule = await import("heic2any");
+              const heic2any = heic2anyModule.default || heic2anyModule;
+              const conversionResult = await (heic2any as any)({
+                blob: rawBlob,
+                toType: "image/jpeg",
+                quality: 0.9,
+              });
+              const jpegBlob = Array.isArray(conversionResult) ? conversionResult[0] : conversionResult;
+              if (current && !abortController.signal.aborted) {
+                setContentUrl((prev) => {
+                  revokeIfBlob(prev);
+                  return URL.createObjectURL(jpegBlob);
+                });
+              }
+              return;
+            } catch (heicLocalErr) {
+              logger.warn("[FilePreviewModal] local HEIC conversion failed:", heicLocalErr);
+            } finally {
+              if (current) setIsConvertingHeic(false);
             }
           }
           if (isUnrenderableImage) {
@@ -1590,7 +1621,6 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       return;
     }
     try {
-      const { appLocalDataDir, join } = await import("@tauri-apps/api/path");
       const { openPath } = await import("@tauri-apps/plugin-opener");
       const { exists } = await import("@tauri-apps/plugin-fs");
 
@@ -1613,8 +1643,9 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
       }
 
       if (!targetPath) {
-        const cacheDir = await appLocalDataDir();
-        const tempFilePath = await join(cacheDir, `temp_${currentFile.id}_${safeName}`);
+        const tempFilePath = await invoke<string>("get_preview_cache_path", {
+          fileName: `${currentFile.id}_${safeName}`,
+        });
 
         let fileReady = false;
         try {
@@ -3550,9 +3581,13 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
             {/* PDF */}
             {isPdf && (
               <div className="absolute inset-0 w-full h-full flex flex-col">
-                <PdfErrorBoundary onRetry={() => setPdfData(pdfBufferRef.current ? new Uint8Array(pdfBufferRef.current) : null)}>
+                <PdfErrorBoundary onRetry={() => {
+                  setPdfData(pdfBufferRef.current ? new Uint8Array(pdfBufferRef.current) : null);
+                  setPdfRetryNonce((n) => n + 1);
+                }}>
                   <Suspense fallback={null}>
                     <PdfViewer
+                      key={pdfRetryNonce}
                       data={pdfData || pdfBufferRef.current}
                       url={pdfUrl}
                       fileName={file.name}

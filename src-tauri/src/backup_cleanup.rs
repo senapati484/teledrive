@@ -56,7 +56,7 @@ fn resolve_keeping_name(
     let canon_parent = if let Some(cached) = parent_cache.get(parent) {
         cached.clone()
     } else {
-        let canon = std::fs::canonicalize(parent)
+        let canon = std::fs::canonicalize(crate::to_long_fs_path(parent))
             .map_err(|e| format!("parent not found: {e}"))?;
         parent_cache.insert(parent.to_path_buf(), canon.clone());
         canon
@@ -80,7 +80,8 @@ fn check(
     let root = owning_root(&path, roots)
         .ok_or("outside the backup folders")?
         .clone();
-    let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("not found: {e}"))?;
+    let meta = std::fs::symlink_metadata(crate::to_long_fs_path(&path))
+        .map_err(|e| format!("not found: {e}"))?;
     if !meta.file_type().is_file() {
         return Err("not a regular file".into());
     }
@@ -101,7 +102,7 @@ fn remove_empty_parents(path: &Path, root: &Path) {
             break;
         }
         // Fails (and stops) as soon as a folder still has content.
-        if std::fs::remove_dir(current).is_err() {
+        if std::fs::remove_dir(crate::to_long_fs_path(current)).is_err() {
             break;
         }
         dir = current.parent();
@@ -111,13 +112,13 @@ fn remove_empty_parents(path: &Path, root: &Path) {
 pub fn delete_files(roots: Vec<String>, files: Vec<CleanupFile>) -> CleanupResult {
     let roots: Vec<PathBuf> = roots
         .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter_map(|root| std::fs::canonicalize(crate::to_long_fs_path(Path::new(root))).ok())
         .collect();
     let mut result = CleanupResult::default();
     let mut parent_cache: HashMap<PathBuf, PathBuf> = HashMap::new();
     for file in files {
         match check(&file, &roots, &mut parent_cache) {
-            Ok((path, root)) => match std::fs::remove_file(&path) {
+            Ok((path, root)) => match std::fs::remove_file(crate::to_long_fs_path(&path)) {
                 Ok(()) => {
                     remove_empty_parents(&path, &root);
                     result.deleted.push(file.path);

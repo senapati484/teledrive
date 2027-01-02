@@ -73,6 +73,9 @@ let loadedClientModule: typeof import("./client") | null = null;
 let clientModulePromise: Promise<typeof import("./client")> | null = null;
 
 async function loadClientModule() {
+  if (getMtprotoBackendMode() === "rust") {
+    throw new Error("Native Pure-Rust MTProto session is unavailable. Please sign in or retry connection.");
+  }
   if (loadedClientModule) return loadedClientModule;
   if (!clientModulePromise) {
     clientModulePromise = import("./client").then((m) => {

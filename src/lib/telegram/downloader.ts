@@ -560,6 +560,10 @@ export async function downloadFileFromTelegram(
           status: "downloading",
           channelId,
           messageId,
+          segments: options?.segments,
+          enc: options?.enc,
+          plainSize: options?.plainSize,
+          supportsPause: false,
         });
         onProgress?.(5);
         const isContentUri = targetPath.startsWith("content://");
@@ -1124,13 +1128,16 @@ export async function streamTeleFileRangeToLocalPath(
       if (encrypted && !key) {
         const encState = useEncryptionStore.getState();
         key = file.enc?.s
-          ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+          ? encState.keysBySalt[file.enc.s] ??
+            (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null)
           : encState.masterKey;
       }
       if (encrypted && !key) {
         throw new EncryptionError(
           "locked",
-          "Encryption key is locked; unlock TeleDrive before reading encrypted files."
+          file.enc?.s && useEncryptionStore.getState().masterKey
+            ? "No unlocked encryption key matches this file's salt; unlock TeleDrive with the matching passphrase."
+            : "Encryption key is locked; unlock TeleDrive before reading encrypted files."
         );
       }
       const e2eeKeyB64 = await exportKeyToBase64(key);
@@ -1196,13 +1203,16 @@ export async function streamTeleFileRangeToLocalPath(
     // request; the bridge turns this into a 403 the client can show.
     const encState = useEncryptionStore.getState();
     encryptionKey = file.enc?.s
-      ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+      ? encState.keysBySalt[file.enc.s] ??
+        (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null)
       : encState.masterKey;
   }
   if (encrypted && !encryptionKey) {
     throw new EncryptionError(
       "locked",
-      "Encryption key is locked; unlock TeleDrive before reading encrypted files."
+      file.enc?.s && useEncryptionStore.getState().masterKey
+        ? "No unlocked encryption key matches this file's salt; unlock TeleDrive with the matching passphrase."
+        : "Encryption key is locked; unlock TeleDrive before reading encrypted files."
     );
   }
 
@@ -1647,6 +1657,13 @@ export async function downloadFileToBuffer(
         void cancelNativeDownload(transferId).catch(() => {});
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      const unlisten = await listenNativeDownloadProgress((p) => {
+        if (p.transferId !== transferId) return;
+        const denom = p.totalBytes > 0 ? p.totalBytes : plainSize;
+        if (denom > 0) {
+          onProgress?.(Math.min(99, Math.round((p.bytesReceived / denom) * 99)));
+        }
+      });
       try {
         await downloadFileNative(nativeCtx.creds, spec, tmpPath, transferId);
         if (signal?.aborted) {
@@ -1657,6 +1674,7 @@ export async function downloadFileToBuffer(
         return bytes;
       } finally {
         signal?.removeEventListener("abort", onAbort);
+        unlisten();
         await remove(tmpPath).catch(() => {});
       }
     }

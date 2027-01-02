@@ -374,6 +374,7 @@ export async function downloadSelectionAsZip(
         });
       });
       let bytesWritten: number;
+      useTransferStore.getState().updateDownload(jobId, { supportsPause: false });
       try {
         bytesWritten = await zipDownloadNative(creds, zipDest, nativeEntries, jobId);
         if (isContentUri) {

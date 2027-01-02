@@ -193,7 +193,8 @@ export type NativeAuthOutcome =
   | { status: "authorized"; profile: NativeAuthUserProfile }
   | { status: "passwordRequired"; hint?: string | null }
   | { status: "signUpRequired" }
-  | { status: "invalidCode" };
+  | { status: "invalidCode" }
+  | { status: "codeExpired" };
 
 export type NativeQrLoginStep =
   | { status: "token"; url: string; expires: number }
