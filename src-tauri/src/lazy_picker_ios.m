@@ -1,3 +1,9 @@
+#if defined(__APPLE__)
+#import <TargetConditionals.h>
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
@@ -39,26 +45,27 @@ typedef void (*TeleDriveIosPrepareCallback)(
 
 - (UIViewController *)topViewController {
     UIWindow *keyWindow = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]] &&
-                scene.activationState == UISceneActivationStateForegroundActive) {
-                UIWindowScene *windowScene = (UIWindowScene *)scene;
-                for (UIWindow *window in windowScene.windows) {
-                    if (window.isKeyWindow) {
-                        keyWindow = window;
-                        break;
-                    }
-                }
-                if (!keyWindow) {
-                    keyWindow = windowScene.windows.firstObject;
-                }
-                if (keyWindow) break;
+    UIWindow *fallbackWindow = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *windowScene = (UIWindowScene *)scene;
+        if (!fallbackWindow) {
+            fallbackWindow = windowScene.windows.firstObject;
+        }
+        if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *window in windowScene.windows) {
+            if (window.isKeyWindow) {
+                keyWindow = window;
+                break;
             }
         }
+        if (!keyWindow) {
+            keyWindow = windowScene.windows.firstObject;
+        }
+        if (keyWindow) break;
     }
     if (!keyWindow) {
-        keyWindow = UIApplication.sharedApplication.windows.firstObject;
+        keyWindow = fallbackWindow;
     }
     UIViewController *top = keyWindow.rootViewController;
     while (top.presentedViewController) {
@@ -367,3 +374,8 @@ void teledrive_ios_release_photo(const char *id_utf8) {
         [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
     }
 }
+
+#else
+// Non-iOS stub keeps clangd/editor diagnostics clean outside the iOS SDK.
+typedef int teledrive_lazy_picker_ios_non_ios_tu;
+#endif
