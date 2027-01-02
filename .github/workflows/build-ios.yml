@@ -23,10 +23,10 @@ on:
 
 concurrency:
   group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
-  cancel-in-progress: true
 
 jobs:
   build-ios:
@@ -173,7 +173,6 @@ jobs:
           npx tauri ios build --target aarch64-sim --debug --ci
 
       - name: Package Deliverables (Direct .IPA and Simulator App)
-        continue-on-error: true
         run: |
           mkdir -p release-dist/ios
           VERSION=$(node -p "require('./package.json').version")
