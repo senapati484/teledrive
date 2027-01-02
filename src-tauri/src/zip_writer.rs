@@ -28,8 +28,8 @@ const SIG_ZIP64_EOCD: u32 = 0x0606_4b50;
 const SIG_ZIP64_LOCATOR: u32 = 0x0706_4b50;
 const SIG_EOCD: u32 = 0x0605_4b50;
 
-const CRC32_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
+const CRC32_SLICE8: [[u32; 256]; 8] = {
+    let mut tables = [[0u32; 256]; 8];
     let mut i = 0;
     while i < 256 {
         let mut crc = i as u32;
@@ -42,16 +42,40 @@ const CRC32_TABLE: [u32; 256] = {
             }
             j += 1;
         }
-        table[i] = crc;
+        tables[0][i] = crc;
         i += 1;
     }
-    table
+    let mut t = 1;
+    while t < 8 {
+        let mut k = 0;
+        while k < 256 {
+            let prev = tables[t - 1][k];
+            tables[t][k] = (prev >> 8) ^ tables[0][(prev & 0xFF) as usize];
+            k += 1;
+        }
+        t += 1;
+    }
+    tables
 };
 
+/// Slicing-by-8 IEEE 802.3 CRC-32 update (~5-8x faster than byte-at-a-time, zero dependencies).
 fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
-    for &b in data {
+    let (chunks, tail) = data.as_chunks::<8>();
+    for chunk in chunks {
+        let lo = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) ^ crc;
+        let hi = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        crc = CRC32_SLICE8[7][(lo & 0xFF) as usize]
+            ^ CRC32_SLICE8[6][((lo >> 8) & 0xFF) as usize]
+            ^ CRC32_SLICE8[5][((lo >> 16) & 0xFF) as usize]
+            ^ CRC32_SLICE8[4][(lo >> 24) as usize]
+            ^ CRC32_SLICE8[3][(hi & 0xFF) as usize]
+            ^ CRC32_SLICE8[2][((hi >> 8) & 0xFF) as usize]
+            ^ CRC32_SLICE8[1][((hi >> 16) & 0xFF) as usize]
+            ^ CRC32_SLICE8[0][(hi >> 24) as usize];
+    }
+    for &b in tail {
         let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
-        crc = (crc >> 8) ^ CRC32_TABLE[idx];
+        crc = (crc >> 8) ^ CRC32_SLICE8[0][idx];
     }
     crc
 }
@@ -679,6 +703,25 @@ mod tests {
     fn crc32_matches_ieee_standard_vector() {
         let crc = !crc32_update(!0u32, b"123456789");
         assert_eq!(crc, 0xCBF4_3926);
+
+        // Verify slicing-by-8 matches byte-by-byte reference across alignments and lengths.
+        let ref_crc = |data: &[u8]| {
+            let mut c = !0u32;
+            for &b in data {
+                c = (c >> 8) ^ CRC32_SLICE8[0][((c ^ (b as u32)) & 0xFF) as usize];
+            }
+            !c
+        };
+        let mut buf = Vec::with_capacity(4096);
+        let mut seed = 0x9E37_79B9u32;
+        for _ in 0..4096 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            buf.push((seed >> 24) as u8);
+        }
+        for len in 0..=80 {
+            assert_eq!(!crc32_update(!0u32, &buf[..len]), ref_crc(&buf[..len]));
+        }
+        assert_eq!(!crc32_update(!0u32, &buf), ref_crc(&buf));
     }
 
     #[test]

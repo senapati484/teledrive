@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
-use crate::mtproto::cooldown::parse_flood_wait_error;
+use crate::mtproto::cooldown::{parse_flood_wait_error, CooldownGate};
 use crate::mtproto::proxy_bridge::{self, ProxyBridge};
 use crate::mtproto::session;
 use crate::proxy::{ProxySettings, ProxyType};
@@ -261,6 +261,7 @@ pub struct MtprotoRuntime {
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
     dc_auth_locks: std::sync::Mutex<HashMap<i32, Arc<AsyncMutex<()>>>>,
+    pub cooldown: Arc<CooldownGate>,
     home_dc: i32,
     route: String,
 }
@@ -346,6 +347,7 @@ impl MtprotoRuntime {
             _bridge: AsyncMutex::new(bridge),
             exported_dcs: AsyncMutex::new(HashSet::new()),
             dc_auth_locks: std::sync::Mutex::new(HashMap::new()),
+            cooldown: Arc::new(CooldownGate::new()),
             home_dc,
             route,
         })

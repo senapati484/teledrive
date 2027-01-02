@@ -669,7 +669,7 @@ pub(crate) fn atomic_write_with_perms(path: &Path, bytes: &[u8], private: bool) 
 /// Replaces `dest` with sibling `tmp` without truncating `dest` on failure.
 /// On Windows, if direct rename fails while `dest` exists, stages `dest` to a
 /// sibling backup, moves `tmp` into place, and restores the backup on error.
-fn replace_file_safely(tmp: &Path, dest: &Path) -> Result<(), String> {
+pub(crate) fn replace_file_safely(tmp: &Path, dest: &Path) -> Result<(), String> {
     if let Err(rename_err) = std::fs::rename(tmp, dest) {
         #[cfg(windows)]
         {

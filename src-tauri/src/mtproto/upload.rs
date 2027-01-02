@@ -406,7 +406,25 @@ async fn upload_part_with_retry(
     total_parts: i32,
     bytes: Vec<u8>,
 ) -> Result<bool /* hit_throttle */, String> {
-    let mut payload = Some(bytes);
+    enum PartRequest {
+        Big(tl::functions::upload::SaveBigFilePart),
+        Small(tl::functions::upload::SaveFilePart),
+    }
+    // Build the TL request ONCE so retries borrow `&req` with zero 512 KiB buffer clones.
+    let part_req = if is_big {
+        PartRequest::Big(tl::functions::upload::SaveBigFilePart {
+            file_id,
+            file_part: part_index,
+            file_total_parts: total_parts,
+            bytes,
+        })
+    } else {
+        PartRequest::Small(tl::functions::upload::SaveFilePart {
+            file_id,
+            file_part: part_index,
+            bytes,
+        })
+    };
     let mut hit_throttle = false;
     for attempt in 0..MAX_PART_RETRIES {
         cooldown
@@ -415,12 +433,6 @@ async fn upload_part_with_retry(
         if *cancel_rx.borrow() {
             return Err("Upload cancelled.".to_string());
         }
-
-        let part_data = if attempt + 1 < MAX_PART_RETRIES {
-            payload.as_ref().cloned().unwrap_or_default()
-        } else {
-            payload.take().unwrap_or_default()
-        };
 
         let mut cancel_wait = cancel_rx.clone();
         let rpc_res = tokio::select! {
@@ -435,25 +447,9 @@ async fn upload_part_with_retry(
                 return Err("Upload cancelled.".to_string());
             }
             timed = tokio::time::timeout(UPLOAD_RPC_TIMEOUT, async {
-                if is_big {
-                    runtime
-                        .client
-                        .invoke(&tl::functions::upload::SaveBigFilePart {
-                            file_id,
-                            file_part: part_index,
-                            file_total_parts: total_parts,
-                            bytes: part_data,
-                        })
-                        .await
-                } else {
-                    runtime
-                        .client
-                        .invoke(&tl::functions::upload::SaveFilePart {
-                            file_id,
-                            file_part: part_index,
-                            bytes: part_data,
-                        })
-                        .await
+                match &part_req {
+                    PartRequest::Big(r) => runtime.client.invoke(r).await,
+                    PartRequest::Small(r) => runtime.client.invoke(r).await,
                 }
             }) => match timed {
                 Ok(res) => res,
@@ -656,7 +652,8 @@ pub async fn upload_file_native(
 
     let segments = plan_file_segments(plain_size, max_plain_seg);
     let total_segments = segments.len() as u32;
-    let cooldown = Arc::new(CooldownGate::new());
+    // Share the runtime-wide CooldownGate so concurrent uploads coordinate FLOOD_WAIT backoff.
+    let cooldown = Arc::clone(&runtime.cooldown);
 
     let mut completed_segments: Vec<TeleFileSegmentRecord> = existing_cp
         .as_ref()
@@ -795,6 +792,7 @@ pub async fn upload_file_native(
         let mut plain_left = seg.size;
         let mut seg_wire_sent = (resume_completed_parts as u64) * (UPLOAD_CHUNK_SIZE as u64);
 
+        let mut last_cp_task: Option<tauri::async_runtime::JoinHandle<()>> = None;
         let mut drain_one = |joined: Result<Result<(i32, usize, bool), String>, tokio::task::JoinError>,
                              curr_conc: &mut usize,
                              clean_count: &mut usize|
@@ -821,24 +819,25 @@ pub async fn upload_file_native(
                 && (prefix - last_persisted_prefix >= CHECKPOINT_SAVE_EVERY_PARTS
                     || last_cp_save.elapsed() >= CHECKPOINT_SAVE_INTERVAL
                     || prefix >= total_parts);
-            if should_save_cp {
+            if should_save_cp && last_cp_task.as_ref().is_none_or(|t| t.inner().is_finished()) {
                 last_persisted_prefix = prefix;
                 last_cp_save = Instant::now();
-                let _ = cp_store.save(
-                    UploadCheckpoint {
-                        key: cp_key.clone(),
-                        segment_index: seg.index,
-                        file_id_str: file_id.to_string(),
-                        total_parts,
-                        completed_parts: prefix,
-                        file_salt_b64: file_salt_b64.clone(),
-                        completed_segments: completed_segments.clone(),
-                        max_plain_segment_bytes: Some(max_plain_seg),
-                        encrypted,
-                        updated_at: now_unix_ms(),
-                    },
-                    now_unix_ms(),
-                );
+                let store_bg = cp_store.clone();
+                let cp = UploadCheckpoint {
+                    key: cp_key.clone(),
+                    segment_index: seg.index,
+                    file_id_str: file_id.to_string(),
+                    total_parts,
+                    completed_parts: prefix,
+                    file_salt_b64: file_salt_b64.clone(),
+                    completed_segments: completed_segments.clone(),
+                    max_plain_segment_bytes: Some(max_plain_seg),
+                    encrypted,
+                    updated_at: now_unix_ms(),
+                };
+                last_cp_task = Some(tauri::async_runtime::spawn_blocking(move || {
+                    let _ = store_bg.save(cp, now_unix_ms());
+                }));
             }
 
             let bytes_sent = global_plain_sent.saturating_add(seg_wire_sent.min(seg.size));
@@ -953,6 +952,9 @@ pub async fn upload_file_native(
 
         while let Some(joined) = in_flight.join_next().await {
             drain_one(joined, &mut current_concurrency, &mut clean_acks)?;
+        }
+        if let Some(cp_task) = last_cp_task.take() {
+            let _ = cp_task.await;
         }
         let (_, _, ret_hasher, _) = reader_state
             .take()
@@ -1145,24 +1147,31 @@ pub async fn upload_file_native(
         });
         global_plain_sent = global_plain_sent.saturating_add(seg.size);
 
-        let _ = cp_store.save(
-            UploadCheckpoint {
-                key: cp_key.clone(),
-                segment_index: seg.index + 1,
-                file_id_str: String::new(),
-                total_parts: 0,
-                completed_parts: 0,
-                file_salt_b64: file_salt_b64.clone(),
-                completed_segments: completed_segments.clone(),
-                max_plain_segment_bytes: Some(max_plain_seg),
-                encrypted,
-                updated_at: now_unix_ms(),
-            },
-            now_unix_ms(),
-        );
+        let store_bg = cp_store.clone();
+        let cp = UploadCheckpoint {
+            key: cp_key.clone(),
+            segment_index: seg.index + 1,
+            file_id_str: String::new(),
+            total_parts: 0,
+            completed_parts: 0,
+            file_salt_b64: file_salt_b64.clone(),
+            completed_segments: completed_segments.clone(),
+            max_plain_segment_bytes: Some(max_plain_seg),
+            encrypted,
+            updated_at: now_unix_ms(),
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = store_bg.save(cp, now_unix_ms());
+        })
+        .await;
     }
 
-    let _ = cp_store.clear(&cp_key);
+    let clear_key = cp_key.clone();
+    let store_bg = cp_store.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _ = store_bg.clear(&clear_key);
+    })
+    .await;
     let plain_sha256_hex = to_hex_lower(&sha256_hasher.finalize());
 
     Ok(NativeUploadResult {

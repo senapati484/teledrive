@@ -79,6 +79,7 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+#[derive(Clone)]
 pub struct CheckpointStore {
     path: PathBuf,
 }
