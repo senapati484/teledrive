@@ -31,7 +31,7 @@ const RUNTIME_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 /// or WSS `/apiws` loopback endpoints with raw public Telegram IPv4 addresses.
 pub(crate) struct PinnedProxySession {
     inner: MemorySession,
-    pinned_ipv4: std::sync::RwLock<HashMap<i32, SocketAddrV4>>,
+    pinned_ipv4: HashMap<i32, SocketAddrV4>,
 }
 
 impl PinnedProxySession {
@@ -44,7 +44,7 @@ impl PinnedProxySession {
         }
         Self {
             inner: MemorySession::from(session_data),
-            pinned_ipv4: std::sync::RwLock::new(pinned),
+            pinned_ipv4: pinned,
         }
     }
 }
@@ -63,10 +63,8 @@ impl Session for PinnedProxySession {
     fn dc_option(&self, dc_id: i32) -> Result<Option<DcOption>, Self::Error> {
         let mut opt = self.inner.dc_option(dc_id)?;
         if let Some(ref mut dc_opt) = opt {
-            if let Ok(guard) = self.pinned_ipv4.read() {
-                if let Some(&loopback) = guard.get(&dc_id) {
-                    dc_opt.ipv4 = loopback;
-                }
+            if let Some(&loopback) = self.pinned_ipv4.get(&dc_id) {
+                dc_opt.ipv4 = loopback;
             }
         }
         Ok(opt)
@@ -74,10 +72,8 @@ impl Session for PinnedProxySession {
 
     fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, Result<(), Self::Error>> {
         let mut patched = dc_option.clone();
-        if let Ok(guard) = self.pinned_ipv4.read() {
-            if let Some(&loopback) = guard.get(&dc_option.id) {
-                patched.ipv4 = loopback;
-            }
+        if let Some(&loopback) = self.pinned_ipv4.get(&dc_option.id) {
+            patched.ipv4 = loopback;
         }
         Box::pin(async move { self.inner.set_dc_option(&patched).await })
     }
@@ -257,7 +253,7 @@ pub struct MtprotoRuntime {
     handle: SenderPoolHandle,
     runner_task: AsyncMutex<Option<JoinHandle<()>>>,
     updates_task: AsyncMutex<Option<JoinHandle<()>>>,
-    app_handle: Arc<std::sync::Mutex<Option<AppHandle>>>,
+    app_handle: Arc<OnceLock<AppHandle>>,
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
     dc_auth_locks: std::sync::Mutex<HashMap<i32, Arc<AsyncMutex<()>>>>,
@@ -307,23 +303,27 @@ impl MtprotoRuntime {
         let handle = pool.handle.thin.clone();
         let client = Client::new(pool.handle);
         let mut updates_rx = pool.updates;
-        let app_handle_slot = Arc::new(std::sync::Mutex::new(app_handle));
+        let app_handle_slot = Arc::new(OnceLock::new());
+        if let Some(app) = app_handle {
+            let _ = app_handle_slot.set(app);
+        }
         let updates_app_slot = Arc::clone(&app_handle_slot);
         let reconnect_client = client.clone();
         let runner_task = tokio::spawn(pool.runner.run());
+        let ping_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let updates_task = tokio::spawn(async move {
             let mut ping_seq: i64 = 1;
             while let Some(update) = updates_rx.recv().await {
                 let deltas = extract_channel_deltas(&update);
                 let dropped = deltas.iter().any(|d| d.kind == "ConnectionClosed");
-                let maybe_app = updates_app_slot.lock().ok().and_then(|g| g.clone());
-                if let Some(app) = maybe_app.as_ref() {
+                if let Some(app) = updates_app_slot.get() {
                     for delta in deltas {
                         let _ = app.emit(EVENT_REMOTE_UPDATE, delta);
                     }
                 }
-                if dropped {
+                if dropped && !ping_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     let c = reconnect_client.clone();
+                    let flag = Arc::clone(&ping_in_flight);
                     let pid = ping_seq;
                     ping_seq = ping_seq.wrapping_add(1);
                     tokio::spawn(async move {
@@ -333,6 +333,7 @@ impl MtprotoRuntime {
                             c.invoke(&tl::functions::Ping { ping_id: pid }),
                         )
                         .await;
+                        flag.store(false, std::sync::atomic::Ordering::Release);
                     });
                 }
             }
@@ -371,11 +372,7 @@ impl MtprotoRuntime {
     /// channel deltas start emitting even if `get_or_connect` ran first (e.g.
     /// from `mtproto_m0_smoke_test` during session restore).
     pub fn attach_app_handle(&self, app_handle: AppHandle) {
-        if let Ok(mut guard) = self.app_handle.lock() {
-            if guard.is_none() {
-                *guard = Some(app_handle);
-            }
-        }
+        let _ = self.app_handle.set(app_handle);
     }
 
     /// Exports and imports authorization into a media DC once per runtime session,
@@ -399,6 +396,7 @@ impl MtprotoRuntime {
             .map_err(|_| format!("auth.ExportAuthorization({target_dc}) timed out"))?
             .map_err(|e| {
                 if let Some(secs) = parse_flood_wait_error(&e) {
+                    self.cooldown.record_flood_wait(secs);
                     format!("FLOOD_WAIT_{secs} (auth.ExportAuthorization)")
                 } else {
                     format!("auth.ExportAuthorization({target_dc}) failed: {e}")
@@ -419,6 +417,7 @@ impl MtprotoRuntime {
         .map_err(|_| format!("auth.ImportAuthorization({target_dc}) timed out"))?
         .map_err(|e| {
             if let Some(secs) = parse_flood_wait_error(&e) {
+                self.cooldown.record_flood_wait(secs);
                 format!("FLOOD_WAIT_{secs} (auth.ImportAuthorization)")
             } else {
                 format!("auth.ImportAuthorization({target_dc}) failed: {e}")

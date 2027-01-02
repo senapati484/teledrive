@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -466,8 +466,6 @@ fn apply_settings(
             Ok(server) => inner.running = Some(server),
             Err(err) => inner.error = Some(err),
         }
-    } else {
-        state.native_catalog.clear();
     }
 
     Ok(inner.error.clone())
@@ -654,7 +652,10 @@ pub async fn webdav_sync_catalog(
     state: State<'_, WebdavState>,
     snapshot: crate::webdav_native::NativeCatalogSnapshot,
 ) -> Result<(), String> {
-    state.native_catalog.set(snapshot);
+    let catalog = state.native_catalog.clone();
+    tauri::async_runtime::spawn_blocking(move || catalog.set(snapshot))
+        .await
+        .map_err(|e| format!("webdav_sync_catalog join failed: {e}"))?;
     Ok(())
 }
 
@@ -831,6 +832,8 @@ fn start_server_with_limits_and_tracker(
     let active = Arc::new(AtomicUsize::new(0));
     let config = Arc::new(config);
     let bridge: Arc<dyn WebdavBridge> = bridge;
+    let canonical_temp_dir =
+        Arc::new(temp_dir.canonicalize().unwrap_or_else(|_| temp_dir.clone()));
     let temp_dir = Arc::new(temp_dir);
     let in_flight_temps = in_flight_temps.unwrap_or_else(|| Arc::new(Mutex::new(HashSet::new())));
     let max_put_body_bytes = limits.max_put_body_bytes;
@@ -866,6 +869,7 @@ fn start_server_with_limits_and_tracker(
                 let config = config.clone();
                 let bridge = bridge.clone();
                 let temp_dir = temp_dir.clone();
+                let canonical_temp_dir = canonical_temp_dir.clone();
                 let stop = accept_stop.clone();
                 let limiter = limiter.clone();
                 let in_flight_temps = in_flight_temps.clone();
@@ -879,6 +883,7 @@ fn start_server_with_limits_and_tracker(
                             &config,
                             bridge.as_ref(),
                             &temp_dir,
+                            &canonical_temp_dir,
                             &stop,
                             limiter.as_ref(),
                             max_put_body_bytes,
@@ -904,6 +909,7 @@ fn handle_connection(
     config: &ServerConfig,
     bridge: &dyn WebdavBridge,
     temp_dir: &Path,
+    canonical_temp_dir: &Path,
     stop: &AtomicBool,
     put_limiter: &PutLimiter,
     max_put_body_bytes: u64,
@@ -1171,6 +1177,17 @@ fn handle_connection(
         .get("transfer-encoding")
         .map(|v| v.to_ascii_lowercase().contains("chunked"))
         .unwrap_or(false);
+    if has_chunked && content_length.is_some() {
+        let _ = write_simple_response(
+            stream,
+            400,
+            "Bad Request",
+            &[],
+            b"Transfer-Encoding and Content-Length cannot both be present",
+            false,
+        );
+        return;
+    }
 
     if is_put {
         if content_length.is_some_and(|len| len > max_put_body_bytes) {
@@ -1211,12 +1228,13 @@ fn handle_connection(
 
     let read_result = if is_put {
         match create_temp_file(temp_dir) {
-            Ok((path, mut file)) => {
+            Ok((path, file)) => {
                 let guard = TempFileGuard::register(path.clone(), in_flight_temps.clone());
-                let result = if has_chunked {
+                let mut writer = BufWriter::with_capacity(256 * 1024, file);
+                let mut result = if has_chunked {
                     copy_chunked_body(
                         &mut reader,
-                        &mut file,
+                        &mut writer,
                         &mut received,
                         max_put_body_bytes,
                     )
@@ -1225,7 +1243,7 @@ fn handle_connection(
                         Some(0) => Ok(()),
                         Some(len) => copy_exact_body(
                             &mut reader,
-                            &mut file,
+                            &mut writer,
                             len,
                             &mut received,
                             max_put_body_bytes,
@@ -1233,7 +1251,10 @@ fn handle_connection(
                         None => Err(411),
                     }
                 };
-                drop(file);
+                if result.is_ok() && writer.flush().is_err() {
+                    result = Err(500);
+                }
+                drop(writer);
                 if result.is_err() {
                     drop(guard);
                 } else {
@@ -1323,7 +1344,7 @@ fn handle_connection(
 
         let bridge_response = bridge.handle(&request);
         bridge_timed_out = bridge_response.status == 504;
-        HttpResponse::from_bridge(bridge_response, temp_dir, &method)
+        HttpResponse::from_bridge_canonical(bridge_response, canonical_temp_dir, &method)
     };
 
     let is_head = method == "HEAD";
@@ -1777,7 +1798,19 @@ impl HttpResponse {
         self
     }
 
-    fn from_bridge(mut bridge: BridgeResponse, temp_dir: &Path, method: &str) -> Self {
+    #[cfg(test)]
+    fn from_bridge(bridge: BridgeResponse, temp_dir: &Path, method: &str) -> Self {
+        let canonical = temp_dir
+            .canonicalize()
+            .unwrap_or_else(|_| temp_dir.to_path_buf());
+        Self::from_bridge_canonical(bridge, &canonical, method)
+    }
+
+    fn from_bridge_canonical(
+        mut bridge: BridgeResponse,
+        canonical_temp_dir: &Path,
+        method: &str,
+    ) -> Self {
         let status = if (100..=599).contains(&bridge.status) {
             bridge.status
         } else {
@@ -1793,7 +1826,7 @@ impl HttpResponse {
 
         let body = if let Some(path) = bridge.body_path {
             let candidate = PathBuf::from(path);
-            if is_within(temp_dir, &candidate) && candidate.is_file() {
+            if is_within_canonical(canonical_temp_dir, &candidate) && candidate.is_file() {
                 Body::File(candidate)
             } else {
                 return HttpResponse::empty(500);
@@ -1835,13 +1868,12 @@ fn valid_header(name: &str, value: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
-fn is_within(root: &Path, candidate: &Path) -> bool {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+fn is_within_canonical(canonical_root: &Path, candidate: &Path) -> bool {
     let candidate = match candidate.canonicalize() {
         Ok(path) => path,
         Err(_) => return false,
     };
-    candidate.starts_with(&root)
+    candidate.starts_with(canonical_root)
 }
 
 fn create_temp_file(temp_dir: &Path) -> Result<(PathBuf, File), ()> {
@@ -1957,7 +1989,16 @@ fn write_response(
             if !is_head {
                 let _ = stream.set_write_timeout(Some(BODY_TIMEOUT));
                 let mut file = file;
-                std::io::copy(&mut file, stream)?;
+                let mut buf = vec![0u8; 256 * 1024];
+                loop {
+                    let read = match file.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e),
+                    };
+                    stream.write_all(&buf[..read])?;
+                }
                 stream.flush()?;
             }
             Ok(())

@@ -6,7 +6,9 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use std::sync::OnceLock;
 
 use grammers_mtsender::InvocationError;
 use grammers_tl_types as tl;
@@ -15,7 +17,7 @@ use tauri::AppHandle;
 #[cfg(target_os = "macos")]
 use tokio::sync::Semaphore;
 
-use crate::mtproto::cooldown::{parse_flood_wait_error, CooldownGate};
+use crate::mtproto::cooldown::parse_flood_wait_error;
 #[cfg(target_os = "macos")]
 use crate::mtproto::download::NativeFileSpec;
 use crate::mtproto::download::{self, ChannelRef};
@@ -26,11 +28,7 @@ const GET_MESSAGES_BATCH: usize = 100;
 const MAX_DIALOG_PAGES: usize = 5;
 const MAX_THUMB_BYTES: u64 = 128 * 1024;
 const MAX_NATIVE_THUMB_SOURCE_BYTES: u64 = 45 * 1024 * 1024;
-
-fn rpc_cooldown() -> &'static CooldownGate {
-    static GATE: OnceLock<CooldownGate> = OnceLock::new();
-    GATE.get_or_init(CooldownGate::new)
-}
+const RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(target_os = "macos")]
 fn native_thumb_semaphore() -> &'static Semaphore {
@@ -101,21 +99,33 @@ fn random_i64() -> Result<i64, String> {
     Ok(i64::from_le_bytes(buf))
 }
 
-fn record_and_format_error(label: &str, err: InvocationError) -> String {
+fn record_and_format_error(runtime: &MtprotoRuntime, label: &str, err: InvocationError) -> String {
     if let Some(secs) = parse_flood_wait_error(&err) {
-        rpc_cooldown().record_flood_wait(secs);
+        runtime.cooldown.record_flood_wait(secs);
         return format!("FLOOD_WAIT_{secs} ({label})");
     }
     format!("{label} failed: {err}")
 }
 
-fn check_cooldown(label: &str) -> Result<(), String> {
-    let rem = rpc_cooldown().remaining();
+fn check_cooldown(runtime: &MtprotoRuntime, label: &str) -> Result<(), String> {
+    let rem = runtime.cooldown.remaining();
     if !rem.is_zero() {
         let secs = rem.as_secs().max(1);
         return Err(format!("FLOOD_WAIT_{secs} ({label} blocked by active cooldown)"));
     }
     Ok(())
+}
+
+async fn invoke_rpc<R: grammers_tl_types::RemoteCall>(
+    runtime: &MtprotoRuntime,
+    label: &str,
+    req: &R,
+) -> Result<R::Return, String> {
+    check_cooldown(runtime, label)?;
+    tokio::time::timeout(RPC_TIMEOUT, runtime.client.invoke(req))
+        .await
+        .map_err(|_| format!("{label} timed out"))?
+        .map_err(|e| record_and_format_error(runtime, label, e))
 }
 
 pub(crate) fn extract_channel_info(chat: &tl::enums::Chat) -> Option<NativeChannelInfo> {
@@ -320,9 +330,10 @@ pub async fn list_channels(
             break;
         }
         let batch_limit = (target - out.len()).min(100) as i32;
-        let res = runtime
-            .client
-            .invoke(&tl::functions::messages::GetDialogs {
+        let res = invoke_rpc(
+            runtime,
+            "messages.GetDialogs",
+            &tl::functions::messages::GetDialogs {
                 exclude_pinned: false,
                 folder_id,
                 offset_date,
@@ -330,9 +341,9 @@ pub async fn list_channels(
                 offset_peer: offset_peer.clone(),
                 limit: batch_limit,
                 hash: 0,
-            })
-            .await
-            .map_err(|e| record_and_format_error("messages.GetDialogs", e))?;
+            },
+        )
+        .await?;
 
         let (dialogs, messages, chats, users) = match res {
             tl::enums::messages::Dialogs::Dialogs(d) => (d.dialogs, d.messages, d.chats, d.users),
@@ -407,10 +418,10 @@ pub async fn create_channel(
     about: String,
     megagroup: bool,
 ) -> Result<NativeChannelInfo, String> {
-    check_cooldown("channels.CreateChannel")?;
-    let updates = runtime
-        .client
-        .invoke(&tl::functions::channels::CreateChannel {
+    let updates = invoke_rpc(
+        runtime,
+        "channels.CreateChannel",
+        &tl::functions::channels::CreateChannel {
             broadcast: !megagroup,
             megagroup,
             for_import: false,
@@ -420,9 +431,9 @@ pub async fn create_channel(
             geo_point: None,
             address: None,
             ttl_period: None,
-        })
-        .await
-        .map_err(|e| record_and_format_error("channels.CreateChannel", e))?;
+        },
+    )
+    .await?;
 
     let chats = match &updates {
         tl::enums::Updates::Updates(u) => &u.chats,
@@ -439,13 +450,14 @@ pub async fn resolve_channel(
     runtime: &MtprotoRuntime,
     channel: &ChannelRef,
 ) -> Result<NativeChannelInfo, String> {
-    let res = runtime
-        .client
-        .invoke(&tl::functions::channels::GetChannels {
+    let res = invoke_rpc(
+        runtime,
+        "channels.GetChannels",
+        &tl::functions::channels::GetChannels {
             id: vec![input_channel(channel)],
-        })
-        .await
-        .map_err(|e| record_and_format_error("channels.GetChannels", e))?;
+        },
+    )
+    .await?;
     let chats = match res {
         tl::enums::messages::Chats::Chats(c) => c.chats,
         tl::enums::messages::Chats::Slice(c) => c.chats,
@@ -464,14 +476,15 @@ pub async fn resolve_username(
     if cleaned.is_empty() {
         return Err("Username cannot be empty.".to_string());
     }
-    let tl::enums::contacts::ResolvedPeer::Peer(resolved) = runtime
-        .client
-        .invoke(&tl::functions::contacts::ResolveUsername {
+    let tl::enums::contacts::ResolvedPeer::Peer(resolved) = invoke_rpc(
+        runtime,
+        "contacts.ResolveUsername",
+        &tl::functions::contacts::ResolveUsername {
             username: cleaned.to_string(),
             referer: None,
-        })
-        .await
-        .map_err(|e| record_and_format_error("contacts.ResolveUsername", e))?;
+        },
+    )
+    .await?;
     resolved
         .chats
         .iter()
@@ -491,23 +504,23 @@ pub async fn clone_messages(
     if source_message_ids.is_empty() {
         return Err("Source file has no live Telegram messages to clone.".to_string());
     }
-    check_cooldown("channels.GetMessages")?;
     let ic = input_channel(channel);
     let mut docs_by_id: std::collections::HashMap<i32, (tl::enums::InputDocument, u64)> =
         std::collections::HashMap::with_capacity(source_message_ids.len());
 
     for batch in source_message_ids.chunks(GET_MESSAGES_BATCH) {
-        let res = runtime
-            .client
-            .invoke(&tl::functions::channels::GetMessages {
+        let res = invoke_rpc(
+            runtime,
+            "channels.GetMessages",
+            &tl::functions::channels::GetMessages {
                 channel: ic.clone(),
                 id: batch
                     .iter()
                     .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
                     .collect(),
-            })
-            .await
-            .map_err(|e| record_and_format_error("channels.GetMessages", e))?;
+            },
+        )
+        .await?;
         let msgs = match res {
             tl::enums::messages::Messages::Messages(m) => m.messages,
             tl::enums::messages::Messages::Slice(m) => m.messages,
@@ -557,10 +570,10 @@ pub async fn clone_messages(
             total_segs,
         );
         let random_id = random_i64()?;
-        check_cooldown("messages.SendMedia")?;
-        let updates = runtime
-            .client
-            .invoke(&tl::functions::messages::SendMedia {
+        let updates = invoke_rpc(
+            runtime,
+            "messages.SendMedia",
+            &tl::functions::messages::SendMedia {
                 silent: true,
                 background: false,
                 clear_draft: false,
@@ -589,9 +602,9 @@ pub async fn clone_messages(
                 effect: None,
                 allow_paid_stars: None,
                 suggested_post: None,
-            })
-            .await
-            .map_err(|e| record_and_format_error("messages.SendMedia", e))?;
+            },
+        )
+        .await?;
         let sent = extract_sent_message(&updates, Some(random_id))
             .ok_or_else(|| "messages.SendMedia returned no message ID during clone.".to_string())?;
         cloned.push(NativeClonedSegment {
@@ -620,11 +633,7 @@ pub async fn get_messages_by_ids(
                 .map(|&id| tl::enums::InputMessage::Id(tl::types::InputMessageId { id }))
                 .collect(),
         };
-        let res = runtime
-            .client
-            .invoke(&req)
-            .await
-            .map_err(|e| record_and_format_error("channels.GetMessages", e))?;
+        let res = invoke_rpc(runtime, "channels.GetMessages", &req).await?;
         let msgs = match res {
             tl::enums::messages::Messages::Messages(m) => m.messages,
             tl::enums::messages::Messages::Slice(m) => m.messages,
@@ -664,11 +673,7 @@ pub async fn get_history(
             min_id: min_id_val,
             hash: 0,
         };
-        let res = runtime
-            .client
-            .invoke(&req)
-            .await
-            .map_err(|e| record_and_format_error("messages.GetHistory", e))?;
+        let res = invoke_rpc(runtime, "messages.GetHistory", &req).await?;
         let msgs = match res {
             tl::enums::messages::Messages::Messages(m) => m.messages,
             tl::enums::messages::Messages::Slice(m) => m.messages,
@@ -751,11 +756,7 @@ pub async fn search_messages(
             min_id: min_id_val,
             hash: 0,
         };
-        let res = runtime
-            .client
-            .invoke(&req)
-            .await
-            .map_err(|e| record_and_format_error("messages.Search", e))?;
+        let res = invoke_rpc(runtime, "messages.Search", &req).await?;
         let msgs = match res {
             tl::enums::messages::Messages::Messages(m) => m.messages,
             tl::enums::messages::Messages::Slice(m) => m.messages,
@@ -800,11 +801,11 @@ pub async fn send_text_message(
     text: String,
     silent: bool,
 ) -> Result<NativeSentMessage, String> {
-    check_cooldown("messages.SendMessage")?;
     let random_id = random_i64()?;
-    let updates = runtime
-        .client
-        .invoke(&tl::functions::messages::SendMessage {
+    let updates = invoke_rpc(
+        runtime,
+        "messages.SendMessage",
+        &tl::functions::messages::SendMessage {
             no_webpage: true,
             silent,
             background: false,
@@ -827,9 +828,9 @@ pub async fn send_text_message(
             allow_paid_stars: None,
             suggested_post: None,
             rich_message: None,
-        })
-        .await
-        .map_err(|e| record_and_format_error("messages.SendMessage", e))?;
+        },
+    )
+    .await?;
     extract_sent_message(&updates, Some(random_id))
         .ok_or_else(|| "messages.SendMessage returned no message ID.".to_string())
 }
@@ -840,10 +841,10 @@ pub async fn edit_text_message(
     message_id: i32,
     text: String,
 ) -> Result<NativeSentMessage, String> {
-    check_cooldown("messages.EditMessage")?;
-    let updates = runtime
-        .client
-        .invoke(&tl::functions::messages::EditMessage {
+    let updates = invoke_rpc(
+        runtime,
+        "messages.EditMessage",
+        &tl::functions::messages::EditMessage {
             no_webpage: true,
             invert_media: false,
             peer: input_peer_channel(channel),
@@ -856,9 +857,9 @@ pub async fn edit_text_message(
             schedule_repeat_period: None,
             quick_reply_shortcut_id: None,
             rich_message: None,
-        })
-        .await
-        .map_err(|e| record_and_format_error("messages.EditMessage", e))?;
+        },
+    )
+    .await?;
     Ok(extract_sent_message(&updates, None).unwrap_or(NativeSentMessage {
         id: message_id,
         date: 0,
@@ -873,18 +874,18 @@ pub async fn delete_messages(
     if message_ids.is_empty() {
         return Ok(0);
     }
-    check_cooldown("channels.DeleteMessages")?;
     let ic = input_channel(channel);
     let mut total_pts = 0i32;
     for chunk in message_ids.chunks(GET_MESSAGES_BATCH) {
-        let res = runtime
-            .client
-            .invoke(&tl::functions::channels::DeleteMessages {
+        let res = invoke_rpc(
+            runtime,
+            "channels.DeleteMessages",
+            &tl::functions::channels::DeleteMessages {
                 channel: ic.clone(),
                 id: chunk.to_vec(),
-            })
-            .await
-            .map_err(|e| record_and_format_error("channels.DeleteMessages", e))?;
+            },
+        )
+        .await?;
         let tl::enums::messages::AffectedMessages::Messages(aff) = res;
         total_pts = total_pts.saturating_add(aff.pts_count);
     }
@@ -897,18 +898,18 @@ pub async fn pin_message(
     message_id: i32,
     unpin: bool,
 ) -> Result<(), String> {
-    check_cooldown("messages.UpdatePinnedMessage")?;
-    runtime
-        .client
-        .invoke(&tl::functions::messages::UpdatePinnedMessage {
+    invoke_rpc(
+        runtime,
+        "messages.UpdatePinnedMessage",
+        &tl::functions::messages::UpdatePinnedMessage {
             silent: true,
             unpin,
             pm_oneside: false,
             peer: input_peer_channel(channel),
             id: message_id,
-        })
-        .await
-        .map_err(|e| record_and_format_error("messages.UpdatePinnedMessage", e))?;
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -938,11 +939,8 @@ fn encode_base64_token(input: &[u8]) -> String {
 }
 
 pub async fn auth_log_out(runtime: &MtprotoRuntime) -> Result<Option<String>, String> {
-    let tl::enums::auth::LoggedOut::Out(out) = runtime
-        .client
-        .invoke(&tl::functions::auth::LogOut {})
-        .await
-        .map_err(|e| record_and_format_error("auth.LogOut", e))?;
+    let tl::enums::auth::LoggedOut::Out(out) =
+        invoke_rpc(runtime, "auth.LogOut", &tl::functions::auth::LogOut {}).await?;
     Ok(out
         .future_auth_token
         .filter(|b| !b.is_empty())

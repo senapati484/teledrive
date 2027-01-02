@@ -874,6 +874,36 @@ fn manifest_generation_at(path: &Path) -> Result<u64, String> {
     }
 }
 
+fn manifest_generation_cache() -> &'static Mutex<std::collections::HashMap<String, u64>> {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<String, u64>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cached_manifest_generation(channel_id: &str, base_path: &Path) -> Result<u64, String> {
+    if let Ok(map) = manifest_generation_cache().lock() {
+        if let Some(&gen) = map.get(channel_id) {
+            return Ok(gen);
+        }
+    }
+    let gen = manifest_generation_at(base_path)?;
+    if let Ok(mut map) = manifest_generation_cache().lock() {
+        map.insert(channel_id.to_string(), gen);
+    }
+    Ok(gen)
+}
+
+fn set_cached_manifest_generation(channel_id: &str, gen: u64) {
+    if let Ok(mut map) = manifest_generation_cache().lock() {
+        map.insert(channel_id.to_string(), gen);
+    }
+}
+
+fn remove_cached_manifest_generation(channel_id: &str) {
+    if let Ok(mut map) = manifest_generation_cache().lock() {
+        map.remove(channel_id);
+    }
+}
+
 #[tauri::command]
 fn load_backup_manifest(
     app: tauri::AppHandle,
@@ -886,7 +916,15 @@ fn load_backup_manifest(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => return Err(format!("Failed to read manifest: {err}")),
     };
-    let generation = manifest_generation_at(&base_path)?;
+    let generation = base
+        .as_deref()
+        .and_then(|contents| {
+            serde_json::from_str::<serde_json::Value>(contents)
+                .ok()
+                .and_then(|v| v.get("generation").and_then(|g| g.as_u64()))
+        })
+        .unwrap_or(0);
+    set_cached_manifest_generation(&channel_id, generation);
     let journal = match std::fs::read_to_string(&journal_path) {
         Ok(contents) => contents.lines().map(|l| l.to_string()).collect(),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -908,7 +946,7 @@ fn save_backup_manifest(
 ) -> Result<u64, String> {
     let _guard = manifest_lock()?;
     let (base_path, journal_path) = backup_manifest_paths(&app, &channel_id)?;
-    let current = manifest_generation_at(&base_path)?;
+    let current = cached_manifest_generation(&channel_id, &base_path)?;
     if current != generation {
         return Err(format!(
             "manifest generation changed (expected {generation}, found {current})"
@@ -925,6 +963,7 @@ fn save_backup_manifest(
     let bytes = serde_json::to_vec(&parsed)
         .map_err(|e| format!("Failed to encode manifest: {e}"))?;
     atomic_write(&base_path, &bytes)?;
+    set_cached_manifest_generation(&channel_id, next);
     if let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
@@ -945,7 +984,7 @@ fn append_backup_manifest_journal(
 ) -> Result<(), String> {
     let _guard = manifest_lock()?;
     let (base_path, journal_path) = backup_manifest_paths(&app, &channel_id)?;
-    let current = manifest_generation_at(&base_path)?;
+    let current = cached_manifest_generation(&channel_id, &base_path)?;
     if current != generation {
         return Err(format!(
             "manifest generation changed (expected {generation}, found {current})"
@@ -998,6 +1037,7 @@ fn quarantine_backup_manifest(
     std::fs::remove_file(&base_path)
         .map_err(|e| format!("Failed to remove corrupt manifest: {e}"))?;
     let _ = std::fs::remove_file(&journal_path);
+    remove_cached_manifest_generation(&channel_id);
     Ok(Some(base))
 }
 
@@ -1055,30 +1095,25 @@ mod backup_cleanup;
 
 /// Deletes backed-up files from disk. Each file is re-validated in
 /// `backup_cleanup` (inside a backup folder, unchanged since the backup).
+#[cfg(desktop)]
+#[tauri::command]
+async fn delete_backed_up_files(
+    roots: Vec<String>,
+    files: Vec<backup_cleanup::CleanupFile>,
+) -> Result<backup_cleanup::CleanupResult, String> {
+    tauri::async_runtime::spawn_blocking(move || backup_cleanup::delete_files(roots, files))
+        .await
+        .map_err(|e| format!("cleanup join failed: {e}"))
+}
+
+#[cfg(not(desktop))]
 #[tauri::command]
 async fn delete_backed_up_files(
     roots: Vec<String>,
     files: Vec<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    #[cfg(desktop)]
-    {
-        let files: Vec<backup_cleanup::CleanupFile> = files
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<_, _>>()
-            .map_err(|e| format!("invalid file list: {e}"))?;
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            backup_cleanup::delete_files(roots, files)
-        })
-        .await
-        .map_err(|e| format!("cleanup join failed: {e}"))?;
-        serde_json::to_value(result).map_err(|e| e.to_string())
-    }
-    #[cfg(not(desktop))]
-    {
-        let _ = (roots, files);
-        Err("Deleting backed-up files is only available on desktop".into())
-    }
+    let _ = (roots, files);
+    Err("Deleting backed-up files is only available on desktop".into())
 }
 
 #[tauri::command]
@@ -1674,9 +1709,6 @@ fn to_long_fs_path(path: &Path) -> PathBuf {
                 return PathBuf::from(format!(r"\\?\{}", raw.replace('/', "\\")));
             }
         }
-        if let Ok(canon) = std::fs::canonicalize(path) {
-            return canon;
-        }
     }
     path.to_path_buf()
 }
@@ -2034,45 +2066,44 @@ async fn read_file_chunk(
     length: u64,
 ) -> Result<tauri::ipc::Response, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let path_owned = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Never trust the frontend for allocation size. Uploads use 512 KiB
         // chunks, so 8 MiB is a generous ceiling that prevents an OOM/DoS
         // from a compromised or buggy webview.
         const MAX_CHUNK: u64 = 8 * 1024 * 1024;
         let length = length.min(MAX_CHUNK);
-        let open_path = to_long_fs_path(Path::new(&path_owned));
+        let open_path = to_long_fs_path(Path::new(&path));
         // Always open fresh at offset 0 so an overwritten file never reuses a stale FD.
         let (mut file, file_len, file_mtime) = if offset > 0 {
             if let Some(cached) = take_local_stream_reader(&open_path) {
                 cached
             } else {
                 let f = std::fs::File::open(&open_path)
-                    .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+                    .map_err(|e| format!("open({path}) failed: {e}"))?;
                 let meta = f
                     .metadata()
-                    .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+                    .map_err(|e| format!("metadata({path}) failed: {e}"))?;
                 (f, meta.len(), meta.modified().ok())
             }
         } else {
             let f = std::fs::File::open(&open_path)
-                .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+                .map_err(|e| format!("open({path}) failed: {e}"))?;
             let meta = f
                 .metadata()
-                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+                .map_err(|e| format!("metadata({path}) failed: {e}"))?;
             (f, meta.len(), meta.modified().ok())
         };
         if offset > file_len || offset.saturating_add(length) > file_len {
             // Re-check file metadata in case the file grew since caching the handle.
             let fresh_meta = file
                 .metadata()
-                .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+                .map_err(|e| format!("metadata({path}) failed: {e}"))?;
             let fresh_len = fresh_meta.len();
             let fresh_mtime = fresh_meta.modified().ok();
             if offset > fresh_len || offset.saturating_add(length) > fresh_len {
                 put_local_stream_reader(open_path, file, fresh_len, fresh_mtime);
                 return Err(format!(
-                    "read({length} bytes @{offset}) is out of bounds for {path_owned} ({fresh_len} bytes)"
+                    "read({length} bytes @{offset}) is out of bounds for {path} ({fresh_len} bytes)"
                 ));
             }
             let _ = file.seek(SeekFrom::Start(offset));
@@ -2106,18 +2137,17 @@ async fn read_file_prefix(
     max_bytes: u64,
 ) -> Result<tauri::ipc::Response, String> {
     use std::io::Read;
-    let path_owned = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         const MAX_PREFIX: u64 = 8 * 1024 * 1024;
         let cap = max_bytes.min(MAX_PREFIX);
-        let open_path = to_long_fs_path(Path::new(&path_owned));
+        let open_path = to_long_fs_path(Path::new(&path));
         let mut file = std::fs::File::open(&open_path)
-            .map_err(|e| format!("open({path_owned}) failed: {e}"))?;
+            .map_err(|e| format!("open({path}) failed: {e}"))?;
         let meta = file
             .metadata()
-            .map_err(|e| format!("metadata({path_owned}) failed: {e}"))?;
+            .map_err(|e| format!("metadata({path}) failed: {e}"))?;
         if !meta.is_file() {
-            return Err(format!("read_file_prefix({path_owned}) refused non-regular file"));
+            return Err(format!("read_file_prefix({path}) refused non-regular file"));
         }
         let to_read = meta.len().min(cap) as usize;
         let mut buf = vec![0u8; to_read];
@@ -2125,7 +2155,7 @@ async fn read_file_prefix(
         while filled < to_read {
             let n = file
                 .read(&mut buf[filled..])
-                .map_err(|e| format!("read_file_prefix({path_owned}) failed: {e}"))?;
+                .map_err(|e| format!("read_file_prefix({path}) failed: {e}"))?;
             if n == 0 {
                 break;
             }
@@ -2190,18 +2220,17 @@ async fn write_file_binary(path: String, data: Vec<u8>) -> Result<(), String> {
     if data.len() > MAX_WRITE_CHUNK_BYTES * 4 {
         return Err(format!("Binary payload too large ({} bytes)", data.len()));
     }
-    let path_owned = path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Atomic replace: a crash mid-write leaves the previous file intact
         // instead of a truncated cache entry.
-        atomic_write_with_perms(std::path::Path::new(&path_owned), &data, false)
+        atomic_write_with_perms(std::path::Path::new(&path), &data, false)
     })
     .await
     .map_err(|e| format!("write_file_binary task join error: {e}"))?
 }
 
-/// Pure-Rust RFC 4648 base64 decoder used for compact binary chunk IPC payloads
-/// (especially over Android WebView postMessage where raw binary bodies fall back to JSON).
+/// Pure-Rust RFC 4648 base64 decoder streaming directly in 4-byte stack groups
+/// without allocating an intermediate whitespace-stripped buffer.
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     fn val(b: u8) -> Option<u8> {
         match b {
@@ -2214,47 +2243,50 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         }
     }
 
-    let bytes: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
-    if bytes.is_empty() {
-        return Ok(Vec::new());
-    }
-    if !bytes.len().is_multiple_of(4) {
-        return Err("Invalid base64 length".to_string());
-    }
+    let mut out = Vec::with_capacity((input.len() / 4).saturating_mul(3));
+    let mut group = [0u8; 4];
+    let mut g_len = 0usize;
+    let mut saw_pad = false;
 
-    let (chunks, _) = bytes.as_chunks::<4>();
-    let mut out = Vec::with_capacity(chunks.len() * 3);
-    for (idx, chunk) in chunks.iter().enumerate() {
-        let is_last = idx + 1 == chunks.len();
-        let a = val(chunk[0]).ok_or_else(|| "Invalid base64 character".to_string())?;
-        let b = val(chunk[1]).ok_or_else(|| "Invalid base64 character".to_string())?;
-        let c = if chunk[2] == b'=' {
-            if !is_last || chunk[3] != b'=' {
-                return Err("Invalid base64 padding".to_string());
-            }
-            None
-        } else {
-            Some(val(chunk[2]).ok_or_else(|| "Invalid base64 character".to_string())?)
-        };
-        let d = if chunk[3] == b'=' {
-            if !is_last {
-                return Err("Invalid base64 padding".to_string());
-            }
-            None
-        } else {
-            Some(val(chunk[3]).ok_or_else(|| "Invalid base64 character".to_string())?)
-        };
-
-        out.push((a << 2) | (b >> 4));
-        if let Some(c_val) = c {
-            out.push((b << 4) | (c_val >> 2));
-            if let Some(d_val) = d {
-                out.push((c_val << 6) | d_val);
-            }
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
         }
+        if saw_pad {
+            return Err("Invalid base64 padding".to_string());
+        }
+        group[g_len] = b;
+        g_len += 1;
+        if g_len == 4 {
+            let a = val(group[0]).ok_or_else(|| "Invalid base64 character".to_string())?;
+            let b = val(group[1]).ok_or_else(|| "Invalid base64 character".to_string())?;
+            let c = if group[2] == b'=' {
+                if group[3] != b'=' {
+                    return Err("Invalid base64 padding".to_string());
+                }
+                saw_pad = true;
+                None
+            } else {
+                Some(val(group[2]).ok_or_else(|| "Invalid base64 character".to_string())?)
+            };
+            let d = if group[3] == b'=' {
+                saw_pad = true;
+                None
+            } else {
+                Some(val(group[3]).ok_or_else(|| "Invalid base64 character".to_string())?)
+            };
+            out.push((a << 2) | (b >> 4));
+            if let Some(c_val) = c {
+                out.push((b << 4) | (c_val >> 2));
+                if let Some(d_val) = d {
+                    out.push((c_val << 6) | d_val);
+                }
+            }
+            g_len = 0;
+        }
+    }
+    if g_len != 0 {
+        return Err("Invalid base64 length".to_string());
     }
     Ok(out)
 }
@@ -2930,31 +2962,32 @@ async fn cleanup_preview_cache(
         let drag_out_dir = root.join("drag_out");
         if let Ok(sub_entries) = std::fs::read_dir(&drag_out_dir) {
             for sub in sub_entries.flatten() {
+                if !sub.file_type().is_ok_and(|ft| ft.is_dir()) {
+                    continue;
+                }
                 let sub_path = sub.path();
-                if sub_path.is_dir() {
+                if let Ok(staged) = std::fs::read_dir(&sub_path) {
                     let mut remaining = 0usize;
-                    if let Ok(staged) = std::fs::read_dir(&sub_path) {
-                        for item in staged.flatten() {
-                            let item_path = item.path();
-                            let Ok(meta) = item.metadata() else {
-                                continue;
-                            };
-                            if !meta.is_file() {
-                                continue;
-                            }
-                            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                            let expired = now
-                                .duration_since(modified)
-                                .map(|age| age > max_part_age)
-                                .unwrap_or(false);
-                            if expired {
-                                let _ = std::fs::remove_file(&item_path);
-                            } else {
-                                remaining += 1;
-                                let len = meta.len();
-                                total_bytes = total_bytes.saturating_add(len);
-                                files.push((item_path, len, modified));
-                            }
+                    for item in staged.flatten() {
+                        let Ok(meta) = item.metadata() else {
+                            continue;
+                        };
+                        if !meta.is_file() {
+                            continue;
+                        }
+                        let item_path = item.path();
+                        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                        let expired = now
+                            .duration_since(modified)
+                            .map(|age| age > max_part_age)
+                            .unwrap_or(false);
+                        if expired {
+                            let _ = std::fs::remove_file(&item_path);
+                        } else {
+                            remaining += 1;
+                            let len = meta.len();
+                            total_bytes = total_bytes.saturating_add(len);
+                            files.push((item_path, len, modified));
                         }
                     }
                     if remaining == 0 {
@@ -2965,23 +2998,17 @@ async fn cleanup_preview_cache(
         }
 
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            if !ft.is_file() {
-                continue;
-            }
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            let Ok(meta) = entry.metadata() else {
                 continue;
             };
             if !meta.is_file() {
                 continue;
             }
+            let path = entry.path();
             let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
             let file_name_str = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let is_temp = is_temp_preview_cache_filename(file_name_str);
             let is_stage = is_stage_cache_filename(file_name_str);
+            let is_temp = is_stage || is_temp_preview_cache_filename(file_name_str);
             if is_temp {
                 let age = now.duration_since(modified).unwrap_or_default();
                 if age > max_part_age {
@@ -3218,16 +3245,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init());
 
-    // Desktop-only plugins: autostart, shell, and process are not available on Android/iOS
+    // Desktop-only plugin: autostart is not available on Android/iOS
     #[cfg(not(mobile))]
-    let builder = builder
-        .plugin(
-            tauri_plugin_autostart::Builder::new()
-                .app_name("TeleDrive")
-                .build(),
-        )
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_process::init());
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .app_name("TeleDrive")
+            .build(),
+    );
 
     builder
         .manage(proxy::ProxySocketState::default())

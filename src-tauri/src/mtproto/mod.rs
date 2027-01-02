@@ -546,7 +546,7 @@ pub fn mtproto_upload_cancel(transfer_id: String) -> bool {
 }
 
 #[tauri::command]
-pub fn mtproto_upload_checkpoint_load(
+pub async fn mtproto_upload_checkpoint_load(
     app: tauri::AppHandle,
     key: String,
 ) -> Option<checkpoints::UploadCheckpoint> {
@@ -555,11 +555,16 @@ pub fn mtproto_upload_checkpoint_load(
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir())
         .join(checkpoints::CHECKPOINTS_FILE_NAME);
-    checkpoints::CheckpointStore::new(cp_path).load(&key, checkpoints::now_unix_ms())
+    tauri::async_runtime::spawn_blocking(move || {
+        checkpoints::CheckpointStore::new(cp_path).load(&key, checkpoints::now_unix_ms())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn mtproto_upload_checkpoint_clear(
+pub async fn mtproto_upload_checkpoint_clear(
     app: tauri::AppHandle,
     key: String,
 ) -> Result<(), String> {
@@ -568,23 +573,68 @@ pub fn mtproto_upload_checkpoint_clear(
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir())
         .join(checkpoints::CHECKPOINTS_FILE_NAME);
-    checkpoints::CheckpointStore::new(cp_path).clear(&key)
+    tauri::async_runtime::spawn_blocking(move || {
+        checkpoints::CheckpointStore::new(cp_path).clear(&key)
+    })
+    .await
+    .map_err(|e| format!("checkpoint clear join failed: {e}"))?
+}
+
+fn extract_raw_or_json_bytes(body: &tauri::ipc::InvokeBody, max_bytes: usize) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            if raw.len() > max_bytes {
+                return Err(format!("Gzip payload too large ({} bytes).", raw.len()));
+            }
+            Ok(raw.clone())
+        }
+        tauri::ipc::InvokeBody::Json(val) => {
+            let arr = val
+                .as_array()
+                .ok_or_else(|| "Expected raw binary body or JSON byte array.".to_string())?;
+            if arr.len() > max_bytes {
+                return Err(format!("Gzip payload too large ({} bytes).", arr.len()));
+            }
+            let mut out = Vec::with_capacity(arr.len());
+            for v in arr {
+                let n = v.as_u64().ok_or_else(|| "Invalid byte value.".to_string())?;
+                if n > 255 {
+                    return Err("Byte value out of range.".to_string());
+                }
+                out.push(n as u8);
+            }
+            Ok(out)
+        }
+    }
 }
 
 #[tauri::command]
-pub fn mtproto_gzip_compress(bytes: Vec<u8>) -> Result<tauri::ipc::Response, String> {
-    let out = gzip_index::gzip_compress(&bytes)?;
+pub async fn mtproto_gzip_compress(
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = extract_raw_or_json_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
+    let out = tauri::async_runtime::spawn_blocking(move || gzip_index::gzip_compress(&bytes))
+        .await
+        .map_err(|e| format!("gzip compress join failed: {e}"))??;
     Ok(tauri::ipc::Response::new(out))
 }
 
 #[tauri::command]
-pub fn mtproto_gzip_decompress(
-    bytes: Vec<u8>,
-    max_output_bytes: Option<usize>,
+pub async fn mtproto_gzip_decompress(
+    request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
-    let limit = max_output_bytes
+    let limit = request
+        .headers()
+        .get("x-max-output-bytes")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(gzip_index::DEFAULT_MAX_GUNZIP_BYTES)
         .min(gzip_index::DEFAULT_MAX_GUNZIP_BYTES);
-    let out = gzip_index::gzip_decompress_bounded(&bytes, limit)?;
+    let bytes = extract_raw_or_json_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        gzip_index::gzip_decompress_bounded(&bytes, limit)
+    })
+    .await
+    .map_err(|e| format!("gzip decompress join failed: {e}"))??;
     Ok(tauri::ipc::Response::new(out))
 }

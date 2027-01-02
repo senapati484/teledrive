@@ -404,9 +404,7 @@ export async function clearNativeUploadCheckpoint(key: string): Promise<void> {
 }
 
 export async function gzipCompressNative(bytes: Uint8Array): Promise<Uint8Array> {
-  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_compress", {
-    bytes: Array.from(bytes),
-  });
+  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_compress", bytes);
   return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
 }
 
@@ -414,9 +412,12 @@ export async function gzipDecompressNative(
   bytes: Uint8Array,
   maxOutputBytes?: number
 ): Promise<Uint8Array> {
-  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_decompress", {
-    bytes: Array.from(bytes),
-    maxOutputBytes: maxOutputBytes ?? null,
+  const headers: Record<string, string> = {};
+  if (typeof maxOutputBytes === "number" && Number.isFinite(maxOutputBytes) && maxOutputBytes > 0) {
+    headers["x-max-output-bytes"] = String(Math.floor(maxOutputBytes));
+  }
+  const raw = await invoke<ArrayBuffer | number[]>("mtproto_gzip_decompress", bytes, {
+    headers,
   });
   return raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
 }

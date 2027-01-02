@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -66,15 +66,11 @@ struct MediaStreamRegistry {
     native_cancels: Mutex<HashMap<String, Vec<watch::Sender<bool>>>>,
 }
 
-static REGISTRY: OnceLock<tokio::sync::Mutex<Option<Arc<MediaStreamRegistry>>>> = OnceLock::new();
-
-fn registry_lock() -> &'static tokio::sync::Mutex<Option<Arc<MediaStreamRegistry>>> {
-    REGISTRY.get_or_init(|| tokio::sync::Mutex::new(None))
-}
+static REGISTRY: tokio::sync::OnceCell<Arc<MediaStreamRegistry>> =
+    tokio::sync::OnceCell::const_new();
 
 fn current_registry() -> Option<Arc<MediaStreamRegistry>> {
-    let lock = registry_lock();
-    lock.try_lock().ok().and_then(|g| g.clone())
+    REGISTRY.get().cloned()
 }
 
 fn random_hex(num_bytes: usize) -> Result<String, String> {
@@ -191,54 +187,57 @@ pub(crate) fn parse_range_header(header: Option<&str>, total_size: u64) -> Range
 }
 
 async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, String> {
-    let mut guard = registry_lock().lock().await;
-    if let Some(existing) = guard.as_ref() {
-        return Ok(existing.clone());
+    if let Some(existing) = current_registry() {
+        return Ok(existing);
     }
+    let app = app.clone();
+    REGISTRY
+        .get_or_try_init(|| async move {
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .map_err(|e| format!("Failed to bind loopback media stream port: {e}"))?;
+            let port = listener
+                .local_addr()
+                .map_err(|e| format!("Failed to read media stream address: {e}"))?
+                .port();
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| format!("Failed to bind loopback media stream port: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Failed to read media stream address: {e}"))?
-        .port();
-
-    let registry = Arc::new(MediaStreamRegistry {
-        app: app.clone(),
-        port,
-        streams: Mutex::new(HashMap::new()),
-        pending: Mutex::new(HashMap::new()),
-        native_cancels: Mutex::new(HashMap::new()),
-    });
-
-    let accept_registry = registry.clone();
-    let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS));
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let (socket, _) = match listener.accept().await {
-                Ok(pair) => pair,
-                Err(err) => {
-                    eprintln!("[media_stream] accept error (retrying): {err}");
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                    continue;
-                }
-            };
-            let _ = socket.set_nodelay(true);
-            let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
-                drop(socket);
-                continue;
-            };
-            let conn_registry = accept_registry.clone();
-            tauri::async_runtime::spawn(async move {
-                let _permit = permit;
-                let _ = handle_connection(socket, conn_registry).await;
+            let registry = Arc::new(MediaStreamRegistry {
+                app,
+                port,
+                streams: Mutex::new(HashMap::new()),
+                pending: Mutex::new(HashMap::new()),
+                native_cancels: Mutex::new(HashMap::new()),
             });
-        }
-    });
 
-    *guard = Some(registry.clone());
-    Ok(registry)
+            let accept_registry = registry.clone();
+            let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS));
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let (socket, _) = match listener.accept().await {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            eprintln!("[media_stream] accept error (retrying): {err}");
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    };
+                    let _ = socket.set_nodelay(true);
+                    let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
+                        drop(socket);
+                        continue;
+                    };
+                    let conn_registry = accept_registry.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _permit = permit;
+                        let _ = handle_connection(socket, conn_registry).await;
+                    });
+                }
+            });
+
+            Ok::<Arc<MediaStreamRegistry>, String>(registry)
+        })
+        .await
+        .cloned()
 }
 
 async fn read_http_headers(socket: &mut TcpStream) -> Result<Vec<u8>, String> {
@@ -280,17 +279,17 @@ async fn write_simple_response(
          {extra_headers}\r\n",
         body.len()
     );
-    socket
-        .write_all(header.as_bytes())
+    tokio::time::timeout(SOCKET_WRITE_TIMEOUT, socket.write_all(header.as_bytes()))
         .await
+        .map_err(|_| "write header timeout".to_string())?
         .map_err(|e| format!("write header error: {e}"))?;
     if !body.is_empty() {
-        socket
-            .write_all(body)
+        tokio::time::timeout(SOCKET_WRITE_TIMEOUT, socket.write_all(body))
             .await
+            .map_err(|_| "write body timeout".to_string())?
             .map_err(|e| format!("write body error: {e}"))?;
     }
-    let _ = socket.flush().await;
+    let _ = tokio::time::timeout(SOCKET_WRITE_TIMEOUT, socket.flush()).await;
     Ok(())
 }
 
@@ -551,6 +550,37 @@ async fn serve_native_stream_range(
             .push(cancel_tx.clone());
     }
 
+    struct NativeRangeGuard<'a> {
+        registry: &'a MediaStreamRegistry,
+        stream_id: &'a str,
+        cancel_tx: watch::Sender<bool>,
+        producer: Option<tokio::task::JoinHandle<()>>,
+    }
+
+    impl Drop for NativeRangeGuard<'_> {
+        fn drop(&mut self) {
+            let _ = self.cancel_tx.send(true);
+            if let Some(producer) = self.producer.take() {
+                producer.abort();
+            }
+            if let Ok(mut map) = self.registry.native_cancels.lock() {
+                if let Some(list) = map.get_mut(self.stream_id) {
+                    list.retain(|tx| !tx.same_channel(&self.cancel_tx));
+                    if list.is_empty() {
+                        map.remove(self.stream_id);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut guard = NativeRangeGuard {
+        registry,
+        stream_id,
+        cancel_tx,
+        producer: None,
+    };
+
     let producer = tokio::spawn(async move {
         let mut segments = match source.segments().await {
             Ok(s) => s,
@@ -622,6 +652,7 @@ async fn serve_native_stream_range(
             }
         }
     });
+    guard.producer = Some(producer);
 
     let mut last_activity = tokio::time::Instant::now();
     loop {
@@ -656,18 +687,10 @@ async fn serve_native_stream_range(
             StreamChunk::Done | StreamChunk::Error => break,
         }
     }
-    let _ = cancel_tx.send(true);
-    if let Ok(mut map) = registry.native_cancels.lock() {
-        if let Some(list) = map.get_mut(stream_id) {
-            list.retain(|tx| !tx.same_channel(&cancel_tx));
-            if list.is_empty() {
-                map.remove(stream_id);
-            }
-        }
-    }
-    let _ = tokio::time::timeout(Duration::from_secs(5), socket.flush()).await;
+    // Cancel and abort producer before flushing so upstream transfer stops immediately.
     drop(rx);
-    producer.abort();
+    drop(guard);
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.flush()).await;
     Ok(())
 }
 
@@ -704,11 +727,7 @@ pub async fn register_native_media_stream(
 
 #[tauri::command]
 pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
-    let registry = {
-        let guard = registry_lock().lock().await;
-        guard.clone()
-    };
-    let Some(registry) = registry else {
+    let Some(registry) = current_registry() else {
         return Ok(());
     };
 
@@ -806,15 +825,8 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
         .unwrap_or(false);
     let bytes = decode_media_stream_body(request.body())?;
 
-    let registry = match current_registry() {
-        Some(reg) => reg,
-        None => {
-            let guard = registry_lock().lock().await;
-            match guard.as_ref().cloned() {
-                Some(reg) => reg,
-                None => return Ok(()),
-            }
-        }
+    let Some(registry) = current_registry() else {
+        return Ok(());
     };
     let sender = registry
         .pending
@@ -859,11 +871,7 @@ pub async fn push_media_stream_chunk(request: tauri::ipc::Request<'_>) -> Result
 #[tauri::command]
 pub async fn push_media_stream_error(request_id: String, message: String) -> Result<(), String> {
     let _ = &message;
-    let registry = {
-        let guard = registry_lock().lock().await;
-        guard.clone()
-    };
-    let Some(registry) = registry else {
+    let Some(registry) = current_registry() else {
         return Ok(());
     };
     let removed = registry

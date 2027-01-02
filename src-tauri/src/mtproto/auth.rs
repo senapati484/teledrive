@@ -111,7 +111,7 @@ pub enum QrLoginStep {
 struct PendingAuth {
     client: Client,
     handle: SenderPoolHandle,
-    runner_task: JoinHandle<()>,
+    runner_task: Option<JoinHandle<()>>,
     session: Arc<PinnedProxySession>,
     canonical_dcs: HashMap<i32, SocketAddrV4>,
     _bridge: Option<ProxyBridge>,
@@ -122,6 +122,15 @@ struct PendingAuth {
     phone: Option<String>,
     phone_code_hash: Option<String>,
     password_token: Option<PasswordToken>,
+}
+
+impl Drop for PendingAuth {
+    fn drop(&mut self) {
+        self.handle.quit();
+        if let Some(task) = self.runner_task.take() {
+            task.abort();
+        }
+    }
 }
 
 fn map_sent_code_meta(sc: tl::types::auth::SentCode) -> SentCodeMeta {
@@ -203,17 +212,19 @@ fn resolve_export_endpoint(
 }
 
 impl PendingAuth {
-    async fn shutdown(self) {
+    async fn shutdown(mut self) {
         quit_active_cancel_handle();
         self.handle.quit();
-        let abort_handle = self.runner_task.abort_handle();
-        if tokio::time::timeout(Duration::from_secs(3), self.runner_task)
-            .await
-            .is_err()
-        {
-            abort_handle.abort();
+        if let Some(runner_task) = self.runner_task.take() {
+            let abort_handle = runner_task.abort_handle();
+            if tokio::time::timeout(Duration::from_secs(3), runner_task)
+                .await
+                .is_err()
+            {
+                abort_handle.abort();
+            }
         }
-        drop(self._bridge);
+        drop(self._bridge.take());
     }
 
     async fn export_profile(&self, fallback_phone: &str) -> Result<AuthUserProfile, String> {
@@ -235,13 +246,15 @@ impl PendingAuth {
         let session_string =
             session::encode_gramjs_string_session(dc_id, &server_addr, port, &auth_key)?;
 
-        let users = self
-            .client
-            .invoke(&tl::functions::users::GetUsers {
+        let users = tokio::time::timeout(
+            AUTH_RPC_TIMEOUT,
+            self.client.invoke(&tl::functions::users::GetUsers {
                 id: vec![tl::enums::InputUser::UserSelf],
-            })
-            .await
-            .map_err(|e| format!("users.GetUsers failed: {e}"))?;
+            }),
+        )
+        .await
+        .map_err(|_| "users.GetUsers timed out.".to_string())?
+        .map_err(|e| format_auth_err("users.GetUsers failed", &e))?;
         let tl::enums::User::User(u) = users
             .into_iter()
             .next()
@@ -326,7 +339,7 @@ async fn start_pending_auth(
     Ok(PendingAuth {
         client,
         handle,
-        runner_task,
+        runner_task: Some(runner_task),
         session: mem_session,
         canonical_dcs,
         _bridge: bridge,
@@ -464,15 +477,17 @@ pub async fn resend_code(reason: Option<String>) -> Result<SendCodeOutcome, Stri
         .clone()
         .ok_or_else(|| "Missing phone_code_hash for resend.".to_string())?;
 
-    let sent = pending
-        .client
-        .invoke(&tl::functions::auth::ResendCode {
+    let sent = tokio::time::timeout(
+        AUTH_RPC_TIMEOUT,
+        pending.client.invoke(&tl::functions::auth::ResendCode {
             phone_number: phone.clone(),
             phone_code_hash,
             reason,
-        })
-        .await
-        .map_err(|e| format!("auth.ResendCode failed: {e}"))?;
+        }),
+    )
+    .await
+    .map_err(|_| "auth.ResendCode timed out.".to_string())?
+    .map_err(|e| format_auth_err("auth.ResendCode failed", &e))?;
 
     match sent {
         tl::enums::auth::SentCode::Code(sc) => {
@@ -609,52 +624,62 @@ pub async fn export_qr_login(
         return Err("Failed to initialize QR login state.".to_string());
     };
 
-    let mut res = match pending
-        .client
-        .invoke(&tl::functions::auth::ExportLoginToken {
+    let mut res = match tokio::time::timeout(
+        AUTH_RPC_TIMEOUT,
+        pending.client.invoke(&tl::functions::auth::ExportLoginToken {
             api_id: pending.api_id,
             api_hash: pending.api_hash.clone(),
             except_ids,
-        })
-        .await
+        }),
+    )
+    .await
     {
-        Ok(r) => r,
-        Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
-            let tl::enums::account::Password::Password(pw) = pending
-                .client
-                .invoke(&tl::functions::account::GetPassword {})
-                .await
-                .map_err(|pe| format!("account.GetPassword failed after QR scan: {pe}"))?;
+        Err(_) => return Err("auth.ExportLoginToken timed out.".to_string()),
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) if e.is("SESSION_PASSWORD_NEEDED") => {
+            let tl::enums::account::Password::Password(pw) = tokio::time::timeout(
+                AUTH_RPC_TIMEOUT,
+                pending.client.invoke(&tl::functions::account::GetPassword {}),
+            )
+            .await
+            .map_err(|_| "account.GetPassword timed out.".to_string())?
+            .map_err(|pe| format_auth_err("account.GetPassword failed after QR scan", &pe))?;
             let pw_token = PasswordToken::new(pw);
             let hint = pw_token.hint().map(str::to_string);
             pending.password_token = Some(pw_token);
             return Ok(QrLoginStep::PasswordRequired { hint });
         }
-        Err(e) => return Err(format!("auth.ExportLoginToken failed: {e}")),
+        Ok(Err(e)) => return Err(format_auth_err("auth.ExportLoginToken failed", &e)),
     };
 
     if let tl::enums::auth::LoginToken::MigrateTo(mig) = res {
         let old_dc = pending.session.home_dc_id().unwrap_or(2);
         pending.handle.disconnect_from_dc(old_dc);
         let _ = pending.session.set_home_dc_id(mig.dc_id).await;
-        res = match pending
-            .client
-            .invoke(&tl::functions::auth::ImportLoginToken { token: mig.token })
-            .await
+        res = match tokio::time::timeout(
+            AUTH_RPC_TIMEOUT,
+            pending
+                .client
+                .invoke(&tl::functions::auth::ImportLoginToken { token: mig.token }),
+        )
+        .await
         {
-            Ok(r) => r,
-            Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
-                let tl::enums::account::Password::Password(pw) = pending
-                    .client
-                    .invoke(&tl::functions::account::GetPassword {})
-                    .await
-                    .map_err(|pe| format!("account.GetPassword failed after QR migrate: {pe}"))?;
+            Err(_) => return Err("auth.ImportLoginToken timed out.".to_string()),
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) if e.is("SESSION_PASSWORD_NEEDED") => {
+                let tl::enums::account::Password::Password(pw) = tokio::time::timeout(
+                    AUTH_RPC_TIMEOUT,
+                    pending.client.invoke(&tl::functions::account::GetPassword {}),
+                )
+                .await
+                .map_err(|_| "account.GetPassword timed out.".to_string())?
+                .map_err(|pe| format_auth_err("account.GetPassword failed after QR migrate", &pe))?;
                 let pw_token = PasswordToken::new(pw);
                 let hint = pw_token.hint().map(str::to_string);
                 pending.password_token = Some(pw_token);
                 return Ok(QrLoginStep::PasswordRequired { hint });
             }
-            Err(e) => return Err(format!("auth.ImportLoginToken failed: {e}")),
+            Ok(Err(e)) => return Err(format_auth_err("auth.ImportLoginToken failed", &e)),
         };
     }
 

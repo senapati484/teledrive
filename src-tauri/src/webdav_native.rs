@@ -126,10 +126,12 @@ impl NativeCatalogSnapshot {
             if !is_visible(file) {
                 continue;
             }
-            self.children_by_parent
-                .entry(file.folder_path.clone())
-                .or_default()
-                .push(idx);
+            if let Some(bucket) = self.children_by_parent.get_mut(file.folder_path.as_str()) {
+                bucket.push(idx);
+            } else {
+                self.children_by_parent
+                    .insert(file.folder_path.clone(), vec![idx]);
+            }
 
             // Register every ancestor segment so implicit folders appear in
             // O(1) parent lookups without scanning descendant files.
@@ -139,10 +141,15 @@ impl NativeCatalogSnapshot {
                     if seg.is_empty() {
                         continue;
                     }
-                    implicit_sets
-                        .entry(parent.clone())
-                        .or_default()
-                        .insert(seg.to_string());
+                    if let Some(set) = implicit_sets.get_mut(parent.as_str()) {
+                        if !set.contains(seg) {
+                            set.insert(seg.to_string());
+                        }
+                    } else {
+                        let mut set = std::collections::HashSet::new();
+                        set.insert(seg.to_string());
+                        implicit_sets.insert(parent.clone(), set);
+                    }
                     if parent == "/" {
                         parent.push_str(seg);
                     } else {
@@ -431,17 +438,6 @@ fn find_entry_by_path<'a>(
     best
 }
 
-fn folder_exists(snapshot: &NativeCatalogSnapshot, normalized: &str) -> bool {
-    if normalized == "/" {
-        return true;
-    }
-    if let Some(entry) = find_entry_by_path(snapshot, normalized) {
-        return is_folder_entry(entry);
-    }
-    snapshot.children_by_parent.contains_key(normalized)
-        || snapshot.implicit_folders_by_parent.contains_key(normalized)
-}
-
 fn node_for_path<'a>(
     snapshot: &'a NativeCatalogSnapshot,
     normalized: &str,
@@ -462,7 +458,9 @@ fn node_for_path<'a>(
             file: Some(entry),
         });
     }
-    if folder_exists(snapshot, normalized) {
+    if snapshot.children_by_parent.contains_key(normalized)
+        || snapshot.implicit_folders_by_parent.contains_key(normalized)
+    {
         return Some(TreeNode {
             path: normalized.to_string(),
             name: basename(normalized).to_string(),
@@ -519,10 +517,12 @@ fn child_nodes_of<'a>(
         }
     }
 
-    nodes.sort_by(|a, b| {
-        let al = a.name.to_lowercase();
-        let bl = b.name.to_lowercase();
-        al.cmp(&bl).then_with(|| a.name.cmp(&b.name))
+    nodes.sort_unstable_by(|a, b| {
+        a.name
+            .chars()
+            .flat_map(char::to_lowercase)
+            .cmp(b.name.chars().flat_map(char::to_lowercase))
+            .then_with(|| a.name.cmp(&b.name))
     });
     nodes
 }
@@ -734,11 +734,12 @@ fn format_http_date(ms: u64) -> String {
 
 fn build_propfind_xml(nodes: &[TreeNode<'_>]) -> String {
     let mut xml = String::with_capacity(nodes.len().saturating_mul(320) + 96);
+    let mut default_modified: Option<String> = None;
     xml.push_str(r#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">"#);
     for node in nodes {
         let href = encode_href(&node.path, node.is_folder);
         xml.push_str("<D:response><D:href>");
-        xml.push_str(&escape_xml(&href));
+        xml.push_str(&href);
         xml.push_str("</D:href><D:propstat><D:prop><D:displayname>");
         xml.push_str(&escape_xml(&node.name));
         xml.push_str("</D:displayname>");
@@ -777,10 +778,10 @@ fn build_propfind_xml(nodes: &[TreeNode<'_>]) -> String {
                 xml.push_str("</D:getcontenttype>");
             }
         } else {
-            let modified = format_http_date(0);
+            let modified = default_modified.get_or_insert_with(|| format_http_date(0));
             let etag = implicit_folder_etag(&href);
             xml.push_str("<D:getlastmodified>");
-            xml.push_str(&modified);
+            xml.push_str(modified);
             xml.push_str("</D:getlastmodified><D:getetag>");
             xml.push_str(&escape_xml(&etag));
             xml.push_str("</D:getetag>");

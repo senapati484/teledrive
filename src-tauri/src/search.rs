@@ -32,17 +32,25 @@ pub struct SearchEntry {
 }
 
 struct IndexedFile {
-    id: String,
-    name_orig: String,
-    name_lower: String,
-    folder_lower: String,
-    mime_lower: String,
+    id: Box<str>,
+    name_orig: Box<str>,
+    name_lower: Box<str>,
+    folder_lower: Box<str>,
+    mime_lower: Box<str>,
     size: u64,
     effective_ts: u64,
     is_dir: bool,
     trashed: bool,
-    name_trigrams: Vec<u64>,
-    token_trigrams: Vec<Vec<u64>>,
+    name_trigrams: Box<[u64]>,
+    token_trigrams: Box<[Box<[u64]>]>,
+}
+
+#[derive(Clone, Copy)]
+enum SizeFilter {
+    Any,
+    Small,
+    Medium,
+    Large,
 }
 
 struct SearchIndex {
@@ -70,20 +78,21 @@ fn pack_trigram(c0: char, c1: char, c2: char) -> u64 {
     ((c0 as u64) << 42) | ((c1 as u64) << 21) | (c2 as u64)
 }
 
-/// Builds sorted, deduplicated packed Unicode scalar trigrams matching `  ${text} `.
+/// Builds sorted, deduplicated packed Unicode scalar trigrams matching `  ${text} `
+/// without allocating an intermediate `Vec<char>`.
 fn build_trigrams(text: &str) -> Vec<u64> {
-    let mut chars = Vec::with_capacity(text.len() + 3);
-    chars.push(' ');
-    chars.push(' ');
-    chars.extend(text.chars());
-    chars.push(' ');
-    if chars.len() < 3 {
+    if text.is_empty() {
         return Vec::new();
     }
-    let mut tris = Vec::with_capacity(chars.len() - 2);
-    for w in chars.windows(3) {
-        tris.push(pack_trigram(w[0], w[1], w[2]));
+    let mut tris = Vec::with_capacity(text.len() + 1);
+    let mut prev2 = ' ';
+    let mut prev1 = ' ';
+    for ch in text.chars() {
+        tris.push(pack_trigram(prev2, prev1, ch));
+        prev2 = prev1;
+        prev1 = ch;
     }
+    tris.push(pack_trigram(prev2, prev1, ' '));
     tris.sort_unstable();
     tris.dedup();
     tris
@@ -121,7 +130,7 @@ fn best_trigram_score(q_len_chars: usize, q_tris: &[u64], file: &IndexedFile) ->
     if q_len_chars < 3 || q_tris.is_empty() {
         return 0;
     }
-    let mut best = if file.name_lower.chars().count() >= 3 {
+    let mut best = if !file.name_trigrams.is_empty() {
         dice_similarity(q_tris, &file.name_trigrams)
     } else {
         0.0
@@ -145,38 +154,45 @@ fn is_dir_mime(mime: &str) -> bool {
 fn compile_entry(entry: SearchEntry) -> IndexedFile {
     let name_lower = entry.name.to_lowercase();
     let folder_lower = entry.folder_path.to_lowercase();
-    let mime_lower = entry.mime.to_lowercase();
+    let mime_lower = entry.mime.to_ascii_lowercase();
     let is_dir = is_dir_mime(&mime_lower);
     let effective_ts = entry.last_opened_at.max(entry.uploaded_at);
-    let name_trigrams = if name_lower.chars().count() >= 3 {
-        build_trigrams(&name_lower)
+    let name_trigrams = if name_lower.chars().nth(2).is_some() {
+        build_trigrams(&name_lower).into_boxed_slice()
     } else {
-        Vec::new()
+        Box::new([])
     };
-    let token_trigrams = name_lower
-        .split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-' | '/'))
-        .filter(|t| t.chars().count() >= 3)
-        .map(build_trigrams)
-        .collect();
+    let mut seen_tokens: Vec<&str> = Vec::new();
+    let mut tok_tris: Vec<Box<[u64]>> = Vec::new();
+    for tok in name_lower.split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-' | '/')) {
+        if tok.chars().nth(2).is_none() || seen_tokens.contains(&tok) {
+            continue;
+        }
+        seen_tokens.push(tok);
+        tok_tris.push(build_trigrams(tok).into_boxed_slice());
+        if tok_tris.len() >= 16 {
+            break;
+        }
+    }
 
     IndexedFile {
-        id: entry.id,
-        name_orig: entry.name,
-        name_lower,
-        folder_lower,
-        mime_lower,
+        id: entry.id.into_boxed_str(),
+        name_orig: entry.name.into_boxed_str(),
+        name_lower: name_lower.into_boxed_str(),
+        folder_lower: folder_lower.into_boxed_str(),
+        mime_lower: mime_lower.into_boxed_str(),
         size: entry.size,
         effective_ts,
         is_dir,
         trashed: entry.trashed,
         name_trigrams,
-        token_trigrams,
+        token_trigrams: tok_tris.into_boxed_slice(),
     }
 }
 
 fn score_token(file: &IndexedFile, token: &str, token_chars: usize, token_tris: &[u64]) -> i32 {
     let mut score = 0i32;
-    if file.name_lower == token {
+    if file.name_lower.as_ref() == token {
         score += 100;
     } else if file.name_lower.starts_with(token) {
         score += 80;
@@ -198,7 +214,7 @@ fn score_token(file: &IndexedFile, token: &str, token_chars: usize, token_tris: 
 fn matches_filters(
     file: &IndexedFile,
     min_ts: u64,
-    size_range: Option<&str>,
+    size_filter: SizeFilter,
     include_trashed: bool,
 ) -> bool {
     if !include_trashed && file.trashed {
@@ -207,25 +223,12 @@ fn matches_filters(
     if min_ts > 0 && file.effective_ts < min_ts {
         return false;
     }
-    if let Some(size_filter) = size_range {
-        match size_filter {
-            "small" => {
-                if file.is_dir || file.size >= ONE_MB {
-                    return false;
-                }
-            }
-            "medium" => {
-                if file.is_dir || file.size < ONE_MB || file.size > HUNDRED_MB {
-                    return false;
-                }
-            }
-            "large" if file.is_dir || file.size <= HUNDRED_MB => {
-                return false;
-            }
-            _ => {}
-        }
+    match size_filter {
+        SizeFilter::Any => true,
+        SizeFilter::Small => !file.is_dir && file.size < ONE_MB,
+        SizeFilter::Medium => !file.is_dir && file.size >= ONE_MB && file.size <= HUNDRED_MB,
+        SizeFilter::Large => !file.is_dir && file.size > HUNDRED_MB,
     }
-    true
 }
 
 fn query_index(
@@ -275,14 +278,21 @@ fn query_index(
         Vec::new()
     };
 
+    let size_filter = match size_range {
+        Some("small") => SizeFilter::Small,
+        Some("medium") => SizeFilter::Medium,
+        Some("large") => SizeFilter::Large,
+        _ => SizeFilter::Any,
+    };
+
     let mut scored: Vec<(i32, usize)> = Vec::new();
     for (idx, file) in items.iter().enumerate() {
-        if !matches_filters(file, min_ts, size_range, include_trashed) {
+        if !matches_filters(file, min_ts, size_filter, include_trashed) {
             continue;
         }
 
-        let mut score = score_token(file, &q_lower, q_chars, &q_tris);
-        if !prepared_tokens.is_empty() {
+        let score = if !prepared_tokens.is_empty() {
+            // Check multi-word AND tokens first so non-matching files skip full-query scoring.
             let mut all_match = true;
             let mut sum = 0i32;
             for (tok, tok_len, tok_tris) in &prepared_tokens {
@@ -293,25 +303,35 @@ fn query_index(
                 }
                 sum += s;
             }
-            if all_match {
-                let avg_boost = ((sum as f64) / (prepared_tokens.len() as f64)).round() as i32 + 10;
-                score = score.max(avg_boost);
+            if !all_match {
+                0
             } else {
-                score = 0;
+                let avg_boost =
+                    ((sum as f64) / (prepared_tokens.len() as f64)).round() as i32 + 10;
+                score_token(file, &q_lower, q_chars, &q_tris).max(avg_boost)
             }
-        }
+        } else {
+            score_token(file, &q_lower, q_chars, &q_tris)
+        };
 
         if score > 0 {
             scored.push((score, idx));
         }
     }
 
-    scored.sort_by(|a, b| {
+    let cmp = |a: &(i32, usize), b: &(i32, usize)| {
         b.0.cmp(&a.0)
             .then_with(|| items[a.1].name_orig.cmp(&items[b.1].name_orig))
-    });
-    scored.truncate(limit);
-    scored.into_iter().map(|(_, idx)| items[idx].id.clone()).collect()
+    };
+    if scored.len() > limit {
+        scored.select_nth_unstable_by(limit, cmp);
+        scored.truncate(limit);
+    }
+    scored.sort_unstable_by(cmp);
+    scored
+        .into_iter()
+        .map(|(_, idx)| items[idx].id.to_string())
+        .collect()
 }
 
 pub fn clear() {
@@ -346,12 +366,15 @@ pub async fn search_index_sync(entries: Vec<SearchEntry>) -> Result<u64, String>
             .lock()
             .map_err(|_| "Search sync lock poisoned".to_string())?;
         let compiled: Vec<IndexedFile> = entries.into_iter().map(compile_entry).collect();
-        let mut guard = index_state()
-            .write()
-            .map_err(|_| "Search index lock poisoned".to_string())?;
-        guard.items = compiled;
-        guard.generation = guard.generation.wrapping_add(1);
-        Ok(guard.generation)
+        let old = {
+            let mut guard = index_state()
+                .write()
+                .map_err(|_| "Search index lock poisoned".to_string())?;
+            guard.generation = guard.generation.wrapping_add(1);
+            std::mem::replace(&mut guard.items, compiled)
+        };
+        drop(old);
+        Ok(index_state().read().map(|g| g.generation).unwrap_or(0))
     })
     .await
     .map_err(|e| format!("search_index_sync join failed: {e}"))?
