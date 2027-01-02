@@ -97,13 +97,31 @@ jobs:
 
       - name: Pre-download and verify Gradle wrapper
         run: |
-          DIST_DIR="$HOME/.gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66"
+          eval "$(python3 - <<'PY'
+          import hashlib, pathlib, shlex
+          props = pathlib.Path("src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties").read_text()
+          url = next(line.split("=", 1)[1].strip().replace("\\:", ":") for line in props.splitlines() if line.startswith("distributionUrl="))
+          zip_name = url.rsplit("/", 1)[1]
+          base_name = zip_name[:-4] if zip_name.endswith(".zip") else zip_name
+          n = int(hashlib.md5(url.encode()).hexdigest(), 16)
+          chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+          h = ""
+          while n:
+              n, r = divmod(n, 36)
+              h = chars[r] + h
+          print(f"DIST_URL={shlex.quote(url)}")
+          print(f"ZIP_NAME={shlex.quote(zip_name)}")
+          print(f"BASE_NAME={shlex.quote(base_name)}")
+          print(f"DIST_HASH={shlex.quote(h or '0')}")
+          PY
+          )"
+          DIST_DIR="$HOME/.gradle/wrapper/dists/$BASE_NAME/$DIST_HASH"
           mkdir -p "$DIST_DIR"
-          if [ ! -f "$DIST_DIR/gradle-8.14.3-bin.zip.ok" ]; then
-            echo "Pre-fetching Gradle 8.14.3 distribution..."
+          if [ ! -f "$DIST_DIR/$ZIP_NAME.ok" ]; then
+            echo "Pre-fetching $ZIP_NAME from $DIST_URL..."
             curl -fL --retry 5 --retry-delay 3 --connect-timeout 30 \
-              -o "$DIST_DIR/gradle-8.14.3-bin.zip" \
-              https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+              -o "$DIST_DIR/$ZIP_NAME" \
+              "$DIST_URL"
           fi
           cd src-tauri/gen/android
           chmod +x gradlew
