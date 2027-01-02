@@ -62,6 +62,44 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+const DEFAULT_PAGE_WIDTH = 595;  // A4 pt fallback
+const DEFAULT_PAGE_HEIGHT = 842;
+
+export function buildSeededPageEntries(
+  numPages: number,
+  seedWidth = DEFAULT_PAGE_WIDTH,
+  seedHeight = DEFAULT_PAGE_HEIGHT
+): PageEntry[] {
+  const safeCount = Math.max(0, Math.floor(numPages));
+  const w = Number.isFinite(seedWidth) && seedWidth > 0 ? seedWidth : DEFAULT_PAGE_WIDTH;
+  const h = Number.isFinite(seedHeight) && seedHeight > 0 ? seedHeight : DEFAULT_PAGE_HEIGHT;
+  return Array.from({ length: safeCount }, (_, i) => ({
+    pageNum: i + 1,
+    width: w,
+    height: h,
+  }));
+}
+
+export function patchMeasuredPageEntry(
+  entries: PageEntry[],
+  pageNum: number,
+  width: number,
+  height: number
+): PageEntry[] {
+  const idx = pageNum - 1;
+  if (idx < 0 || idx >= entries.length) return entries;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return entries;
+  }
+  const cur = entries[idx];
+  if (Math.abs(cur.width - width) <= 1 && Math.abs(cur.height - height) <= 1) {
+    return entries;
+  }
+  const next = entries.slice();
+  next[idx] = { pageNum, width, height };
+  return next;
+}
+
 // ─── SinglePageCanvas — renders one PDF page in an IntersectionObserver ──────
 
 interface PageCanvasProps {
@@ -69,6 +107,7 @@ interface PageCanvasProps {
   pageNum: number;
   scale: number;
   rotation: number;
+  onPageMeasured?: (pageNum: number, width: number, height: number) => void;
 }
 
 const PageCanvas = memo(function PageCanvas({
@@ -76,6 +115,7 @@ const PageCanvas = memo(function PageCanvas({
   pageNum,
   scale,
   rotation,
+  onPageMeasured,
 }: PageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -98,6 +138,10 @@ const PageCanvas = memo(function PageCanvas({
     try {
       page = await pdfDoc.getPage(pageNum);
       if (!isVisibleRef.current) return;
+      if (onPageMeasured) {
+        const baseVp = page.getViewport({ scale: 1, rotation: 0 });
+        onPageMeasured(pageNum, baseVp.width, baseVp.height);
+      }
       const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewport = page.getViewport({ scale, rotation });
 
@@ -136,7 +180,7 @@ const PageCanvas = memo(function PageCanvas({
         /* ignore */
       }
     }
-  }, [pdfDoc, pageNum, scale, rotation]);
+  }, [pdfDoc, pageNum, scale, rotation, onPageMeasured]);
 
   // Use IntersectionObserver so we only render visible pages
   useEffect(() => {
@@ -306,23 +350,22 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
 
         pdfDocRef.current = doc;
 
-        // Pre-fetch page dimensions for layout (use scale=1)
-        const pageEntries: PageEntry[] = [];
+        // Seed all pages from page 1's dimensions so page 1 renders immediately
+        // without issuing numPages upfront range requests on large streamed PDFs.
         const numPages = doc.numPages;
-
-        for (let i = 1; i <= numPages; i++) {
-          if (cancelled) {
-            doc.destroy();
-            return;
-          }
+        let seedWidth = DEFAULT_PAGE_WIDTH;
+        let seedHeight = DEFAULT_PAGE_HEIGHT;
+        if (numPages >= 1) {
+          let firstPage: any = null;
           try {
-            const page = await doc.getPage(i);
-            const vp = page.getViewport({ scale: 1, rotation: 0 });
-            pageEntries.push({ pageNum: i, width: vp.width, height: vp.height });
-            page.cleanup();
+            firstPage = await doc.getPage(1);
+            const vp = firstPage.getViewport({ scale: 1, rotation: 0 });
+            seedWidth = vp.width;
+            seedHeight = vp.height;
           } catch (pageErr) {
-            logger.warn(`[PdfViewer] Could not get dimensions for page ${i}:`, pageErr);
-            pageEntries.push({ pageNum: i, width: 595, height: 842 }); // A4 fallback
+            logger.warn("[PdfViewer] Could not get dimensions for page 1:", pageErr);
+          } finally {
+            try { firstPage?.cleanup?.(); } catch { /* ignore */ }
           }
         }
 
@@ -331,6 +374,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
           return;
         }
 
+        const pageEntries = buildSeededPageEntries(numPages, seedWidth, seedHeight);
         pageRefs.current = Array.from({ length: numPages }, () => null);
         setPdfDoc(doc);
         setTotalPages(numPages);
@@ -364,6 +408,13 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
       }
     };
   }, [data, url]);
+
+  const handlePageMeasured = useCallback(
+    (pageNum: number, width: number, height: number) => {
+      setPages((prev) => patchMeasuredPageEntry(prev, pageNum, width, height));
+    },
+    []
+  );
 
   // Destroy PDF on unmount
   useEffect(() => {
@@ -867,6 +918,7 @@ export function PdfViewer({ data, url, fileName, onOpenSystemApp }: Props) {
                   pageNum={page.pageNum}
                   scale={scale}
                   rotation={rotation}
+                  onPageMeasured={handlePageMeasured}
                 />
               </div>
             );

@@ -1189,18 +1189,61 @@ export function FilePreviewModal({ file, initialEditMode = false, onClose, onFil
           return;
         }
 
-        // 4. Huge PDFs (> 80 MB) stream to disk cache on Tauri and range-load in PdfViewer.
+        // 4. On Tauri, serve cached/offline PDFs via asset://, or range-stream remote PDFs
+        //    directly via the loopback HTTP 206 server so page 1 renders immediately without
+        //    waiting for the full file download (same path used by video/audio streaming).
         const LARGE_PDF_THRESHOLD_BYTES = 80 * 1024 * 1024;
-        if (isPdfFile && file.size > LARGE_PDF_THRESHOLD_BYTES) {
+        if (isPdfFile) {
           if (isTauri) {
-            const localPath = await streamToPreviewCache(file);
+            let localPath: string | null = null;
+            if (file.offline && (await isCachedOffline(file.id))) {
+              localPath = await getOfflineFilePath(file.id);
+            } else {
+              const safeName = file.name.replace(/[/\\?%*:|"<>]/g, "_").trim() || "preview.pdf";
+              const cacheKey = `${file.id}_${safeName}`;
+              const expectedPlainSize = file.enc?.plainSize ?? file.size;
+              localPath = await invoke<string | null>("check_preview_cache", {
+                fileName: cacheKey,
+                expectedSize: expectedPlainSize > 0 ? expectedPlainSize : null,
+              }).catch(() => null);
+            }
+
             if (!current || abortController.signal.aborted) return;
-            cachedMediaPathRef.current = localPath;
-            setPdfUrl(convertFileSrc(localPath));
+
+            if (localPath) {
+              setProgress(100);
+              cachedMediaPathRef.current = localPath;
+              setPdfUrl(convertFileSrc(localPath));
+              return;
+            }
+
+            if (canUseLoopbackMediaStream(file, true)) {
+              try {
+                const stream = await startLoopbackMediaStream(file, "application/pdf");
+                if (!current || abortController.signal.aborted) {
+                  void stream.dispose();
+                  return;
+                }
+                mediaStreamDisposeRef.current = stream.dispose;
+                setProgress(100);
+                setPdfUrl(stream.url);
+                return;
+              } catch (streamErr) {
+                logger.warn("[FilePreviewModal] PDF loopback stream unavailable, falling back:", streamErr);
+              }
+            }
+
+            if (file.size > LARGE_PDF_THRESHOLD_BYTES) {
+              const streamedPath = await streamToPreviewCache(file);
+              if (!current || abortController.signal.aborted) return;
+              cachedMediaPathRef.current = streamedPath;
+              setPdfUrl(convertFileSrc(streamedPath));
+              return;
+            }
+          } else if (file.size > LARGE_PDF_THRESHOLD_BYTES) {
+            if (current) setError(t("errors.fileTooLarge", "This PDF is too large to preview in the browser. Download it instead."));
             return;
           }
-          if (current) setError(t("errors.fileTooLarge", "This PDF is too large to preview in the browser. Download it instead."));
-          return;
         }
 
         const MAX_TEXT_PREVIEW_BYTES = 3 * 1024 * 1024;
