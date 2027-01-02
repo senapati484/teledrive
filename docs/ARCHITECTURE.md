@@ -32,7 +32,7 @@ Telegram private channels provide high-capacity cloud object storage over MTProt
 | **Network Transport** | Direct TLS MTProto via GramJS (`src/lib/telegram/client.ts`) — zero custom backend |
 | **Directory Metadata** | Gzipped Schema v3 JSON chunks pinned inside the user's channel (`src/lib/storage/indexFormat.ts`) |
 | **Instant Cold Boot** | IndexedDB `teledrive_cache_v1` hydrated pre-render (`src/lib/storage/localIndexCache.ts`) |
-| **Confidentiality** | Optional streaming `TDE1` AES-256-GCM chunk encryption (`src/lib/secure/e2ee.ts`) |
+| **Confidentiality** | Legacy `TDE1` AES-256-GCM chunk decryption (`src/lib/secure/e2ee.ts`, `src-tauri/src/mtproto/tde1.rs`); client-side upload encryption toggle is currently disabled in the UI (passphrase-only opt-in planned for v0.2.0) |
 | **Native I/O & Media** | Rust atomic writers, recursive dir walker, & `asset://` preview cache (`src-tauri/src/lib.rs`) |
 | **Cross-Platform Targets** | macOS (`.dmg`), Windows (`.exe`/`.msi`), Linux (`.AppImage`/`.deb`/`.rpm`), Android (`.apk`), iOS (`.ipa`) |
 
@@ -91,7 +91,7 @@ Non-Tauri browser previews (`vite dev`) are safely abstracted behind [src/lib/ru
 ### 4.1 Auth, Vault & Multi-Account Isolation
 
 - **Session Persistence:** Authenticated MTProto session strings and phone metadata are persisted atomically via Rust `save_session` / `load_session` ([src-tauri/src/lib.rs#L60-L82](../src-tauri/src/lib.rs#L60-L82)) and restored via [`restoreSession`](../src/lib/telegram/restoreSession.ts).
-- **Serialized Key-Value Vault:** [`src/lib/secure/vault.ts`](../src/lib/secure/vault.ts#L36-L85) serializes read/write operations through an in-memory Promise queue against Rust `save_vault_value` / `load_vault_value`, isolating storage channels per account via `channelIdKey(phone)` (`telegram_channel_id_<phone>`). [`src/lib/secure/stronghold.ts`](../src/lib/secure/stronghold.ts#L38-L57) wraps `tauri-plugin-stronghold` for encrypted snapshot storage (`stronghold.bin`) where initialized.
+- **Serialized Key-Value Vault:** [`src/lib/secure/vault.ts`](../src/lib/secure/vault.ts#L36-L85) serializes read/write operations through an in-memory Promise queue against Rust `save_vault_value` / `load_vault_value`, isolating storage channels per account via `channelIdKey(phone)` (`telegram_channel_id_<phone>`). *(Legacy `tauri-plugin-stronghold` was removed in `v0.1.9`.)*
 - **Multi-Folder Channel Discovery:** [`searchStorageChannelInDialogs`](../src/lib/telegram/channelManager.ts#L37-L61) searches both the active dialog list (`folder: 0`) and archived dialogs (`folder: 1`) for `"TeleDrive Storage"` before creating a new private channel, preventing split libraries across devices.
 
 ### 4.2 Virtual Catalog, Schema v3 & IndexQueue
@@ -138,6 +138,8 @@ sequenceDiagram
 - [`downloader.ts`](../src/lib/telegram/downloader.ts#L40-L43) batches Rust disk writes (`2 MiB` desktop / `512 KiB` Android to minimize JNI base64 overhead), supports `downloadFilePrefixToBuffer` (used for 64 KiB header sniffing and 3 MiB text prefixes), and streams videos/audio/large PDFs to `$APPLOCALDATA/preview_cache` served via Tauri `asset://` HTTP 206 byte ranges.
 
 ### 4.5 Security & `TDE1` Client-Side Encryption
+
+> **Current Status (v0.1.9):** Client-side `TDE1` upload encryption has no UI toggle and `encryptNewUploads` is hardcoded to `false` in `syncFromRemoteMetadata()`, so all new uploads are stored as standard Telegram cloud documents (not client-side encrypted by TeleDrive). Existing `TDE1` files remain transparently decryptable. Note that `"auto"` vault mode stores `accountKeyB64` inside remote channel metadata and is **not** zero-knowledge against Telegram; restoring upload encryption in `v0.2.0` will restrict it strictly to user-chosen `"passphrase"` mode.
 
 - **Zero-Knowledge `TDE1` Framing ([src/lib/secure/e2ee.ts#L4-L312](../src/lib/secure/e2ee.ts#L4-L312)):**
   - **Key Derivation:** Master key derived via `PBKDF2-SHA256` (`150,000` iterations) with a verified canary check (`TELEDRIVE_E2EE_V1_OK`) before unlocking.

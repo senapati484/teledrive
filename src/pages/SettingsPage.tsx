@@ -149,7 +149,7 @@ export default function SettingsPage() {
         {
           id: "security",
           label: t("nav.security", "Security & App Lock"),
-          subtitle: t("navSub.security", "App lock, biometrics, encryption"),
+          subtitle: t("navSub.security", "App lock, biometrics, privacy shield"),
           icon: LockKey,
           component: SecuritySection,
         },
