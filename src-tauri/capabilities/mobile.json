@@ -12,7 +12,6 @@
     "fs:default",
     "fs:allow-applocaldata-write-recursive",
     "fs:allow-applocaldata-read-recursive",
-    "stronghold:default",
     "notification:default"
   ]
 }
