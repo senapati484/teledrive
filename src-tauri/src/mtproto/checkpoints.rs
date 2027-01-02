@@ -97,7 +97,22 @@ impl CheckpointStore {
         let Ok(bytes) = std::fs::read(&self.path) else {
             return HashMap::new();
         };
-        serde_json::from_slice(&bytes).unwrap_or_default()
+        match serde_json::from_slice(&bytes) {
+            Ok(map) => map,
+            Err(_) => {
+                // Quarantine corrupt checkpoint files instead of silently wiping them on next save.
+                let stem = self
+                    .path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("upload_checkpoints_v1");
+                let backup = self
+                    .path
+                    .with_file_name(format!("{stem}.corrupt.{}.json", now_unix_ms()));
+                let _ = std::fs::rename(&self.path, &backup);
+                HashMap::new()
+            }
+        }
     }
 
     fn write_all(&self, map: HashMap<String, UploadCheckpoint>, now_ms: u64) -> Result<(), String> {
@@ -266,5 +281,29 @@ mod tests {
         }
         assert_eq!(store.read_all().len(), 64);
         let _ = std::fs::remove_file(store.path());
+    }
+
+    #[test]
+    fn quarantines_corrupt_checkpoint_file_instead_of_silently_wiping() {
+        let store = temp_store("corrupt");
+        let dir = store.path().parent().unwrap().to_path_buf();
+        let stem = store.path().file_stem().unwrap().to_string_lossy().to_string();
+        std::fs::write(store.path(), b"{ not valid json").unwrap();
+        assert!(store.read_all().is_empty());
+        assert!(!store.path().exists());
+        let quarantined: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&format!("{stem}.corrupt.")))
+            })
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        for p in quarantined {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

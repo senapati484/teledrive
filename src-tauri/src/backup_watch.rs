@@ -54,7 +54,10 @@ static WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
 pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Vec<String>, String> {
     let mut active = WATCH.lock().map_err(|err| err.to_string())?;
     let event_name = format!("teledrive://backup-change/{id}");
-    let app_data = app.path().app_data_dir().ok();
+    let app_data_norm = app.path().app_data_dir().ok().map(|dir| {
+        let s = crate::display_path_string(&dir).replace('\\', "/");
+        if cfg!(windows) { s.to_ascii_lowercase() } else { s }
+    });
     let watch_roots: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     let (tx, rx) = mpsc::sync_channel::<Signal>(MAX_BATCH_PATHS);
     let overflow_rescan = Arc::new(AtomicBool::new(false));
@@ -75,10 +78,14 @@ pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Ve
             .paths
             .into_iter()
             .filter(|path| {
-                !app_data.as_ref().is_some_and(|dir| path.starts_with(dir))
-                    && !is_ignored_watch_path_in(path, &watch_roots)
+                let is_app_data = app_data_norm.as_deref().is_some_and(|dir| {
+                    let p = crate::display_path_string(path).replace('\\', "/");
+                    let cmp = if cfg!(windows) { p.to_ascii_lowercase() } else { p };
+                    cmp == dir || cmp.starts_with(&format!("{}/", dir.trim_end_matches('/')))
+                });
+                !is_app_data && !is_ignored_watch_path_in(path, &watch_roots)
             })
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| crate::display_path_string(&path))
             .collect();
         if !paths.is_empty() {
             if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Paths(paths)) {

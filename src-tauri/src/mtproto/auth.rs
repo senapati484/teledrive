@@ -510,38 +510,42 @@ pub async fn sign_in_code(code: String) -> Result<AuthOutcome, String> {
         .clone()
         .ok_or_else(|| "Missing phone_code_hash.".to_string())?;
 
-    match pending
-        .client
-        .invoke(&tl::functions::auth::SignIn {
+    match tokio::time::timeout(
+        AUTH_RPC_TIMEOUT,
+        pending.client.invoke(&tl::functions::auth::SignIn {
             phone_number: phone.clone(),
             phone_code_hash,
             phone_code: Some(code.trim().to_string()),
             email_verification: None,
-        })
-        .await
+        }),
+    )
+    .await
     {
-        Ok(tl::enums::auth::Authorization::Authorization(_)) => {
+        Err(_) => Err("sign_in timed out.".to_string()),
+        Ok(Ok(tl::enums::auth::Authorization::Authorization(_))) => {
             let profile = pending.export_profile(&phone).await?;
             if let Some(done) = slot.take() {
                 done.shutdown().await;
             }
             Ok(AuthOutcome::Authorized { profile })
         }
-        Ok(tl::enums::auth::Authorization::SignUpRequired(_)) => Ok(AuthOutcome::SignUpRequired),
-        Err(e) if e.is("SESSION_PASSWORD_NEEDED") => {
-            let tl::enums::account::Password::Password(pw) = pending
-                .client
-                .invoke(&tl::functions::account::GetPassword {})
-                .await
-                .map_err(|pe| format!("account.GetPassword failed: {pe}"))?;
+        Ok(Ok(tl::enums::auth::Authorization::SignUpRequired(_))) => Ok(AuthOutcome::SignUpRequired),
+        Ok(Err(e)) if e.is("SESSION_PASSWORD_NEEDED") => {
+            let tl::enums::account::Password::Password(pw) = tokio::time::timeout(
+                AUTH_RPC_TIMEOUT,
+                pending.client.invoke(&tl::functions::account::GetPassword {}),
+            )
+            .await
+            .map_err(|_| "account.GetPassword timed out.".to_string())?
+            .map_err(|pe| format!("account.GetPassword failed: {pe}"))?;
             let pw_token = PasswordToken::new(pw);
             let hint = pw_token.hint().map(str::to_string);
             pending.password_token = Some(pw_token);
             Ok(AuthOutcome::PasswordRequired { hint })
         }
-        Err(e) if e.is("PHONE_CODE_EXPIRED") => Ok(AuthOutcome::CodeExpired),
-        Err(e) if e.is("PHONE_CODE_*") => Ok(AuthOutcome::InvalidCode),
-        Err(e) => Err(format_auth_err("sign_in failed", &e)),
+        Ok(Err(e)) if e.is("PHONE_CODE_EXPIRED") => Ok(AuthOutcome::CodeExpired),
+        Ok(Err(e)) if e.is("PHONE_CODE_*") => Ok(AuthOutcome::InvalidCode),
+        Ok(Err(e)) => Err(format_auth_err("sign_in failed", &e)),
     }
 }
 

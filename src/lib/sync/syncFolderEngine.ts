@@ -432,10 +432,11 @@ async function executeSyncPass(): Promise<void> {
           await removeSyncTempFile(canonicalRoot, tempRel).catch(() => {});
 
           const encSalt = download.remoteFile.enc?.s;
-          const resolvedKey =
-            (encSalt && encState.keysBySalt?.[encSalt]) ||
-            encState.masterKey ||
-            undefined;
+          const resolvedKey = encSalt
+            ? encState.keysBySalt?.[encSalt] ??
+              (encState.config?.saltB64 === encSalt ? encState.masterKey : undefined) ??
+              undefined
+            : encState.masterKey || undefined;
           await streamFileToLocalPath(
             channelId,
             download.remoteFile.messageId,

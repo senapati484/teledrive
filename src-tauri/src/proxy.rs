@@ -1430,7 +1430,8 @@ pub(crate) fn parse_proxy_url_candidate(
         let lower_scheme = scheme.to_ascii_lowercase();
         let parsed_type = match lower_scheme.as_str() {
             "socks5" | "socks5h" | "socks" => ProxyType::Socks5,
-            "http" | "https" => ProxyType::Http,
+            "http" => ProxyType::Http,
+            // Reject https:// proxies rather than silently downgrading them to cleartext HTTP.
             _ => return None,
         };
         (parsed_type, after)
@@ -1503,7 +1504,6 @@ pub(crate) fn parse_scutil_proxy_output(output: &str) -> Vec<ProxySettings> {
     let mut out = Vec::new();
     let specs = [
         ("SOCKSEnable", "SOCKSProxy", "SOCKSPort", ProxyType::Socks5),
-        ("HTTPSEnable", "HTTPSProxy", "HTTPSPort", ProxyType::Http),
         ("HTTPEnable", "HTTPProxy", "HTTPPort", ProxyType::Http),
     ];
 
@@ -1552,7 +1552,7 @@ pub(crate) fn parse_windows_proxy_server(proxy_server: &str) -> Vec<ProxySetting
                         socks_list.push(cfg);
                     }
                 }
-                "https" | "http" => {
+                "http" => {
                     if let Some(cfg) = parse_proxy_url_candidate(addr, ProxyType::Http) {
                         http_list.push(cfg);
                     }
@@ -2059,6 +2059,7 @@ mod tests {
         assert_eq!(v6.port, 3128);
 
         assert!(parse_proxy_url_candidate("socks4://127.0.0.1:1080", ProxyType::Socks5).is_none());
+        assert!(parse_proxy_url_candidate("https://alice:pw@127.0.0.1:8443", ProxyType::Http).is_none());
         assert!(parse_proxy_url_candidate("", ProxyType::Http).is_none());
     }
 

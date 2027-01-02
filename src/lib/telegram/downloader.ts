@@ -1128,13 +1128,16 @@ export async function streamTeleFileRangeToLocalPath(
       if (encrypted && !key) {
         const encState = useEncryptionStore.getState();
         key = file.enc?.s
-          ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+          ? encState.keysBySalt[file.enc.s] ??
+            (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null)
           : encState.masterKey;
       }
       if (encrypted && !key) {
         throw new EncryptionError(
           "locked",
-          "Encryption key is locked; unlock TeleDrive before reading encrypted files."
+          file.enc?.s && useEncryptionStore.getState().masterKey
+            ? "No unlocked encryption key matches this file's salt; unlock TeleDrive with the matching passphrase."
+            : "Encryption key is locked; unlock TeleDrive before reading encrypted files."
         );
       }
       const e2eeKeyB64 = await exportKeyToBase64(key);
@@ -1200,13 +1203,16 @@ export async function streamTeleFileRangeToLocalPath(
     // request; the bridge turns this into a 403 the client can show.
     const encState = useEncryptionStore.getState();
     encryptionKey = file.enc?.s
-      ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+      ? encState.keysBySalt[file.enc.s] ??
+        (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null)
       : encState.masterKey;
   }
   if (encrypted && !encryptionKey) {
     throw new EncryptionError(
       "locked",
-      "Encryption key is locked; unlock TeleDrive before reading encrypted files."
+      file.enc?.s && useEncryptionStore.getState().masterKey
+        ? "No unlocked encryption key matches this file's salt; unlock TeleDrive with the matching passphrase."
+        : "Encryption key is locked; unlock TeleDrive before reading encrypted files."
     );
   }
 

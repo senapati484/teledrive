@@ -41,6 +41,7 @@ pub const BIG_FILE_THRESHOLD_BYTES: u64 = 10 * 1024 * 1024;
 pub const SAFE_FREE_SEGMENT_BYTES: u64 = 1_900 * 1024 * 1024;
 pub const SAFE_PREMIUM_SEGMENT_BYTES: u64 = 3_800 * 1024 * 1024;
 const MAX_PART_RETRIES: usize = 6;
+const UPLOAD_RPC_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_FLOOD_WAIT_FOR_RETRY: Duration = Duration::from_secs(300);
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(120);
 const CHECKPOINT_SAVE_EVERY_PARTS: i32 = 8;
@@ -112,20 +113,25 @@ pub struct NativeUploadResult {
     pub file_salt_b64: Option<String>,
 }
 
-static ACTIVE_UPLOADS: OnceLock<Mutex<HashMap<String, watch::Sender<bool>>>> = OnceLock::new();
+type ActiveUploadMap = HashMap<String, (u64, watch::Sender<bool>)>;
+static ACTIVE_UPLOADS: OnceLock<Mutex<ActiveUploadMap>> = OnceLock::new();
+static NEXT_UPLOAD_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-fn active_uploads() -> &'static Mutex<HashMap<String, watch::Sender<bool>>> {
+fn active_uploads() -> &'static Mutex<ActiveUploadMap> {
     ACTIVE_UPLOADS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 struct ActiveUploadGuard {
     id: String,
+    token: u64,
 }
 
 impl Drop for ActiveUploadGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = active_uploads().lock() {
-            map.remove(&self.id);
+            if map.get(&self.id).is_some_and(|(tok, _)| *tok == self.token) {
+                map.remove(&self.id);
+            }
         }
     }
 }
@@ -134,7 +140,7 @@ pub fn cancel_upload(transfer_id: &str) -> bool {
     let Ok(map) = active_uploads().lock() else {
         return false;
     };
-    if let Some(tx) = map.get(transfer_id) {
+    if let Some((_, tx)) = map.get(transfer_id) {
         let _ = tx.send(true);
         return true;
     }
@@ -143,7 +149,7 @@ pub fn cancel_upload(transfer_id: &str) -> bool {
 
 pub fn cancel_all_uploads() {
     if let Ok(map) = active_uploads().lock() {
-        for tx in map.values() {
+        for (_, tx) in map.values() {
             let _ = tx.send(true);
         }
     }
@@ -364,15 +370,17 @@ async fn upload_optional_thumb(
     let mut md5_ctx = md5::Context::new();
     md5_ctx.consume(&bytes);
     let md5_checksum = format!("{:x}", md5_ctx.finalize());
-    let ok = runtime
-        .client
-        .invoke(&tl::functions::upload::SaveFilePart {
+    let ok = tokio::time::timeout(
+        UPLOAD_RPC_TIMEOUT,
+        runtime.client.invoke(&tl::functions::upload::SaveFilePart {
             file_id,
             file_part: 0,
             bytes,
-        })
-        .await
-        .ok()?;
+        }),
+    )
+    .await
+    .ok()?
+    .ok()?;
     if !ok {
         return None;
     }
@@ -414,25 +422,73 @@ async fn upload_part_with_retry(
             payload.take().unwrap_or_default()
         };
 
-        let rpc_res = if is_big {
-            runtime
-                .client
-                .invoke(&tl::functions::upload::SaveBigFilePart {
-                    file_id,
-                    file_part: part_index,
-                    file_total_parts: total_parts,
-                    bytes: part_data,
-                })
-                .await
-        } else {
-            runtime
-                .client
-                .invoke(&tl::functions::upload::SaveFilePart {
-                    file_id,
-                    file_part: part_index,
-                    bytes: part_data,
-                })
-                .await
+        let mut cancel_wait = cancel_rx.clone();
+        let rpc_res = tokio::select! {
+            biased;
+            _ = async {
+                while !*cancel_wait.borrow() {
+                    if cancel_wait.changed().await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                }
+            } => {
+                return Err("Upload cancelled.".to_string());
+            }
+            timed = tokio::time::timeout(UPLOAD_RPC_TIMEOUT, async {
+                if is_big {
+                    runtime
+                        .client
+                        .invoke(&tl::functions::upload::SaveBigFilePart {
+                            file_id,
+                            file_part: part_index,
+                            file_total_parts: total_parts,
+                            bytes: part_data,
+                        })
+                        .await
+                } else {
+                    runtime
+                        .client
+                        .invoke(&tl::functions::upload::SaveFilePart {
+                            file_id,
+                            file_part: part_index,
+                            bytes: part_data,
+                        })
+                        .await
+                }
+            }) => match timed {
+                Ok(res) => res,
+                Err(_) => {
+                    hit_throttle = true;
+                    if attempt + 1 >= MAX_PART_RETRIES {
+                        return Err(format!("Upload part {part_index} timed out after retries."));
+                    }
+                    let backoff_ms = (500u64 << attempt.min(4)).min(8_000);
+                    let _ = app.emit(
+                        "mtproto-upload-retry",
+                        NativeUploadRetry {
+                            transfer_id: transfer_id.to_string(),
+                            attempt: attempt + 1,
+                            max_attempts: MAX_PART_RETRIES,
+                            wait_ms: backoff_ms,
+                            flood_seconds: None,
+                            label: format!("part {part_index} timeout"),
+                        },
+                    );
+                    let mut rx_sleep = cancel_rx.clone();
+                    tokio::select! {
+                        biased;
+                        _ = async {
+                            while !*rx_sleep.borrow() {
+                                if rx_sleep.changed().await.is_err() {
+                                    std::future::pending::<()>().await;
+                                }
+                            }
+                        } => return Err("Upload cancelled.".to_string()),
+                        _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
+                    }
+                    continue;
+                }
+            },
         };
 
         match rpc_res {
@@ -514,7 +570,13 @@ async fn upload_part_with_retry(
                 let mut rx_clone = cancel_rx.clone();
                 tokio::select! {
                     biased;
-                    _ = rx_clone.changed() => return Err("Upload cancelled.".to_string()),
+                    _ = async {
+                        while !*rx_clone.borrow() {
+                            if rx_clone.changed().await.is_err() {
+                                std::future::pending::<()>().await;
+                            }
+                        }
+                    } => return Err("Upload cancelled.".to_string()),
                     _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {}
                 }
             }
@@ -555,14 +617,16 @@ pub async fn upload_file_native(
         .unwrap_or(MAX_FLOOD_WAIT_FOR_RETRY);
 
     let (cancel_tx, cancel_rx) = watch::channel(false);
+    let upload_token = NEXT_UPLOAD_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     {
         let mut map = active_uploads()
             .lock()
             .map_err(|_| "active uploads lock poisoned".to_string())?;
-        map.insert(req.transfer_id.clone(), cancel_tx);
+        map.insert(req.transfer_id.clone(), (upload_token, cancel_tx));
     }
     let _guard = ActiveUploadGuard {
         id: req.transfer_id.clone(),
+        token: upload_token,
     };
 
     let cp_path = app
@@ -982,12 +1046,43 @@ pub async fn upload_file_native(
             if *cancel_rx.borrow() {
                 return Err("Upload cancelled.".to_string());
             }
-            match runtime.client.invoke(&send_req).await {
-                Ok(u) => {
+            let mut commit_cancel = cancel_rx.clone();
+            let send_res = tokio::select! {
+                biased;
+                _ = async {
+                    while !*commit_cancel.borrow() {
+                        if commit_cancel.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => return Err("Upload cancelled.".to_string()),
+                timed = tokio::time::timeout(UPLOAD_RPC_TIMEOUT, runtime.client.invoke(&send_req)) => timed,
+            };
+            match send_res {
+                Err(_) => {
+                    if commit_attempt + 1 < MAX_PART_RETRIES {
+                        let wait_ms = (500u64 << commit_attempt.min(5)).min(8_000);
+                        let _ = app.emit(
+                            "mtproto-upload-retry",
+                            NativeUploadRetry {
+                                transfer_id: req.transfer_id.clone(),
+                                attempt: commit_attempt + 1,
+                                max_attempts: MAX_PART_RETRIES,
+                                wait_ms,
+                                flood_seconds: None,
+                                label: "messages.SendMedia timeout".to_string(),
+                            },
+                        );
+                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        continue;
+                    }
+                    return Err("messages.SendMedia timed out.".to_string());
+                }
+                Ok(Ok(u)) => {
                     updates_opt = Some(u);
                     break;
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     let msg = e.to_string();
                     if let Some(secs) =
                         parse_flood_wait_error(&e).or_else(|| parse_flood_wait_message(&msg))

@@ -117,7 +117,10 @@ pub(super) fn reveal_in_os(app: AppHandle, path: String) -> Result<String, Strin
 pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStatus, String> {
     let canonical = ensure_folder(path)?;
     let mut active = SYNC_WATCH.lock().map_err(|err| err.to_string())?;
-    let app_data = app.path().app_data_dir().ok();
+    let app_data_norm = app.path().app_data_dir().ok().map(|dir| {
+        let s = crate::display_path_string(&dir).replace('\\', "/");
+        if cfg!(windows) { s.to_ascii_lowercase() } else { s }
+    });
     const MAX_BATCH_PATHS: usize = 2000;
     let watch_root = PathBuf::from(&canonical);
     let (tx, rx) = mpsc::sync_channel::<Signal>(MAX_BATCH_PATHS);
@@ -138,9 +141,16 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
         let paths: Vec<String> = event
             .paths
             .into_iter()
-            .filter(|p| !app_data.as_ref().is_some_and(|dir| p.starts_with(dir)))
+            .filter(|p| {
+                let is_app_data = app_data_norm.as_deref().is_some_and(|dir| {
+                    let s = crate::display_path_string(p).replace('\\', "/");
+                    let cmp = if cfg!(windows) { s.to_ascii_lowercase() } else { s };
+                    cmp == dir || cmp.starts_with(&format!("{}/", dir.trim_end_matches('/')))
+                });
+                !is_app_data
+            })
             .filter(|p| !is_ignored_os_entry_in(p, Some(&watch_root)))
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| crate::display_path_string(&p))
             .collect();
         if !paths.is_empty() {
             if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Paths(paths)) {

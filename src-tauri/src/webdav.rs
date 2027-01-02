@@ -390,6 +390,14 @@ fn clear_stale_temp_dir(dir: &Path, in_flight: &HashSet<PathBuf>, process_starte
     }
 }
 
+fn drain_pending_bridge(pending: &Arc<Mutex<HashMap<u64, mpsc::Sender<BridgeResponse>>>>) {
+    if let Ok(mut map) = pending.lock() {
+        for (_, tx) in map.drain() {
+            let _ = tx.send(failure(503));
+        }
+    }
+}
+
 /// (Re)starts the server for `settings`. Returns the start error, if any.
 fn apply_settings(
     app: &AppHandle,
@@ -402,8 +410,17 @@ fn apply_settings(
         .lock()
         .map_err(|_| "WebDAV state lock poisoned".to_string())?;
 
+    let creds_or_endpoint_changed = inner.settings.port != settings.port
+        || inner.settings.username != settings.username
+        || inner.settings.password != settings.password;
+
     if let Some(server) = inner.running.take() {
         server.stop();
+        drain_pending_bridge(&state.pending);
+    }
+
+    if creds_or_endpoint_changed || !settings.enabled {
+        state.native_catalog.clear();
     }
 
     inner.settings = settings.clone();
@@ -523,6 +540,7 @@ pub fn shutdown(app: &AppHandle) {
     if let Some(server) = inner.running.take() {
         server.stop();
     }
+    drain_pending_bridge(&state.pending);
     state.native_catalog.clear();
 }
 

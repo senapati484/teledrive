@@ -183,9 +183,31 @@ static BOOL teledrive_is_valid_handle_id(NSString *handleId) {
     return [handleId rangeOfCharacterFromSet:disallowed].location == NSNotFound;
 }
 
+static void teledrive_sweep_stale_picker_dirs(TeleDriveLazyPickerManager *mgr) {
+    NSString *base = [NSTemporaryDirectory() stringByAppendingPathComponent:@"teledrive_lazy_picker"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *entries = [fm contentsOfDirectoryAtPath:base error:nil];
+    if (entries.count == 0) return;
+    NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-86400.0];
+    NSSet<NSString *> *activeKeys = nil;
+    @synchronized(mgr.providers) {
+        activeKeys = [NSSet setWithArray:mgr.providers.allKeys];
+    }
+    for (NSString *name in entries) {
+        if (!teledrive_is_valid_handle_id(name) || [activeKeys containsObject:name]) continue;
+        NSString *dir = [base stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:dir error:nil];
+        NSDate *mod = attrs[NSFileModificationDate];
+        if (!mod || [mod compare:cutoff] == NSOrderedAscending) {
+            [fm removeItemAtPath:dir error:nil];
+        }
+    }
+}
+
 void teledrive_ios_pick_photos(TeleDriveIosPickCallback callback, void *ctx) {
     dispatch_async(dispatch_get_main_queue(), ^{
         TeleDriveLazyPickerManager *mgr = [TeleDriveLazyPickerManager shared];
+        teledrive_sweep_stale_picker_dirs(mgr);
         // Cancel any stale pending request cleanly.
         if (mgr.pendingCallback) {
             mgr.pendingCallback("[]", mgr.pendingCtx);
@@ -248,12 +270,15 @@ void teledrive_ios_prepare_photo(
         if (existing.count > 0) {
             NSString *existingName = existing.firstObject;
             NSString *existingPath = [dir stringByAppendingPathComponent:existingName];
-            NSDictionary *attrs = [fm attributesOfItemAtPath:existingPath error:nil];
-            long long fsize = [attrs fileSize];
-            NSString *typeId = [mgr preferredTypeForProvider:provider];
-            NSString *mime = [mgr mimeForTypeIdentifier:typeId];
-            callback(existingPath.UTF8String, fsize, existingName.UTF8String, mime.UTF8String, NULL, ctx);
-            return;
+            BOOL isDir = NO;
+            if ([fm fileExistsAtPath:existingPath isDirectory:&isDir] && !isDir) {
+                NSDictionary *attrs = [fm attributesOfItemAtPath:existingPath error:nil];
+                long long fsize = [attrs fileSize];
+                NSString *typeId = [mgr preferredTypeForProvider:provider];
+                NSString *mime = [mgr mimeForTypeIdentifier:typeId];
+                callback(existingPath.UTF8String, fsize, existingName.UTF8String, mime.UTF8String, NULL, ctx);
+                return;
+            }
         }
     }
 

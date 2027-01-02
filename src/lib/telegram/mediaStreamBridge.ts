@@ -254,12 +254,15 @@ export async function startLoopbackMediaStream(
       const { EncryptionError, useEncryptionStore } = await import("../secure/e2ee");
       const encState = useEncryptionStore.getState();
       const key = file.enc.s
-        ? encState.keysBySalt[file.enc.s] ?? encState.masterKey
+        ? encState.keysBySalt[file.enc.s] ??
+          (encState.config?.saltB64 === file.enc.s ? encState.masterKey : null)
         : encState.masterKey;
       if (!key) {
         throw new EncryptionError(
           "locked",
-          "Encryption key is locked; unlock TeleDrive before streaming encrypted media."
+          file.enc.s && encState.masterKey
+            ? "No unlocked encryption key matches this file's salt; unlock TeleDrive with the matching passphrase."
+            : "Encryption key is locked; unlock TeleDrive before streaming encrypted media."
         );
       }
       if (typeof crypto === "undefined" || !crypto.subtle) {
