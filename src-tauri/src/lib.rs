@@ -3220,26 +3220,13 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     // Register single-instance FIRST on desktop so secondary launches focus the
-    // running instance and exit before Stronghold, tray icons, or file watchers initialize.
+    // running instance and exit before tray icons or file watchers initialize.
     #[cfg(not(mobile))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         show_main_window(app);
     }));
 
     let builder = builder
-        .plugin(
-            tauri_plugin_stronghold::Builder::new(|password| {
-                // Fixed salt for local vault key derivation
-                let salt = b"teledrive-vault-salt-value";
-                let params = argon2::Params::new(1024, 2, 1, Some(32)).unwrap();
-                let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-                let mut output_key = [0u8; 32];
-                argon2.hash_password_into(password.as_bytes(), salt, &mut output_key)
-                    .expect("stronghold password hashing failed");
-                output_key.to_vec()
-            })
-            .build(),
-        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
