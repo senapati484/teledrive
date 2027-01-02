@@ -653,9 +653,16 @@ pub async fn export_qr_login(
     };
 
     if let tl::enums::auth::LoginToken::MigrateTo(mig) = res {
+        if !(1..=5).contains(&mig.dc_id) {
+            return Err(format!("Telegram returned invalid migration DC {}.", mig.dc_id));
+        }
         let old_dc = pending.session.home_dc_id().unwrap_or(2);
         pending.handle.disconnect_from_dc(old_dc);
-        let _ = pending.session.set_home_dc_id(mig.dc_id).await;
+        pending
+            .session
+            .set_home_dc_id(mig.dc_id)
+            .await
+            .map_err(|e| format!("Failed updating home DC to {}: {e}", mig.dc_id))?;
         res = match tokio::time::timeout(
             AUTH_RPC_TIMEOUT,
             pending

@@ -18,6 +18,9 @@ concurrency:
   group: build-linux-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-linux:
     name: Build Linux Packages
@@ -49,10 +52,12 @@ jobs:
         run: npm ci
 
       - name: Build Tauri Linux Bundles
+        env:
+          INPUT_BUNDLE_TYPE: ${{ github.event.inputs.bundle_type }}
         run: |
           BUNDLE_FLAG="--bundles deb,appimage,rpm"
-          if [ "${{ github.event.inputs.bundle_type }}" != "" ] && [ "${{ github.event.inputs.bundle_type }}" != "all" ]; then
-            BUNDLE_FLAG="--bundles ${{ github.event.inputs.bundle_type }}"
+          if [ -n "$INPUT_BUNDLE_TYPE" ] && [ "$INPUT_BUNDLE_TYPE" != "all" ]; then
+            BUNDLE_FLAG="--bundles $INPUT_BUNDLE_TYPE"
           fi
           echo "Building with $BUNDLE_FLAG..."
           npx tauri build $BUNDLE_FLAG

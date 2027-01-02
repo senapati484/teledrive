@@ -24,6 +24,9 @@ concurrency:
   group: build-android-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-android:
     name: Build Android APK
@@ -133,9 +136,11 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          INPUT_BUILD_TYPE: ${{ github.event.inputs.build_type }}
+          INPUT_TARGET: ${{ github.event.inputs.target }}
         run: |
-          BUILD_TYPE="${{ github.event.inputs.build_type }}"
-          TARGET="${{ github.event.inputs.target }}"
+          BUILD_TYPE="$INPUT_BUILD_TYPE"
+          TARGET="$INPUT_TARGET"
           if [ -z "$BUILD_TYPE" ]; then
             BUILD_TYPE="release"
           fi

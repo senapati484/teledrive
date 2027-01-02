@@ -27,6 +27,7 @@ import {
   ensureSyncSubdir,
   isSyncFolderSupported,
   loadSyncFolderConfig,
+  normalizeRelativeSyncPath,
   removeSyncTempFile,
   trashSyncFile,
 } from "./syncFolder";
@@ -425,6 +426,13 @@ async function executeSyncPass(): Promise<void> {
 
         const tempRel = `${download.targetRelPath}.teledrive-tmp`;
         const tempAbs = joinOsPath(canonicalRoot, tempRel);
+        if (
+          !normalizeRelativeSyncPath(canonicalRoot, tempAbs) ||
+          !normalizeRelativeSyncPath(canonicalRoot, joinOsPath(canonicalRoot, download.targetRelPath))
+        ) {
+          logger.warn("[SyncFolder] Skipping unsafe remote sync path:", download.targetRelPath);
+          continue;
+        }
         try {
           if (folderPath !== "/") {
             await ensureSyncSubdir(canonicalRoot, folderPath.slice(1));

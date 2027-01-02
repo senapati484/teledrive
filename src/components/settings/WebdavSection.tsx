@@ -110,12 +110,28 @@ export default function WebdavSection() {
         toast.error(t("webdav.toasts.invalidPort", "Port must be between 1 and 65535."));
         return;
       }
+      const cleanUsername = username.trim() || "teledrive";
+      if (cleanUsername.includes(":") || /[\u0000-\u001f\u007f]/.test(cleanUsername)) {
+        toast.error(
+          t("webdav.toasts.invalidUsername", "Username cannot contain ':' or control characters.")
+        );
+        return;
+      }
+      if (password.length > 0 && password.length < 12) {
+        toast.error(
+          t(
+            "webdav.toasts.weakPassword",
+            "Password must be at least 12 characters (or leave blank to auto-generate)."
+          )
+        );
+        return;
+      }
       setIsSaving(true);
       try {
         const next = await setWebdavSettings({
           enabled: overrides.enabled ?? status.enabled,
           port: parsedPort,
-          username: username.trim() || "teledrive",
+          username: cleanUsername,
           password,
         });
         applyStatus(next);

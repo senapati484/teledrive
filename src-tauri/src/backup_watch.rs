@@ -52,6 +52,19 @@ static WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
 /// Starts monitoring `paths`. Returns the paths that could not be monitored;
 /// fails only when none of them could.
 pub(super) fn start(app: AppHandle, id: String, paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.len() > 64 {
+        return Err("Too many backup folders to watch (max 64)".into());
+    }
+    let paths: Vec<String> = paths
+        .into_iter()
+        .filter(|p| {
+            let trimmed = p.trim();
+            !trimmed.is_empty() && Path::new(trimmed).parent().is_some()
+        })
+        .collect();
+    if paths.is_empty() {
+        return Err("No valid backup folder could be monitored".into());
+    }
     let mut active = WATCH.lock().map_err(|err| err.to_string())?;
     let event_name = format!("teledrive://backup-change/{id}");
     let app_data_norm = app.path().app_data_dir().ok().map(|dir| {

@@ -25,13 +25,34 @@ export async function logVaultState(state: string): Promise<void> {
   await invoke("log_vault_state", { state }).catch(() => {});
 }
 
-export async function runtimeOpenUrl(url: string): Promise<void> {
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["https:", "http:", "mailto:", "tel:"]);
+
+export async function runtimeOpenUrl(
+  url: string,
+  options?: { allowTelegramScheme?: boolean }
+): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error("Blocked invalid external URL.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Blocked malformed external URL.");
+  }
+  const protocolAllowed =
+    ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol) ||
+    (options?.allowTelegramScheme === true && parsed.protocol === "tg:");
+  if (!protocolAllowed) {
+    throw new Error(`Blocked unsupported URL scheme: ${parsed.protocol}`);
+  }
   if (isWebRuntime()) {
-    window.open(url, "_blank", "noopener,noreferrer");
+    window.open(trimmed, "_blank", "noopener,noreferrer");
     return;
   }
   const { openUrl } = await import("@tauri-apps/plugin-opener");
-  await openUrl(url);
+  await openUrl(trimmed);
 }
 
 export async function runtimeGetVersion(fallback: string): Promise<string> {

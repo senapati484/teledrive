@@ -11,6 +11,8 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const STREAM_CHANNEL_CAPACITY: usize = 4;
 const MAX_MEDIA_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CONCURRENT_STREAMS: usize = 16;
+const MAX_REGISTERED_STREAMS: usize = 128;
+const STREAM_TTL: Duration = Duration::from_secs(12 * 3600);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const CHUNK_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -42,6 +44,7 @@ struct StreamEntry {
     token: String,
     total_size: u64,
     mime: String,
+    created_at: std::time::Instant,
     #[cfg(feature = "native-mtproto")]
     native: Option<Arc<crate::mtproto::download::NativeStreamSource>>,
 }
@@ -85,11 +88,11 @@ fn random_hex(num_bytes: usize) -> Result<String, String> {
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
+    use sha2::{Digest, Sha256};
+    let ha = Sha256::digest(a.as_bytes());
+    let hb = Sha256::digest(b.as_bytes());
     let mut diff: u8 = 0;
-    for (x, y) in a.bytes().zip(b.bytes()) {
+    for (x, y) in ha.iter().zip(hb.iter()) {
         diff |= x ^ y;
     }
     diff == 0
@@ -293,11 +296,45 @@ async fn write_simple_response(
     Ok(())
 }
 
-const STREAM_CORS_HEADERS: &str = "\
-Access-Control-Allow-Origin: *\r\n\
-Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
-Access-Control-Allow-Headers: Range\r\n\
-Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length\r\n";
+fn cors_headers_for_origin(origin: Option<&str>) -> String {
+    let allowed = origin.filter(|raw| {
+        matches!(
+            *raw,
+            "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost"
+        ) || (cfg!(debug_assertions)
+            && matches!(*raw, "http://localhost:1420" | "http://127.0.0.1:1420"))
+    });
+    let mut out = String::from(
+        "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+         Access-Control-Allow-Headers: Range\r\n\
+         Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length\r\n\
+         Referrer-Policy: no-referrer\r\n\
+         Content-Security-Policy: sandbox\r\n",
+    );
+    if let Some(o) = allowed {
+        out.push_str("Access-Control-Allow-Origin: ");
+        out.push_str(o);
+        out.push_str("\r\nVary: Origin\r\n");
+    }
+    out
+}
+
+fn is_valid_loopback_host(host: Option<&str>, port: u16) -> bool {
+    let Some(raw) = host else {
+        return true;
+    };
+    let expected_ip = format!("127.0.0.1:{port}");
+    let expected_lh = format!("localhost:{port}");
+    raw.eq_ignore_ascii_case(&expected_ip) || raw.eq_ignore_ascii_case(&expected_lh)
+}
+
+fn is_active_mime(mime: &str) -> bool {
+    let lower = mime.to_ascii_lowercase();
+    lower.starts_with("text/html")
+        || lower.starts_with("image/svg+xml")
+        || lower.starts_with("application/xhtml+xml")
+        || lower.starts_with("text/xml")
+}
 
 fn is_preflight_method(method: &str) -> bool {
     method == "OPTIONS"
@@ -315,8 +352,33 @@ async fn handle_connection(
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("");
 
+    let mut range_header: Option<&str> = None;
+    let mut origin_header: Option<&str> = None;
+    let mut host_header: Option<&str> = None;
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.eq_ignore_ascii_case("range") {
+                range_header = Some(val);
+            } else if key.eq_ignore_ascii_case("origin") {
+                origin_header = Some(val);
+            } else if key.eq_ignore_ascii_case("host") {
+                host_header = Some(val);
+            }
+        }
+    }
+
+    let cors_headers = cors_headers_for_origin(origin_header);
+    if !is_valid_loopback_host(host_header, registry.port) {
+        return write_simple_response(&mut socket, "403 Forbidden", &cors_headers, b"").await;
+    }
+
     if is_preflight_method(method) {
-        let extra = format!("{STREAM_CORS_HEADERS}Access-Control-Max-Age: 600\r\n");
+        let extra = format!("{cors_headers}Access-Control-Max-Age: 600\r\n");
         return write_simple_response(&mut socket, "204 No Content", &extra, b"").await;
     }
 
@@ -324,7 +386,7 @@ async fn handle_connection(
         return write_simple_response(
             &mut socket,
             "405 Method Not Allowed",
-            STREAM_CORS_HEADERS,
+            &cors_headers,
             b"",
         )
         .await;
@@ -335,39 +397,32 @@ async fn handle_connection(
     let prefix = segs.next().unwrap_or("");
     let token = segs.next().unwrap_or("");
     if prefix != "stream" || token.is_empty() {
-        return write_simple_response(&mut socket, "404 Not Found", STREAM_CORS_HEADERS, b"").await;
+        return write_simple_response(&mut socket, "404 Not Found", &cors_headers, b"").await;
     }
 
     let entry = {
-        let map = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        let mut map = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        map.retain(|_, v| v.created_at.elapsed() < STREAM_TTL);
         map.iter()
             .find(|(_, v)| constant_time_eq(&v.token, token))
             .map(|(id, v)| (id.clone(), v.clone()))
     };
 
     let Some((stream_id, stream)) = entry else {
-        return write_simple_response(&mut socket, "404 Not Found", STREAM_CORS_HEADERS, b"").await;
+        return write_simple_response(&mut socket, "404 Not Found", &cors_headers, b"").await;
     };
 
-    let mut range_header: Option<&str> = None;
-    for line in lines {
-        if line.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("range") {
-                range_header = Some(v.trim());
-                break;
-            }
-        }
-    }
-
     let total = stream.total_size;
+    let disposition = if is_active_mime(&stream.mime) {
+        "Content-Disposition: attachment\r\n"
+    } else {
+        ""
+    };
     let (status, start, end, is_partial) = match parse_range_header(range_header, total) {
         RangeParseResult::Full => {
             if total == 0 {
                 let extra = format!(
-                    "Content-Type: {}\r\nAccept-Ranges: bytes\r\n{STREAM_CORS_HEADERS}",
+                    "Content-Type: {}\r\nAccept-Ranges: bytes\r\n{disposition}{cors_headers}",
                     stream.mime
                 );
                 return write_simple_response(&mut socket, "200 OK", &extra, b"").await;
@@ -376,7 +431,7 @@ async fn handle_connection(
         }
         RangeParseResult::Partial { start, end } => ("206 Partial Content", start, end, true),
         RangeParseResult::Invalid => {
-            let extra = format!("{STREAM_CORS_HEADERS}Content-Range: bytes */{total}\r\n");
+            let extra = format!("{cors_headers}Content-Range: bytes */{total}\r\n");
             return write_simple_response(
                 &mut socket,
                 "416 Range Not Satisfiable",
@@ -395,7 +450,7 @@ async fn handle_connection(
          Accept-Ranges: bytes\r\n\
          Cache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         {STREAM_CORS_HEADERS}\
+         {disposition}{cors_headers}\
          Connection: close\r\n",
         stream.mime
     );
@@ -408,7 +463,7 @@ async fn handle_connection(
         .await
         .map_err(|_| "write headers timeout".to_string())?
         .map_err(|e| format!("write headers failed: {e}"))?;
-    let _ = socket.flush().await;
+    let _ = tokio::time::timeout(SOCKET_WRITE_TIMEOUT, socket.flush()).await;
 
     if method == "HEAD" {
         return Ok(());
@@ -517,12 +572,23 @@ pub async fn register_media_stream(
 
     {
         let mut streams = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        streams.retain(|_, v| v.created_at.elapsed() < STREAM_TTL);
+        if streams.len() >= MAX_REGISTERED_STREAMS {
+            if let Some(oldest_key) = streams
+                .iter()
+                .min_by_key(|(_, v)| v.created_at)
+                .map(|(k, _)| k.clone())
+            {
+                streams.remove(&oldest_key);
+            }
+        }
         streams.insert(
             stream_id.clone(),
             StreamEntry {
                 token: token.clone(),
                 total_size,
                 mime: safe_mime,
+                created_at: std::time::Instant::now(),
                 #[cfg(feature = "native-mtproto")]
                 native: None,
             },
@@ -710,12 +776,23 @@ pub async fn register_native_media_stream(
 
     {
         let mut streams = registry.streams.lock().map_err(|_| "lock poisoned")?;
+        streams.retain(|_, v| v.created_at.elapsed() < STREAM_TTL);
+        if streams.len() >= MAX_REGISTERED_STREAMS {
+            if let Some(oldest_key) = streams
+                .iter()
+                .min_by_key(|(_, v)| v.created_at)
+                .map(|(k, _)| k.clone())
+            {
+                streams.remove(&oldest_key);
+            }
+        }
         streams.insert(
             stream_id.clone(),
             StreamEntry {
                 token: token.clone(),
                 total_size,
                 mime: safe_mime,
+                created_at: std::time::Instant::now(),
                 native: Some(source),
             },
         );
@@ -987,7 +1064,14 @@ mod tests {
     fn cors_headers_expose_range_metadata_for_pdf_streaming() {
         assert!(is_preflight_method("OPTIONS"));
         assert!(!is_preflight_method("GET"));
-        assert!(STREAM_CORS_HEADERS.contains("Access-Control-Allow-Headers: Range"));
-        assert!(STREAM_CORS_HEADERS.contains("Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length"));
+        let tauri_cors = cors_headers_for_origin(Some("tauri://localhost"));
+        assert!(tauri_cors.contains("Access-Control-Allow-Origin: tauri://localhost"));
+        assert!(tauri_cors.contains("Access-Control-Allow-Headers: Range"));
+        assert!(tauri_cors.contains("Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length"));
+        assert!(tauri_cors.contains("Content-Security-Policy: sandbox"));
+        assert!(tauri_cors.contains("Referrer-Policy: no-referrer"));
+        let untrusted = cors_headers_for_origin(Some("https://untrusted.example"));
+        assert!(!untrusted.contains("Access-Control-Allow-Origin:"));
+        assert!(!untrusted.contains("Access-Control-Allow-Origin: *"));
     }
 }

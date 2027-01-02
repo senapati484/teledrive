@@ -194,7 +194,9 @@ export function parseEmailPreview(raw: string): EmailPreviewData {
   let textBody = "";
   let htmlBody = "";
 
-  const walkPart = (partHeaders: Record<string, string>, partBody: string) => {
+  const MAX_MIME_DEPTH = 16;
+  const walkPart = (partHeaders: Record<string, string>, partBody: string, depth = 0) => {
+    if (depth > MAX_MIME_DEPTH) return;
     const contentType = partHeaders["content-type"] || "text/plain";
     const disposition = partHeaders["content-disposition"] || "";
     const transferEncoding = partHeaders["content-transfer-encoding"] || "";
@@ -209,7 +211,7 @@ export function parseEmailPreview(raw: string): EmailPreviewData {
         const trimmed = chunk.startsWith("\n") ? chunk.slice(1) : chunk;
         const pSplit = trimmed.indexOf("\n\n");
         if (pSplit < 0) continue;
-        walkPart(parseHeaders(trimmed.slice(0, pSplit)), trimmed.slice(pSplit + 2));
+        walkPart(parseHeaders(trimmed.slice(0, pSplit)), trimmed.slice(pSplit + 2), depth + 1);
       }
       return;
     }

@@ -43,11 +43,11 @@ function decodeXmlEntities(raw: string): string {
     .replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, num) => {
       const cp = Number(num);
-      return Number.isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : "";
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
     })
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) && cp > 0 ? String.fromCodePoint(cp) : "";
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
     });
 }
 

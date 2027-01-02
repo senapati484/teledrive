@@ -54,10 +54,17 @@ export function ChangePasscodeDialog({
     setErrorMsg(null);
 
     if (hasExistingCustom) {
-      const { verifyPasscode } = await import("@/lib/secure/appLock");
-      const ok = await verifyPasscode(currentPass, storedConfig);
-      if (!ok) {
-        setErrorMsg(t("security.errors.wrongCurrentPass", "Current passcode is incorrect."));
+      const result = await useAppLockStore.getState().verifyCurrentPasscode(currentPass);
+      if (!result.success) {
+        if (result.error === "cooldown" && result.lockoutSec) {
+          setErrorMsg(
+            t("security.errors.cooldown", "Too many attempts. Try again in {{seconds}}s.", {
+              seconds: result.lockoutSec,
+            })
+          );
+        } else {
+          setErrorMsg(t("security.errors.wrongCurrentPass", "Current passcode is incorrect."));
+        }
         return;
       }
     }

@@ -290,6 +290,22 @@ async fn relay_wss_connection(
     ws_url: &str,
 ) -> Result<(), String> {
     let _ = client.set_nodelay(true);
+    let (mut client_read, mut client_write) = client.into_split();
+
+    // Verify the single 0xef Abridged init byte BEFORE dialing upstream WSS
+    // so arbitrary loopback peers cannot trigger outbound TLS handshakes.
+    let mut init_tag = [0u8; 1];
+    tokio::time::timeout(BRIDGE_INIT_TAG_TIMEOUT, client_read.read_exact(&mut init_tag))
+        .await
+        .map_err(|_| "Timed out reading Abridged init byte.".to_string())?
+        .map_err(|e| format!("Failed reading Abridged init byte: {e}"))?;
+    if init_tag[0] != 0xef {
+        return Err(format!(
+            "Expected Abridged init byte 0xef from grammers, got 0x{:02x}.",
+            init_tag[0]
+        ));
+    }
+
     let mut req = ws_url
         .into_client_request()
         .map_err(|e| format!("Invalid WSS URL {ws_url}: {e}"))?;
@@ -310,21 +326,6 @@ async fn relay_wss_connection(
     .map_err(|e| format!("WSS connect to {ws_url} failed: {e}"))?;
 
     let (mut ws_write, mut ws_read) = ws_stream.split();
-    let (mut client_read, mut client_write) = client.into_split();
-
-    // Consume the single 0xef Abridged init byte emitted by `grammers_mtproto::transport::Abridged`
-    // before sending the 64-byte Obfuscated2 header over binary WebSocket frames.
-    let mut init_tag = [0u8; 1];
-    tokio::time::timeout(BRIDGE_INIT_TAG_TIMEOUT, client_read.read_exact(&mut init_tag))
-        .await
-        .map_err(|_| "Timed out reading Abridged init byte.".to_string())?
-        .map_err(|e| format!("Failed reading Abridged init byte: {e}"))?;
-    if init_tag[0] != 0xef {
-        return Err(format!(
-            "Expected Abridged init byte 0xef from grammers, got 0x{:02x}.",
-            init_tag[0]
-        ));
-    }
 
     let (header, mut encryptor, mut decryptor) = init_plain_obfuscated_header(dc_id as i16)?;
     ws_write
@@ -387,16 +388,10 @@ async fn relay_connection(
     target_port: u16,
 ) -> Result<(), String> {
     let _ = client.set_nodelay(true);
-    let (mut proxy_read, mut proxy_write, mtproxy_secret) =
-        proxy::connect_through_proxy(settings, target_host, target_port).await?;
-
     let (mut client_read, mut client_write) = client.into_split();
 
-    let (mut encryptor, mut decryptor) = if settings.proxy_type == ProxyType::Mtproxy {
-        let secret = mtproxy_secret
-            .ok_or_else(|| "MTProxy connection missing parsed secret.".to_string())?;
-        // Consume the single 0xef Abridged init byte emitted by `grammers_mtproto::transport::Abridged`
-        // before sending the salted 64-byte MTProxy Obfuscated2 header.
+    let mtproxy_init_ok = if settings.proxy_type == ProxyType::Mtproxy {
+        // Verify Abridged init byte BEFORE dialing upstream MTProxy.
         let mut init_tag = [0u8; 1];
         tokio::time::timeout(BRIDGE_INIT_TAG_TIMEOUT, client_read.read_exact(&mut init_tag))
             .await
@@ -408,6 +403,17 @@ async fn relay_connection(
                 init_tag[0]
             ));
         }
+        true
+    } else {
+        false
+    };
+
+    let (mut proxy_read, mut proxy_write, mtproxy_secret) =
+        proxy::connect_through_proxy(settings, target_host, target_port).await?;
+
+    let (mut encryptor, mut decryptor) = if mtproxy_init_ok {
+        let secret = mtproxy_secret
+            .ok_or_else(|| "MTProxy connection missing parsed secret.".to_string())?;
         let (header, enc, dec) = init_mtproxy_obfuscated_header(&secret, dc_id as i16)?;
         proxy_write.write_all_and_flush(&header).await?;
         (Some(enc), Some(dec))

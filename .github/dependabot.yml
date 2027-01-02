@@ -59,3 +59,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: "/src-tauri/gen/android"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      gradle-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

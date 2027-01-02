@@ -550,11 +550,10 @@ pub async fn mtproto_upload_checkpoint_load(
     app: tauri::AppHandle,
     key: String,
 ) -> Option<checkpoints::UploadCheckpoint> {
-    let cp_path = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join(checkpoints::CHECKPOINTS_FILE_NAME);
+    let Ok(app_dir) = app.path().app_data_dir() else {
+        return None;
+    };
+    let cp_path = app_dir.join(checkpoints::CHECKPOINTS_FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || {
         checkpoints::CheckpointStore::new(cp_path).load(&key, checkpoints::now_unix_ms())
     })
@@ -571,7 +570,7 @@ pub async fn mtproto_upload_checkpoint_clear(
     let cp_path = app
         .path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
+        .map_err(|e| format!("Failed to resolve app data dir for checkpoints: {e}"))?
         .join(checkpoints::CHECKPOINTS_FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || {
         checkpoints::CheckpointStore::new(cp_path).clear(&key)

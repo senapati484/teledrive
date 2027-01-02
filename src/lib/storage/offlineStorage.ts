@@ -14,6 +14,16 @@ import { getLocalOfflineIds, setFileOfflineLocal } from "./offlineRegistry";
  * Returns the resolved local filesystem path for a cached offline file.
  */
 export async function getOfflineFilePath(fileId: string): Promise<string> {
+  if (
+    !fileId ||
+    fileId.length > 128 ||
+    fileId === "." ||
+    fileId === ".." ||
+    fileId.includes("..") ||
+    /[/\\\0\u0001-\u001f\u007f]/.test(fileId)
+  ) {
+    throw new Error("Invalid offline file identifier.");
+  }
   const dataDir = await appLocalDataDir();
   const offlineDir = await join(dataDir, "offline_files");
   
