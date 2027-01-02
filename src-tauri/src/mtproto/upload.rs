@@ -1118,13 +1118,21 @@ pub async fn upload_file_native(
         }
 
         let seg_file_name = build_segment_file_name(&req.file_name, seg.index, total_segments);
-        let seg_caption = build_segment_caption(
-            &req.caption,
-            &req.folder_path,
-            &req.file_name,
-            seg.index,
-            total_segments,
-        );
+        let seg_caption = if encrypted {
+            if total_segments <= 1 {
+                String::new()
+            } else {
+                build_segment_caption("", "/", &req.file_name, seg.index, total_segments)
+            }
+        } else {
+            build_segment_caption(
+                &req.caption,
+                &req.folder_path,
+                &req.file_name,
+                seg.index,
+                total_segments,
+            )
+        };
 
         let input_file = if is_big {
             tl::enums::InputFile::Big(tl::types::InputFileBig {
@@ -1157,7 +1165,11 @@ pub async fn upload_file_native(
             spoiler: false,
             file: input_file,
             thumb,
-            mime_type: req.mime_type.clone(),
+            mime_type: if encrypted {
+                "application/octet-stream".to_string()
+            } else {
+                req.mime_type.clone()
+            },
             attributes: vec![tl::enums::DocumentAttribute::Filename(
                 tl::types::DocumentAttributeFilename {
                     file_name: seg_file_name,

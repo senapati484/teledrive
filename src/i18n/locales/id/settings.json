@@ -21,7 +21,7 @@
     "account": "Sesi Telegram, sinkronisasi, akun",
     "backup": "Folder, jadwal, aturan",
     "people": "Pengelompokan wajah di perangkat",
-    "security": "Kunci aplikasi, biometrik, perisai privasi",
+    "security": "Kunci aplikasi, biometrik, enkripsi",
     "general": "Notifikasi, transfer, startup",
     "network": "MTProxy, SOCKS5, perutean",
     "webdav": "Pasang drive WebDAV lokal",
@@ -378,7 +378,7 @@
     "description": "Enkripsi file secara lokal dengan AES-256-GCM sebelum dikirim ke Telegram.",
     "setupTitle": "Atur Frasa Sandi Enkripsi",
     "setupHint": "TeleDrive tidak pernah mengirim atau menyimpan frasa sandi Anda di server mana pun.",
-    "newPassphrasePlaceholder": "Buat frasa sandi (min. 6 karakter)",
+    "newPassphrasePlaceholder": "Buat frasa sandi (min. {{min}} karakter)",
     "confirmPassphrasePlaceholder": "Konfirmasi frasa sandi",
     "passphrasePlaceholder": "Masukkan frasa sandi enkripsi",
     "encryptNewByDefault": "Enkripsi semua unggahan baru secara otomatis",
@@ -407,7 +407,7 @@
       "description": "File terenkripsi yang ada tetap terenkripsi dan akan meminta frasa sandi asli saat dibuka."
     },
     "errors": {
-      "tooShort": "Frasa sandi minimal 6 karakter.",
+      "tooShort": "Frasa sandi minimal {{min}} karakter.",
       "mismatch": "Frasa sandi tidak cocok.",
       "wrongPassphrase": "Frasa sandi salah. Silakan coba lagi.",
       "setupFailed": "Gagal menyiapkan enkripsi.",

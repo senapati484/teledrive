@@ -53,6 +53,7 @@ import {
 } from "../telegram/nativeBackend";
 import { resolveNativeChannelRef, rpcGetMessages } from "../telegram/rpcClient";
 import { buildUploadCaption } from "../storage/channelFileParser";
+import { exportEncryptionKeyB64, useEncryptionStore } from "../secure/e2ee";
 import { getSecret, VAULT_KEY_CHANNEL_ID, channelIdKey } from "../secure/vault";
 import { logEvent } from "../events";
 import {
@@ -727,7 +728,19 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       }
     }
 
-    if (!prior) {
+    const encState = useEncryptionStore.getState();
+    const shouldEncrypt = Boolean(
+      encState.configured &&
+        encState.encryptNewUploads &&
+        (encState.config?.mode ?? "passphrase") === "passphrase"
+    );
+    if (shouldEncrypt && !encState.masterKey) {
+      filesFailed++;
+      firstError ??= "Encryption vault is locked — unlock TeleDrive before running backup.";
+      continue;
+    }
+
+    if (!prior && !shouldEncrypt) {
       const adopted = await adoptExistingUpload(
         channelId,
         target.folderPath,
@@ -806,20 +819,32 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           throw new DOMException("Backup aborted", "AbortError");
         }
         try {
+          const e2eeKeyB64 =
+            shouldEncrypt && encState.masterKey
+              ? await exportEncryptionKeyB64(encState.masterKey)
+              : undefined;
+          const anonymizedName = shouldEncrypt
+            ? `backup_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.tde`
+            : target.fileName;
           const nativeRes = await uploadFileNative(creds, {
             transferId,
             channel: nativeChannel,
             folderPath: target.folderPath,
             filePath: file.absPath,
-            fileName: target.fileName,
-            mimeType: guessMimeFromName(target.fileName),
-            caption: buildUploadCaption({
-              folderPath: target.folderPath,
-              fileName: target.fileName,
-              seg: 0,
-              totalSegs: 1,
-            }),
+            fileName: anonymizedName,
+            mimeType: shouldEncrypt
+              ? "application/octet-stream"
+              : guessMimeFromName(target.fileName),
+            caption: shouldEncrypt
+              ? ""
+              : buildUploadCaption({
+                  folderPath: target.folderPath,
+                  fileName: target.fileName,
+                  seg: 0,
+                  totalSegs: 1,
+                }),
             isPremium: Boolean(useAuthStore.getState().isPremium),
+            ...(e2eeKeyB64 ? { e2eeKeyB64 } : {}),
             sourceKey: transferId,
             checkpointKey: buildUploadCheckpointKey({
               channelId,
@@ -840,6 +865,15 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
                     messageId: s.messageId,
                     size: s.size,
                   })),
+                }
+              : {}),
+            ...(nativeRes.encrypted && (encState.config?.saltB64 ?? nativeRes.fileSaltB64)
+              ? {
+                  enc: {
+                    v: 1 as const,
+                    s: (encState.config?.saltB64 ?? nativeRes.fileSaltB64)!,
+                    plainSize: nativeRes.plainSize,
+                  },
                 }
               : {}),
           };
@@ -870,6 +904,11 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
           undefined,
           {
             signal: opts.signal,
+            encryptionKey: shouldEncrypt ? encState.masterKey : null,
+            encryptionSaltB64: shouldEncrypt ? (encState.config?.saltB64 ?? null) : null,
+            anonymizedFileName: shouldEncrypt
+              ? `backup_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.tde`
+              : undefined,
             checkpointKey: buildUploadCheckpointKey({
               channelId,
               folderPath: target.folderPath,
@@ -884,6 +923,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
       const message = wrapped ? wrapped.message : upload;
       const contentHash = wrapped?.hash ?? null;
       const segments = wrapped?.segments;
+      const uploadedEnc = wrapped?.enc;
       const messageId = Number((message as { id?: unknown })?.id);
       if (!Number.isFinite(messageId) || messageId <= 0) {
         throw new Error(
@@ -923,6 +963,7 @@ async function runBackupInner(opts: RunBackupOptions): Promise<BackupRunResult> 
         uploadedAt: Date.now(),
         ...(contentHash ? { hash: contentHash } : {}),
         ...(segments ? { segments } : {}),
+        ...(uploadedEnc ? { enc: uploadedEnc } : {}),
         starred: false,
         trashed: false,
       };

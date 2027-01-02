@@ -21,7 +21,7 @@
     "account": "Telegram 工作階段、同步、帳戶",
     "backup": "資料夾、排程、規則",
     "people": "本機人臉分組",
-    "security": "應用程式鎖、生物辨識、隱私保護",
+    "security": "應用程式鎖、生物辨識、加密",
     "general": "通知、傳輸、啟動",
     "network": "MTProxy、SOCKS5、路由",
     "webdav": "掛載本機 WebDAV 磁碟機",
@@ -333,7 +333,7 @@
     "description": "檔案在離開裝置前於本機使用 AES-256-GCM 加密，Telegram 頻道內無法檢視明文。",
     "setupTitle": "設定加密密碼片語",
     "setupHint": "TeleDrive 絕不會上傳或儲存您的密碼片語。請妥善備份，遺失將無法復原。",
-    "newPassphrasePlaceholder": "建立密碼片語（至少 6 個字元）",
+    "newPassphrasePlaceholder": "建立密碼片語（至少 {{min}} 個字元）",
     "confirmPassphrasePlaceholder": "確認密碼片語",
     "passphrasePlaceholder": "輸入加密密碼片語",
     "encryptNewByDefault": "自動加密所有新上傳的檔案",
@@ -362,7 +362,7 @@
       "description": "Telegram 中已加密的檔案仍會維持加密狀態，開啟時會要求輸入原密碼片語。"
     },
     "errors": {
-      "tooShort": "密碼片語長度至少需為 6 個字元。",
+      "tooShort": "密碼片語長度至少需為 {{min}} 個字元。",
       "mismatch": "兩次輸入的密碼片語不相符。",
       "wrongPassphrase": "密碼片語不正確，請重試。",
       "setupFailed": "無法設定加密。",

@@ -171,9 +171,10 @@ impl NativeCatalogSnapshot {
 
     pub fn e2ee_key_for_file(&self, file: &NativeCatalogFile) -> Option<String> {
         if let Some(salt) = file.enc_salt.as_deref().filter(|s| !s.is_empty()) {
-            if let Some(k) = self.keys_by_salt.get(salt).filter(|k| !k.is_empty()) {
-                return Some(k.clone());
-            }
+            // Never fall back to the active master key when a file records a
+            // specific vault salt — returning the wrong key turns a 403 locked
+            // response into a confusing decryption error.
+            return self.keys_by_salt.get(salt).filter(|k| !k.is_empty()).cloned();
         }
         self.e2ee_key_b64.clone().filter(|k| !k.is_empty())
     }
@@ -1630,6 +1631,19 @@ mod tests {
         let head = handle_get_or_head(&snap, &req("HEAD", "/secret.bin"), true, None, None, None);
         assert_eq!(head.status, 200);
         assert_eq!(head.headers.get("Content-Length").map(String::as_str), Some("900"));
+
+        let mut mismatched = sample_snapshot();
+        mismatched.e2ee_key_b64 = Some("master-key".to_string());
+        mismatched.files.push(NativeCatalogFile {
+            enc_salt: Some("missing-salt".to_string()),
+            ..file.clone()
+        });
+        let mismatched = mismatched.normalized();
+        let mismatched_file = node_for_path(&mismatched, "/secret.bin")
+            .unwrap()
+            .file
+            .unwrap();
+        assert_eq!(mismatched.e2ee_key_for_file(mismatched_file), None);
 
         let mut locked = sample_snapshot();
         locked.files.push(NativeCatalogFile {

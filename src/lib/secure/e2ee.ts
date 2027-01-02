@@ -6,6 +6,7 @@ export const E2EE_MAGIC = [0x54, 0x44, 0x45, 0x31] as const; // "TDE1"
 export const E2EE_HEADER_BYTES = 32;
 export const E2EE_BLOCK_SIZE = 512 * 1024; // 512 KiB plaintext block
 export const E2EE_FRAME_OVERHEAD = 4 + 16; // 4-byte plainLen + 16-byte GCM auth tag
+export const MIN_PASSPHRASE_LENGTH = 8;
 const PBKDF2_ITERATIONS = 150_000;
 const CANARY_PLAINTEXT = "TELEDRIVE_E2EE_V1_OK";
 
@@ -547,12 +548,16 @@ async function saveRawKeyToVault(
   await saveSecret(rawKey, rawKeyB64).catch(() => {});
 }
 
+export async function exportEncryptionKeyB64(key: CryptoKey): Promise<string> {
+  const raw = await getSubtle().exportKey("raw", key);
+  return bytesToBase64(new Uint8Array(raw));
+}
+
 async function exportAndSaveKeyToVault(
   key: CryptoKey,
   channelId?: string | null
 ): Promise<string> {
-  const raw = await getSubtle().exportKey("raw", key);
-  const rawB64 = bytesToBase64(new Uint8Array(raw));
+  const rawB64 = await exportEncryptionKeyB64(key);
   await saveRawKeyToVault(rawB64, channelId);
   return rawB64;
 }
@@ -643,17 +648,15 @@ async function migrateLegacyVaultIfNeeded(
 
 function buildRemoteFromConfig(
   cfg: StoredEncryptionConfig,
-  mode: "auto" | "passphrase",
-  accountKeyB64?: string
+  mode: "passphrase"
 ): RemoteVaultMetadata {
   return {
-    v: mode === "auto" ? 2 : cfg.v,
+    v: cfg.v,
     vaultId: cfg.vaultId || generateVaultId(),
     saltB64: cfg.saltB64,
     canaryIvB64: cfg.canaryIvB64,
     canaryCtB64: cfg.canaryCtB64,
     mode,
-    ...(mode === "auto" && accountKeyB64 ? { accountKeyB64 } : {}),
     encryptNewUploads: false,
     updatedAt: cfg.updatedAt ?? Date.now(),
   };
@@ -680,7 +683,7 @@ interface EncryptionState {
   syncFromRemoteMetadata: (
     channelId: string,
     remote?: RemoteVaultMetadata | null
-  ) => Promise<{ vaultMetadata: RemoteVaultMetadata; needsPublish: boolean }>;
+  ) => Promise<{ vaultMetadata: RemoteVaultMetadata | null; needsPublish: boolean }>;
   markRemotePublished: (channelId: string) => void;
   evictDerivedKey: (fileSaltB64?: string) => Promise<void>;
   resetSessionOnLogout: () => void;
@@ -747,14 +750,18 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       nextKeysBySalt[cfg.saltB64] = restoredKey;
     }
 
+    const effectiveMode = cfg.mode ?? "passphrase";
+    const encryptNewUploads =
+      effectiveMode === "passphrase" ? cfg.encryptNewUploads : false;
+
     set({
       initialized: true,
       configured: true,
       unlocked: Boolean(restoredKey),
-      encryptNewUploads: cfg.encryptNewUploads,
+      encryptNewUploads,
       rememberKey: cfg.rememberKey,
       activeChannelId: targetChannel ?? null,
-      config: cfg,
+      config: { ...cfg, encryptNewUploads },
       masterKey: restoredKey,
       keysBySalt: nextKeysBySalt,
     });
@@ -806,6 +813,14 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
 
       const rememberKey =
         remote.mode === "auto" ? true : (localCfg?.rememberKey ?? true);
+      const localIsPassphrase =
+        Boolean(localCfg) && (localCfg?.mode ?? "passphrase") === "passphrase";
+      const encryptNewUploads =
+        remote.mode === "passphrase" &&
+        localIsPassphrase &&
+        localCfg?.saltB64 === remote.saltB64
+          ? Boolean(localCfg.encryptNewUploads)
+          : false;
       const nextCfg: StoredEncryptionConfig = {
         v: remote.v,
         vaultId: remote.vaultId,
@@ -813,7 +828,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         canaryIvB64: remote.canaryIvB64,
         canaryCtB64: remote.canaryCtB64,
         mode: remote.mode,
-        encryptNewUploads: false,
+        encryptNewUploads,
         rememberKey,
         updatedAt: remote.updatedAt,
       };
@@ -825,6 +840,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         localCfg.canaryIvB64 !== nextCfg.canaryIvB64 ||
         localCfg.canaryCtB64 !== nextCfg.canaryCtB64 ||
         localCfg.mode !== nextCfg.mode ||
+        localCfg.encryptNewUploads !== nextCfg.encryptNewUploads ||
         localCfg.rememberKey !== nextCfg.rememberKey;
 
       if (cfgChanged) {
@@ -847,7 +863,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         initialized: true,
         configured: true,
         unlocked: Boolean(restoredKey),
-        encryptNewUploads: false,
+        encryptNewUploads,
         rememberKey,
         activeChannelId: channelId,
         needsRemotePublish: false,
@@ -867,7 +883,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         ...localCfg,
         vaultId,
         mode: "passphrase",
-        encryptNewUploads: false,
+        encryptNewUploads: Boolean(localCfg.encryptNewUploads),
         updatedAt,
       };
       if (localCfg.vaultId !== vaultId || localCfg.mode !== "passphrase") {
@@ -889,7 +905,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         initialized: true,
         configured: true,
         unlocked: Boolean(restoredKey),
-        encryptNewUploads: false,
+        encryptNewUploads: normalizedCfg.encryptNewUploads,
         rememberKey: normalizedCfg.rememberKey,
         activeChannelId: channelId,
         needsRemotePublish: true,
@@ -908,11 +924,6 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       );
       if (existingAutoKey) {
         nextKeysBySalt[localCfg.saltB64] = existingAutoKey;
-        const remoteMeta = buildRemoteFromConfig(
-          localCfg,
-          "auto",
-          localRawB64
-        );
         set({
           initialized: true,
           configured: true,
@@ -920,63 +931,32 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
           encryptNewUploads: false,
           rememberKey: true,
           activeChannelId: channelId,
-          needsRemotePublish: true,
-          config: localCfg,
+          needsRemotePublish: false,
+          config: { ...localCfg, encryptNewUploads: false },
           masterKey: existingAutoKey,
           keysBySalt: nextKeysBySalt,
         });
-        return { vaultMetadata: remoteMeta, needsPublish: true };
+        return { vaultMetadata: null, needsPublish: false };
       }
     }
 
-    // Brand-new account or first login: generate a random 256-bit account key
-    // once and store it in both channel metadata and the scoped local vault.
-    const rawKeyBytes = randomBytes(32);
-    const rawKeyB64 = bytesToBase64(rawKeyBytes);
-    const saltB64 = bytesToBase64(randomBytes(16));
-    const vaultId = generateVaultId();
-    const updatedAt = Date.now();
-    const key = await getSubtle().importKey(
-      "raw",
-      toStrictBytes(rawKeyBytes),
-      { name: "AES-GCM", length: 256 },
-      true,
-      ["encrypt", "decrypt"]
-    );
-    const canary = await encryptCanary(key);
-
-    const autoCfg: StoredEncryptionConfig = {
-      v: 2,
-      vaultId,
-      saltB64,
-      canaryIvB64: canary.ivB64,
-      canaryCtB64: canary.ctB64,
-      mode: "auto",
-      encryptNewUploads: false,
-      rememberKey: true,
-      updatedAt,
-    };
-
-    await persistConfig(autoCfg, channelId);
-    await saveRawKeyToVault(rawKeyB64, channelId);
-
-    const remoteMeta = buildRemoteFromConfig(autoCfg, "auto", rawKeyB64);
-    nextKeysBySalt[saltB64] = key;
-
+    // Do not mint or upload a raw account key into Telegram channel metadata
+    // (`auto` mode is not zero-knowledge). Stay unconfigured until the user
+    // explicitly enables passphrase-based TDE1 encryption in Settings.
     set({
       initialized: true,
-      configured: true,
-      unlocked: true,
+      configured: false,
+      unlocked: false,
       encryptNewUploads: false,
-      rememberKey: true,
+      rememberKey: false,
       activeChannelId: channelId,
-      needsRemotePublish: true,
-      config: autoCfg,
-      masterKey: key,
+      needsRemotePublish: false,
+      config: null,
+      masterKey: null,
       keysBySalt: nextKeysBySalt,
     });
 
-    return { vaultMetadata: remoteMeta, needsPublish: true };
+    return { vaultMetadata: null, needsPublish: false };
   },
 
   markRemotePublished: (channelId) => {
@@ -1023,7 +1003,20 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
   },
 
   setupPassphrase: async (passphrase, opts) => {
+    if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
+      throw new EncryptionError(
+        "invalid_passphrase",
+        `Passphrase must be at least ${MIN_PASSPHRASE_LENGTH} characters long.`
+      );
+    }
     const channelId = get().activeChannelId;
+    const prevKey = get().masterKey;
+    const prevSalt = get().config?.saltB64;
+    const nextKeysBySalt = { ...get().keysBySalt };
+    if (prevKey && prevSalt) {
+      nextKeysBySalt[prevSalt] = prevKey;
+    }
+
     const salt = randomBytes(16);
     const key = await deriveMasterKeyFromPassphrase(passphrase, salt);
     const canary = await encryptCanary(key);
@@ -1048,6 +1041,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     } else {
       await deleteRawKeyFromVault(channelId);
     }
+    nextKeysBySalt[config.saltB64] = key;
 
     set({
       initialized: true,
@@ -1055,10 +1049,35 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       unlocked: true,
       encryptNewUploads,
       rememberKey,
+      needsRemotePublish: Boolean(channelId),
       config,
       masterKey: key,
-      keysBySalt: { ...get().keysBySalt, [config.saltB64]: key },
+      keysBySalt: nextKeysBySalt,
     });
+
+    // Publish non-secret passphrase vault metadata (no key material) to the
+    // channel index so other devices switch out of legacy/unconfigured mode.
+    if (channelId) {
+      const remoteMeta = buildRemoteFromConfig(config, "passphrase");
+      void Promise.all([
+        import("../storage/indexQueue"),
+        import("../telegram/indexReadiness"),
+        import("../storage/metadataStore"),
+        import("../../stores/fileStore"),
+      ])
+        .then(([{ getIndexQueue }, { isIndexReady }, { saveIndex }, { useFileStore }]) => {
+          getIndexQueue(channelId).setVaultMetadata(remoteMeta);
+          if (isIndexReady()) {
+            get().markRemotePublished(channelId);
+            void saveIndex(channelId, useFileStore.getState().files).catch(() => {
+              set((s) =>
+                s.activeChannelId === channelId ? { needsRemotePublish: true } : s
+              );
+            });
+          }
+        })
+        .catch(() => {});
+    }
 
     const waiters = pendingUnlockWaiters;
     pendingUnlockWaiters = [];
@@ -1155,6 +1174,12 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     const channelId = get().activeChannelId;
     const cfg = get().config;
     if (!cfg) return;
+    if (enabled && (cfg.mode ?? "passphrase") !== "passphrase") {
+      throw new EncryptionError(
+        "invalid_passphrase",
+        "Set a passphrase before enabling upload encryption."
+      );
+    }
     const next = { ...cfg, encryptNewUploads: enabled };
     await persistConfig(next, channelId);
     set({ config: next, encryptNewUploads: enabled });

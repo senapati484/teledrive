@@ -21,7 +21,7 @@
     "account": "Telegram-Sitzung, Sync, Konten",
     "backup": "Ordner, Zeitplan, Regeln",
     "people": "Lokale Gesichtsgruppierung",
-    "security": "App-Sperre, Biometrie, Datenschutzschild",
+    "security": "App-Sperre, Biometrie, Verschlüsselung",
     "general": "Benachrichtigungen, Übertragungen, Start",
     "network": "MTProxy, SOCKS5, Routing",
     "webdav": "Lokales WebDAV-Laufwerk einbinden",
@@ -333,7 +333,7 @@
     "description": "Verschlüsseln Sie Dateien lokal mit AES-256-GCM, bevor sie Ihr Gerät verlassen.",
     "setupTitle": "Verschlüsselungs-Passphrase festlegen",
     "setupHint": "TeleDrive speichert Ihre Passphrase niemals auf Servern. Verloren gegangene Passphrasen können nicht wiederhergestellt werden.",
-    "newPassphrasePlaceholder": "Passphrase erstellen (mind. 6 Zeichen)",
+    "newPassphrasePlaceholder": "Passphrase erstellen (mind. {{min}} Zeichen)",
     "confirmPassphrasePlaceholder": "Passphrase bestätigen",
     "passphrasePlaceholder": "Verschlüsselungs-Passphrase eingeben",
     "encryptNewByDefault": "Alle neu hochgeladenen Dateien automatisch verschlüsseln",
@@ -362,7 +362,7 @@
       "description": "Bereits verschlüsselte Dateien bleiben verschlüsselt und fragen beim Öffnen nach Ihrer ursprünglichen Passphrase."
     },
     "errors": {
-      "tooShort": "Die Passphrase muss mindestens 6 Zeichen lang sein.",
+      "tooShort": "Die Passphrase muss mindestens {{min}} Zeichen lang sein.",
       "mismatch": "Passphrasen stimmen nicht überein.",
       "wrongPassphrase": "Falsche Passphrase. Bitte erneut versuchen.",
       "setupFailed": "Verschlüsselung konnte nicht eingerichtet werden.",
