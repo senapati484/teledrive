@@ -1,3 +1,4 @@
+import { useAppLockStore } from "../../stores/appLockStore";
 import type { TeleFile, TeleFileEncryption, TeleFileSegment } from "../types";
 import {
   childNodesOf,
@@ -289,6 +290,9 @@ export function createWebdavHandler(deps: WebdavHandlerDeps): WebdavHandler {
   };
 
   const requireChannel = async (): Promise<string> => {
+    if (useAppLockStore.getState().isLocked) {
+      throw new WebdavError(423, "TeleDrive is locked; unlock the app to access files");
+    }
     if (!deps.isAuthenticated()) {
       throw new WebdavError(503, "TeleDrive is not signed in");
     }

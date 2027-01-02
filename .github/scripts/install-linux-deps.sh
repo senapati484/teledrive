@@ -86,10 +86,10 @@ rewrite_apt_mirrors() {
 
 # Prefer non-Azure mirrors first on fallback since default runner repos already tried Azure.
 CANDIDATE_MIRRORS=(
-  "http://us.archive.ubuntu.com/ubuntu"
-  "http://mirrors.kernel.org/ubuntu"
-  "http://archive.ubuntu.com/ubuntu"
-  "http://mirror.math.princeton.edu/pub/ubuntu"
+  "https://mirrors.kernel.org/ubuntu"
+  "https://archive.ubuntu.com/ubuntu"
+  "https://us.archive.ubuntu.com/ubuntu"
+  "https://mirror.math.princeton.edu/pub/ubuntu"
   "http://azure.archive.ubuntu.com/ubuntu"
 )
 

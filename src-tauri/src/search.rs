@@ -343,8 +343,16 @@ pub fn clear() {
     }
 }
 
+const MAX_INDEX_ENTRIES: usize = 250_000;
+const MAX_QUERY_BYTES: usize = 2048;
+
 #[tauri::command]
 pub async fn search_index_sync(entries: Vec<SearchEntry>) -> Result<u64, String> {
+    if entries.len() > MAX_INDEX_ENTRIES {
+        return Err(format!(
+            "Search index exceeds maximum supported size ({MAX_INDEX_ENTRIES} entries)."
+        ));
+    }
     if entries.is_empty() {
         return tauri::async_runtime::spawn_blocking(|| {
             let _serialize = sync_guard()
@@ -397,6 +405,15 @@ pub async fn search_index_query(
     });
     let cap = limit.unwrap_or(DEFAULT_LIMIT).min(500);
     let include_trashed = include_trashed.unwrap_or(false);
+    let query = if query.len() > MAX_QUERY_BYTES {
+        let mut end = MAX_QUERY_BYTES;
+        while !query.is_char_boundary(end) {
+            end -= 1;
+        }
+        query[..end].to_string()
+    } else {
+        query
+    };
 
     tauri::async_runtime::spawn_blocking(move || {
         let guard = index_state()

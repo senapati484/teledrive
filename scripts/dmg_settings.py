@@ -80,48 +80,53 @@ def create_hook(mount_point, options):
             subprocess.call(["/usr/bin/SetFile", "-a", "V", target])
             subprocess.call(["/usr/bin/SetFile", "-a", "E", target])
 
-    # If GUI session is available, script Finder to write modern pBBk bookmark and geometry
-    script = f"""
-    tell application "Finder"
-        try
-            tell disk "{vol}"
-                open
-                set current view of container window to icon view
-                set toolbar visible of container window to false
-                set statusbar visible of container window to false
-                set pathbar visible of container window to false
-                set the bounds of container window to {{200, 120, 860, 548}}
-                
-                set theViewOptions to the icon view options of container window
-                set arrangement of theViewOptions to not arranged
-                set icon size of theViewOptions to 72
-                try
-                    set background color of theViewOptions to {{514, 2570, 7710}}
-                end try
-                if exists file "{target_bg}" then
-                    set background picture of theViewOptions to (POSIX file "{target_bg}")
-                end if
-                
-                set position of item "TeleDrive.app" of container window to {{165, 215}}
-                set position of item "Applications" of container window to {{495, 215}}
-                if exists item ".background.tiff" of container window then
-                    set position of item ".background.tiff" of container window to {{2000, 2000}}
-                end if
-                if exists item ".background" of container window then
-                    set position of item ".background" of container window to {{2000, 2000}}
-                end if
-                if exists item ".VolumeIcon.icns" of container window then
-                    set position of item ".VolumeIcon.icns" of container window to {{2000, 2000}}
-                end if
-                
-                update without registering applications
-                delay 1
-                close container window
-            end tell
-        end try
-    end tell
+    # If GUI session is available, script Finder to write modern pBBk bookmark and geometry.
+    # Pass volume name and background path via argv to prevent AppleScript escaping/injection issues.
+    script = """
+    on run argv
+        set volName to item 1 of argv
+        set bgPath to item 2 of argv
+        tell application "Finder"
+            try
+                tell disk volName
+                    open
+                    set current view of container window to icon view
+                    set toolbar visible of container window to false
+                    set statusbar visible of container window to false
+                    set pathbar visible of container window to false
+                    set the bounds of container window to {200, 120, 860, 548}
+
+                    set theViewOptions to the icon view options of container window
+                    set arrangement of theViewOptions to not arranged
+                    set icon size of theViewOptions to 72
+                    try
+                        set background color of theViewOptions to {514, 2570, 7710}
+                    end try
+                    if exists file bgPath then
+                        set background picture of theViewOptions to (POSIX file bgPath)
+                    end if
+
+                    set position of item "TeleDrive.app" of container window to {165, 215}
+                    set position of item "Applications" of container window to {495, 215}
+                    if exists item ".background.tiff" of container window then
+                        set position of item ".background.tiff" of container window to {2000, 2000}
+                    end if
+                    if exists item ".background" of container window then
+                        set position of item ".background" of container window to {2000, 2000}
+                    end if
+                    if exists item ".VolumeIcon.icns" of container window then
+                        set position of item ".VolumeIcon.icns" of container window to {2000, 2000}
+                    end if
+
+                    update without registering applications
+                    delay 1
+                    close container window
+                end tell
+            end try
+        end tell
+    end run
     """
     try:
-        subprocess.call(["osascript", "-e", script])
+        subprocess.call(["osascript", "-e", script, str(vol), str(target_bg)])
     except Exception:
         pass

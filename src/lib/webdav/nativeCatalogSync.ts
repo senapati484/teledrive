@@ -12,6 +12,7 @@ import {
   registerNativeCredentialsChangeListener,
 } from "../telegram/sessionState";
 import type { TeleFile } from "../types";
+import { useAppLockStore } from "../../stores/appLockStore";
 import { useAuthStore } from "../../stores/authStore";
 import { useFileStore } from "../../stores/fileStore";
 
@@ -180,6 +181,7 @@ async function pushSnapshotNow(force = false): Promise<void> {
     syncActive &&
     getMtprotoBackendMode() === "rust" &&
     auth.isAuthenticated &&
+    !useAppLockStore.getState().isLocked &&
     fileState.indexLoadState === "ready" &&
     fileState.bootstrapComplete;
 
@@ -327,6 +329,14 @@ export function startNativeWebdavCatalogSync(): () => void {
     }
   });
 
+  const unsubLock = useAppLockStore.subscribe((state, prev) => {
+    if (state.isLocked && !prev.isLocked) {
+      void clearNativeWebdavCatalog();
+    } else if (!state.isLocked && prev.isLocked) {
+      void pushSnapshotNow(true);
+    }
+  });
+
   const unsubTeardown = registerClientTeardownListener(() => {
     void clearNativeWebdavCatalog();
   });
@@ -343,6 +353,7 @@ export function startNativeWebdavCatalogSync(): () => void {
     unsubFiles();
     unsubAuth();
     unsubEnc();
+    unsubLock();
     unsubTeardown();
     unsubCreds();
     stopSubscriptions = null;

@@ -418,6 +418,8 @@ export async function switchToAccount(
   } catch (err) {
     logger.warn("[accounts] flushAllQueues before switch failed:", err);
   }
+  const { clearNativeWebdavCatalog } = await import("../webdav/nativeCatalogSync");
+  await clearNativeWebdavCatalog().catch(() => {});
   stopRemoteSync();
   stopIndexRetries();
   useFileStore.getState().flushFileCacheNow();
@@ -603,6 +605,8 @@ export async function switchActiveChannel(
 
   stopRemoteSync();
   stopIndexRetries();
+  const { clearNativeWebdavCatalog } = await import("../webdav/nativeCatalogSync");
+  await clearNativeWebdavCatalog().catch(() => {});
   const previousChannel = getActiveCacheChannelId();
   if (previousChannel) {
     void clearCachedFilesSnapshot(previousChannel);
