@@ -7,7 +7,7 @@
 //!   - `nonce` (12 B): `SHA-256(file_salt || block_index_be_u32)[0..12]`
 //!   - `aad`   (12 B): `"TDE1" || block_index_be_u32 || plain_len_be_u32`
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::aead::{AeadInPlace, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use sha2::{Digest, Sha256};
 
@@ -170,7 +170,13 @@ impl Tde1StreamEncryptor {
         self.block_index = start_block;
     }
 
-    pub fn encrypt_block(&mut self, plain_chunk: &[u8]) -> Result<Vec<u8>, String> {
+    /// Encrypts `plain_chunk` directly into `dst` (appending the 4-byte length prefix,
+    /// ciphertext, and 16-byte GCM tag) with zero intermediate heap allocations.
+    pub fn encrypt_block_into(
+        &mut self,
+        plain_chunk: &[u8],
+        dst: &mut Vec<u8>,
+    ) -> Result<(), String> {
         if plain_chunk.is_empty() || plain_chunk.len() > self.block_size as usize {
             return Err(format!(
                 "Invalid E2EE plaintext block size {} (expected 1..={})",
@@ -186,20 +192,26 @@ impl Tde1StreamEncryptor {
         let plain_len = plain_chunk.len() as u32;
         let nonce_bytes = derive_block_nonce(&self.file_salt, idx);
         let aad = build_block_aad(idx, plain_len);
-        let ct = self
-            .cipher
-            .encrypt(
-                Nonce::from_slice(&nonce_bytes),
-                Payload {
-                    msg: plain_chunk,
-                    aad: &aad,
-                },
-            )
-            .map_err(|_| "AES-256-GCM encryption failed.".to_string())?;
 
-        let mut frame = Vec::with_capacity(4 + ct.len());
-        frame.extend_from_slice(&plain_len.to_be_bytes());
-        frame.extend_from_slice(&ct);
+        dst.reserve(4 + plain_chunk.len() + 16);
+        dst.extend_from_slice(&plain_len.to_be_bytes());
+        let ct_start = dst.len();
+        dst.extend_from_slice(plain_chunk);
+        let tag = self
+            .cipher
+            .encrypt_in_place_detached(Nonce::from_slice(&nonce_bytes), &aad, &mut dst[ct_start..])
+            .map_err(|_| {
+                dst.truncate(ct_start - 4);
+                "AES-256-GCM encryption failed.".to_string()
+            })?;
+        dst.extend_from_slice(tag.as_slice());
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn encrypt_block(&mut self, plain_chunk: &[u8]) -> Result<Vec<u8>, String> {
+        let mut frame = Vec::with_capacity(4 + plain_chunk.len() + 16);
+        self.encrypt_block_into(plain_chunk, &mut frame)?;
         Ok(frame)
     }
 }
@@ -252,11 +264,15 @@ impl Tde1StreamDecryptor {
         self.buffer.extend_from_slice(chunk);
     }
 
-    pub fn push_chunk(&mut self, cipher_chunk: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn push_chunk_into(
+        &mut self,
+        cipher_chunk: &[u8],
+        out: &mut Vec<u8>,
+    ) -> Result<(), String> {
         self.append(cipher_chunk);
         if !self.header_parsed {
             if self.buffer.len() - self.read_offset < E2EE_HEADER_BYTES {
-                return Ok(Vec::new());
+                return Ok(());
             }
             let header = parse_header(&self.buffer[self.read_offset..])?;
             self.file_salt = header.file_salt;
@@ -265,7 +281,6 @@ impl Tde1StreamDecryptor {
             self.header_parsed = true;
         }
 
-        let mut out = Vec::new();
         while self.buffer.len() - self.read_offset >= 4 {
             let start = self.read_offset;
             let plain_len =
@@ -277,7 +292,9 @@ impl Tde1StreamDecryptor {
             if self.buffer.len() - start < frame_len {
                 break;
             }
-            let cipher_frame = &self.buffer[start + 4..start + frame_len];
+            let ct_start = start + 4;
+            let ct_end = ct_start + (plain_len as usize);
+            let tag_end = start + frame_len;
             self.read_offset += frame_len;
 
             let idx = self.block_index;
@@ -287,25 +304,33 @@ impl Tde1StreamDecryptor {
                 .ok_or_else(|| "E2EE block index overflow.".to_string())?;
             let nonce_bytes = derive_block_nonce(&self.file_salt, idx);
             let aad = build_block_aad(idx, plain_len);
-            let plain = self
-                .cipher
-                .decrypt(
+            let mut tag = [0u8; 16];
+            tag.copy_from_slice(&self.buffer[ct_end..tag_end]);
+            // Decrypt in place inside `self.buffer` with zero 512 KiB intermediate allocation.
+            self.cipher
+                .decrypt_in_place_detached(
                     Nonce::from_slice(&nonce_bytes),
-                    Payload {
-                        msg: cipher_frame,
-                        aad: &aad,
-                    },
+                    &aad,
+                    &mut self.buffer[ct_start..ct_end],
+                    tag.as_slice().into(),
                 )
                 .map_err(|_| {
                     "Unable to decrypt file: incorrect key or corrupted data.".to_string()
                 })?;
-            out.extend_from_slice(&plain);
+            out.extend_from_slice(&self.buffer[ct_start..ct_end]);
         }
 
         if self.read_offset >= self.buffer.len() {
             self.buffer.clear();
             self.read_offset = 0;
         }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn push_chunk(&mut self, cipher_chunk: &[u8]) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        self.push_chunk_into(cipher_chunk, &mut out)?;
         Ok(out)
     }
 

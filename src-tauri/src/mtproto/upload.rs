@@ -17,12 +17,12 @@ use grammers_tl_types as tl;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::mtproto::checkpoints::{
-    build_checkpoint_key, contiguous_prefix_from_acked, now_unix_ms, CheckpointStore,
-    TeleFileSegmentRecord, UploadCheckpoint, CHECKPOINTS_FILE_NAME,
+    build_checkpoint_key, now_unix_ms, CheckpointStore, TeleFileSegmentRecord, UploadCheckpoint,
+    CHECKPOINTS_FILE_NAME,
 };
 use crate::mtproto::cooldown::{
     clamp_flood_wait, is_hard_error, is_transport_retry_error, next_concurrency_after_clean_ack,
@@ -32,7 +32,7 @@ use crate::mtproto::cooldown::{
 use crate::mtproto::download::{decode_optional_key, ChannelRef};
 use crate::mtproto::runtime::MtprotoRuntime;
 use crate::mtproto::tde1::{
-    encrypted_segment_wire_size, Tde1StreamEncryptor, E2EE_DEFAULT_BLOCK_SIZE,
+    encrypted_segment_wire_size, Tde1StreamEncryptor, E2EE_DEFAULT_BLOCK_SIZE, E2EE_HEADER_BYTES,
 };
 use crate::normalize_local_file_path;
 
@@ -762,12 +762,159 @@ pub async fn upload_file_native(
             None
         };
 
-        let mut acked_parts: BTreeSet<i32> = (0..resume_completed_parts).collect();
+        let mut contiguous_prefix = resume_completed_parts;
+        let mut out_of_order: BTreeSet<i32> = BTreeSet::new();
         let mut last_persisted_prefix = resume_completed_parts;
         let mut last_cp_save = Instant::now();
         let mut last_emit = Instant::now() - PROGRESS_EMIT_INTERVAL;
         let mut part_buf: Vec<u8> = Vec::with_capacity(UPLOAD_CHUNK_SIZE * 2);
-        if include_e2ee_header {
+        let mut read_buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+        let mut next_part_index = 0i32;
+        let mut seek_offset = seg.offset;
+        let mut plain_left = seg.size;
+        let mut encryptor = encryptor;
+
+        // Fast-resume for big files: hash skipped plaintext prefix once and encrypt only
+        // the single boundary block straddling `resume_completed_parts * UPLOAD_CHUNK_SIZE`.
+        let skip_wire = (resume_completed_parts as u64) * (UPLOAD_CHUNK_SIZE as u64);
+        let mut header_emitted = false;
+        if is_big && resume_completed_parts > 0 && skip_wire > 0 {
+            if let Some(enc) = encryptor.as_mut() {
+                let header_len = if include_e2ee_header {
+                    E2EE_HEADER_BYTES as u64
+                } else {
+                    0
+                };
+                if skip_wire >= header_len {
+                    header_emitted = true;
+                    let payload_skip = skip_wire - header_len;
+                    let frame_size = (E2EE_DEFAULT_BLOCK_SIZE as u64) + 20;
+                    let full_blocks = payload_skip / frame_size;
+                    let boundary_off = (payload_skip % frame_size) as usize;
+                    let skip_plain =
+                        full_blocks.saturating_mul(E2EE_DEFAULT_BLOCK_SIZE as u64).min(seg.size);
+                    let start_block = if include_e2ee_header {
+                        0u32
+                    } else {
+                        u32::try_from(seg.offset / (E2EE_DEFAULT_BLOCK_SIZE as u64))
+                            .map_err(|_| "E2EE block index exceeds u32 limit.".to_string())?
+                    };
+                    let new_block_idx = start_block
+                        .checked_add(
+                            u32::try_from(full_blocks)
+                                .map_err(|_| "E2EE resume block index overflow.".to_string())?,
+                        )
+                        .ok_or_else(|| "E2EE resume block index overflow.".to_string())?;
+                    enc.set_block_index(new_block_idx);
+
+                    if skip_plain > 0 {
+                        let path_clone = local_path.clone();
+                        let off = seg.offset;
+                        let mut h = sha256_hasher;
+                        sha256_hasher = tauri::async_runtime::spawn_blocking(move || {
+                            let mut f = File::open(&path_clone)
+                                .map_err(|e| format!("Failed opening {}: {e}", path_clone.display()))?;
+                            f.seek(SeekFrom::Start(off))
+                                .map_err(|e| format!("Seek failed: {e}"))?;
+                            let mut buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+                            let mut left = skip_plain;
+                            while left > 0 {
+                                let want = (left as usize).min(buf.len());
+                                let n = f
+                                    .read(&mut buf[..want])
+                                    .map_err(|e| format!("Read failed: {e}"))?;
+                                if n == 0 {
+                                    return Err("Unexpected EOF while hashing resumed upload.".to_string());
+                                }
+                                h.update(&buf[..n]);
+                                left -= n as u64;
+                            }
+                            Ok::<_, String>(h)
+                        })
+                        .await
+                        .map_err(|e| format!("Resume hash task failed: {e}"))??;
+                    }
+                    seek_offset = seg.offset.saturating_add(skip_plain);
+                    plain_left = seg.size.saturating_sub(skip_plain);
+                    next_part_index = resume_completed_parts;
+
+                    if boundary_off > 0 && plain_left > 0 {
+                        let want = (plain_left as usize).min(UPLOAD_CHUNK_SIZE);
+                        let path_clone = local_path.clone();
+                        let off = seek_offset;
+                        let mut h = sha256_hasher;
+                        let mut enc_owned = encryptor.take().unwrap();
+                        let mut rb = std::mem::take(&mut read_buf);
+                        let (ret_h, ret_enc, ret_rb, tail_frame, filled) =
+                            tauri::async_runtime::spawn_blocking(move || {
+                                let mut f = File::open(&path_clone)
+                                    .map_err(|e| format!("Failed opening {}: {e}", path_clone.display()))?;
+                                f.seek(SeekFrom::Start(off))
+                                    .map_err(|e| format!("Seek failed: {e}"))?;
+                                let mut filled = 0usize;
+                                while filled < want {
+                                    let n = f
+                                        .read(&mut rb[filled..want])
+                                        .map_err(|e| format!("Read failed: {e}"))?;
+                                    if n == 0 {
+                                        return Err("Unexpected EOF while reading boundary block.".to_string());
+                                    }
+                                    filled += n;
+                                }
+                                h.update(&rb[..filled]);
+                                let mut frame = Vec::with_capacity(filled + 20);
+                                enc_owned.encrypt_block_into(&rb[..filled], &mut frame)?;
+                                let tail = if boundary_off < frame.len() {
+                                    frame[boundary_off..].to_vec()
+                                } else {
+                                    Vec::new()
+                                };
+                                Ok::<_, String>((h, enc_owned, rb, tail, filled))
+                            })
+                            .await
+                            .map_err(|e| format!("Resume boundary task failed: {e}"))??;
+                        sha256_hasher = ret_h;
+                        encryptor = Some(ret_enc);
+                        read_buf = ret_rb;
+                        part_buf.extend_from_slice(&tail_frame);
+                        seek_offset = seek_offset.saturating_add(filled as u64);
+                        plain_left = plain_left.saturating_sub(filled as u64);
+                    }
+                }
+            } else {
+                let skip_plain = skip_wire.min(seg.size);
+                let path_clone = local_path.clone();
+                let off = seg.offset;
+                let mut h = sha256_hasher;
+                sha256_hasher = tauri::async_runtime::spawn_blocking(move || {
+                    let mut f = File::open(&path_clone)
+                        .map_err(|e| format!("Failed opening {}: {e}", path_clone.display()))?;
+                    f.seek(SeekFrom::Start(off))
+                        .map_err(|e| format!("Seek failed: {e}"))?;
+                    let mut buf = vec![0u8; UPLOAD_CHUNK_SIZE];
+                    let mut left = skip_plain;
+                    while left > 0 {
+                        let want = (left as usize).min(buf.len());
+                        let n = f
+                            .read(&mut buf[..want])
+                            .map_err(|e| format!("Read failed: {e}"))?;
+                        if n == 0 {
+                            return Err("Unexpected EOF while hashing resumed upload.".to_string());
+                        }
+                        h.update(&buf[..n]);
+                        left -= n as u64;
+                    }
+                    Ok::<_, String>(h)
+                })
+                .await
+                .map_err(|e| format!("Resume hash task failed: {e}"))??;
+                seek_offset = seg.offset.saturating_add(skip_plain);
+                plain_left = seg.size.saturating_sub(skip_plain);
+                next_part_index = resume_completed_parts;
+            }
+        }
+
+        if include_e2ee_header && !header_emitted {
             if let Some(enc) = encryptor.as_ref() {
                 part_buf.extend_from_slice(&enc.header);
             }
@@ -777,19 +924,16 @@ pub async fn upload_file_native(
             {
                 let mut f = File::open(&local_path)
                     .map_err(|e| format!("Failed opening {}: {e}", local_path.display()))?;
-                f.seek(SeekFrom::Start(seg.offset))
+                f.seek(SeekFrom::Start(seek_offset))
                     .map_err(|e| format!("Seek failed: {e}"))?;
                 f
             },
-            vec![0u8; UPLOAD_CHUNK_SIZE],
+            read_buf,
             sha256_hasher,
             encryptor,
         ));
 
-        let sem = Arc::new(Semaphore::new(current_concurrency));
         let mut in_flight: JoinSet<Result<(i32, usize, bool), String>> = JoinSet::new();
-        let mut next_part_index = 0i32;
-        let mut plain_left = seg.size;
         let mut seg_wire_sent = (resume_completed_parts as u64) * (UPLOAD_CHUNK_SIZE as u64);
 
         let mut last_cp_task: Option<tauri::async_runtime::JoinHandle<()>> = None;
@@ -799,7 +943,14 @@ pub async fn upload_file_native(
          -> Result<(), String> {
             let (part_idx, part_len, hit_throttle) = joined
                 .map_err(|e| format!("Upload worker panic: {e}"))??;
-            acked_parts.insert(part_idx);
+            if part_idx == contiguous_prefix {
+                contiguous_prefix += 1;
+                while out_of_order.remove(&contiguous_prefix) {
+                    contiguous_prefix += 1;
+                }
+            } else if part_idx > contiguous_prefix {
+                out_of_order.insert(part_idx);
+            }
             seg_wire_sent = seg_wire_sent.saturating_add(part_len as u64);
             if hit_throttle {
                 *curr_conc = next_concurrency_after_flood(*curr_conc);
@@ -814,12 +965,15 @@ pub async fn upload_file_native(
                 *clean_count = next_clean;
             }
 
-            let prefix = contiguous_prefix_from_acked(&acked_parts);
+            let prefix = contiguous_prefix;
             let should_save_cp = prefix > last_persisted_prefix
                 && (prefix - last_persisted_prefix >= CHECKPOINT_SAVE_EVERY_PARTS
                     || last_cp_save.elapsed() >= CHECKPOINT_SAVE_INTERVAL
                     || prefix >= total_parts);
-            if should_save_cp && last_cp_task.as_ref().is_none_or(|t| t.inner().is_finished()) {
+            if should_save_cp
+                && (prefix >= total_parts
+                    || last_cp_task.as_ref().is_none_or(|t| t.inner().is_finished()))
+            {
                 last_persisted_prefix = prefix;
                 last_cp_save = Instant::now();
                 let store_bg = cp_store.clone();
@@ -879,8 +1033,9 @@ pub async fn upload_file_native(
                         }
                         hasher.update(&read_buf[..filled]);
                         if let Some(enc) = enc_opt.as_mut() {
-                            let frame = enc.encrypt_block(&read_buf[..filled])?;
-                            local_part_buf.extend_from_slice(&frame);
+                            enc.encrypt_block_into(&read_buf[..filled], &mut local_part_buf)?;
+                        } else if local_part_buf.is_empty() && filled == read_buf.len() {
+                            std::mem::swap(&mut local_part_buf, &mut read_buf);
                         } else {
                             local_part_buf.extend_from_slice(&read_buf[..filled]);
                         }
@@ -919,11 +1074,6 @@ pub async fn upload_file_native(
                 }
             }
 
-            let permit = sem
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| "Upload semaphore closed.".to_string())?;
             let app_clone = app.clone();
             let tid_clone = req.transfer_id.clone();
             let rt_clone = Arc::clone(&runtime);
@@ -931,7 +1081,6 @@ pub async fn upload_file_native(
             let cancel_clone = cancel_rx.clone();
             let part_len = part_bytes.len();
             in_flight.spawn(async move {
-                let _p = permit;
                 let throttled = upload_part_with_retry(
                     &app_clone,
                     &tid_clone,
@@ -1075,7 +1224,18 @@ pub async fn upload_file_native(
                                 label: "messages.SendMedia timeout".to_string(),
                             },
                         );
-                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        let mut rx_sleep = cancel_rx.clone();
+                        tokio::select! {
+                            biased;
+                            _ = async {
+                                while !*rx_sleep.borrow() {
+                                    if rx_sleep.changed().await.is_err() {
+                                        std::future::pending::<()>().await;
+                                    }
+                                }
+                            } => return Err("Upload cancelled.".to_string()),
+                            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                        }
                         continue;
                     }
                     return Err("messages.SendMedia timed out.".to_string());
@@ -1127,7 +1287,18 @@ pub async fn upload_file_native(
                                 label: msg,
                             },
                         );
-                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        let mut rx_sleep = cancel_rx.clone();
+                        tokio::select! {
+                            biased;
+                            _ = async {
+                                while !*rx_sleep.borrow() {
+                                    if rx_sleep.changed().await.is_err() {
+                                        std::future::pending::<()>().await;
+                                    }
+                                }
+                            } => return Err("Upload cancelled.".to_string()),
+                            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                        }
                         continue;
                     }
                     return Err(format!("messages.SendMedia failed: {e}"));

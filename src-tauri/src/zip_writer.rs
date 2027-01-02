@@ -323,7 +323,6 @@ impl ZipSession {
         }
 
         let cd_offset = self.offset;
-        let mut cd_buf = Vec::new();
         for entry in &self.entries {
             let need_size64 = entry.zip64_entry || entry.size > ZIP32_MAX_U32;
             let need_off64 = entry.local_header_offset > ZIP32_MAX_U32;
@@ -332,19 +331,27 @@ impl ZipSession {
                 self.uses_zip64 = true;
             }
 
-            let mut extra = Vec::new();
+            let mut extra_buf = [0u8; 32];
+            let mut extra_len: usize = 0;
             if need_z64_extra {
-                let mut z64_fields = Vec::with_capacity(24);
+                let mut data_len: usize = 0;
+                let base = 4;
                 if need_size64 {
-                    z64_fields.extend_from_slice(&entry.size.to_le_bytes());
-                    z64_fields.extend_from_slice(&entry.size.to_le_bytes());
+                    extra_buf[base + data_len..base + data_len + 8]
+                        .copy_from_slice(&entry.size.to_le_bytes());
+                    data_len += 8;
+                    extra_buf[base + data_len..base + data_len + 8]
+                        .copy_from_slice(&entry.size.to_le_bytes());
+                    data_len += 8;
                 }
                 if need_off64 {
-                    z64_fields.extend_from_slice(&entry.local_header_offset.to_le_bytes());
+                    extra_buf[base + data_len..base + data_len + 8]
+                        .copy_from_slice(&entry.local_header_offset.to_le_bytes());
+                    data_len += 8;
                 }
-                extra.extend_from_slice(&0x0001u16.to_le_bytes());
-                extra.extend_from_slice(&(z64_fields.len() as u16).to_le_bytes());
-                extra.extend_from_slice(&z64_fields);
+                extra_buf[0..2].copy_from_slice(&0x0001u16.to_le_bytes());
+                extra_buf[2..4].copy_from_slice(&(data_len as u16).to_le_bytes());
+                extra_len = base + data_len;
             }
 
             let version_needed: u16 = if need_z64_extra { 45 } else { 20 };
@@ -359,34 +366,34 @@ impl ZipSession {
                 entry.local_header_offset as u32
             };
 
-            cd_buf.clear();
-            cd_buf.reserve(46 + entry.name.len() + extra.len());
-            cd_buf.extend_from_slice(&SIG_CDH.to_le_bytes());
-            cd_buf.extend_from_slice(&45u16.to_le_bytes()); // version made by
-            cd_buf.extend_from_slice(&version_needed.to_le_bytes());
-            cd_buf.extend_from_slice(&ZIP_FLAGS_UTF8_AND_DESCRIPTOR.to_le_bytes());
-            cd_buf.extend_from_slice(&0u16.to_le_bytes()); // STORE
-            cd_buf.extend_from_slice(&entry.dos_time.to_le_bytes());
-            cd_buf.extend_from_slice(&entry.dos_date.to_le_bytes());
-            cd_buf.extend_from_slice(&entry.crc32.to_le_bytes());
-            cd_buf.extend_from_slice(&size32.to_le_bytes());
-            cd_buf.extend_from_slice(&size32.to_le_bytes());
-            cd_buf.extend_from_slice(&(entry.name.len() as u16).to_le_bytes());
-            cd_buf.extend_from_slice(&(extra.len() as u16).to_le_bytes());
-            cd_buf.extend_from_slice(&0u16.to_le_bytes()); // comment len
-            cd_buf.extend_from_slice(&0u16.to_le_bytes()); // disk number
-            cd_buf.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-            cd_buf.extend_from_slice(&0u32.to_le_bytes()); // external attrs
-            cd_buf.extend_from_slice(&off32.to_le_bytes());
-            cd_buf.extend_from_slice(&entry.name);
-            cd_buf.extend_from_slice(&extra);
+            let mut cdh = [0u8; 46];
+            cdh[0..4].copy_from_slice(&SIG_CDH.to_le_bytes());
+            cdh[4..6].copy_from_slice(&45u16.to_le_bytes()); // version made by
+            cdh[6..8].copy_from_slice(&version_needed.to_le_bytes());
+            cdh[8..10].copy_from_slice(&ZIP_FLAGS_UTF8_AND_DESCRIPTOR.to_le_bytes());
+            cdh[10..12].copy_from_slice(&0u16.to_le_bytes()); // STORE
+            cdh[12..14].copy_from_slice(&entry.dos_time.to_le_bytes());
+            cdh[14..16].copy_from_slice(&entry.dos_date.to_le_bytes());
+            cdh[16..20].copy_from_slice(&entry.crc32.to_le_bytes());
+            cdh[20..24].copy_from_slice(&size32.to_le_bytes());
+            cdh[24..28].copy_from_slice(&size32.to_le_bytes());
+            cdh[28..30].copy_from_slice(&(entry.name.len() as u16).to_le_bytes());
+            cdh[30..32].copy_from_slice(&(extra_len as u16).to_le_bytes());
+            // bytes 32..42 remain zero (comment len, disk number, internal/external attrs)
+            cdh[42..46].copy_from_slice(&off32.to_le_bytes());
 
-            self.writer
+            let writer = self
+                .writer
                 .as_mut()
-                .ok_or_else(|| "ZIP session already closed".to_string())?
-                .write_all(&cd_buf)
+                .ok_or_else(|| "ZIP session already closed".to_string())?;
+            writer
+                .write_all(&cdh)
+                .and_then(|()| writer.write_all(&entry.name))
+                .and_then(|()| writer.write_all(&extra_buf[..extra_len]))
                 .map_err(|e| format!("ZIP central dir write failed: {e}"))?;
-            self.offset = self.offset.saturating_add(cd_buf.len() as u64);
+            self.offset = self
+                .offset
+                .saturating_add((46 + entry.name.len() + extra_len) as u64);
         }
 
         let cd_size = self.offset.saturating_sub(cd_offset);
@@ -553,12 +560,21 @@ pub async fn zip_writer_begin_entry(
     let mut session = guard
         .take()
         .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
-    let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
+    let (session, inner_res) = match tauri::async_runtime::spawn_blocking(move || {
         let r = session.begin_entry(&name, mtime_unix, expected_size);
         (session, r)
     })
     .await
-    .map_err(|e| format!("zip_writer_begin_entry join failed: {e}"))?;
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            drop(guard);
+            if let Ok(mut map) = sessions().lock() {
+                map.remove(&id);
+            }
+            return Err(format!("zip_writer_begin_entry join failed: {e}"));
+        }
+    };
     if inner_res.is_ok() {
         *guard = Some(session);
     } else {
@@ -566,7 +582,7 @@ pub async fn zip_writer_begin_entry(
         if let Ok(mut map) = sessions().lock() {
             map.remove(&id);
         }
-        session.abort();
+        let _ = tauri::async_runtime::spawn_blocking(move || session.abort()).await;
     }
     inner_res
 }
@@ -611,12 +627,21 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
     let mut session = guard
         .take()
         .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
-    let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
+    let (session, inner_res) = match tauri::async_runtime::spawn_blocking(move || {
         let r = session.write_chunk(&bytes);
         (session, r)
     })
     .await
-    .map_err(|e| format!("zip_writer_write_chunk join failed: {e}"))?;
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            drop(guard);
+            if let Ok(mut map) = sessions().lock() {
+                map.remove(&id);
+            }
+            return Err(format!("zip_writer_write_chunk join failed: {e}"));
+        }
+    };
     if inner_res.is_ok() {
         *guard = Some(session);
     } else {
@@ -624,7 +649,7 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
         if let Ok(mut map) = sessions().lock() {
             map.remove(&id);
         }
-        session.abort();
+        let _ = tauri::async_runtime::spawn_blocking(move || session.abort()).await;
     }
     inner_res
 }
@@ -636,12 +661,21 @@ pub async fn zip_writer_end_entry(id: String) -> Result<(), String> {
     let mut session = guard
         .take()
         .ok_or_else(|| format!("ZIP session {id} already aborted or finished"))?;
-    let (session, inner_res) = tauri::async_runtime::spawn_blocking(move || {
+    let (session, inner_res) = match tauri::async_runtime::spawn_blocking(move || {
         let r = session.end_entry();
         (session, r)
     })
     .await
-    .map_err(|e| format!("zip_writer_end_entry join failed: {e}"))?;
+    {
+        Ok(pair) => pair,
+        Err(e) => {
+            drop(guard);
+            if let Ok(mut map) = sessions().lock() {
+                map.remove(&id);
+            }
+            return Err(format!("zip_writer_end_entry join failed: {e}"));
+        }
+    };
     if inner_res.is_ok() {
         *guard = Some(session);
     } else {
@@ -649,7 +683,7 @@ pub async fn zip_writer_end_entry(id: String) -> Result<(), String> {
         if let Ok(mut map) = sessions().lock() {
             map.remove(&id);
         }
-        session.abort();
+        let _ = tauri::async_runtime::spawn_blocking(move || session.abort()).await;
     }
     inner_res
 }

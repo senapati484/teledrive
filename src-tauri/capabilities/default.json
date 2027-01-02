@@ -8,13 +8,11 @@
     "core:default",
     "opener:default",
     "opener:allow-open-path",
-    "opener:allow-open-url",
     "dialog:default",
     "fs:default",
     "fs:allow-applocaldata-write-recursive",
     "fs:allow-applocaldata-read-recursive",
     "stronghold:default",
-    "shell:allow-open",
     "notification:default"
   ]
 }

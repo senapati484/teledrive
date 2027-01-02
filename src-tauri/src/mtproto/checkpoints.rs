@@ -1,7 +1,9 @@
 //! Atomic upload checkpoint persistence matching `src/lib/upload/uploadCheckpoints.ts`
 //! (`teledrive_upload_checkpoints_v1` JSON schema, 24h TTL, max 100 entries, `0600` perms).
 
-use std::collections::{BTreeSet, HashMap};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -60,6 +62,7 @@ pub fn build_checkpoint_key(
 }
 
 /// Returns the strictly contiguous prefix count `[0..n)` present in `acked_parts`.
+#[cfg(test)]
 pub fn contiguous_prefix_from_acked(acked_parts: &BTreeSet<i32>) -> i32 {
     let mut expected = 0i32;
     for &part in acked_parts {

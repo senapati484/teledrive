@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
@@ -1368,6 +1368,7 @@ pub fn save_proxy_settings(app: AppHandle, settings: ProxySettings) -> Result<Pr
     }
     let path = settings_path(&app)?;
     save_to_path(&path, &cleaned)?;
+    invalidate_route_cache();
     Ok(cleaned)
 }
 
@@ -1394,9 +1395,8 @@ pub async fn test_proxy_connection(settings: ProxySettings) -> TestProxyResult {
         probe_telegram_mtproto(&mut reader, &mut writer, mtproxy_secret),
     )
     .await;
-    let _ = timeout(Duration::from_secs(2), writer.shutdown()).await;
-
     let latency_ms = started.elapsed().as_millis() as u64;
+    let _ = timeout(Duration::from_millis(500), writer.shutdown()).await;
     match probe_res {
         Ok(Ok(())) => TestProxyResult {
             ok: true,
@@ -1707,13 +1707,38 @@ async fn probe_route_fast(settings: &ProxySettings) -> bool {
         probe_telegram_mtproto(&mut reader, &mut writer, mtproxy_secret),
     )
     .await;
-    let _ = timeout(Duration::from_secs(2), writer.shutdown()).await;
-    matches!(res, Ok(Ok(())))
+    let ok = matches!(res, Ok(Ok(())));
+    if ok {
+        let _ = timeout(Duration::from_millis(500), writer.shutdown()).await;
+    }
+    ok
 }
 
-/// Silently discovers the first working native Telegram transport (saved proxy -> direct TCP -> OS SOCKS5/HTTP).
+type RouteCacheSlot = Mutex<Option<(std::time::Instant, ProxySettings)>>;
+const ROUTE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn route_cache() -> &'static RouteCacheSlot {
+    static CACHE: OnceLock<RouteCacheSlot> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn invalidate_route_cache() {
+    if let Ok(mut guard) = route_cache().lock() {
+        *guard = None;
+    }
+}
+
+/// Silently discovers the first working native Telegram transport (saved proxy -> direct TCP -> OS SOCKS5/HTTP)
+/// using a staggered parallel race and a 60s TTL cache.
 #[tauri::command]
 pub async fn discover_telegram_route(app: AppHandle) -> Option<ProxySettings> {
+    if let Ok(guard) = route_cache().lock() {
+        if let Some((at, ref cfg)) = *guard {
+            if at.elapsed() < ROUTE_CACHE_TTL {
+                return Some(cfg.clone());
+            }
+        }
+    }
     let saved = settings_path(&app)
         .map(|p| load_from_path(&p))
         .unwrap_or_default();
@@ -1723,11 +1748,49 @@ pub async fn discover_telegram_route(app: AppHandle) -> Option<ProxySettings> {
     })
     .await
     .ok()?;
+    if candidates.is_empty() {
+        return None;
+    }
 
-    for candidate in candidates {
-        if probe_route_fast(&candidate).await {
-            return Some(candidate);
+    let mut iter = candidates.into_iter().enumerate();
+    let mut set = tokio::task::JoinSet::new();
+    // Give the highest-priority candidate (saved proxy / direct) a brief head start
+    // without requiring tokio/macros (`tokio::select!`).
+    if let Some((idx, first)) = iter.next() {
+        set.spawn(async move { (idx, probe_route_fast(&first).await.then_some(first)) });
+        if let Ok(Some(Ok((_, Some(winner))))) =
+            timeout(Duration::from_millis(200), set.join_next()).await
+        {
+            if let Ok(mut guard) = route_cache().lock() {
+                *guard = Some((std::time::Instant::now(), winner.clone()));
+            }
+            return Some(winner);
         }
+    }
+    for (idx, candidate) in iter {
+        set.spawn(async move { (idx, probe_route_fast(&candidate).await.then_some(candidate)) });
+    }
+    let mut best: Option<(usize, ProxySettings)> = None;
+    while let Some(joined) = set.join_next().await {
+        if let Ok((idx, Some(winner))) = joined {
+            if idx == 0 {
+                set.abort_all();
+                if let Ok(mut guard) = route_cache().lock() {
+                    *guard = Some((std::time::Instant::now(), winner.clone()));
+                }
+                return Some(winner);
+            }
+            // Return the first responsive fallback immediately.
+            best = Some((idx, winner));
+            set.abort_all();
+            break;
+        }
+    }
+    if let Some((_, winner)) = best {
+        if let Ok(mut guard) = route_cache().lock() {
+            *guard = Some((std::time::Instant::now(), winner.clone()));
+        }
+        return Some(winner);
     }
     None
 }
@@ -1833,12 +1896,12 @@ pub async fn proxy_socket_write(
         .ok_or_else(|| "Missing or invalid x-socket-id header.".to_string())?;
 
     const MAX_PROXY_WRITE_BYTES: usize = 8 * 1024 * 1024;
-    let bytes: Vec<u8> = match request.body() {
+    let bytes: &[u8] = match request.body() {
         InvokeBody::Raw(raw) => {
             if raw.len() > MAX_PROXY_WRITE_BYTES {
                 return Err(format!("Proxy write payload too large ({} bytes).", raw.len()));
             }
-            raw.clone()
+            raw.as_slice()
         }
         InvokeBody::Json(_) => return Err("Expected raw binary payload for proxy_socket_write.".to_string()),
     };
@@ -1862,7 +1925,7 @@ pub async fn proxy_socket_write(
     let Some(writer) = guard.as_mut() else {
         return Err(format!("Proxy socket {socket_id} has been closed."));
     };
-    tokio::time::timeout(Duration::from_secs(30), writer.write_all_and_flush(&bytes))
+    tokio::time::timeout(Duration::from_secs(30), writer.write_all_and_flush(bytes))
         .await
         .map_err(|_| format!("Proxy socket {socket_id} write timeout."))?
 }

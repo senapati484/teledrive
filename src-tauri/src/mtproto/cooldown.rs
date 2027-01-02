@@ -166,31 +166,39 @@ impl CooldownGate {
         max_wait: Option<Duration>,
         cancel_rx: Option<&watch::Receiver<bool>>,
     ) -> Result<(), String> {
-        let rem = self.remaining();
-        if rem.is_zero() {
-            return Ok(());
-        }
-        if let Some(cap) = max_wait {
-            if rem > cap {
-                let secs = rem.as_secs().max(1);
-                return Err(format!(
-                    "FLOOD_WAIT_ABORT: Telegram requested a {secs}s cooldown (exceeds {}s cap)",
-                    cap.as_secs()
-                ));
+        loop {
+            let rem = self.remaining();
+            if rem.is_zero() {
+                return Ok(());
             }
-        }
-        let Some(rx) = cancel_rx else {
-            tokio::time::sleep(rem).await;
-            return Ok(());
-        };
-        let mut rx_clone = rx.clone();
-        if *rx_clone.borrow() {
-            return Err("Transfer cancelled during cooldown.".to_string());
-        }
-        tokio::select! {
-            biased;
-            _ = rx_clone.changed() => Err("Transfer cancelled during cooldown.".to_string()),
-            _ = tokio::time::sleep(rem) => Ok(()),
+            if let Some(cap) = max_wait {
+                if rem > cap {
+                    let secs = rem.as_secs().max(1);
+                    return Err(format!(
+                        "FLOOD_WAIT_ABORT: Telegram requested a {secs}s cooldown (exceeds {}s cap)",
+                        cap.as_secs()
+                    ));
+                }
+            }
+            let Some(rx) = cancel_rx else {
+                tokio::time::sleep(rem).await;
+                continue;
+            };
+            let mut rx_clone = rx.clone();
+            if *rx_clone.borrow() {
+                return Err("Transfer cancelled during cooldown.".to_string());
+            }
+            tokio::select! {
+                biased;
+                _ = async {
+                    while !*rx_clone.borrow() {
+                        if rx_clone.changed().await.is_err() {
+                            std::future::pending::<()>().await;
+                        }
+                    }
+                } => return Err("Transfer cancelled during cooldown.".to_string()),
+                _ = tokio::time::sleep(rem) => {}
+            }
         }
     }
 }

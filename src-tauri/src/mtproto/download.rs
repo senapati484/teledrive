@@ -184,20 +184,32 @@ impl NativeStreamSource {
         })
     }
 
+    /// Re-fetches Telegram message locations (refreshes expired `file_reference`
+    /// tokens during long paused video playback) with double-checked write lock
+    /// to prevent thundering-herd duplicate RPCs on concurrent Range probes.
     pub async fn segments(&self) -> Result<Vec<ResolvedSegment>, String> {
-        if let Some(cached) = self.resolved.read().await.clone() {
-            return Ok(cached);
+        if let Some(cached) = self.resolved.read().await.as_ref() {
+            return Ok(cached.clone());
         }
-        self.refresh_segments().await
+        let mut guard = self.resolved.write().await;
+        if let Some(cached) = guard.as_ref() {
+            return Ok(cached.clone());
+        }
+        let fresh =
+            resolve_segment_locations(&self.runtime, &self.spec.channel, &self.spec.message_ids)
+                .await?;
+        *guard = Some(fresh.clone());
+        Ok(fresh)
     }
 
     /// Re-fetches Telegram message locations (refreshes expired `file_reference`
     /// tokens during long paused video playback).
     pub async fn refresh_segments(&self) -> Result<Vec<ResolvedSegment>, String> {
+        let mut guard = self.resolved.write().await;
         let fresh =
             resolve_segment_locations(&self.runtime, &self.spec.channel, &self.spec.message_ids)
                 .await?;
-        *self.resolved.write().await = Some(fresh.clone());
+        *guard = Some(fresh.clone());
         Ok(fresh)
     }
 }
@@ -722,6 +734,10 @@ where
         let take = sl.take.min(bytes_len - sl.skip);
         let chunk = if sl.skip == 0 && take == bytes_len {
             bytes
+        } else if sl.skip == 0 {
+            let mut b = bytes;
+            b.truncate(take);
+            b
         } else {
             bytes[sl.skip..sl.skip + take].to_vec()
         };
@@ -832,6 +848,55 @@ where
         .await;
     };
 
+    // Fast path for full-file encrypted downloads (`range_start == 0` through EOF):
+    // stream straight from wire offset 0 to skip the extra 16 KiB header RTT regardless of block_size.
+    if range_start == 0 && clamped_end.saturating_add(1) == plain_total_size {
+        let mut decryptor = Tde1StreamDecryptor::new(key)?;
+        let mut bytes_remaining = plain_total_size;
+        let wire_end_max = segments.iter().map(|s| s.wire_size).sum::<u64>().saturating_sub(1);
+        let mut plain_scratch: Vec<u8> = Vec::new();
+        fetch_multi_segment_wire_range(
+            runtime,
+            segments,
+            0,
+            wire_end_max,
+            cancel_rx,
+            |wire_chunk| {
+                plain_scratch.clear();
+                let next_plain = decryptor
+                    .push_chunk_into(&wire_chunk, &mut plain_scratch)
+                    .map(|()| {
+                        if plain_scratch.is_empty() || bytes_remaining == 0 {
+                            return None;
+                        }
+                        let take = bytes_remaining.min(plain_scratch.len() as u64) as usize;
+                        bytes_remaining -= take as u64;
+                        let mut out = std::mem::take(&mut plain_scratch);
+                        out.truncate(take);
+                        Some(out)
+                    });
+                let fut = match next_plain {
+                    Ok(Some(bytes)) => Ok(Some(sink(bytes))),
+                    Ok(None) => Ok(None),
+                    Err(e) => Err(e),
+                };
+                async move {
+                    match fut {
+                        Ok(Some(f)) => f.await,
+                        Ok(None) => Ok(()),
+                        Err(e) => Err(e),
+                    }
+                }
+            },
+        )
+        .await?;
+        decryptor.finish()?;
+        if bytes_remaining != 0 {
+            return Err("Encrypted range ended prematurely before requested byte count.".to_string());
+        }
+        return Ok(());
+    }
+
     // 1. Read 32-byte TDE1 header from wire offset 0.
     let mut header = Vec::with_capacity(tde1::E2EE_HEADER_BYTES);
     fetch_multi_segment_wire_range(
@@ -854,6 +919,7 @@ where
 
     let mut skip_remaining = plan.first_block_skip_bytes;
     let mut bytes_remaining = plan.plain_length_needed;
+    let mut plain_scratch: Vec<u8> = Vec::new();
 
     fetch_multi_segment_wire_range(
         runtime,
@@ -862,25 +928,30 @@ where
         plan.wire_end_offset,
         cancel_rx,
         |wire_chunk| {
-            let next_plain = decryptor.push_chunk(&wire_chunk).map(|plain_chunk| {
-                if plain_chunk.is_empty() || bytes_remaining == 0 {
-                    return None;
-                }
-                if skip_remaining >= plain_chunk.len() {
-                    skip_remaining -= plain_chunk.len();
-                    return None;
-                }
-                let start_off = skip_remaining;
-                skip_remaining = 0;
-                let avail = plain_chunk.len() - start_off;
-                let take = bytes_remaining.min(avail as u64) as usize;
-                bytes_remaining -= take as u64;
-                if start_off == 0 && take == plain_chunk.len() {
-                    Some(plain_chunk)
-                } else {
-                    Some(plain_chunk[start_off..start_off + take].to_vec())
-                }
-            });
+            plain_scratch.clear();
+            let next_plain = decryptor
+                .push_chunk_into(&wire_chunk, &mut plain_scratch)
+                .map(|()| {
+                    if plain_scratch.is_empty() || bytes_remaining == 0 {
+                        return None;
+                    }
+                    if skip_remaining >= plain_scratch.len() {
+                        skip_remaining -= plain_scratch.len();
+                        return None;
+                    }
+                    let start_off = skip_remaining;
+                    skip_remaining = 0;
+                    let avail = plain_scratch.len() - start_off;
+                    let take = bytes_remaining.min(avail as u64) as usize;
+                    bytes_remaining -= take as u64;
+                    if start_off == 0 {
+                        let mut out = std::mem::take(&mut plain_scratch);
+                        out.truncate(take);
+                        Some(out)
+                    } else {
+                        Some(plain_scratch[start_off..start_off + take].to_vec())
+                    }
+                });
             let fut = match next_plain {
                 Ok(Some(bytes)) => Ok(Some(sink(bytes))),
                 Ok(None) => Ok(None),
@@ -1167,6 +1238,11 @@ pub async fn fetch_thumbnail_batch(
     const MAX_THUMB_BATCH: usize = 64;
     let bounded_ids: Vec<i32> = message_ids.into_iter().take(MAX_THUMB_BATCH).collect();
     let resolved = resolve_segment_locations(&runtime, &channel, &bounded_ids).await?;
+    let rem = runtime.cooldown.remaining();
+    if !rem.is_zero() {
+        let secs = rem.as_secs().max(1);
+        return Err(format!("FLOOD_WAIT_{secs} (thumbnail batch blocked by active cooldown)"));
+    }
     let sem = Arc::new(Semaphore::new(THUMB_CONCURRENCY));
     let mut handles = Vec::with_capacity(resolved.len());
     for seg in resolved {
@@ -1175,10 +1251,10 @@ pub async fn fetch_thumbnail_batch(
         handles.push(tokio::spawn(async move {
             let _permit = sem_clone.acquire_owned().await.ok();
             let Some(thumb_loc) = seg.thumb_location else {
-                return ThumbnailBatchItem {
+                return Ok::<_, String>(ThumbnailBatchItem {
                     message_id: seg.message_id,
                     bytes: None,
-                };
+                });
             };
             let mut buf = Vec::new();
             let res = fetch_location_range_opts(
@@ -1190,18 +1266,29 @@ pub async fn fetch_thumbnail_batch(
                 None,
                 true,
                 |chunk| {
-                    buf.extend_from_slice(&chunk);
+                    if buf.is_empty() {
+                        buf = chunk;
+                    } else {
+                        buf.extend_from_slice(&chunk);
+                    }
                     async { Ok(()) }
                 },
             )
             .await;
-            ThumbnailBatchItem {
-                message_id: seg.message_id,
-                bytes: if res.is_ok() && !buf.is_empty() {
-                    Some(buf)
-                } else {
-                    None
-                },
+            match res {
+                Ok(()) => Ok(ThumbnailBatchItem {
+                    message_id: seg.message_id,
+                    bytes: (!buf.is_empty()).then_some(buf),
+                }),
+                Err(err)
+                    if err.contains("FLOOD_WAIT") || err.contains("AUTH_KEY_UNREGISTERED") =>
+                {
+                    Err(err)
+                }
+                Err(_) => Ok(ThumbnailBatchItem {
+                    message_id: seg.message_id,
+                    bytes: None,
+                }),
             }
         }));
     }
@@ -1209,7 +1296,7 @@ pub async fn fetch_thumbnail_batch(
     for h in handles {
         items.push(
             h.await
-                .map_err(|e| format!("Thumbnail task join error: {e}"))?,
+                .map_err(|e| format!("Thumbnail task join error: {e}"))??,
         );
     }
     Ok(items)
@@ -1231,6 +1318,25 @@ pub async fn zip_download_entries_tracked(
     let grand_total: u64 = entries.iter().map(|e| e.file.plain_size).sum();
     let mut last_emit = Instant::now();
 
+    // Batch-resolve segment locations per channel (up to 100 msg IDs/RPC instead of 1 RPC/entry).
+    let mut prefetched_locs: HashMap<(i64, i32), ResolvedSegment> = HashMap::new();
+    let mut by_channel: HashMap<i64, (ChannelRef, Vec<i32>)> = HashMap::new();
+    for entry in entries {
+        let bucket = by_channel
+            .entry(entry.file.channel.channel_id)
+            .or_insert_with(|| (entry.file.channel.clone(), Vec::new()));
+        bucket.1.extend_from_slice(&entry.file.message_ids);
+    }
+    for (channel_id, (ch_ref, mut ids)) in by_channel {
+        ids.sort_unstable();
+        ids.dedup();
+        if let Ok(resolved) = resolve_segment_locations(runtime, &ch_ref, &ids).await {
+            for seg in resolved {
+                prefetched_locs.insert((channel_id, seg.message_id), seg);
+            }
+        }
+    }
+
     for entry in entries {
         if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
             if let Some(z) = zip_opt.take() {
@@ -1247,20 +1353,29 @@ pub async fn zip_download_entries_tracked(
                 return Err(e);
             }
         };
-        let mut segments = match resolve_segment_locations(
-            runtime,
-            &entry.file.channel,
-            &entry.file.message_ids,
-        )
-        .await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                if let Some(z) = zip_opt.take() {
-                    z.abort();
+        let batched: Option<Vec<ResolvedSegment>> = entry
+            .file
+            .message_ids
+            .iter()
+            .map(|&id| prefetched_locs.get(&(entry.file.channel.channel_id, id)).cloned())
+            .collect();
+        let mut segments = match batched {
+            Some(s) if !s.is_empty() => s,
+            _ => match resolve_segment_locations(
+                runtime,
+                &entry.file.channel,
+                &entry.file.message_ids,
+            )
+            .await
+            {
+                Ok(s) => s,
+                Err(e) => {
+                    if let Some(z) = zip_opt.take() {
+                        z.abort();
+                    }
+                    return Err(e);
                 }
-                return Err(e);
-            }
+            },
         };
         let effective_plain_size = if entry.file.plain_size > 0 {
             entry.file.plain_size
