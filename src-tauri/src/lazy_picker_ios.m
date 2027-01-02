@@ -171,6 +171,18 @@ typedef void (*TeleDriveIosPrepareCallback)(
 
 @end
 
+static BOOL teledrive_is_valid_handle_id(NSString *handleId) {
+    if (!handleId || handleId.length == 0 || handleId.length > 128) return NO;
+    static NSCharacterSet *disallowed = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+            @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"];
+        disallowed = [allowed invertedSet];
+    });
+    return [handleId rangeOfCharacterFromSet:disallowed].location == NSNotFound;
+}
+
 void teledrive_ios_pick_photos(TeleDriveIosPickCallback callback, void *ctx) {
     dispatch_async(dispatch_get_main_queue(), ^{
         TeleDriveLazyPickerManager *mgr = [TeleDriveLazyPickerManager shared];
@@ -182,7 +194,7 @@ void teledrive_ios_pick_photos(TeleDriveIosPickCallback callback, void *ctx) {
         }
 
         UIViewController *topVC = [mgr topViewController];
-        if (!topVC) {
+        if (!topVC || topVC.isBeingDismissed || topVC.presentedViewController != nil) {
             if (callback) callback("[]", ctx);
             return;
         }
@@ -214,6 +226,10 @@ void teledrive_ios_prepare_photo(
     }
 
     NSString *handleId = [NSString stringWithUTF8String:id_utf8];
+    if (!teledrive_is_valid_handle_id(handleId)) {
+        callback(NULL, 0, NULL, NULL, "Invalid handle id", ctx);
+        return;
+    }
     TeleDriveLazyPickerManager *mgr = [TeleDriveLazyPickerManager shared];
     NSItemProvider *provider = nil;
     @synchronized(mgr.providers) {
@@ -272,8 +288,9 @@ void teledrive_ios_prepare_photo(
         }
 
         NSString *rawName = [url.lastPathComponent stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
-        if (rawName.length == 0) {
+        if (rawName.length == 0 || [rawName isEqualToString:@"."] || [rawName isEqualToString:@".."]) {
             NSString *suggested = [provider.suggestedName stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+            if ([suggested isEqualToString:@"."] || [suggested isEqualToString:@".."]) suggested = @"";
             rawName = suggested.length > 0
                 ? (suggested.pathExtension.length > 0 ? suggested : [NSString stringWithFormat:@"%@.%@", suggested, ext])
                 : [NSString stringWithFormat:@"media.%@", ext];
@@ -291,6 +308,17 @@ void teledrive_ios_prepare_photo(
             return;
         }
 
+        // Re-check after copy to prevent orphan files if released concurrently.
+        BOOL activeAfterCopy = NO;
+        @synchronized(mgr.providers) {
+            activeAfterCopy = (mgr.providers[handleId] != nil);
+        }
+        if (!activeAfterCopy) {
+            [localFm removeItemAtPath:dir error:nil];
+            callback(NULL, 0, NULL, NULL, "Photo handle was released", ctx);
+            return;
+        }
+
         NSDictionary *attrs = [localFm attributesOfItemAtPath:destPath error:nil];
         long long fileSize = attrs ? [attrs fileSize] : 0;
         callback(destPath.UTF8String, fileSize, rawName.UTF8String, mime.UTF8String, NULL, ctx);
@@ -300,10 +328,17 @@ void teledrive_ios_prepare_photo(
 void teledrive_ios_release_photo(const char *id_utf8) {
     if (!id_utf8) return;
     NSString *handleId = [NSString stringWithUTF8String:id_utf8];
+    if (!teledrive_is_valid_handle_id(handleId)) return;
     TeleDriveLazyPickerManager *mgr = [TeleDriveLazyPickerManager shared];
+    BOOL removed = NO;
     @synchronized(mgr.providers) {
-        [mgr.providers removeObjectForKey:handleId];
+        if (mgr.providers[handleId] != nil) {
+            [mgr.providers removeObjectForKey:handleId];
+            removed = YES;
+        }
     }
-    NSString *dir = [mgr tempDirForId:handleId];
-    [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
+    if (removed) {
+        NSString *dir = [mgr tempDirForId:handleId];
+        [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
+    }
 }

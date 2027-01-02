@@ -560,6 +560,10 @@ export async function downloadFileFromTelegram(
           status: "downloading",
           channelId,
           messageId,
+          segments: options?.segments,
+          enc: options?.enc,
+          plainSize: options?.plainSize,
+          supportsPause: false,
         });
         onProgress?.(5);
         const isContentUri = targetPath.startsWith("content://");
@@ -1647,6 +1651,13 @@ export async function downloadFileToBuffer(
         void cancelNativeDownload(transferId).catch(() => {});
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      const unlisten = await listenNativeDownloadProgress((p) => {
+        if (p.transferId !== transferId) return;
+        const denom = p.totalBytes > 0 ? p.totalBytes : plainSize;
+        if (denom > 0) {
+          onProgress?.(Math.min(99, Math.round((p.bytesReceived / denom) * 99)));
+        }
+      });
       try {
         await downloadFileNative(nativeCtx.creds, spec, tmpPath, transferId);
         if (signal?.aborted) {
@@ -1657,6 +1668,7 @@ export async function downloadFileToBuffer(
         return bytes;
       } finally {
         signal?.removeEventListener("abort", onAbort);
+        unlisten();
         await remove(tmpPath).catch(() => {});
       }
     }

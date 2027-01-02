@@ -68,8 +68,10 @@ export function saveSyncFolderConfig(config: SyncFolderConfig): void {
  * prefix collisions like `/TeleDrive2/...`), equal to `root`, or contains `..`.
  */
 export function normalizeRelativeSyncPath(root: string, fullPath: string): string | null {
-  const normRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
-  const normFull = fullPath.replace(/\\/g, "/");
+  const stripVerbatim = (p: string) =>
+    p.replace(/^\/\/\?\/UNC\//i, "//").replace(/^\/\/\?\//, "");
+  const normRoot = stripVerbatim(root.replace(/\\/g, "/")).replace(/\/+$/, "");
+  const normFull = stripVerbatim(fullPath.replace(/\\/g, "/"));
   if (!normRoot || !normFull) return null;
 
   const isWinRoot = /^[a-zA-Z]:/.test(normRoot);

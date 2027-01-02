@@ -983,13 +983,14 @@ pub async fn generate_thumbnail_to_cache(
     // Fast path: Telegram already generated a compact raster thumbnail.
     if let Some(thumb_loc) = seg.thumb_location {
         let mut buf = Vec::new();
-        let res = download::fetch_location_range(
+        let res = download::fetch_location_range_opts(
             &runtime,
             &thumb_loc,
             seg.dc_id,
             0,
             MAX_THUMB_BYTES - 1,
             None,
+            true,
             |chunk| {
                 buf.extend_from_slice(&chunk);
                 async { Ok(()) }

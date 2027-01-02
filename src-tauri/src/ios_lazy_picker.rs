@@ -15,6 +15,17 @@ pub struct IosPreparedLazyPhoto {
     pub mime: String,
 }
 
+/// Validates an iOS lazy picker handle ID so path traversal (`../`, `/`, `\`, NUL)
+/// can never escape `NSTemporaryDirectory()/teledrive_lazy_picker/`.
+#[cfg(any(target_os = "ios", test))]
+pub fn is_valid_lazy_photo_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 #[cfg(target_os = "ios")]
 mod native {
     use super::{IosLazyPhotoRef, IosPreparedLazyPhoto};
@@ -120,6 +131,9 @@ mod native {
     }
 
     pub async fn prepare_photo(id: String) -> Result<IosPreparedLazyPhoto, String> {
+        if !super::is_valid_lazy_photo_id(&id) {
+            return Err("Invalid photo handle id".to_string());
+        }
         let c_id = CString::new(id).map_err(|_| "Invalid photo handle id".to_string())?;
         let (tx, rx) = oneshot::channel::<Result<IosPreparedLazyPhoto, String>>();
         let ctx = Box::into_raw(Box::new(tx)) as *mut c_void;
@@ -131,6 +145,9 @@ mod native {
     }
 
     pub fn release_photo(id: &str) {
+        if !super::is_valid_lazy_photo_id(id) {
+            return;
+        }
         if let Ok(c_id) = CString::new(id) {
             unsafe {
                 teledrive_ios_release_photo(c_id.as_ptr());
@@ -173,5 +190,22 @@ pub fn ios_release_lazy_photo(id: String) {
     #[cfg(not(target_os = "ios"))]
     {
         let _ = id;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_lazy_photo_id;
+
+    #[test]
+    fn validates_lazy_photo_handle_ids() {
+        assert!(is_valid_lazy_photo_id("A1B2C3D4-E5F6-7890-1234-567890ABCDEF"));
+        assert!(is_valid_lazy_photo_id("photo_123-abc"));
+        assert!(!is_valid_lazy_photo_id(""));
+        assert!(!is_valid_lazy_photo_id("../secret"));
+        assert!(!is_valid_lazy_photo_id("foo/bar"));
+        assert!(!is_valid_lazy_photo_id("foo\\bar"));
+        assert!(!is_valid_lazy_photo_id(".."));
+        assert!(!is_valid_lazy_photo_id(&"a".repeat(129)));
     }
 }

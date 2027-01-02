@@ -48,8 +48,8 @@ export function parseFloodWaitSeconds(err: any): number | null {
   const m1 = /A wait of (\d+) seconds? is required/i.exec(msg);
   if (m1) return Math.max(1, parseInt(m1[1], 10));
 
-  // 4. Compact pattern: "FLOOD_WAIT_30" or "FLOOD_WAIT (30)"
-  const m2 = /FLOOD_WAIT[_ ]+(\d+)/i.exec(msg);
+  // 4. Compact pattern: "FLOOD_WAIT_30", "FLOOD_WAIT (30)", or grammers "FLOOD_WAIT caused by ... (value: 30)"
+  const m2 = /FLOOD_WAIT[_ ]+(\d+)/i.exec(msg) || /FLOOD_WAIT[^\n]*\(value:\s*(\d+)\)/i.exec(msg);
   if (m2) return Math.max(1, parseInt(m2[1], 10));
 
   return null;

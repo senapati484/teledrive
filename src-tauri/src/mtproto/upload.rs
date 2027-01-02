@@ -293,7 +293,11 @@ fn to_hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn extract_sent_message_id(updates: &tl::enums::Updates, expected_random_id: i64) -> Option<i32> {
+fn extract_sent_message_id(
+    updates: &tl::enums::Updates,
+    expected_random_id: i64,
+    expected_channel_id: i64,
+) -> Option<i32> {
     let list = match updates {
         tl::enums::Updates::Updates(u) => &u.updates,
         tl::enums::Updates::Combined(c) => &c.updates,
@@ -301,7 +305,14 @@ fn extract_sent_message_id(updates: &tl::enums::Updates, expected_random_id: i64
         tl::enums::Updates::UpdateShort(s) => {
             return match &s.update {
                 tl::enums::Update::NewChannelMessage(m) => match &m.message {
-                    tl::enums::Message::Message(msg) => Some(msg.id),
+                    tl::enums::Message::Message(msg)
+                        if matches!(
+                            msg.peer_id,
+                            tl::enums::Peer::Channel(ref c) if c.channel_id == expected_channel_id
+                        ) =>
+                    {
+                        Some(msg.id)
+                    }
                     _ => None,
                 },
                 tl::enums::Update::MessageId(mid) if mid.random_id == expected_random_id => {
@@ -323,7 +334,12 @@ fn extract_sent_message_id(updates: &tl::enums::Updates, expected_random_id: i64
     for upd in list {
         if let tl::enums::Update::NewChannelMessage(m) = upd {
             if let tl::enums::Message::Message(msg) = &m.message {
-                return Some(msg.id);
+                if matches!(
+                    msg.peer_id,
+                    tl::enums::Peer::Channel(ref c) if c.channel_id == expected_channel_id
+                ) {
+                    return Some(msg.id);
+                }
             }
         }
     }
@@ -659,6 +675,12 @@ pub async fn upload_file_native(
                         .and_then(decode_salt_b64)
                 }) {
                 Some(s) => s,
+                None if seg.index > 0 || !include_e2ee_header => {
+                    return Err(
+                        "Missing E2EE file salt for continuation segment; restart upload to avoid corrupting encryption."
+                            .to_string(),
+                    );
+                }
                 None => random_salt()?,
             };
             file_salt_b64 = Some(encode_base64_small(&salt));
@@ -979,8 +1001,37 @@ pub async fn upload_file_native(
                             ));
                         }
                         if commit_attempt + 1 < MAX_PART_RETRIES {
+                            let _ = app.emit(
+                                "mtproto-upload-retry",
+                                NativeUploadRetry {
+                                    transfer_id: req.transfer_id.clone(),
+                                    attempt: commit_attempt + 1,
+                                    max_attempts: MAX_PART_RETRIES,
+                                    wait_ms: clamped * 1000,
+                                    flood_seconds: Some(clamped),
+                                    label: format!("FLOOD_WAIT_{clamped}"),
+                                },
+                            );
                             continue;
                         }
+                    } else if !is_hard_error(&msg)
+                        && is_transport_retry_error(&msg)
+                        && commit_attempt + 1 < MAX_PART_RETRIES
+                    {
+                        let wait_ms = (500u64 << commit_attempt.min(5)).min(8_000);
+                        let _ = app.emit(
+                            "mtproto-upload-retry",
+                            NativeUploadRetry {
+                                transfer_id: req.transfer_id.clone(),
+                                attempt: commit_attempt + 1,
+                                max_attempts: MAX_PART_RETRIES,
+                                wait_ms,
+                                flood_seconds: None,
+                                label: msg,
+                            },
+                        );
+                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        continue;
                     }
                     return Err(format!("messages.SendMedia failed: {e}"));
                 }
@@ -989,7 +1040,7 @@ pub async fn upload_file_native(
         let updates = updates_opt
             .ok_or_else(|| "messages.SendMedia failed after retries.".to_string())?;
 
-        let msg_id = extract_sent_message_id(&updates, random_id)
+        let msg_id = extract_sent_message_id(&updates, random_id, req.channel.channel_id)
             .ok_or_else(|| "messages.SendMedia response did not include a message id.".to_string())?;
 
         completed_segments.push(TeleFileSegmentRecord {
@@ -1111,7 +1162,7 @@ mod tests {
                 ttl_period: None,
             },
         );
-        assert_eq!(extract_sent_message_id(&short, 123), Some(777));
+        assert_eq!(extract_sent_message_id(&short, 123, 999), Some(777));
 
         let combined = tl::enums::Updates::Updates(tl::types::Updates {
             updates: vec![tl::enums::Update::MessageId(tl::types::UpdateMessageId {
@@ -1123,6 +1174,74 @@ mod tests {
             date: 100,
             seq: 1,
         });
-        assert_eq!(extract_sent_message_id(&combined, 42), Some(888));
+        assert_eq!(extract_sent_message_id(&combined, 42, 999), Some(888));
+
+        let wrong_channel = tl::enums::Updates::Updates(tl::types::Updates {
+            updates: vec![tl::enums::Update::NewChannelMessage(
+                tl::types::UpdateNewChannelMessage {
+                    message: tl::enums::Message::Message(tl::types::Message {
+                        out: true,
+                        mentioned: false,
+                        media_unread: false,
+                        silent: false,
+                        post: true,
+                        from_scheduled: false,
+                        legacy: false,
+                        edit_hide: false,
+                        pinned: false,
+                        noforwards: false,
+                        invert_media: false,
+                        offline: false,
+                        video_processing_pending: false,
+                        paid_suggested_post_stars: false,
+                        paid_suggested_post_ton: false,
+                        id: 999,
+                        from_id: None,
+                        from_boosts_applied: None,
+                        peer_id: tl::enums::Peer::Channel(tl::types::PeerChannel {
+                            channel_id: 111,
+                        }),
+                        saved_peer_id: None,
+                        fwd_from: None,
+                        via_bot_id: None,
+                        via_business_bot_id: None,
+                        reply_to: None,
+                        date: 100,
+                        message: String::new(),
+                        media: None,
+                        reply_markup: None,
+                        entities: None,
+                        views: None,
+                        forwards: None,
+                        replies: None,
+                        edit_date: None,
+                        post_author: None,
+                        grouped_id: None,
+                        reactions: None,
+                        restriction_reason: None,
+                        ttl_period: None,
+                        quick_reply_shortcut_id: None,
+                        effect: None,
+                        factcheck: None,
+                        report_delivery_until_date: None,
+                        paid_message_stars: None,
+                        suggested_post: None,
+                        schedule_repeat_period: None,
+                        summary_from_language: None,
+                        from_rank: None,
+                        guestchat_via_from: None,
+                        rich_message: None,
+                    }),
+                    pts: 1,
+                    pts_count: 1,
+                },
+            )],
+            users: Vec::new(),
+            chats: Vec::new(),
+            date: 100,
+            seq: 1,
+        });
+        assert_eq!(extract_sent_message_id(&wrong_channel, 42, 222), None);
+        assert_eq!(extract_sent_message_id(&wrong_channel, 42, 111), Some(999));
     }
 }

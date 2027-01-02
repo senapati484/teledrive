@@ -1436,6 +1436,7 @@ export default function AuthPage() {
     } catch (err: any) {
       if (getErrorCode(err) === "SESSION_PASSWORD_NEEDED") {
         if (nativeAuthActiveRef.current || isPureRustBootEnabled()) {
+          nativeAuthActiveRef.current = true;
           setError(null);
           setLastError(null);
           setStep("password");
@@ -1618,6 +1619,12 @@ export default function AuthPage() {
           applyPending(null);
           setStep("phone");
           setError(t("errors.signUpRequired"));
+          return;
+        }
+        if (res.status === "codeExpired") {
+          setOtp(Array.from({ length: codeLength }, () => ""));
+          otpRefs.current[0]?.focus();
+          setError(t("errors.codeExpired", "This code has expired. Please request a new one."));
           return;
         }
         setOtp(Array.from({ length: codeLength }, () => ""));

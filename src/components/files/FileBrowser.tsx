@@ -1535,7 +1535,6 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       return;
     }
     try {
-      const { appLocalDataDir, join } = await import("@tauri-apps/api/path");
       const { invoke } = await import("@tauri-apps/api/core");
       const { openPath } = await import("@tauri-apps/plugin-opener");
       const { exists } = await import("@tauri-apps/plugin-fs");
@@ -1551,8 +1550,9 @@ export function FileBrowser({ folderPath = "/", mode = "drive", searchQuery = ""
       }).catch(() => null);
 
       if (!tempFilePath) {
-        const cacheDir = await appLocalDataDir();
-        tempFilePath = await join(cacheDir, `temp_${file.id}_${safeName}`);
+        tempFilePath = await invoke<string>("get_preview_cache_path", {
+          fileName: `${file.id}_${safeName}`,
+        });
 
         let fileReady = false;
         try {

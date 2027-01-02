@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { TeleFileEncryption, TeleFileSegment } from "../lib/types";
 
 export type DownloadStatus =
   | "downloading"
@@ -23,6 +24,12 @@ export interface DownloadItem {
   error?: string;
   channelId: string;
   messageId: number;
+  /** Optional metadata preserved so Retry decrypts / joins multi-segment files properly. */
+  segments?: TeleFileSegment[];
+  enc?: TeleFileEncryption;
+  plainSize?: number;
+  /** False when the active transfer backend does not support pausing. */
+  supportsPause?: boolean;
 }
 
 interface TransferState {

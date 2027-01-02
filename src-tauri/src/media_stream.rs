@@ -63,6 +63,7 @@ struct MediaStreamRegistry {
     port: u16,
     streams: Mutex<HashMap<String, StreamEntry>>,
     pending: Mutex<HashMap<String, PendingRequest>>,
+    native_cancels: Mutex<HashMap<String, Vec<watch::Sender<bool>>>>,
 }
 
 static REGISTRY: OnceLock<tokio::sync::Mutex<Option<Arc<MediaStreamRegistry>>>> = OnceLock::new();
@@ -208,14 +209,20 @@ async fn ensure_server(app: &AppHandle) -> Result<Arc<MediaStreamRegistry>, Stri
         port,
         streams: Mutex::new(HashMap::new()),
         pending: Mutex::new(HashMap::new()),
+        native_cancels: Mutex::new(HashMap::new()),
     });
 
     let accept_registry = registry.clone();
     let conn_semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS));
     tauri::async_runtime::spawn(async move {
         loop {
-            let Ok((socket, _)) = listener.accept().await else {
-                break;
+            let (socket, _) = match listener.accept().await {
+                Ok(pair) => pair,
+                Err(err) => {
+                    eprintln!("[media_stream] accept error (retrying): {err}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
             };
             let _ = socket.set_nodelay(true);
             let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
@@ -315,7 +322,13 @@ async fn handle_connection(
     }
 
     if method != "GET" && method != "HEAD" {
-        return write_simple_response(&mut socket, "405 Method Not Allowed", "", b"").await;
+        return write_simple_response(
+            &mut socket,
+            "405 Method Not Allowed",
+            STREAM_CORS_HEADERS,
+            b"",
+        )
+        .await;
     }
 
     let path_only = target.split('?').next().unwrap_or("");
@@ -323,7 +336,7 @@ async fn handle_connection(
     let prefix = segs.next().unwrap_or("");
     let token = segs.next().unwrap_or("");
     if prefix != "stream" || token.is_empty() {
-        return write_simple_response(&mut socket, "404 Not Found", "", b"").await;
+        return write_simple_response(&mut socket, "404 Not Found", STREAM_CORS_HEADERS, b"").await;
     }
 
     let entry = {
@@ -334,7 +347,7 @@ async fn handle_connection(
     };
 
     let Some((stream_id, stream)) = entry else {
-        return write_simple_response(&mut socket, "404 Not Found", "", b"").await;
+        return write_simple_response(&mut socket, "404 Not Found", STREAM_CORS_HEADERS, b"").await;
     };
 
     let mut range_header: Option<&str> = None;
@@ -354,7 +367,10 @@ async fn handle_connection(
     let (status, start, end, is_partial) = match parse_range_header(range_header, total) {
         RangeParseResult::Full => {
             if total == 0 {
-                let extra = format!("Content-Type: {}\r\nAccept-Ranges: bytes\r\n", stream.mime);
+                let extra = format!(
+                    "Content-Type: {}\r\nAccept-Ranges: bytes\r\n{STREAM_CORS_HEADERS}",
+                    stream.mime
+                );
                 return write_simple_response(&mut socket, "200 OK", &extra, b"").await;
             }
             ("200 OK", 0, total - 1, false)
@@ -401,7 +417,7 @@ async fn handle_connection(
 
     #[cfg(feature = "native-mtproto")]
     if let Some(native_source) = stream.native.clone() {
-        return serve_native_stream_range(&mut socket, native_source, start, end).await;
+        return serve_native_stream_range(&mut socket, &registry, &stream_id, native_source, start, end).await;
     }
 
     let request_id = random_hex(12)?;
@@ -430,7 +446,6 @@ async fn handle_connection(
     );
 
     let mut aborted = false;
-    let mut peek_buf = [0u8; 1];
     let mut last_activity = tokio::time::Instant::now();
     loop {
         let next_chunk = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
@@ -443,16 +458,6 @@ async fn handle_connection(
                 if last_activity.elapsed() >= CHUNK_IDLE_TIMEOUT {
                     aborted = true;
                     break;
-                }
-                // Non-blocking EOF check: 1ms peek times out on a healthy open socket;
-                // Ok(0) or Err(_) means the player disconnected (seek/close).
-                if let Ok(peek_res) =
-                    tokio::time::timeout(Duration::from_millis(1), socket.peek(&mut peek_buf)).await
-                {
-                    if !matches!(peek_res, Ok(n) if n > 0) {
-                        aborted = true;
-                        break;
-                    }
                 }
                 continue;
             }
@@ -532,12 +537,19 @@ pub async fn register_media_stream(
 #[cfg(feature = "native-mtproto")]
 async fn serve_native_stream_range(
     socket: &mut TcpStream,
+    registry: &Arc<MediaStreamRegistry>,
+    stream_id: &str,
     source: Arc<crate::mtproto::download::NativeStreamSource>,
     start: u64,
     end: u64,
 ) -> Result<(), String> {
     let (tx, mut rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
     let (cancel_tx, cancel_rx) = watch::channel(false);
+    if let Ok(mut map) = registry.native_cancels.lock() {
+        map.entry(stream_id.to_string())
+            .or_default()
+            .push(cancel_tx.clone());
+    }
 
     let producer = tokio::spawn(async move {
         let mut segments = match source.segments().await {
@@ -645,6 +657,14 @@ async fn serve_native_stream_range(
         }
     }
     let _ = cancel_tx.send(true);
+    if let Ok(mut map) = registry.native_cancels.lock() {
+        if let Some(list) = map.get_mut(stream_id) {
+            list.retain(|tx| !tx.same_channel(&cancel_tx));
+            if list.is_empty() {
+                map.remove(stream_id);
+            }
+        }
+    }
     let _ = tokio::time::timeout(Duration::from_secs(5), socket.flush()).await;
     drop(rx);
     producer.abort();
@@ -694,6 +714,13 @@ pub async fn unregister_media_stream(stream_id: String) -> Result<(), String> {
 
     if let Ok(mut streams) = registry.streams.lock() {
         streams.remove(&stream_id);
+    }
+    if let Ok(mut cancels) = registry.native_cancels.lock() {
+        if let Some(list) = cancels.remove(&stream_id) {
+            for tx in list {
+                let _ = tx.send(true);
+            }
+        }
     }
 
     let cancelled_ids: Vec<(String, mpsc::Sender<StreamChunk>, watch::Sender<bool>)> = registry

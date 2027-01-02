@@ -155,6 +155,7 @@ impl ProxyBridge {
                     },
                 };
                 let Ok(permit) = conn_sem.clone().try_acquire_owned() else {
+                    eprintln!("[teledrive-bridge] max connections reached for DC{dc_id}; dropping socket");
                     drop(client);
                     continue;
                 };
@@ -184,7 +185,9 @@ impl ProxyBridge {
                     tokio::select! {
                         _ = relay_shutdown_rx.changed() => {}
                         res = relay_fut => {
-                            let _ = res;
+                            if let Err(err) = res {
+                                eprintln!("[teledrive-bridge] DC{dc_id} relay error: {err}");
+                            }
                         }
                     }
                 });
@@ -300,7 +303,7 @@ async fn relay_wss_connection(
     ws_config.max_frame_size = Some(WSS_MAX_FRAME_BYTES);
     let (ws_stream, _) = tokio::time::timeout(
         WSS_CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(req, Some(ws_config), false),
+        tokio_tungstenite::connect_async_with_config(req, Some(ws_config), true),
     )
     .await
     .map_err(|_| format!("WSS connect to {ws_url} timed out."))?

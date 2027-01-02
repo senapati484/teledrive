@@ -1100,9 +1100,55 @@ fn handle_connection(
         // abort a large PUT that pauses between chunks.
         let _ = stream.set_read_timeout(Some(BODY_TIMEOUT));
     }
-    let content_length = headers
-        .get("content-length")
-        .and_then(|v| v.trim().parse::<u64>().ok());
+    let content_length = match headers.get("content-length") {
+        None => None,
+        Some(raw_cl) => {
+            if raw_cl.contains(',') {
+                let mut vals = raw_cl.split(',').map(str::trim);
+                let first = vals.next().unwrap_or("");
+                if first.is_empty() || !vals.all(|v| v == first) {
+                    let _ = write_simple_response(
+                        stream,
+                        400,
+                        "Bad Request",
+                        &[],
+                        b"Conflicting Content-Length headers",
+                        false,
+                    );
+                    return;
+                }
+                match first.parse::<u64>() {
+                    Ok(n) => Some(n),
+                    Err(_) => {
+                        let _ = write_simple_response(
+                            stream,
+                            400,
+                            "Bad Request",
+                            &[],
+                            b"Invalid Content-Length header",
+                            false,
+                        );
+                        return;
+                    }
+                }
+            } else {
+                match raw_cl.trim().parse::<u64>() {
+                    Ok(n) => Some(n),
+                    Err(_) => {
+                        let _ = write_simple_response(
+                            stream,
+                            400,
+                            "Bad Request",
+                            &[],
+                            b"Invalid Content-Length header",
+                            false,
+                        );
+                        return;
+                    }
+                }
+            }
+        }
+    };
     let has_chunked = headers
         .get("transfer-encoding")
         .map(|v| v.to_ascii_lowercase().contains("chunked"))
@@ -1166,7 +1212,7 @@ fn handle_connection(
                             &mut received,
                             max_put_body_bytes,
                         ),
-                        None => Ok(()),
+                        None => Err(411),
                     }
                 };
                 drop(file);
@@ -1943,6 +1989,7 @@ fn status_text(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        411 => "Length Required",
         412 => "Precondition Failed",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",

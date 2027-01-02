@@ -35,9 +35,38 @@ fn sanitize_segment(raw: &str, fallback: &str) -> String {
             }
         })
         .collect();
-    let trimmed = cleaned.trim_matches('.').trim();
+    let trimmed = cleaned.trim_end_matches(['.', ' ']).trim();
     if trimmed.is_empty() {
-        fallback.to_string()
+        return fallback.to_string();
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed).to_ascii_uppercase();
+    let is_windows_reserved = matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_windows_reserved {
+        format!("_{trimmed}")
     } else {
         trimmed.to_string()
     }
@@ -81,6 +110,14 @@ pub async fn stage_file_for_drag(
     file_name: String,
     file_id: String,
 ) -> Result<String, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, source_path, file_name, file_id);
+        Err("Native drag-out is only supported on desktop.".to_string())
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
     let roots = allowed_drag_roots(&app)?;
     let validated_src = validate_allowed_file(Path::new(&source_path), &roots)?;
 
@@ -102,9 +139,9 @@ pub async fn stage_file_for_drag(
         if target.exists() {
             if let (Ok(sm), Ok(tm)) = (std::fs::metadata(&validated_src), std::fs::metadata(&target))
             {
-                if sm.len() == tm.len() {
+                if sm.len() == tm.len() && sm.modified().ok() == tm.modified().ok() {
                     return std::fs::canonicalize(&target)
-                        .map(|p| p.to_string_lossy().into_owned())
+                        .map(|p| crate::display_path_string(&p))
                         .map_err(|e| format!("Failed to resolve staged file: {e}"));
                 }
             }
@@ -117,11 +154,12 @@ pub async fn stage_file_for_drag(
         }
 
         std::fs::canonicalize(&target)
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| crate::display_path_string(&p))
             .map_err(|e| format!("Failed to resolve staged file: {e}"))
     })
     .await
     .map_err(|e| format!("Drag staging task failed: {e}"))?
+    }
 }
 
 /// Starts a native OS file drag-out session for one or more cached files inside
@@ -215,6 +253,8 @@ mod tests {
     fn sanitize_segment_strips_traversal_and_invalid_chars() {
         assert_eq!(sanitize_segment("../../evil:file?.pdf", "fallback"), "evil_file_.pdf");
         assert_eq!(sanitize_segment("...", "fallback.bin"), "fallback.bin");
+        assert_eq!(sanitize_segment("CON.txt", "fallback.bin"), "_CON.txt");
+        assert_eq!(sanitize_segment("nul", "fallback.bin"), "_nul");
         assert_eq!(sanitize_segment("report final.docx", "fallback.bin"), "report final.docx");
     }
 

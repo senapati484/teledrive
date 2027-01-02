@@ -26,14 +26,22 @@ pub fn parse_flood_wait_error(err: &InvocationError) -> Option<u64> {
 
 /// Parses a `FLOOD_WAIT_X` delay (seconds) from a human or RPC error message string.
 pub fn parse_flood_wait_message(msg: &str) -> Option<u64> {
-    // Pattern 1: "FLOOD_WAIT_30" or "FLOOD_WAIT 30"
     let upper = msg.to_ascii_uppercase();
     if let Some(idx) = upper.find("FLOOD_WAIT") {
         let rest = &upper[idx + "FLOOD_WAIT".len()..];
+        // Pattern 1: "FLOOD_WAIT_30", "FLOOD_WAIT 30", "FLOOD_WAIT (30)"
         let trimmed = rest.trim_start_matches(['_', ' ', '(']);
         let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
         if let Ok(secs) = digits.parse::<u64>() {
             return Some(secs.max(1));
+        }
+        // Pattern 1b: grammers Display format "FLOOD_WAIT caused by ... (value: 30)"
+        if let Some(v_idx) = rest.find("(VALUE:") {
+            let v_rest = rest[v_idx + "(VALUE:".len()..].trim_start();
+            let v_digits: String = v_rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(secs) = v_digits.parse::<u64>() {
+                return Some(secs.max(1));
+            }
         }
     }
     // Pattern 2: "A wait of 30 seconds is required"
@@ -102,6 +110,10 @@ pub fn is_transport_retry_error(msg: &str) -> bool {
         "econn",
         "broken pipe",
         "connection closed",
+        "forcibly closed",
+        "10054",
+        "rpc_call_fail",
+        "eof",
     ]
     .iter()
     .any(|pat| lower.contains(pat))
@@ -192,12 +204,19 @@ mod tests {
         assert_eq!(parse_flood_wait_message("FLOOD_WAIT_42"), Some(42));
         assert_eq!(parse_flood_wait_message("FLOOD_WAIT (15)"), Some(15));
         assert_eq!(
+            parse_flood_wait_message("FLOOD_WAIT caused by upload.getFile (value: 30)"),
+            Some(30)
+        );
+        assert_eq!(
             parse_flood_wait_message("A wait of 120 seconds is required"),
             Some(120)
         );
         assert_eq!(parse_flood_wait_message("timeout"), None);
         assert_eq!(clamp_flood_wait(0), 1);
         assert_eq!(clamp_flood_wait(999), FLOOD_WAIT_CAP_SECONDS);
+        assert!(is_transport_retry_error("An existing connection was forcibly closed by the remote host (os error 10054)"));
+        assert!(is_transport_retry_error("RPC_CALL_FAIL"));
+        assert!(is_transport_retry_error("unexpected EOF"));
     }
 
     #[test]

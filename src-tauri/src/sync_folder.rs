@@ -3,7 +3,10 @@ use serde::Serialize;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{mpsc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager};
@@ -29,8 +32,11 @@ enum Signal {
 
 static SYNC_WATCH: Mutex<Option<(String, RecommendedWatcher)>> = Mutex::new(None);
 
-fn is_ignored_os_entry(path: &Path) -> bool {
-    for component in path.components() {
+fn is_ignored_os_entry_in(path: &Path, root: Option<&Path>) -> bool {
+    let rel = root
+        .and_then(|r| path.strip_prefix(r).ok())
+        .unwrap_or(path);
+    for component in rel.components() {
         if let Some(seg) = component.as_os_str().to_str() {
             let lower = seg.to_ascii_lowercase();
             if lower == ".teledrive-trash" || lower == ".teledrive-cache" || lower == ".git" {
@@ -38,7 +44,7 @@ fn is_ignored_os_entry(path: &Path) -> bool {
             }
         }
     }
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    let Some(name) = rel.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
     let lower = name.to_ascii_lowercase();
@@ -54,6 +60,11 @@ fn is_ignored_os_entry(path: &Path) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+fn is_ignored_os_entry(path: &Path) -> bool {
+    is_ignored_os_entry_in(path, None)
 }
 
 fn validate_sync_folder_path(raw: &str) -> Result<PathBuf, String> {
@@ -81,13 +92,14 @@ pub(super) fn default_folder(app: &AppHandle) -> Result<String, String> {
     Ok(home.join("TeleDrive").to_string_lossy().into_owned())
 }
 
-/// Creates the sync folder (if missing) and returns its canonicalized path.
+/// Creates the sync folder (if missing) and returns its canonicalized display path
+/// (stripping Windows `\\?\` verbatim prefixes so JS relative-path matching works).
 pub(super) fn ensure_folder(path: String) -> Result<String, String> {
     let validated = validate_sync_folder_path(&path)?;
     std::fs::create_dir_all(&validated)
         .map_err(|e| format!("Could not create sync folder: {e}"))?;
     let canonical = std::fs::canonicalize(&validated).unwrap_or(validated);
-    Ok(canonical.to_string_lossy().into_owned())
+    Ok(crate::display_path_string(&canonical))
 }
 
 /// Ensures the folder exists and opens it in Finder / File Explorer / Files.
@@ -106,14 +118,20 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
     let canonical = ensure_folder(path)?;
     let mut active = SYNC_WATCH.lock().map_err(|err| err.to_string())?;
     let app_data = app.path().app_data_dir().ok();
-    let (tx, rx) = mpsc::channel::<Signal>();
+    const MAX_BATCH_PATHS: usize = 2000;
+    let watch_root = PathBuf::from(&canonical);
+    let (tx, rx) = mpsc::sync_channel::<Signal>(MAX_BATCH_PATHS);
+    let overflow_rescan = Arc::new(AtomicBool::new(false));
+    let overflow_cb = overflow_rescan.clone();
 
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
         let event = match result {
             Ok(event) if !event.need_rescan() && event.kind.is_access() => return,
             Ok(event) if !event.need_rescan() => event,
             _ => {
-                let _ = tx.send(Signal::Rescan);
+                if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Rescan) {
+                    overflow_cb.store(true, Ordering::Release);
+                }
                 return;
             }
         };
@@ -121,11 +139,13 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
             .paths
             .into_iter()
             .filter(|p| !app_data.as_ref().is_some_and(|dir| p.starts_with(dir)))
-            .filter(|p| !is_ignored_os_entry(p))
+            .filter(|p| !is_ignored_os_entry_in(p, Some(&watch_root)))
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
         if !paths.is_empty() {
-            let _ = tx.send(Signal::Paths(paths));
+            if let Err(mpsc::TrySendError::Full(_)) = tx.try_send(Signal::Paths(paths)) {
+                overflow_cb.store(true, Ordering::Release);
+            }
         }
     })
     .map_err(|err| err.to_string())?;
@@ -134,12 +154,12 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
         .watch(Path::new(&canonical), RecursiveMode::Recursive)
         .map_err(|err| format!("Could not monitor sync folder: {err}"))?;
 
-    const MAX_BATCH_PATHS: usize = 2000;
     // Worker thread exits cleanly when `watcher` is dropped on stop/restart.
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
             let mut batch = BTreeSet::new();
-            let mut rescan = false;
+            let mut rescan = overflow_rescan.swap(false, Ordering::AcqRel);
+            let mut disconnected = false;
             let mut push = |signal: Signal| match signal {
                 Signal::Paths(paths) => {
                     if rescan {
@@ -164,8 +184,18 @@ pub(super) fn start_watch(app: AppHandle, path: String) -> Result<SyncFolderStat
             while opened.elapsed() < MAX_BATCH_AGE {
                 match rx.recv_timeout(BATCH_WINDOW) {
                     Ok(next) => push(next),
-                    Err(_) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
                 }
+            }
+            if disconnected {
+                break;
+            }
+            if overflow_rescan.swap(false, Ordering::AcqRel) {
+                rescan = true;
             }
             let payload: Vec<String> = if rescan {
                 Vec::new()
@@ -283,6 +313,9 @@ pub(super) fn commit_temp_file(
         return Err("Temporary sync file must end with .teledrive-tmp.".into());
     }
     let temp_path = resolve_inside_root(&root, &temp_rel)?;
+    if !temp_path.is_file() {
+        return Err("Temporary sync file does not exist or is not a regular file.".into());
+    }
     let target_path = resolve_inside_root(&root, &target_rel)?;
     if let Some(parent) = target_path.parent() {
         std::fs::create_dir_all(parent)
@@ -291,7 +324,14 @@ pub(super) fn commit_temp_file(
     #[cfg(windows)]
     {
         if target_path.exists() {
-            let backup_path = target_path.with_extension("teledrive-bak-tmp");
+            let file_name = target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("file");
+            let backup_path = target_path.with_file_name(format!(
+                "{file_name}.{}.teledrive-bak-tmp",
+                std::process::id()
+            ));
             if backup_path.exists() {
                 let _ = std::fs::remove_file(&backup_path);
             }
@@ -302,12 +342,12 @@ pub(super) fn commit_temp_file(
                 return Err(format!("Could not finalize synced file: {err}"));
             }
             let _ = std::fs::remove_file(&backup_path);
-            return Ok(target_path.to_string_lossy().into_owned());
+            return Ok(crate::display_path_string(&target_path));
         }
     }
     std::fs::rename(&temp_path, &target_path)
         .map_err(|e| format!("Could not finalize synced file: {e}"))?;
-    Ok(target_path.to_string_lossy().into_owned())
+    Ok(crate::display_path_string(&target_path))
 }
 
 /// Removes a partial `*.teledrive-tmp` staging file strictly inside `root`.
@@ -343,11 +383,13 @@ pub(super) fn trash_file(root: String, rel_path: String, bucket: String) -> Resu
         &safe_bucket
     };
     let rel = validate_relative_path(&rel_path)?;
+    let trash_rel = format!(".teledrive-trash/{bucket_name}/{}", rel.to_string_lossy().replace('\\', "/"));
+    let mut dest = resolve_inside_root(&root, &trash_rel)?;
     let root_path = validate_sync_folder_path(&root)?;
-    let mut dest = root_path
-        .join(".teledrive-trash")
-        .join(bucket_name)
-        .join(&rel);
+    let canon_root = std::fs::canonicalize(&root_path).unwrap_or(root_path);
+    if !dest.starts_with(&canon_root) {
+        return Err("Refusing to move file outside sync root.".into());
+    }
 
     if dest.exists() {
         let stem = dest
@@ -360,7 +402,7 @@ pub(super) fn trash_file(root: String, rel_path: String, bucket: String) -> Resu
             .and_then(|e| e.to_str())
             .map(|e| format!(".{e}"))
             .unwrap_or_default();
-        let parent = dest.parent().map(Path::to_path_buf).unwrap_or_else(|| root_path.clone());
+        let parent = dest.parent().map(Path::to_path_buf).unwrap_or_else(|| canon_root.clone());
         let mut counter = 2usize;
         while dest.exists() && counter < 10_000 {
             dest = parent.join(format!("{stem} ({counter}){ext}"));
@@ -369,12 +411,29 @@ pub(super) fn trash_file(root: String, rel_path: String, bucket: String) -> Resu
     }
 
     if let Some(parent) = dest.parent() {
+        // Guard against symlinked .teledrive-trash components pointing outside root.
+        let mut probe = canon_root.clone();
+        if let Ok(rel_parent) = parent.strip_prefix(&canon_root) {
+            for comp in rel_parent.components() {
+                probe.push(comp);
+                if let Ok(meta) = std::fs::symlink_metadata(&probe) {
+                    if meta.file_type().is_symlink() {
+                        return Err("Refusing to follow symlink inside .teledrive-trash.".into());
+                    }
+                }
+            }
+        }
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Could not create local trash folder: {e}"))?;
+        let canon_parent = std::fs::canonicalize(parent)
+            .map_err(|e| format!("Could not resolve local trash folder: {e}"))?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err("Resolved local trash folder escapes sync root.".into());
+        }
     }
     std::fs::rename(&src, &dest)
         .map_err(|e| format!("Could not move file to local trash: {e}"))?;
-    Ok(dest.to_string_lossy().into_owned())
+    Ok(crate::display_path_string(&dest))
 }
 
 pub(super) fn status() -> SyncFolderStatus {

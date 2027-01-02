@@ -1,7 +1,8 @@
 //! Shared persistent native `grammers-client` runtime so downloads, thumbnails,
 //! ZIP exports, and `media_stream.rs` reuse a single pooled session per config.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddrV4;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -9,25 +10,103 @@ use grammers_client::Client;
 use grammers_mtproto::transport;
 use grammers_mtsender::{ConnectionParams, NoRetries, SenderPool, SenderPoolHandle};
 use grammers_session::storages::MemorySession;
+use grammers_session::types::{DcOption, PeerId, PeerInfo, UpdateState, UpdatesState};
 use grammers_session::updates::UpdatesLike;
+use grammers_session::{BoxFuture, Session};
 use grammers_tl_types as tl;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 
+use crate::mtproto::cooldown::parse_flood_wait_error;
 use crate::mtproto::proxy_bridge::{self, ProxyBridge};
 use crate::mtproto::session;
 use crate::proxy::{ProxySettings, ProxyType};
 
+const RUNTIME_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Wraps `MemorySession` so `SenderPoolRunner::update_config()` (called on every
+/// `InitConnection` / `help.GetConfig`) can NEVER overwrite pinned `ProxyBridge`
+/// or WSS `/apiws` loopback endpoints with raw public Telegram IPv4 addresses.
+pub(crate) struct PinnedProxySession {
+    inner: MemorySession,
+    pinned_ipv4: std::sync::RwLock<HashMap<i32, SocketAddrV4>>,
+}
+
+impl PinnedProxySession {
+    pub(crate) fn new(session_data: grammers_session::SessionData, pinned_dcs: &[i32]) -> Self {
+        let mut pinned = HashMap::new();
+        for &dc_id in pinned_dcs {
+            if let Some(opt) = session_data.dc_options.get(&dc_id) {
+                pinned.insert(dc_id, opt.ipv4);
+            }
+        }
+        Self {
+            inner: MemorySession::from(session_data),
+            pinned_ipv4: std::sync::RwLock::new(pinned),
+        }
+    }
+}
+
+impl Session for PinnedProxySession {
+    type Error = <MemorySession as Session>::Error;
+
+    fn home_dc_id(&self) -> Result<i32, Self::Error> {
+        self.inner.home_dc_id()
+    }
+
+    fn set_home_dc_id(&self, dc_id: i32) -> BoxFuture<'_, Result<(), Self::Error>> {
+        self.inner.set_home_dc_id(dc_id)
+    }
+
+    fn dc_option(&self, dc_id: i32) -> Result<Option<DcOption>, Self::Error> {
+        let mut opt = self.inner.dc_option(dc_id)?;
+        if let Some(ref mut dc_opt) = opt {
+            if let Ok(guard) = self.pinned_ipv4.read() {
+                if let Some(&loopback) = guard.get(&dc_id) {
+                    dc_opt.ipv4 = loopback;
+                }
+            }
+        }
+        Ok(opt)
+    }
+
+    fn set_dc_option(&self, dc_option: &DcOption) -> BoxFuture<'_, Result<(), Self::Error>> {
+        let mut patched = dc_option.clone();
+        if let Ok(guard) = self.pinned_ipv4.read() {
+            if let Some(&loopback) = guard.get(&dc_option.id) {
+                patched.ipv4 = loopback;
+            }
+        }
+        Box::pin(async move { self.inner.set_dc_option(&patched).await })
+    }
+
+    fn peer(&self, peer: PeerId) -> BoxFuture<'_, Result<Option<PeerInfo>, Self::Error>> {
+        self.inner.peer(peer)
+    }
+
+    fn cache_peer(&self, peer: PeerInfo) -> BoxFuture<'_, Result<(), Self::Error>> {
+        self.inner.cache_peer(peer)
+    }
+
+    fn updates_state(&self) -> BoxFuture<'_, Result<UpdatesState, Self::Error>> {
+        self.inner.updates_state()
+    }
+
+    fn set_update_state(&self, update: UpdateState) -> BoxFuture<'_, Result<(), Self::Error>> {
+        self.inner.set_update_state(update)
+    }
+}
+
 /// Binds a custom proxy bridge when configured, or automatically falls back to
 /// `wss://*.web.telegram.org/apiws` when direct TCP port 443 is unreachable.
-/// Returns `(bridge, use_abridged_transport, route_label)`.
+/// Returns `(bridge, use_abridged_transport, route_label, pinned_dc_ids)`.
 pub(crate) async fn prepare_session_bridge(
     session_data: &mut grammers_session::SessionData,
     proxy_settings: &ProxySettings,
     all_dcs: bool,
-) -> Result<(Option<ProxyBridge>, bool, String), String> {
+) -> Result<(Option<ProxyBridge>, bool, String, Vec<i32>), String> {
     let use_proxy = proxy_settings.enabled && proxy_settings.proxy_type != ProxyType::Direct;
     if use_proxy {
         let mut b = ProxyBridge::new(proxy_settings.clone());
@@ -36,16 +115,18 @@ pub(crate) async fn prepare_session_bridge(
         } else {
             vec![session_data.home_dc]
         };
+        let mut pinned = Vec::new();
         for dc_id in dc_ids {
             if let Some(dc_opt) = session_data.dc_options.get_mut(&dc_id) {
                 let target_host = dc_opt.ipv4.ip().to_string();
                 let target_port = dc_opt.ipv4.port();
                 dc_opt.ipv4 = b.bind_dc(dc_id, target_host, target_port).await?;
+                pinned.push(dc_id);
             }
         }
         let is_mtproxy = proxy_settings.proxy_type == ProxyType::Mtproxy;
         let label = format!("{:?}", proxy_settings.proxy_type).to_ascii_lowercase();
-        return Ok((Some(b), is_mtproxy, label));
+        return Ok((Some(b), is_mtproxy, label, pinned));
     }
 
     let tcp_ok = match session_data.dc_options.get(&session_data.home_dc) {
@@ -53,7 +134,7 @@ pub(crate) async fn prepare_session_bridge(
         None => true,
     };
     if tcp_ok {
-        return Ok((None, false, "direct".to_string()));
+        return Ok((None, false, "direct".to_string(), Vec::new()));
     }
 
     let mut b = ProxyBridge::new_wss();
@@ -62,7 +143,7 @@ pub(crate) async fn prepare_session_bridge(
     } else {
         vec![session_data.home_dc]
     };
-    let mut bound_any = false;
+    let mut pinned = Vec::new();
     for dc_id in dc_ids {
         if proxy_bridge::dc_wss_host(dc_id).is_none() {
             continue;
@@ -71,13 +152,13 @@ pub(crate) async fn prepare_session_bridge(
             let target_host = dc_opt.ipv4.ip().to_string();
             let target_port = dc_opt.ipv4.port();
             dc_opt.ipv4 = b.bind_dc(dc_id, target_host, target_port).await?;
-            bound_any = true;
+            pinned.push(dc_id);
         }
     }
-    if bound_any {
-        Ok((Some(b), true, "wss".to_string()))
+    if !pinned.is_empty() {
+        Ok((Some(b), true, "wss".to_string(), pinned))
     } else {
-        Ok((None, false, "direct".to_string()))
+        Ok((None, false, "direct".to_string(), Vec::new()))
     }
 }
 
@@ -94,8 +175,16 @@ pub struct RemoteChannelDelta {
 /// `extractChannelIdFromUpdate` in `src/lib/sync/realtimeListener.ts`.
 pub fn extract_channel_deltas(updates_like: &UpdatesLike) -> Vec<RemoteChannelDelta> {
     let mut out = Vec::new();
-    let UpdatesLike::Updates(updates) = updates_like else {
-        return out;
+    let updates = match updates_like {
+        UpdatesLike::Updates(u) => u,
+        UpdatesLike::ConnectionClosed => {
+            out.push(RemoteChannelDelta {
+                kind: "ConnectionClosed".to_string(),
+                channel_id: String::new(),
+            });
+            return out;
+        }
+        _ => return out,
     };
     let push_msg = |out: &mut Vec<RemoteChannelDelta>, kind: &str, msg: &tl::enums::Message| {
         let peer_opt = match msg {
@@ -140,6 +229,10 @@ pub fn extract_channel_deltas(updates_like: &UpdatesLike) -> Vec<RemoteChannelDe
             }
         }
         tl::enums::Updates::UpdateShort(s) => push_upd(&mut out, &s.update),
+        tl::enums::Updates::TooLong => out.push(RemoteChannelDelta {
+            kind: "UpdatesTooLong".to_string(),
+            channel_id: String::new(),
+        }),
         _ => {}
     }
     out
@@ -152,6 +245,13 @@ struct RuntimeKey {
     proxy: ProxySettings,
 }
 
+fn normalize_proxy_for_key(proxy: &ProxySettings) -> ProxySettings {
+    if !proxy.enabled || proxy.proxy_type == ProxyType::Direct {
+        return ProxySettings::default();
+    }
+    proxy.clone()
+}
+
 pub struct MtprotoRuntime {
     pub client: Client,
     handle: SenderPoolHandle,
@@ -160,6 +260,7 @@ pub struct MtprotoRuntime {
     app_handle: Arc<std::sync::Mutex<Option<AppHandle>>>,
     _bridge: AsyncMutex<Option<ProxyBridge>>,
     exported_dcs: AsyncMutex<HashSet<i32>>,
+    dc_auth_locks: std::sync::Mutex<HashMap<i32, Arc<AsyncMutex<()>>>>,
     home_dc: i32,
     route: String,
 }
@@ -179,10 +280,10 @@ impl MtprotoRuntime {
         let mut session_data = session::to_session_data(&imported);
         let home_dc = session_data.home_dc;
 
-        let (bridge, use_abridged, route) =
+        let (bridge, use_abridged, route, pinned_dcs) =
             prepare_session_bridge(&mut session_data, &proxy_settings, true).await?;
 
-        let mem_session = Arc::new(MemorySession::from(session_data));
+        let mem_session = Arc::new(PinnedProxySession::new(session_data, &pinned_dcs));
 
         let params = ConnectionParams {
             device_model: "TeleDrive Native".to_string(),
@@ -207,14 +308,31 @@ impl MtprotoRuntime {
         let mut updates_rx = pool.updates;
         let app_handle_slot = Arc::new(std::sync::Mutex::new(app_handle));
         let updates_app_slot = Arc::clone(&app_handle_slot);
+        let reconnect_client = client.clone();
         let runner_task = tokio::spawn(pool.runner.run());
         let updates_task = tokio::spawn(async move {
+            let mut ping_seq: i64 = 1;
             while let Some(update) = updates_rx.recv().await {
+                let deltas = extract_channel_deltas(&update);
+                let dropped = deltas.iter().any(|d| d.kind == "ConnectionClosed");
                 let maybe_app = updates_app_slot.lock().ok().and_then(|g| g.clone());
                 if let Some(app) = maybe_app.as_ref() {
-                    for delta in extract_channel_deltas(&update) {
+                    for delta in deltas {
                         let _ = app.emit(EVENT_REMOTE_UPDATE, delta);
                     }
+                }
+                if dropped {
+                    let c = reconnect_client.clone();
+                    let pid = ping_seq;
+                    ping_seq = ping_seq.wrapping_add(1);
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(15),
+                            c.invoke(&tl::functions::Ping { ping_id: pid }),
+                        )
+                        .await;
+                    });
                 }
             }
         });
@@ -227,9 +345,24 @@ impl MtprotoRuntime {
             app_handle: app_handle_slot,
             _bridge: AsyncMutex::new(bridge),
             exported_dcs: AsyncMutex::new(HashSet::new()),
+            dc_auth_locks: std::sync::Mutex::new(HashMap::new()),
             home_dc,
             route,
         })
+    }
+
+    fn dc_auth_lock(&self, target_dc: i32) -> Arc<AsyncMutex<()>> {
+        let mut map = self.dc_auth_locks.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(
+            map.entry(target_dc)
+                .or_insert_with(|| Arc::new(AsyncMutex::new(()))),
+        )
+    }
+
+    /// Invalidates cached DC authorization so the next call re-exports cleanly.
+    pub async fn invalidate_dc_auth(&self, target_dc: i32) {
+        let mut exported = self.exported_dcs.lock().await;
+        exported.remove(&target_dc);
     }
 
     /// Attaches a Tauri `AppHandle` to an already-connected runtime so realtime
@@ -243,33 +376,54 @@ impl MtprotoRuntime {
         }
     }
 
-    /// Exports and imports authorization into a media DC once per runtime session.
+    /// Exports and imports authorization into a media DC once per runtime session,
+    /// serialized per target DC with bounded RPC timeouts.
     pub async fn ensure_auth_for_dc(&self, target_dc: i32) -> Result<(), String> {
         if target_dc == self.home_dc {
             return Ok(());
         }
-        let mut exported = self.exported_dcs.lock().await;
-        if exported.contains(&target_dc) {
+        let dc_lock = self.dc_auth_lock(target_dc);
+        let _guard = dc_lock.lock().await;
+        if self.exported_dcs.lock().await.contains(&target_dc) {
             return Ok(());
         }
-        let tl::enums::auth::ExportedAuthorization::Authorization(auth) = self
-            .client
-            .invoke(&tl::functions::auth::ExportAuthorization { dc_id: target_dc })
+        let tl::enums::auth::ExportedAuthorization::Authorization(auth) =
+            tokio::time::timeout(
+                RUNTIME_RPC_TIMEOUT,
+                self.client
+                    .invoke(&tl::functions::auth::ExportAuthorization { dc_id: target_dc }),
+            )
             .await
-            .map_err(|e| format!("auth.ExportAuthorization({target_dc}) failed: {e}"))?;
+            .map_err(|_| format!("auth.ExportAuthorization({target_dc}) timed out"))?
+            .map_err(|e| {
+                if let Some(secs) = parse_flood_wait_error(&e) {
+                    format!("FLOOD_WAIT_{secs} (auth.ExportAuthorization)")
+                } else {
+                    format!("auth.ExportAuthorization({target_dc}) failed: {e}")
+                }
+            })?;
 
-        self.client
-            .invoke_in_dc(
+        tokio::time::timeout(
+            RUNTIME_RPC_TIMEOUT,
+            self.client.invoke_in_dc(
                 target_dc,
                 &tl::functions::auth::ImportAuthorization {
                     id: auth.id,
                     bytes: auth.bytes,
                 },
-            )
-            .await
-            .map_err(|e| format!("auth.ImportAuthorization({target_dc}) failed: {e}"))?;
+            ),
+        )
+        .await
+        .map_err(|_| format!("auth.ImportAuthorization({target_dc}) timed out"))?
+        .map_err(|e| {
+            if let Some(secs) = parse_flood_wait_error(&e) {
+                format!("FLOOD_WAIT_{secs} (auth.ImportAuthorization)")
+            } else {
+                format!("auth.ImportAuthorization({target_dc}) failed: {e}")
+            }
+        })?;
 
-        exported.insert(target_dc);
+        self.exported_dcs.lock().await.insert(target_dc);
         Ok(())
     }
 
@@ -279,7 +433,13 @@ impl MtprotoRuntime {
             task.abort();
         }
         if let Some(task) = self.runner_task.lock().await.take() {
-            let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
+            let abort_handle = task.abort_handle();
+            if tokio::time::timeout(Duration::from_secs(3), task)
+                .await
+                .is_err()
+            {
+                abort_handle.abort();
+            }
         }
         let _ = self._bridge.lock().await.take();
     }
@@ -315,7 +475,7 @@ pub async fn get_or_connect_with_app(
     let key = RuntimeKey {
         api_id,
         session_string: session_string.to_string(),
-        proxy: proxy_settings.clone(),
+        proxy: normalize_proxy_for_key(&proxy_settings),
     };
     let mut slot = shared_slot().lock().await;
     if let Some(existing) = slot.as_ref() {
@@ -412,5 +572,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn pinned_proxy_session_keeps_loopback_ipv4_on_config_update() {
+        let loopback = SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, 41234);
+        let public = SocketAddrV4::new(std::net::Ipv4Addr::new(149, 154, 167, 50), 443);
+        let mut data = grammers_session::SessionData::default();
+        data.home_dc = 2;
+        data.dc_options.insert(
+            2,
+            DcOption {
+                id: 2,
+                ipv4: loopback,
+                ipv6: std::net::SocketAddrV6::new(std::net::Ipv6Addr::UNSPECIFIED, 443, 0, 0),
+                auth_key: None,
+            },
+        );
+        let session = PinnedProxySession::new(data, &[2]);
+        let key = [7u8; 256];
+        session
+            .set_dc_option(&DcOption {
+                id: 2,
+                ipv4: public,
+                ipv6: std::net::SocketAddrV6::new(std::net::Ipv6Addr::UNSPECIFIED, 443, 0, 0),
+                auth_key: Some(key),
+            })
+            .await
+            .unwrap();
+        let after = session.dc_option(2).unwrap().unwrap();
+        assert_eq!(after.ipv4, loopback);
+        assert_eq!(after.auth_key, Some(key));
     }
 }
