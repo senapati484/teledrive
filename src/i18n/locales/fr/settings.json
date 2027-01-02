@@ -666,6 +666,22 @@
       "linux": "Ouvrez l'adresse dav:// dans Fichiers/Nautilus ou Dolphin, ou montez-la depuis un terminal :",
       "vlc": "Ouvrez Flux réseau (Cmd+N ou Ctrl+N) dans VLC, collez l'URL de montage et saisissez votre identifiant et mot de passe.",
       "copyCommand": "Copier la commande"
+    },
+    "mount": {
+      "title": "Monter un lecteur Windows (WinFsp)",
+      "description": "Montez TeleDrive directement comme lettre de lecteur Windows avec WinFsp.",
+      "statusMounted": "Monté ({{point}})",
+      "statusUnmounted": "Non monté",
+      "winfspMissingTitle": "WinFsp n’est pas installé",
+      "winfspMissingDesc": "WinFsp est requis pour monter TeleDrive comme lecteur Windows natif. Téléchargez et installez WinFsp depuis https://winfsp.dev/, puis redémarrez TeleDrive.",
+      "downloadWinFsp": "Télécharger WinFsp",
+      "driveLetter": "Lettre de lecteur",
+      "driveLetterHint": "Lettre de lecteur Windows attribuée (ex. Z:, Y:, X:).",
+      "autoMountTitle": "Monter automatiquement au démarrage",
+      "autoMountDesc": "Monte automatiquement le lecteur au démarrage de Windows.",
+      "unmount": "Démonter le lecteur",
+      "mountNow": "Monter le lecteur ({{point}})",
+      "startServerFirst": "Activez le serveur WebDAV ci-dessus pour monter le lecteur."
     }
   },
   "cache": {

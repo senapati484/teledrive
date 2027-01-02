@@ -621,6 +621,22 @@
       "linux": "在文件/Nautilus 或 Dolphin 中打开 dav:// 地址，或在终端中挂载：",
       "vlc": "在 VLC 中打开网络串流（Cmd+N 或 Ctrl+N），粘贴挂载 URL，并输入用户名和密码。",
       "copyCommand": "复制命令"
+    },
+    "mount": {
+      "title": "Windows 驱动器挂载 (WinFsp)",
+      "description": "使用 WinFsp 将 TeleDrive 直接挂载为 Windows 盘符。",
+      "statusMounted": "已挂载 ({{point}})",
+      "statusUnmounted": "未挂载",
+      "winfspMissingTitle": "未安装 WinFsp",
+      "winfspMissingDesc": "将 TeleDrive 挂载为原生 Windows 驱动器需要 WinFsp。请从 https://winfsp.dev/ 下载并安装 WinFsp，然后重启 TeleDrive。",
+      "downloadWinFsp": "下载 WinFsp",
+      "driveLetter": "盘符",
+      "driveLetterHint": "分配的 Windows 盘符（例如 Z:、Y:、X:）。",
+      "autoMountTitle": "启动时自动挂载",
+      "autoMountDesc": "在 Windows 启动时自动挂载驱动器。",
+      "unmount": "卸载驱动器",
+      "mountNow": "挂载驱动器 ({{point}})",
+      "startServerFirst": "请先在上方启用 WebDAV 服务器再挂载驱动器。"
     }
   },
   "cache": {

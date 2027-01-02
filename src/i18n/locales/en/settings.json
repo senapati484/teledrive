@@ -748,6 +748,22 @@
       "linux": "Open the dav:// address in Files/Nautilus or Dolphin, or mount it from a terminal:",
       "vlc": "Open Network Stream (Cmd+N or Ctrl+N) in VLC, paste the Mount URL (or open any mounted file), and enter your username and password.",
       "copyCommand": "Copy command"
+    },
+    "mount": {
+      "title": "Windows Drive Mount (WinFsp)",
+      "description": "Mount TeleDrive directly as a Windows drive letter using WinFsp.",
+      "statusMounted": "Mounted ({{point}})",
+      "statusUnmounted": "Not Mounted",
+      "winfspMissingTitle": "WinFsp is not installed",
+      "winfspMissingDesc": "WinFsp is required to mount TeleDrive as a native Windows drive. Please download and install WinFsp from https://winfsp.dev/ and restart TeleDrive.",
+      "downloadWinFsp": "Download WinFsp",
+      "driveLetter": "Drive Letter",
+      "driveLetterHint": "Assigned Windows drive letter (e.g. Z:, Y:, X:).",
+      "autoMountTitle": "Auto-mount on startup",
+      "autoMountDesc": "Automatically mount drive on Windows startup.",
+      "unmount": "Unmount Drive",
+      "mountNow": "Mount Drive ({{point}})",
+      "startServerFirst": "Enable WebDAV server above to mount drive."
     }
   },
   "cache": {

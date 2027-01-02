@@ -1,4 +1,12 @@
 fn main() {
+    // Enable DELAYLOAD linking for WinFsp on Windows targets so the app can
+    // start cleanly and report an actionable error when WinFsp is not installed
+    // or is outside the default DLL search path.
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winfsp::build::winfsp_link_delayload();
+    }
+
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" {
         println!("cargo:rustc-link-lib=framework=LocalAuthentication");

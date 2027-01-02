@@ -18,6 +18,7 @@ mod mtproto;
 mod proxy;
 mod search;
 pub mod webdav;
+pub mod webdav_mount;
 mod webdav_native;
 mod zip_writer;
 
@@ -3351,6 +3352,7 @@ pub fn run() {
         .manage(proxy::ProxySocketState::default())
         .manage(cache::CacheState::default())
         .manage(webdav::WebdavState::default())
+        .manage(webdav_mount::MountState::default())
         .invoke_handler(tauri::generate_handler![
             log_vault_state,
             get_vault_state,
@@ -3512,6 +3514,9 @@ pub fn run() {
             cache::cache_lookup_range,
             cache::cache_store_range,
             cache::cache_invalidate_path,
+            webdav_mount::start_webdav_mount,
+            webdav_mount::stop_webdav_mount,
+            webdav_mount::get_mount_status,
             proxy::get_proxy_settings,
             proxy::save_proxy_settings,
             proxy::test_proxy_connection,
@@ -3540,6 +3545,7 @@ pub fn run() {
 
             cache::initialize(app.handle());
             webdav::initialize(app.handle());
+            webdav_mount::initialize(app.handle());
 
             #[cfg(debug_assertions)]
             {

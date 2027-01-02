@@ -727,5 +727,23 @@
       "cleared": "ডিস্ক ক্যাশ পরিষ্কার করা হয়েছে।",
       "clearFailed": "ডিস্ক ক্যাশ পরিষ্কার করতে ব্যর্থ হয়েছে।"
     }
+  },
+  "webdav": {
+    "mount": {
+      "title": "Windows ড্রাইভ মাউন্ট (WinFsp)",
+      "description": "WinFsp ব্যবহার করে TeleDrive সরাসরি Windows ড্রাইভ অক্ষর হিসেবে মাউন্ট করুন।",
+      "statusMounted": "মাউন্ট করা ({{point}})",
+      "statusUnmounted": "মাউন্ট করা হয়নি",
+      "winfspMissingTitle": "WinFsp ইনস্টল করা নেই",
+      "winfspMissingDesc": "TeleDrive-কে নেটিভ Windows ড্রাইভ হিসেবে মাউন্ট করতে WinFsp প্রয়োজন। অনুগ্রহ করে https://winfsp.dev/ থেকে WinFsp ডাউনলোড ও ইনস্টল করে TeleDrive পুনরায় চালু করুন।",
+      "downloadWinFsp": "WinFsp ডাউনলোড করুন",
+      "driveLetter": "ড্রাইভ অক্ষর",
+      "driveLetterHint": "নির্ধারিত Windows ড্রাইভ অক্ষর (যেমন Z:, Y:, X:)।",
+      "autoMountTitle": "স্টার্টআপে স্বয়ংক্রিয় মাউন্ট",
+      "autoMountDesc": "Windows চালু হওয়ার সময় স্বয়ংক্রিয়ভাবে ড্রাইভ মাউন্ট করুন।",
+      "unmount": "ড্রাইভ আনমাউন্ট করুন",
+      "mountNow": "ড্রাইভ মাউন্ট করুন ({{point}})",
+      "startServerFirst": "ড্রাইভ মাউন্ট করতে উপরে WebDAV সার্ভার সক্রিয় করুন।"
+    }
   }
 }

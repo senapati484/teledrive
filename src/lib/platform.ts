@@ -61,6 +61,21 @@ export function isMobilePlatform(): boolean {
 }
 
 /**
+ * Returns true if running on Windows desktop.
+ */
+export function isWindowsPlatform(): boolean {
+  if (typeof window === "undefined" || !window.navigator) {
+    return false;
+  }
+  if (isMobilePlatform()) {
+    return false;
+  }
+  const ua = window.navigator.userAgent.toLowerCase();
+  const platform = (window.navigator.platform ?? "").toLowerCase();
+  return ua.includes("windows") || platform.startsWith("win");
+}
+
+/**
  * Returns true if device supports touch input.
  */
 export function isTouchDevice(): boolean {

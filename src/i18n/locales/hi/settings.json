@@ -666,6 +666,22 @@
       "linux": "Files/Nautilus या Dolphin में dav:// पता खोलें, या टर्मिनल से माउंट करें:",
       "vlc": "VLC में Network Stream (Cmd+N या Ctrl+N) खोलें, Mount URL पेस्ट करें और अपना यूज़रनेम व पासवर्ड दर्ज करें।",
       "copyCommand": "कमांड कॉपी करें"
+    },
+    "mount": {
+      "title": "Windows ड्राइव माउंट (WinFsp)",
+      "description": "WinFsp का उपयोग करके TeleDrive को सीधे Windows ड्राइव अक्षर के रूप में माउंट करें।",
+      "statusMounted": "माउंट है ({{point}})",
+      "statusUnmounted": "माउंट नहीं है",
+      "winfspMissingTitle": "WinFsp इंस्टॉल नहीं है",
+      "winfspMissingDesc": "TeleDrive को नेटिव Windows ड्राइव के रूप में माउंट करने के लिए WinFsp आवश्यक है। कृपया https://winfsp.dev/ से WinFsp डाउनलोड और इंस्टॉल करें और TeleDrive पुनः शुरू करें।",
+      "downloadWinFsp": "WinFsp डाउनलोड करें",
+      "driveLetter": "ड्राइव अक्षर",
+      "driveLetterHint": "निर्धारित Windows ड्राइव अक्षर (जैसे Z:, Y:, X:)।",
+      "autoMountTitle": "स्टार्टअप पर ऑटो-माउंट",
+      "autoMountDesc": "Windows स्टार्टअप पर ड्राइव को स्वचालित रूप से माउंट करें।",
+      "unmount": "ड्राइव अनमाउंट करें",
+      "mountNow": "ड्राइव माउंट करें ({{point}})",
+      "startServerFirst": "ड्राइव माउंट करने के लिए ऊपर WebDAV सर्वर सक्षम करें।"
     }
   },
   "cache": {

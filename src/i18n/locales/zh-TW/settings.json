@@ -621,6 +621,22 @@
       "linux": "在檔案/Nautilus 或 Dolphin 中開啟 dav:// 位址，或在終端機中掛載：",
       "vlc": "在 VLC 中開啟網路串流（Cmd+N 或 Ctrl+N），貼上掛載 URL，並輸入使用者名稱和密碼。",
       "copyCommand": "複製指令"
+    },
+    "mount": {
+      "title": "Windows 磁碟機掛載 (WinFsp)",
+      "description": "使用 WinFsp 將 TeleDrive 直接掛載為 Windows 磁碟機代號。",
+      "statusMounted": "已掛載 ({{point}})",
+      "statusUnmounted": "未掛載",
+      "winfspMissingTitle": "尚未安裝 WinFsp",
+      "winfspMissingDesc": "將 TeleDrive 掛載為原生 Windows 磁碟機需要 WinFsp。請從 https://winfsp.dev/ 下載並安裝 WinFsp，然後重新啟動 TeleDrive。",
+      "downloadWinFsp": "下載 WinFsp",
+      "driveLetter": "磁碟機代號",
+      "driveLetterHint": "指定的 Windows 磁碟機代號（例如 Z:、Y:、X:）。",
+      "autoMountTitle": "啟動時自動掛載",
+      "autoMountDesc": "在 Windows 啟動時自動掛載磁碟機。",
+      "unmount": "卸載磁碟機",
+      "mountNow": "掛載磁碟機 ({{point}})",
+      "startServerFirst": "請先在上方啟用 WebDAV 伺服器再掛載磁碟機。"
     }
   },
   "cache": {

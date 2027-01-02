@@ -666,6 +666,22 @@
       "linux": "Buka alamat dav:// di Files/Nautilus atau Dolphin, atau mount melalui terminal:",
       "vlc": "Buka Network Stream (Cmd+N atau Ctrl+N) di VLC, tempel URL Mount, lalu masukkan nama pengguna dan kata sandi.",
       "copyCommand": "Salin perintah"
+    },
+    "mount": {
+      "title": "Mount Drive Windows (WinFsp)",
+      "description": "Mount TeleDrive langsung sebagai huruf drive Windows menggunakan WinFsp.",
+      "statusMounted": "Terpasang ({{point}})",
+      "statusUnmounted": "Belum terpasang",
+      "winfspMissingTitle": "WinFsp belum terpasang",
+      "winfspMissingDesc": "WinFsp diperlukan untuk memasang TeleDrive sebagai drive Windows asli. Unduh dan pasang WinFsp dari https://winfsp.dev/ lalu mulai ulang TeleDrive.",
+      "downloadWinFsp": "Unduh WinFsp",
+      "driveLetter": "Huruf Drive",
+      "driveLetterHint": "Huruf drive Windows yang digunakan (mis. Z:, Y:, X:).",
+      "autoMountTitle": "Pasang otomatis saat mulai",
+      "autoMountDesc": "Pasang drive secara otomatis saat Windows mulai.",
+      "unmount": "Lepas Drive",
+      "mountNow": "Pasang Drive ({{point}})",
+      "startServerFirst": "Aktifkan server WebDAV di atas untuk memasang drive."
     }
   },
   "cache": {
