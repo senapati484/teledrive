@@ -7,8 +7,8 @@
 //!   - `nonce` (12 B): `SHA-256(file_salt || block_index_be_u32)[0..12]`
 //!   - `aad`   (12 B): `"TDE1" || block_index_be_u32 || plain_len_be_u32`
 
-use aes_gcm::aead::{AeadInPlace, KeyInit};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::aead::{AeadInOut, KeyInit};
+use aes_gcm::Aes256Gcm;
 use sha2::{Digest, Sha256};
 
 pub const E2EE_MAGIC: [u8; 4] = *b"TDE1";
@@ -202,7 +202,7 @@ impl Tde1StreamEncryptor {
         dst.extend_from_slice(plain_chunk);
         let tag = self
             .cipher
-            .encrypt_in_place_detached(Nonce::from_slice(&nonce_bytes), &aad, &mut dst[ct_start..])
+            .encrypt_inout_detached((&nonce_bytes).into(), &aad, (&mut dst[ct_start..]).into())
             .map_err(|_| {
                 dst.truncate(ct_start - 4);
                 "AES-256-GCM encryption failed.".to_string()
@@ -335,11 +335,11 @@ impl Tde1StreamDecryptor {
             // Decrypt in place inside `self.buffer` with zero 512 KiB intermediate allocation.
             if self
                 .cipher
-                .decrypt_in_place_detached(
-                    Nonce::from_slice(&nonce_bytes),
+                .decrypt_inout_detached(
+                    (&nonce_bytes).into(),
                     &aad,
-                    &mut self.buffer[ct_start..ct_end],
-                    tag.as_slice().into(),
+                    (&mut self.buffer[ct_start..ct_end]).into(),
+                    (&tag).into(),
                 )
                 .is_err()
             {
