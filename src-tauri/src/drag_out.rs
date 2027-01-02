@@ -1,9 +1,13 @@
+#[cfg(any(not(mobile), test))]
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+#[cfg(any(not(mobile), test))]
+use tauri::Manager;
+use tauri::AppHandle;
 
 /// Returns the canonical cache roots from which TeleDrive permits native drag-out.
 /// Restricting drag sources to app-managed cache directories prevents arbitrary
 /// local filesystem paths from ever being handed to the OS drag session.
+#[cfg(any(not(mobile), test))]
 fn allowed_drag_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     let base = app
         .path()
@@ -22,6 +26,7 @@ fn allowed_drag_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(roots)
 }
 
+#[cfg(any(not(mobile), test))]
 fn sanitize_segment(raw: &str, fallback: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(fallback);
     let cleaned: String = base
@@ -72,6 +77,7 @@ fn sanitize_segment(raw: &str, fallback: &str) -> String {
     }
 }
 
+#[cfg(any(not(mobile), test))]
 fn sanitize_id(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
@@ -84,6 +90,7 @@ fn sanitize_id(raw: &str) -> String {
     }
 }
 
+#[cfg(any(not(mobile), test))]
 fn validate_allowed_file(path: &Path, roots: &[PathBuf]) -> Result<PathBuf, String> {
     let canon = std::fs::canonicalize(path)
         .map_err(|e| format!("Drag source does not exist or is unreadable: {e}"))?;

@@ -238,6 +238,9 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
     if trimmed.is_empty() {
         return Err("Relative sync path cannot be empty.".into());
     }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Relative sync path must not contain control characters.".into());
+    }
     if trimmed.starts_with('/') {
         return Err("Relative sync path must not be absolute.".into());
     }
@@ -260,6 +263,37 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
         }
         if segment == "." || segment == ".." {
             return Err("Relative sync path must not contain traversal segments.".into());
+        }
+        if segment.ends_with(['.', ' ']) || segment.contains(':') {
+            return Err("Relative sync path segment contains invalid characters.".into());
+        }
+        let stem = segment.split('.').next().unwrap_or(segment).to_ascii_uppercase();
+        if matches!(
+            stem.as_str(),
+            "CON"
+                | "PRN"
+                | "AUX"
+                | "NUL"
+                | "COM1"
+                | "COM2"
+                | "COM3"
+                | "COM4"
+                | "COM5"
+                | "COM6"
+                | "COM7"
+                | "COM8"
+                | "COM9"
+                | "LPT1"
+                | "LPT2"
+                | "LPT3"
+                | "LPT4"
+                | "LPT5"
+                | "LPT6"
+                | "LPT7"
+                | "LPT8"
+                | "LPT9"
+        ) {
+            return Err("Relative sync path must not use Windows reserved device names.".into());
         }
         out.push(segment);
     }

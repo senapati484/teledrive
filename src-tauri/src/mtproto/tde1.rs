@@ -107,7 +107,10 @@ pub fn compute_seek_plan(
     if plain_total_size == 0 {
         return Err("Plaintext size must be positive for E2EE seek.".to_string());
     }
-    let start = range_start.min(plain_total_size - 1);
+    if range_start >= plain_total_size {
+        return Err("Requested E2EE byte range starts past EOF.".to_string());
+    }
+    let start = range_start;
     let end = range_end.min(plain_total_size - 1).max(start);
     let bs = header.block_size as u64;
     let frame_stride = bs + E2EE_FRAME_OVERHEAD;
@@ -224,6 +227,8 @@ pub struct Tde1StreamDecryptor {
     file_salt: [u8; 16],
     block_size: u32,
     block_index: u32,
+    saw_short_frame: bool,
+    failed: bool,
 }
 
 impl Tde1StreamDecryptor {
@@ -238,6 +243,8 @@ impl Tde1StreamDecryptor {
             file_salt: [0u8; 16],
             block_size: E2EE_DEFAULT_BLOCK_SIZE,
             block_index: 0,
+            saw_short_frame: false,
+            failed: false,
         })
     }
 
@@ -246,6 +253,8 @@ impl Tde1StreamDecryptor {
         self.block_size = block_size;
         self.block_index = start_block;
         self.header_parsed = true;
+        self.saw_short_frame = false;
+        self.failed = false;
         self.buffer.clear();
         self.read_offset = 0;
     }
@@ -269,12 +278,21 @@ impl Tde1StreamDecryptor {
         cipher_chunk: &[u8],
         out: &mut Vec<u8>,
     ) -> Result<(), String> {
+        if self.failed {
+            return Err("E2EE decryptor is in a failed state.".to_string());
+        }
         self.append(cipher_chunk);
         if !self.header_parsed {
             if self.buffer.len() - self.read_offset < E2EE_HEADER_BYTES {
                 return Ok(());
             }
-            let header = parse_header(&self.buffer[self.read_offset..])?;
+            let header = match parse_header(&self.buffer[self.read_offset..]) {
+                Ok(h) => h,
+                Err(e) => {
+                    self.failed = true;
+                    return Err(e);
+                }
+            };
             self.file_salt = header.file_salt;
             self.block_size = header.block_size;
             self.read_offset += E2EE_HEADER_BYTES;
@@ -282,10 +300,15 @@ impl Tde1StreamDecryptor {
         }
 
         while self.buffer.len() - self.read_offset >= 4 {
+            if self.saw_short_frame {
+                self.failed = true;
+                return Err("Unexpected trailing E2EE block after final short frame.".to_string());
+            }
             let start = self.read_offset;
             let plain_len =
                 u32::from_be_bytes(self.buffer[start..start + 4].try_into().unwrap());
             if plain_len == 0 || plain_len > self.block_size {
+                self.failed = true;
                 return Err(format!("Invalid E2EE block length: {plain_len}"));
             }
             let frame_len = 4 + (plain_len as usize) + 16;
@@ -298,25 +321,36 @@ impl Tde1StreamDecryptor {
             self.read_offset += frame_len;
 
             let idx = self.block_index;
-            self.block_index = self
-                .block_index
-                .checked_add(1)
-                .ok_or_else(|| "E2EE block index overflow.".to_string())?;
+            self.block_index = match self.block_index.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    self.failed = true;
+                    return Err("E2EE block index overflow.".to_string());
+                }
+            };
             let nonce_bytes = derive_block_nonce(&self.file_salt, idx);
             let aad = build_block_aad(idx, plain_len);
             let mut tag = [0u8; 16];
             tag.copy_from_slice(&self.buffer[ct_end..tag_end]);
             // Decrypt in place inside `self.buffer` with zero 512 KiB intermediate allocation.
-            self.cipher
+            if self
+                .cipher
                 .decrypt_in_place_detached(
                     Nonce::from_slice(&nonce_bytes),
                     &aad,
                     &mut self.buffer[ct_start..ct_end],
                     tag.as_slice().into(),
                 )
-                .map_err(|_| {
-                    "Unable to decrypt file: incorrect key or corrupted data.".to_string()
-                })?;
+                .is_err()
+            {
+                self.failed = true;
+                return Err(
+                    "Unable to decrypt file: incorrect key or corrupted data.".to_string(),
+                );
+            }
+            if plain_len < self.block_size {
+                self.saw_short_frame = true;
+            }
             out.extend_from_slice(&self.buffer[ct_start..ct_end]);
         }
 
@@ -335,7 +369,7 @@ impl Tde1StreamDecryptor {
     }
 
     pub fn finish(&self) -> Result<(), String> {
-        if !self.header_parsed || self.read_offset < self.buffer.len() {
+        if self.failed || !self.header_parsed || self.read_offset < self.buffer.len() {
             return Err("Encrypted file stream ended unexpectedly (truncated).".to_string());
         }
         Ok(())

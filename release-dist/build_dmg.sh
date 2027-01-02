@@ -15,11 +15,10 @@ DIST_VER_DIR="$PROJECT_DIR/distribution/v$APP_VERSION"
 OUTPUT_DMG="$DIST_VER_DIR/teledrive.dmg"
 BUNDLE_DMG="$PROJECT_DIR/src-tauri/target/release/bundle/dmg/teledrive.dmg"
 ICON_ICNS="$PROJECT_DIR/src-tauri/icons/icon.icns"
-STAGE_DIR="/tmp/teledrive_dmg_staging_$$"
+STAGE_DIR="$(mktemp -d)"
+trap 'rm -rf "$STAGE_DIR"' EXIT
 
 echo "=== [1/6] Cleaning up previous artifacts ==="
-rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR"
 mkdir -p "$DIST_VER_DIR"
 mkdir -p "$(dirname "$BUNDLE_DMG")"
 

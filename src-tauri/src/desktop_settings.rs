@@ -39,7 +39,13 @@ fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 /// Reads `desktop_settings.json` safely, falling back to defaults when missing or invalid.
 #[cfg(any(not(mobile), test))]
+const MAX_DESKTOP_SETTINGS_BYTES: u64 = 64 * 1024;
+
+#[cfg(any(not(mobile), test))]
 pub(crate) fn load_from_path(path: &Path) -> DesktopSettings {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_DESKTOP_SETTINGS_BYTES) {
+        return DesktopSettings::default();
+    }
     let Ok(contents) = std::fs::read_to_string(path) else {
         return DesktopSettings::default();
     };

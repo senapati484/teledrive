@@ -98,13 +98,19 @@ impl CheckpointStore {
     }
 
     fn read_all(&self) -> HashMap<String, UploadCheckpoint> {
+        const MAX_CHECKPOINTS_FILE_BYTES: u64 = 16 * 1024 * 1024;
+        const MAX_CORRUPT_QUARANTINES: usize = 5;
+        if std::fs::metadata(&self.path).is_ok_and(|m| m.len() > MAX_CHECKPOINTS_FILE_BYTES) {
+            return HashMap::new();
+        }
         let Ok(bytes) = std::fs::read(&self.path) else {
             return HashMap::new();
         };
         match serde_json::from_slice(&bytes) {
             Ok(map) => map,
             Err(_) => {
-                // Quarantine corrupt checkpoint files instead of silently wiping them on next save.
+                // Quarantine corrupt checkpoint files instead of silently wiping them,
+                // keeping only the newest few backups so disk usage stays bounded.
                 let stem = self
                     .path
                     .file_stem()
@@ -114,6 +120,27 @@ impl CheckpointStore {
                     .path
                     .with_file_name(format!("{stem}.corrupt.{}.json", now_unix_ms()));
                 let _ = std::fs::rename(&self.path, &backup);
+                if let Some(parent) = self.path.parent() {
+                    let prefix = format!("{stem}.corrupt.");
+                    if let Ok(rd) = std::fs::read_dir(parent) {
+                        let mut quarantines: Vec<PathBuf> = rd
+                            .flatten()
+                            .filter_map(|e| {
+                                let name = e.file_name();
+                                let s = name.to_str()?;
+                                (s.starts_with(&prefix) && s.ends_with(".json"))
+                                    .then(|| e.path())
+                            })
+                            .collect();
+                        quarantines.sort();
+                        if quarantines.len() > MAX_CORRUPT_QUARANTINES {
+                            let drop_count = quarantines.len() - MAX_CORRUPT_QUARANTINES;
+                            for old in quarantines.into_iter().take(drop_count) {
+                                let _ = std::fs::remove_file(old);
+                            }
+                        }
+                    }
+                }
                 HashMap::new()
             }
         }

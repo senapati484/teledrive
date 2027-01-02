@@ -874,6 +874,12 @@ pub async fn delete_messages(
     if message_ids.is_empty() {
         return Ok(0);
     }
+    const MAX_DELETE_BATCH_IDS: usize = 10_000;
+    if message_ids.len() > MAX_DELETE_BATCH_IDS {
+        return Err(format!(
+            "Too many message IDs in delete request (max {MAX_DELETE_BATCH_IDS})."
+        ));
+    }
     let ic = input_channel(channel);
     let mut total_pts = 0i32;
     for chunk in message_ids.chunks(GET_MESSAGES_BATCH) {
