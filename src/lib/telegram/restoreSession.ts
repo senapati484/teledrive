@@ -174,7 +174,7 @@ async function restoreSessionInner(epoch: number): Promise<boolean> {
       }
       setRuntimeGramJsFallback(true);
       logger.warn(
-        "[restoreSession] Binary was built without native-mtproto; falling back to legacy GramJS. Launch with `npm run tauri:dev:native` for Pure-Rust."
+        "[restoreSession] Binary was built without native-mtproto; falling back to legacy GramJS. Launch with `npm run tauri:dev` (Pure-Rust `native-mtproto` is enabled by default)."
       );
     }
     if (wantPureRust && nativeAvailable) {

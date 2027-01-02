@@ -238,7 +238,7 @@ export function resetNativeAvailabilityCacheForTests(): void {
   cachedNativeAvailable = false;
 }
 
-/** Checks whether the running binary was compiled with `--features native-mtproto`. */
+/** Checks whether the running binary was compiled with `native-mtproto` (enabled by default). */
 export async function isNativeMtprotoAvailable(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   if (cachedNativeAvailable) return true;
