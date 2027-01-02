@@ -257,12 +257,19 @@ impl WebdavBridge for EventBridge {
 
         match rx.recv_timeout(BRIDGE_TIMEOUT) {
             Ok(response) => response,
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 if let Ok(mut pending) = self.pending.lock() {
                     pending.remove(&id);
                 }
                 webdav_log("bridge response timed out");
                 failure(504)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if let Ok(mut pending) = self.pending.lock() {
+                    pending.remove(&id);
+                }
+                webdav_log("bridge channel disconnected during shutdown");
+                failure(503)
             }
         }
     }
@@ -282,12 +289,14 @@ fn failure(status: u16) -> BridgeResponse {
 pub struct RunningServer {
     pub port: u16,
     stop: Arc<AtomicBool>,
+    limiter: Arc<PutLimiter>,
     done: Option<mpsc::Receiver<()>>,
 }
 
 impl RunningServer {
     fn stop(mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.limiter.notify_all();
         // Wake the blocking accept() so the listener thread can drop the
         // socket promptly. A failed connect is fine: the thread is already out.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
@@ -341,6 +350,12 @@ impl Default for WebdavState {
             in_flight_temps: Arc::new(Mutex::new(HashSet::new())),
             native_catalog: Arc::new(crate::webdav_native::NativeCatalogStore::default()),
         }
+    }
+}
+
+impl WebdavState {
+    pub fn clear_native_catalog(&self) {
+        self.native_catalog.clear();
     }
 }
 
@@ -567,13 +582,9 @@ pub fn shutdown(app: &AppHandle) {
         inner.running.take()
     };
     state.shutting_down.store(true, Ordering::SeqCst);
-    // Setting shutting_down before acquiring pending prevents any in-flight
-    // request (including a PUT still streaming its body) from registering a
-    // new waiter after clear() wakes existing ones.
-    match state.pending.lock() {
-        Ok(mut pending) => pending.clear(),
-        Err(poisoned) => poisoned.into_inner().clear(),
-    }
+    // Drain with explicit 503 replies (instead of dropping senders, which
+    // would turn aborted PUTs/GETs into 504s and preserve plaintext temp files).
+    drain_pending_bridge(&state.pending);
     if let Some(server) = server {
         server.stop();
     }
@@ -871,10 +882,13 @@ impl PutLimiter {
         }
     }
 
-    fn acquire(&self) -> Option<PutPermit<'_>> {
+    fn acquire(&self, stop: &AtomicBool) -> Option<PutPermit<'_>> {
         let mut active = self.active.lock().ok()?;
         let deadline = Instant::now() + self.wait;
         while *active >= self.capacity {
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
             let now = Instant::now();
             if now >= deadline {
                 return None;
@@ -882,12 +896,22 @@ impl PutLimiter {
             let remaining = deadline.saturating_duration_since(now);
             let (guard, timed_out) = self.available.wait_timeout(active, remaining).ok()?;
             active = guard;
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
             if timed_out.timed_out() && *active >= self.capacity {
                 return None;
             }
         }
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
         *active += 1;
         Some(PutPermit(self))
+    }
+
+    fn notify_all(&self) {
+        self.available.notify_all();
     }
 }
 
@@ -941,6 +965,7 @@ fn start_server_with_limits_and_tracker(
         limits.put_queue_timeout,
     ));
 
+    let server_limiter = limiter.clone();
     std::thread::Builder::new()
         .name("teledrive-webdav".to_string())
         .spawn(move || {
@@ -999,6 +1024,7 @@ fn start_server_with_limits_and_tracker(
     Ok(RunningServer {
         port,
         stop,
+        limiter: server_limiter,
         done: Some(done_rx),
     })
 }
@@ -1180,9 +1206,20 @@ fn handle_connection(
 
     let is_put = method == "PUT";
     let _put_permit = if is_put {
-        match put_limiter.acquire() {
+        match put_limiter.acquire(stop) {
             Some(permit) => Some(permit),
             None => {
+                if stop.load(Ordering::SeqCst) {
+                    let _ = write_simple_response(
+                        stream,
+                        503,
+                        "Service Unavailable",
+                        &[],
+                        b"WebDAV is stopping",
+                        false,
+                    );
+                    return;
+                }
                 // Drain a body the client is already sending so the TCP
                 // connection closes cleanly and the client can read the 429.
                 // Clients using Expect: 100-continue have not sent it yet.
@@ -1204,10 +1241,10 @@ fn handle_connection(
                     let mut sink = std::io::sink();
                     let mut discarded = 0u64;
                     let _ = if chunked {
-                        copy_chunked_body(&mut reader, &mut sink, &mut discarded, MAX_DRAIN_BYTES_ON_429)
+                        copy_chunked_body(&mut reader, &mut sink, &mut discarded, MAX_DRAIN_BYTES_ON_429, stop)
                     } else if let Some(len) = content_length {
                         if len <= MAX_DRAIN_BYTES_ON_429 {
-                            copy_exact_body(&mut reader, &mut sink, len, &mut discarded, MAX_DRAIN_BYTES_ON_429)
+                            copy_exact_body(&mut reader, &mut sink, len, &mut discarded, MAX_DRAIN_BYTES_ON_429, stop)
                         } else {
                             Ok(())
                         }
@@ -1347,6 +1384,7 @@ fn handle_connection(
                         &mut writer,
                         &mut received,
                         max_put_body_bytes,
+                        stop,
                     )
                 } else {
                     match content_length {
@@ -1357,6 +1395,7 @@ fn handle_connection(
                             len,
                             &mut received,
                             max_put_body_bytes,
+                            stop,
                         ),
                         None => Err(411),
                     }
@@ -1541,6 +1580,7 @@ fn copy_exact_body<W: Write>(
     len: u64,
     received: &mut u64,
     max_bytes: u64,
+    stop: &AtomicBool,
 ) -> Result<(), u16> {
     if len > max_bytes.saturating_sub(*received) {
         return Err(413);
@@ -1548,6 +1588,9 @@ fn copy_exact_body<W: Write>(
     let mut remaining = len;
     let mut buffer = vec![0u8; 64 * 1024];
     while remaining > 0 {
+        if stop.load(Ordering::SeqCst) {
+            return Err(503);
+        }
         let want = remaining.min(buffer.len() as u64) as usize;
         let read = reader.read(&mut buffer[..want]).map_err(|_| 400u16)?;
         if read == 0 {
@@ -1596,9 +1639,13 @@ fn copy_chunked_body<W: Write>(
     file: &mut W,
     received: &mut u64,
     max_bytes: u64,
+    stop: &AtomicBool,
 ) -> Result<(), u16> {
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
+        if stop.load(Ordering::SeqCst) {
+            return Err(503);
+        }
         let size = read_chunk_size(reader)?;
         if size == 0 {
             consume_trailers(reader)?;
@@ -1609,6 +1656,9 @@ fn copy_chunked_body<W: Write>(
         }
         let mut remaining = size;
         while remaining > 0 {
+            if stop.load(Ordering::SeqCst) {
+                return Err(503);
+            }
             let want = remaining.min(buffer.len() as u64) as usize;
             let read = reader.read(&mut buffer[..want]).map_err(|_| 400u16)?;
             if read == 0 {
@@ -2625,13 +2675,29 @@ mod tests {
 
     #[test]
     fn put_limiter_bounds_concurrent_permits() {
+        let stop = AtomicBool::new(false);
         let limiter = PutLimiter::new(2, Duration::from_millis(10));
-        let first = limiter.acquire().expect("first permit");
-        let second = limiter.acquire().expect("second permit");
-        assert!(limiter.acquire().is_none(), "third permit must time out");
+        let first = limiter.acquire(&stop).expect("first permit");
+        let second = limiter.acquire(&stop).expect("second permit");
+        assert!(limiter.acquire(&stop).is_none(), "third permit must time out");
         drop(first);
-        assert!(limiter.acquire().is_some(), "dropping a permit frees a slot");
+        assert!(limiter.acquire(&stop).is_some(), "dropping a permit frees a slot");
         drop(second);
+
+        // Stopping must abort permit waits promptly without waiting for the deadline.
+        let limiter_stop = Arc::new(PutLimiter::new(1, Duration::from_secs(30)));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let held = limiter_stop.acquire(&stop_flag).expect("initial permit");
+        let l2 = Arc::clone(&limiter_stop);
+        let s2 = Arc::clone(&stop_flag);
+        let started = Instant::now();
+        let waiter = std::thread::spawn(move || l2.acquire(&s2).is_none());
+        std::thread::sleep(Duration::from_millis(20));
+        stop_flag.store(true, Ordering::SeqCst);
+        limiter_stop.notify_all();
+        assert!(waiter.join().unwrap(), "stop must abort acquire()");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(held);
     }
 
     #[test]

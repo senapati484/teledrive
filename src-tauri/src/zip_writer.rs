@@ -517,11 +517,16 @@ pub fn abort_all() {
 }
 
 #[tauri::command]
-pub async fn zip_writer_open(path: String) -> Result<String, String> {
+pub async fn zip_writer_open(
+    #[allow(unused)] app: tauri::AppHandle,
+    path: String,
+) -> Result<String, String> {
     if path.starts_with("content://") {
         return Err("content:// URIs are not supported by native zip_writer".to_string());
     }
     let final_path = normalize_local_file_path(&path)?;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::ensure_mobile_allowed_path(&app, &final_path)?;
     {
         let map = sessions()
             .lock()
@@ -612,24 +617,8 @@ pub async fn zip_writer_write_chunk(request: Request<'_>) -> Result<(), String> 
             }
             raw.clone()
         }
-        InvokeBody::Json(val) => {
-            let arr = val.as_array().ok_or_else(|| {
-                "Expected raw binary body or JSON byte array for zip_writer_write_chunk".to_string()
-            })?;
-            if arr.len() > MAX_WRITE_CHUNK_BYTES {
-                return Err(format!("ZIP chunk too large ({} bytes)", arr.len()));
-            }
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let n = item
-                    .as_u64()
-                    .ok_or_else(|| "Invalid byte in JSON ZIP chunk".to_string())?;
-                if n > 255 {
-                    return Err("Byte out of range in JSON ZIP chunk".to_string());
-                }
-                out.push(n as u8);
-            }
-            out
+        InvokeBody::Json(_) => {
+            return Err("Expected raw binary body for zip_writer_write_chunk (JSON byte arrays are rejected)".to_string());
         }
     };
     let slot = get_slot(&id)?;

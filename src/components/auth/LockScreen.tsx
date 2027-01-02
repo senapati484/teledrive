@@ -278,8 +278,8 @@ export function LockScreen() {
       await invoke("clear_session").catch(() => {});
     }
     await resetAppLockOnLogout();
-    useFileStore.getState().resetForAccountSwitch();
     logout();
+    useFileStore.getState().resetForAccountSwitch();
   };
 
   if (!isLocked || !enabled) return null;

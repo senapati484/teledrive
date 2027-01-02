@@ -156,6 +156,8 @@ pub async fn mtproto_download_to_path(
     dest_path: String,
     transfer_id: Option<String>,
 ) -> Result<u64, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::ensure_mobile_allowed_path(&app, std::path::Path::new(&dest_path))?;
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     download::download_to_path_tracked(&rt, &spec, &dest_path, Some(&app), transfer_id.as_deref())
         .await
@@ -174,6 +176,8 @@ pub async fn mtproto_download_range_to_path(
     dest_path: String,
     transfer_id: Option<String>,
 ) -> Result<u64, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::ensure_mobile_allowed_path(&app, std::path::Path::new(&dest_path))?;
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     download::download_range_to_path_tracked(
         &rt,
@@ -227,6 +231,8 @@ pub async fn mtproto_zip_download(
     entries: Vec<download::ZipEntrySpec>,
     transfer_id: Option<String>,
 ) -> Result<u64, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    crate::ensure_mobile_allowed_path(&app, std::path::Path::new(&dest_zip_path))?;
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
     download::zip_download_entries_tracked(
         &rt,
@@ -268,6 +274,13 @@ pub async fn mtproto_upload_file(
     proxy_settings: ProxySettings,
     request: upload::NativeUploadRequest,
 ) -> Result<upload::NativeUploadResult, String> {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        crate::ensure_mobile_allowed_path(&app, std::path::Path::new(&request.file_path))?;
+        if let Some(thumb) = request.thumb_path.as_deref().filter(|s| !s.is_empty()) {
+            crate::ensure_mobile_allowed_path(&app, std::path::Path::new(thumb))?;
+        }
+    }
     let rt = runtime::get_or_connect_with_app(api_id, &session_string, proxy_settings, Some(app.clone())).await?;
     upload::upload_file_native(&app, rt, request).await
 }
@@ -379,6 +392,7 @@ pub async fn mtproto_resolve_username(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mtproto_clone_messages(
     api_id: i32,
     session_string: String,
@@ -387,9 +401,18 @@ pub async fn mtproto_clone_messages(
     source_message_ids: Vec<i32>,
     folder_path: String,
     file_name: String,
+    encrypted: Option<bool>,
 ) -> Result<Vec<rpc::NativeClonedSegment>, String> {
     let rt = runtime::get_or_connect(api_id, &session_string, proxy_settings).await?;
-    rpc::clone_messages(&rt, &channel, &source_message_ids, &folder_path, &file_name).await
+    rpc::clone_messages(
+        &rt,
+        &channel,
+        &source_message_ids,
+        &folder_path,
+        &file_name,
+        encrypted.unwrap_or(false),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -579,7 +602,7 @@ pub async fn mtproto_upload_checkpoint_clear(
     .map_err(|e| format!("checkpoint clear join failed: {e}"))?
 }
 
-fn extract_raw_or_json_bytes(body: &tauri::ipc::InvokeBody, max_bytes: usize) -> Result<Vec<u8>, String> {
+fn extract_raw_bytes(body: &tauri::ipc::InvokeBody, max_bytes: usize) -> Result<Vec<u8>, String> {
     match body {
         tauri::ipc::InvokeBody::Raw(raw) => {
             if raw.len() > max_bytes {
@@ -587,22 +610,8 @@ fn extract_raw_or_json_bytes(body: &tauri::ipc::InvokeBody, max_bytes: usize) ->
             }
             Ok(raw.clone())
         }
-        tauri::ipc::InvokeBody::Json(val) => {
-            let arr = val
-                .as_array()
-                .ok_or_else(|| "Expected raw binary body or JSON byte array.".to_string())?;
-            if arr.len() > max_bytes {
-                return Err(format!("Gzip payload too large ({} bytes).", arr.len()));
-            }
-            let mut out = Vec::with_capacity(arr.len());
-            for v in arr {
-                let n = v.as_u64().ok_or_else(|| "Invalid byte value.".to_string())?;
-                if n > 255 {
-                    return Err("Byte value out of range.".to_string());
-                }
-                out.push(n as u8);
-            }
-            Ok(out)
+        tauri::ipc::InvokeBody::Json(_) => {
+            Err("Expected raw binary body (JSON byte arrays are rejected).".to_string())
         }
     }
 }
@@ -611,7 +620,7 @@ fn extract_raw_or_json_bytes(body: &tauri::ipc::InvokeBody, max_bytes: usize) ->
 pub async fn mtproto_gzip_compress(
     request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = extract_raw_or_json_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
+    let bytes = extract_raw_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
     let out = tauri::async_runtime::spawn_blocking(move || gzip_index::gzip_compress(&bytes))
         .await
         .map_err(|e| format!("gzip compress join failed: {e}"))??;
@@ -629,7 +638,7 @@ pub async fn mtproto_gzip_decompress(
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(gzip_index::DEFAULT_MAX_GUNZIP_BYTES)
         .min(gzip_index::DEFAULT_MAX_GUNZIP_BYTES);
-    let bytes = extract_raw_or_json_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
+    let bytes = extract_raw_bytes(request.body(), gzip_index::DEFAULT_MAX_GUNZIP_BYTES)?;
     let out = tauri::async_runtime::spawn_blocking(move || {
         gzip_index::gzip_decompress_bounded(&bytes, limit)
     })

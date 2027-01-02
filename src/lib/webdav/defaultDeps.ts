@@ -101,6 +101,11 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
           throw new Error("Native Rust session credentials are unavailable for WebDAV upload.");
         }
         const nativeChannel = await resolveNativeChannelRef(creds, args.channelId);
+        if (args.encryptionKey && !args.encryptionSaltB64) {
+          throw new Error(
+            "Encryption master salt unavailable for WebDAV upload."
+          );
+        }
         let e2eeKeyB64: string | undefined;
         if (args.encryptionKey) {
           e2eeKeyB64 = await exportEncryptionKeyB64(args.encryptionKey);
@@ -129,6 +134,9 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
         });
         const orderedSegs = [...nativeRes.segments].sort((a, b) => a.index - b.index);
         const firstSeg = orderedSegs[0];
+        if (nativeRes.encrypted && !args.encryptionSaltB64) {
+          throw new Error("Encrypted WebDAV upload completed without a master salt.");
+        }
         return {
           message: { id: firstSeg?.messageId ?? 0 },
           hash: nativeRes.plainSha256Hex,
@@ -140,11 +148,11 @@ export function createDefaultWebdavDeps(): WebdavHandlerDeps {
                 })),
               }
             : {}),
-          ...(nativeRes.encrypted && (args.encryptionSaltB64 ?? nativeRes.fileSaltB64)
+          ...(nativeRes.encrypted && args.encryptionSaltB64
             ? {
                 enc: {
                   v: 1 as const,
-                  s: (args.encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
+                  s: args.encryptionSaltB64,
                   plainSize: nativeRes.plainSize,
                 },
               }

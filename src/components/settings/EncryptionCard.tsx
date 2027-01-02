@@ -143,7 +143,7 @@ export function EncryptionCard() {
     if (!passphrase || busy) return;
     setBusy(true);
     try {
-      const ok = await unlockWithPassphrase(passphrase, rememberChoice);
+      const ok = await unlockWithPassphrase(passphrase, rememberChoice, null);
       if (!ok) {
         toast.error(
           t(

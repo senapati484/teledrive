@@ -43,6 +43,8 @@ pub struct UploadCheckpoint {
     pub completed_parts: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_salt_b64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_size: Option<u32>,
     pub completed_segments: Vec<TeleFileSegmentRecord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_plain_segment_bytes: Option<u64>,
@@ -219,6 +221,7 @@ mod tests {
             total_parts: 10,
             completed_parts: 4,
             file_salt_b64: Some("AAAA".to_string()),
+            block_size: Some(512 * 1024),
             completed_segments: vec![TeleFileSegmentRecord {
                 message_id: 55,
                 size: 512,
@@ -250,6 +253,7 @@ mod tests {
                         total_parts: 1,
                         completed_parts: 0,
                         file_salt_b64: None,
+                        block_size: None,
                         completed_segments: Vec::new(),
                         max_plain_segment_bytes: None,
                         encrypted: false,
@@ -295,6 +299,7 @@ mod tests {
                                 total_parts: 2,
                                 completed_parts: 1,
                                 file_salt_b64: None,
+                                block_size: None,
                                 completed_segments: Vec::new(),
                                 max_plain_segment_bytes: None,
                                 encrypted: false,

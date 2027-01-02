@@ -66,6 +66,7 @@ export function BackupVersionList({ file, formatBytes, formatDateTime }: BackupV
       uploadedAt: Date.parse(version.uploadedAt) || file.uploadedAt,
       ...(version.hash ? { hash: version.hash } : {}),
       ...(version.segments ? { segments: version.segments } : {}),
+      ...(version.enc ? { enc: version.enc } : {}),
       starred: false,
       trashed: false,
     };

@@ -480,15 +480,80 @@ function generateVaultId(): string {
 function vaultKeysFor(channelId?: string | null): {
   cfgKey: string;
   rawKey: string;
+  legacyKeysKey: string;
 } {
   const normalized = channelId?.trim();
   if (!normalized) {
-    return { cfgKey: VAULT_KEY_E2EE_CONFIG, rawKey: VAULT_KEY_E2EE_RAW_KEY };
+    return {
+      cfgKey: VAULT_KEY_E2EE_CONFIG,
+      rawKey: VAULT_KEY_E2EE_RAW_KEY,
+      legacyKeysKey: "teledrive_e2ee_legacy_keys",
+    };
   }
   return {
     cfgKey: e2eeConfigKey(normalized),
     rawKey: e2eeRawKey(normalized),
+    legacyKeysKey: `teledrive_e2ee_legacy_keys_${normalized}`,
   };
+}
+
+interface RetiredLegacyKeyEntry {
+  saltB64: string;
+  accountKeyB64: string;
+  canaryIvB64: string;
+  canaryCtB64: string;
+  retiredAt: number;
+}
+
+async function loadLegacyKeyEntries(
+  channelId?: string | null
+): Promise<RetiredLegacyKeyEntry[]> {
+  const { legacyKeysKey } = vaultKeysFor(channelId);
+  const raw = await getSecret(legacyKeysKey).catch(() => null);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (e): e is RetiredLegacyKeyEntry =>
+        Boolean(e) &&
+        typeof e.saltB64 === "string" &&
+        typeof e.accountKeyB64 === "string" &&
+        typeof e.canaryIvB64 === "string" &&
+        typeof e.canaryCtB64 === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function appendLegacyKeyEntry(
+  channelId: string | null,
+  entry: RetiredLegacyKeyEntry
+): Promise<void> {
+  const { legacyKeysKey } = vaultKeysFor(channelId);
+  const existing = await loadLegacyKeyEntries(channelId);
+  const deduped = existing.filter((item) => item.saltB64 !== entry.saltB64);
+  deduped.push(entry);
+  await saveSecret(legacyKeysKey, JSON.stringify(deduped)).catch(() => {});
+}
+
+async function restoreLegacyKeysIntoMap(
+  channelId: string | null | undefined,
+  target: Record<string, CryptoKey>
+): Promise<void> {
+  const entries = await loadLegacyKeyEntries(channelId);
+  for (const entry of entries) {
+    if (target[entry.saltB64]) continue;
+    const key = await importAndVerifyRawKey(
+      entry.accountKeyB64,
+      entry.canaryIvB64,
+      entry.canaryCtB64
+    );
+    if (key) {
+      target[entry.saltB64] = key;
+    }
+  }
 }
 
 function parseStoredConfig(raw: string | null): StoredEncryptionConfig | null {
@@ -691,7 +756,11 @@ interface EncryptionState {
     passphrase: string,
     opts?: { encryptNewUploads?: boolean; rememberKey?: boolean }
   ) => Promise<void>;
-  unlockWithPassphrase: (passphrase: string, rememberKey?: boolean) => Promise<boolean>;
+  unlockWithPassphrase: (
+    passphrase: string,
+    rememberKey?: boolean,
+    targetSalt?: string | null
+  ) => Promise<boolean>;
   lock: () => Promise<void>;
   setEncryptNewUploads: (enabled: boolean) => Promise<void>;
   setRememberKey: (remember: boolean) => Promise<void>;
@@ -700,7 +769,34 @@ interface EncryptionState {
   cancelUnlockPrompt: () => void;
 }
 
-let pendingUnlockWaiters: UnlockPromptState[] = [];
+const ACTIVE_VAULT_WAIT_KEY = "";
+let pendingUnlockWaiters = new Map<string, UnlockPromptState[]>();
+let pendingUnlockQueue: string[] = [];
+
+function resolveWaitersForKey(key: string, value: CryptoKey | null): {
+  nextOpen: boolean;
+  nextSalt: string | null;
+} {
+  const waiters = pendingUnlockWaiters.get(key) ?? [];
+  pendingUnlockWaiters.delete(key);
+  pendingUnlockQueue = pendingUnlockQueue.filter((item) => item !== key);
+  for (const w of waiters) w.resolve(value);
+  const head = pendingUnlockQueue[0];
+  return {
+    nextOpen: head !== undefined,
+    nextSalt: head !== undefined && head !== ACTIVE_VAULT_WAIT_KEY ? head : null,
+  };
+}
+
+function drainAllUnlockWaiters(value: CryptoKey | null): void {
+  const all: UnlockPromptState[] = [];
+  for (const list of pendingUnlockWaiters.values()) {
+    all.push(...list);
+  }
+  pendingUnlockWaiters.clear();
+  pendingUnlockQueue = [];
+  for (const w of all) w.resolve(value);
+}
 
 export const useEncryptionStore = create<EncryptionState>((set, get) => ({
   initialized: false,
@@ -749,6 +845,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     if (restoredKey) {
       nextKeysBySalt[cfg.saltB64] = restoredKey;
     }
+    await restoreLegacyKeysIntoMap(targetChannel, nextKeysBySalt);
 
     const effectiveMode = cfg.mode ?? "passphrase";
     const encryptNewUploads =
@@ -787,6 +884,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         nextKeysBySalt[localCfg.saltB64] = priorKey;
       }
     }
+    await restoreLegacyKeysIntoMap(channelId, nextKeysBySalt);
 
     if (remote) {
       let restoredKey: CryptoKey | null = null;
@@ -983,8 +1081,6 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
   },
 
   resetSessionOnLogout: () => {
-    const waiters = pendingUnlockWaiters;
-    pendingUnlockWaiters = [];
     set({
       initialized: false,
       configured: false,
@@ -999,7 +1095,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       unlockPromptOpen: false,
       pendingUnlockSalt: null,
     });
-    for (const w of waiters) w.resolve(null);
+    drainAllUnlockWaiters(null);
   },
 
   setupPassphrase: async (passphrase, opts) => {
@@ -1010,8 +1106,9 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       );
     }
     const channelId = get().activeChannelId;
+    const prevCfg = get().config ?? (await loadStoredConfig(channelId));
     const prevKey = get().masterKey;
-    const prevSalt = get().config?.saltB64;
+    const prevSalt = prevCfg?.saltB64;
     const nextKeysBySalt = { ...get().keysBySalt };
     if (prevKey && prevSalt) {
       nextKeysBySalt[prevSalt] = prevKey;
@@ -1035,6 +1132,25 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       updatedAt: Date.now(),
     };
 
+    // Preserve any prior key (especially legacy "auto" vaults) in a dedicated
+    // vault slot before overwriting config/raw key/chunk-0 metadata so older
+    // files stay decryptable after restart or on another session.
+    if (prevCfg && prevSalt && prevSalt !== config.saltB64) {
+      let prevRawB64: string | null = await loadRawKeyFromVault(channelId);
+      if (!prevRawB64 && prevKey) {
+        prevRawB64 = await exportEncryptionKeyB64(prevKey).catch(() => null);
+      }
+      if (prevRawB64) {
+        await appendLegacyKeyEntry(channelId, {
+          saltB64: prevSalt,
+          accountKeyB64: prevRawB64,
+          canaryIvB64: prevCfg.canaryIvB64,
+          canaryCtB64: prevCfg.canaryCtB64,
+          retiredAt: Date.now(),
+        });
+      }
+    }
+
     await persistConfig(config, channelId);
     if (rememberKey) {
       await exportAndSaveKeyToVault(key, channelId).catch(() => {});
@@ -1043,6 +1159,7 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
     }
     nextKeysBySalt[config.saltB64] = key;
 
+    const afterVault = resolveWaitersForKey(ACTIVE_VAULT_WAIT_KEY, key);
     set({
       initialized: true,
       configured: true,
@@ -1053,6 +1170,8 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       config,
       masterKey: key,
       keysBySalt: nextKeysBySalt,
+      unlockPromptOpen: afterVault.nextOpen,
+      pendingUnlockSalt: afterVault.nextSalt,
     });
 
     // Publish non-secret passphrase vault metadata (no key material) to the
@@ -1066,6 +1185,9 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         import("../../stores/fileStore"),
       ])
         .then(([{ getIndexQueue }, { isIndexReady }, { saveIndex }, { useFileStore }]) => {
+          if (get().activeChannelId !== channelId || get().config?.vaultId !== config.vaultId) {
+            return;
+          }
           getIndexQueue(channelId).setVaultMetadata(remoteMeta);
           if (isIndexReady()) {
             get().markRemotePublished(channelId);
@@ -1078,20 +1200,21 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
         })
         .catch(() => {});
     }
-
-    const waiters = pendingUnlockWaiters;
-    pendingUnlockWaiters = [];
-    for (const w of waiters) w.resolve(key);
   },
 
-  unlockWithPassphrase: async (passphrase, rememberKeyOverride) => {
+  unlockWithPassphrase: async (passphrase, rememberKeyOverride, targetSaltOverride) => {
     const channelId = get().activeChannelId;
     let cfg = get().config ?? (await loadStoredConfig(channelId));
-    const fallbackSalt = get().pendingUnlockSalt;
+    // `null` explicitly targets the active vault (never hijacked by pendingUnlockSalt).
+    const requestedSalt =
+      targetSaltOverride === null
+        ? null
+        : targetSaltOverride !== undefined
+          ? targetSaltOverride
+          : get().pendingUnlockSalt;
 
-    if (!cfg || (fallbackSalt && fallbackSalt !== cfg.saltB64)) {
-      const targetSalt = fallbackSalt;
-      if (!targetSalt) {
+    if (!cfg || (requestedSalt && requestedSalt !== cfg.saltB64)) {
+      if (!requestedSalt) {
         throw new EncryptionError("not_configured", "Encryption is not configured.");
       }
       // Cross-device / legacy-epoch unlock: derive using `file.enc.s`
@@ -1100,17 +1223,15 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       // `evictDerivedKey(file.enc.s)` on decryption `OperationError`/TDE1 failure.
       const candidate = await deriveMasterKeyFromPassphrase(
         passphrase,
-        base64ToBytes(targetSalt)
+        base64ToBytes(requestedSalt)
       );
+      const afterWait = resolveWaitersForKey(requestedSalt, candidate);
       set({
         ...(cfg ? {} : { unlocked: true, masterKey: candidate }),
-        keysBySalt: { ...get().keysBySalt, [targetSalt]: candidate },
-        unlockPromptOpen: false,
-        pendingUnlockSalt: null,
+        keysBySalt: { ...get().keysBySalt, [requestedSalt]: candidate },
+        unlockPromptOpen: afterWait.nextOpen,
+        pendingUnlockSalt: afterWait.nextSalt,
       });
-      const waiters = pendingUnlockWaiters;
-      pendingUnlockWaiters = [];
-      for (const w of waiters) w.resolve(candidate);
       return true;
     }
 
@@ -1133,6 +1254,9 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       await exportAndSaveKeyToVault(candidate, channelId).catch(() => {});
     }
 
+    const afterSalt = resolveWaitersForKey(activeSalt, candidate);
+    const afterDefault = resolveWaitersForKey(ACTIVE_VAULT_WAIT_KEY, candidate);
+    const head = pendingUnlockQueue[0];
     set({
       configured: true,
       unlocked: true,
@@ -1141,13 +1265,10 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       encryptNewUploads: cfg.encryptNewUploads,
       masterKey: candidate,
       keysBySalt: { ...get().keysBySalt, [activeSalt]: candidate },
-      unlockPromptOpen: false,
-      pendingUnlockSalt: null,
+      unlockPromptOpen: afterSalt.nextOpen || afterDefault.nextOpen,
+      pendingUnlockSalt:
+        head !== undefined && head !== ACTIVE_VAULT_WAIT_KEY ? head : null,
     });
-
-    const waiters = pendingUnlockWaiters;
-    pendingUnlockWaiters = [];
-    for (const w of waiters) w.resolve(candidate);
     return true;
   },
 
@@ -1214,17 +1335,41 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       unlocked: false,
       encryptNewUploads: false,
       rememberKey: false,
-      activeChannelId: null,
-      needsRemotePublish: false,
+      activeChannelId: channelId,
+      needsRemotePublish: Boolean(channelId),
       config: null,
       masterKey: null,
       keysBySalt: {},
       unlockPromptOpen: false,
       pendingUnlockSalt: null,
     });
-    const waiters = pendingUnlockWaiters;
-    pendingUnlockWaiters = [];
-    for (const w of waiters) w.resolve(null);
+    drainAllUnlockWaiters(null);
+
+    if (channelId) {
+      void Promise.all([
+        import("../storage/indexQueue"),
+        import("../telegram/indexReadiness"),
+        import("../storage/metadataStore"),
+        import("../../stores/fileStore"),
+      ])
+        .then(([{ getIndexQueue }, { isIndexReady }, { saveIndex }, { useFileStore }]) => {
+          if (get().activeChannelId !== channelId || get().configured) {
+            return;
+          }
+          getIndexQueue(channelId).setVaultMetadata(undefined);
+          if (isIndexReady()) {
+            get().markRemotePublished(channelId);
+            void saveIndex(channelId, useFileStore.getState().files).catch(() => {
+              set((s) =>
+                s.activeChannelId === channelId && !s.configured
+                  ? { needsRemotePublish: true }
+                  : s
+              );
+            });
+          }
+        })
+        .catch(() => {});
+    }
   },
 
   requestUnlock: async (fileSaltB64?: string) => {
@@ -1242,20 +1387,34 @@ export const useEncryptionStore = create<EncryptionState>((set, get) => ({
       return state.masterKey;
     }
 
+    const waitKey = fileSaltB64 || ACTIVE_VAULT_WAIT_KEY;
     return new Promise<CryptoKey | null>((resolve) => {
-      pendingUnlockWaiters.push({ resolve });
-      set((prev) => ({
+      const list = pendingUnlockWaiters.get(waitKey) ?? [];
+      list.push({ resolve });
+      pendingUnlockWaiters.set(waitKey, list);
+      if (!pendingUnlockQueue.includes(waitKey)) {
+        pendingUnlockQueue.push(waitKey);
+      }
+      const head = pendingUnlockQueue[0];
+      set({
         unlockPromptOpen: true,
-        pendingUnlockSalt: fileSaltB64 ?? prev.pendingUnlockSalt,
-      }));
+        pendingUnlockSalt:
+          head !== undefined && head !== ACTIVE_VAULT_WAIT_KEY ? head : null,
+      });
     });
   },
 
   cancelUnlockPrompt: () => {
-    set({ unlockPromptOpen: false, pendingUnlockSalt: null });
-    const waiters = pendingUnlockWaiters;
-    pendingUnlockWaiters = [];
-    for (const w of waiters) w.resolve(null);
+    const head = pendingUnlockQueue[0];
+    if (head === undefined) {
+      set({ unlockPromptOpen: false, pendingUnlockSalt: null });
+      return;
+    }
+    const next = resolveWaitersForKey(head, null);
+    set({
+      unlockPromptOpen: next.nextOpen,
+      pendingUnlockSalt: next.nextSalt,
+    });
   },
 }));
 

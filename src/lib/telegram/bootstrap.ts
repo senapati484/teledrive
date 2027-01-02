@@ -961,12 +961,24 @@ async function runIndexRetry(): Promise<void> {
           mergedWithLocal,
           setFiles,
         );
-        if (merged.changed || localOnlyFolders.length > 0) {
+        const encState = useEncryptionStore.getState();
+        const flushVaultMeta =
+          encState.activeChannelId === channelId && encState.needsRemotePublish;
+        if (flushVaultMeta) {
+          encState.markRemotePublished(channelId);
+        }
+        if (merged.changed || localOnlyFolders.length > 0 || flushVaultMeta) {
           fireAndForgetSaveIndex(channelId, merged.files);
         }
       } catch (manifestErr) {
         logger.warn("[bootstrap] manifest merge after retry failed:", manifestErr);
-        if (localOnlyFolders.length > 0) {
+        const encState = useEncryptionStore.getState();
+        const flushVaultMeta =
+          encState.activeChannelId === channelId && encState.needsRemotePublish;
+        if (flushVaultMeta) {
+          encState.markRemotePublished(channelId);
+        }
+        if (localOnlyFolders.length > 0 || flushVaultMeta) {
           fireAndForgetSaveIndex(channelId, mergedWithLocal);
         }
       }

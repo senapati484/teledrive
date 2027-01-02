@@ -12,7 +12,6 @@
 use std::collections::HashMap;
 #[cfg(feature = "native-mtproto")]
 use std::collections::HashSet;
-#[cfg(feature = "native-mtproto")]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(feature = "native-mtproto")]
 use std::sync::Mutex;
@@ -183,6 +182,7 @@ impl NativeCatalogSnapshot {
 #[derive(Default)]
 pub struct NativeCatalogStore {
     snapshot: RwLock<Option<Arc<NativeCatalogSnapshot>>>,
+    epoch: Arc<AtomicU64>,
     #[cfg(feature = "native-mtproto")]
     active_downloads: Mutex<HashSet<String>>,
     #[cfg(feature = "native-mtproto")]
@@ -233,6 +233,7 @@ impl NativeCatalogStore {
             return None;
         }
         if prev_scope != next_scope {
+            self.epoch.fetch_add(1, Ordering::SeqCst);
             return Some((prev_scope, vec!["/".to_string()]));
         }
 
@@ -262,6 +263,7 @@ impl NativeCatalogStore {
     }
 
     pub fn clear(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         match self.snapshot.write() {
             Ok(mut guard) => *guard = None,
             Err(poisoned) => *poisoned.into_inner() = None,
@@ -278,6 +280,13 @@ impl NativeCatalogStore {
                 crate::mtproto::download::cancel_download(&id);
             }
         }
+    }
+
+    #[cfg(feature = "native-mtproto")]
+    fn epoch_handle(&self) -> (Arc<AtomicU64>, u64) {
+        let ep = Arc::clone(&self.epoch);
+        let cur = ep.load(Ordering::SeqCst);
+        (ep, cur)
     }
 
     #[cfg(feature = "native-mtproto")]
@@ -1280,12 +1289,24 @@ fn handle_get_or_head(
         };
         let dl_guard = store.map(NativeCatalogStore::begin_download);
         let transfer_id = dl_guard.as_ref().map(|g| g.id.clone());
+        let epoch_check = store.map(NativeCatalogStore::epoch_handle);
+        let epoch_check_bg = epoch_check.as_ref().map(|(a, v)| (Arc::clone(a), *v));
 
         // Always runs on a dedicated WebDAV worker OS thread (never a Tokio worker).
         let fetch_result = tauri::async_runtime::block_on(async move {
+            if let Some((ref ep, expected)) = epoch_check_bg {
+                if ep.load(Ordering::SeqCst) != expected {
+                    return Err("__CATALOG_CLEARED__".to_string());
+                }
+            }
             let rt =
                 crate::mtproto::runtime::get_or_connect(api_id, &session_string, proxy_settings)
                     .await?;
+            if let Some((ref ep, expected)) = epoch_check_bg {
+                if ep.load(Ordering::SeqCst) != expected {
+                    return Err("__CATALOG_CLEARED__".to_string());
+                }
+            }
             crate::mtproto::download::download_range_to_path_tracked(
                 &rt,
                 &spec,
@@ -1298,6 +1319,13 @@ fn handle_get_or_head(
             .await
         });
         drop(dl_guard);
+
+        let catalog_changed = epoch_check
+            .as_ref()
+            .is_some_and(|(ep, expected)| ep.load(Ordering::SeqCst) != *expected);
+        if catalog_changed {
+            return text_response(503, "Session changed or locked during WebDAV download", &[]);
+        }
 
         match fetch_result {
             Ok(written) if written == length => {

@@ -1009,10 +1009,15 @@ export async function processQueue(): Promise<void> {
                         size: s.size,
                       }))
                     : undefined;
-                if (nativeRes.encrypted && (encryptionSaltB64 ?? nativeRes.fileSaltB64)) {
+                if (nativeRes.encrypted) {
+                  if (!encryptionSaltB64) {
+                    throw new Error(
+                      "Encrypted upload completed without a master salt; refusing to save corrupted encryption metadata."
+                    );
+                  }
                   uploadedEnc = {
                     v: 1 as const,
-                    s: (encryptionSaltB64 ?? nativeRes.fileSaltB64)!,
+                    s: encryptionSaltB64,
                     plainSize: nativeRes.plainSize,
                   };
                 }

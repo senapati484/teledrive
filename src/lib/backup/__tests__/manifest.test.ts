@@ -12,6 +12,7 @@ import {
   filterSupersededBackupFiles,
   isManifestCorrupt,
   loadManifest,
+  manifestEntryToTeleFile,
   recordUpload,
   removeManifestEntriesByMessageIds,
   saveManifest,
@@ -122,6 +123,18 @@ describe("manifest v2", () => {
       "quarantine_backup_manifest",
       expect.objectContaining({ channelId: CHANNEL }),
     );
+  });
+
+  it("preserves encryption metadata across manifest recovery (C-3)", () => {
+    const enc = { v: 1 as const, s: "bWFzdGVyLXNhbHQtMTI=", plainSize: 4096 };
+    const tf = manifestEntryToTeleFile(
+      "/docs/secret.pdf",
+      entry(4242, { enc, hash: "abcd" }),
+      CHANNEL,
+    );
+    expect(tf).not.toBeNull();
+    expect(tf!.enc).toEqual(enc);
+    expect(tf!.hash).toBe("abcd");
   });
 
   it("isolates channels", async () => {
