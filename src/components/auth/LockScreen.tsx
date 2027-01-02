@@ -244,7 +244,11 @@ export function LockScreen() {
 
   const handleForgotConfirm = async () => {
     setForgotDialogOpen(false);
-    const { hasActiveTransfersInFlight } = await import("@/lib/telegram/accounts");
+    const {
+      hasActiveTransfersInFlight,
+      listSavedAccounts,
+      removeSavedAccountRecord,
+    } = await import("@/lib/telegram/accounts");
     if (hasActiveTransfersInFlight()) {
       setErrorMessage(
         t(
@@ -254,14 +258,26 @@ export function LockScreen() {
       );
       return;
     }
-    await resetAppLockOnLogout();
-    const [{ logoutTelegram }, { useFileStore }, { invoke }] = await Promise.all([
-      import("@/lib/telegram/logout"),
-      import("@/stores/fileStore"),
-      import("@tauri-apps/api/core"),
-    ]);
+    const [{ logoutTelegram }, { useFileStore }, { invoke }, { isTauriRuntime }] =
+      await Promise.all([
+        import("@/lib/telegram/logout"),
+        import("@/stores/fileStore"),
+        import("@tauri-apps/api/core"),
+        import("@/lib/runtime/bridge"),
+      ]);
     await logoutTelegram().catch(() => {});
-    await invoke("clear_session").catch(() => {});
+    try {
+      const snapshot = await listSavedAccounts();
+      for (const account of snapshot.accounts) {
+        await removeSavedAccountRecord(account.id).catch(() => {});
+      }
+    } catch {
+      // Best-effort cleanup before clearing active session
+    }
+    if (isTauriRuntime()) {
+      await invoke("clear_session").catch(() => {});
+    }
+    await resetAppLockOnLogout();
     useFileStore.getState().resetForAccountSwitch();
     logout();
   };

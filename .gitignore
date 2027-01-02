@@ -29,7 +29,10 @@ dist-ssr
 !.env.example
 *.tsbuildinfo
 .claude/
-vault_state.log
+*.jks
+*.keystore
+dump_messages.ts
+vault_state.log*
 buildfiles/
 *.dmg
 distribution/

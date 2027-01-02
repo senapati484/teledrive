@@ -39,6 +39,8 @@ export function lockCoversPath(lock: WebdavLock, path: string): boolean {
   return false;
 }
 
+const MAX_ACTIVE_LOCKS = 1000;
+
 export class LockManager {
   private locks = new Map<string, WebdavLock>();
 
@@ -92,6 +94,9 @@ export class LockManager {
       }
     }
 
+    if (this.locks.size >= MAX_ACTIVE_LOCKS) {
+      return { ok: false, reason: "conflict", lock: this.locks.values().next().value! };
+    }
     const lock: WebdavLock = {
       token: randomToken(),
       path: normalized,

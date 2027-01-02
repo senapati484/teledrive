@@ -52,6 +52,9 @@ export interface AppLockStoreState {
   unlockWithPasscode: (
     passcode: string
   ) => Promise<{ success: boolean; error?: "cooldown" | "invalid_passcode"; lockoutSec?: number }>;
+  verifyCurrentPasscode: (
+    passcode: string
+  ) => Promise<{ success: boolean; error?: "cooldown" | "invalid_passcode"; lockoutSec?: number }>;
   lockNow: () => void;
   resetAppLockOnLogout: () => Promise<void>;
 }
@@ -261,9 +264,8 @@ export const useAppLockStore = create<AppLockStoreState>((set, get) => ({
       return false;
     }
 
-    // In web/dev mock mode, biometrics succeed
-    set({ isLocked: false });
-    return true;
+    // Fail closed when native biometric APIs are unavailable.
+    return false;
   },
 
   unlockWithPasscode: async (passcode) => {
@@ -322,6 +324,54 @@ export const useAppLockStore = create<AppLockStoreState>((set, get) => ({
       storedConfig: updated,
     });
 
+    return {
+      success: false,
+      error: lockoutSec > 0 ? "cooldown" : "invalid_passcode",
+      lockoutSec,
+    };
+  },
+
+  verifyCurrentPasscode: async (passcode) => {
+    const state = get();
+    if (!state.storedConfig) {
+      return { success: false, error: "invalid_passcode" };
+    }
+    const now = Date.now();
+    if (state.storedConfig.lockoutUntilMs > now) {
+      const remaining = Math.ceil((state.storedConfig.lockoutUntilMs - now) / 1000);
+      return { success: false, error: "cooldown", lockoutSec: remaining };
+    }
+    const isValid = await verifyPasscode(passcode, state.storedConfig);
+    if (isValid) {
+      if (state.storedConfig.failedAttempts > 0 || state.storedConfig.lockoutUntilMs > 0) {
+        const updated: StoredAppLockConfig = {
+          ...state.storedConfig,
+          failedAttempts: 0,
+          lockoutUntilMs: 0,
+        };
+        await saveAppLockConfig(updated);
+        set({ failedAttempts: 0, lockoutRemainingSec: 0, storedConfig: updated });
+      }
+      return { success: true };
+    }
+    const newFailures = (state.storedConfig.failedAttempts || 0) + 1;
+    const penaltyMs = calculateLockoutPenalty(newFailures);
+    const lockoutUntilMs = penaltyMs > 0 ? now + penaltyMs : 0;
+    const lockoutSec = Math.ceil(penaltyMs / 1000);
+    const updated: StoredAppLockConfig = {
+      ...state.storedConfig,
+      failedAttempts: newFailures,
+      lockoutUntilMs,
+    };
+    await saveAppLockConfig(updated);
+    if (lockoutUntilMs > 0) {
+      startLockoutCountdown(lockoutUntilMs);
+    }
+    set({
+      failedAttempts: newFailures,
+      lockoutRemainingSec: lockoutSec,
+      storedConfig: updated,
+    });
     return {
       success: false,
       error: lockoutSec > 0 ? "cooldown" : "invalid_passcode",

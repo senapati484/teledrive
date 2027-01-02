@@ -41,7 +41,7 @@ pub enum ProxyType {
 }
 
 /// Persisted user proxy configuration stored privately (`0600`) in `app_data_dir`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProxySettings {
     pub enabled: bool,
@@ -51,6 +51,20 @@ pub struct ProxySettings {
     pub secret: String,
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for ProxySettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxySettings")
+            .field("enabled", &self.enabled)
+            .field("proxy_type", &self.proxy_type)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("secret", &if self.secret.is_empty() { "" } else { "<redacted>" })
+            .field("username", &self.username)
+            .field("password", &if self.password.is_empty() { "" } else { "<redacted>" })
+            .finish()
+    }
 }
 
 impl Default for ProxySettings {
@@ -97,6 +111,7 @@ pub(crate) struct ParsedMtproxySecret {
 pub struct ProxySocketState {
     next_id: AtomicU64,
     sockets: Arc<Mutex<HashMap<u64, Arc<SocketEntry>>>>,
+    permits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Default for ProxySocketState {
@@ -104,6 +119,7 @@ impl Default for ProxySocketState {
         Self {
             next_id: AtomicU64::new(1),
             sockets: Arc::new(Mutex::new(HashMap::new())),
+            permits: Arc::new(tokio::sync::Semaphore::new(64)),
         }
     }
 }
@@ -111,6 +127,7 @@ impl Default for ProxySocketState {
 struct SocketEntry {
     writer: Arc<AsyncMutex<Option<ProxyWriteStream>>>,
     reader_handle: JoinHandle<()>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
 pub(crate) enum ProxyReadStream {
@@ -155,6 +172,7 @@ impl ProxyReadStream {
                 buffered,
                 offset,
             } => {
+                let mut ccs_count: u8 = 0;
                 loop {
                     if *offset < buffered.len() {
                         let available = buffered.len() - *offset;
@@ -203,13 +221,21 @@ impl ProxyReadStream {
                     match rec_type {
                         // Application Data -> decapsulated MTProto bytes
                         0x17 => {
+                            ccs_count = 0;
                             *offset = 0;
                             if rec_len == 0 {
                                 buffered.clear();
                             }
                         }
-                        // ChangeCipherSpec -> harmless mid-stream middlebox compat record
+                        // ChangeCipherSpec -> bounded mid-stream middlebox compat record
                         0x14 => {
+                            ccs_count = ccs_count.saturating_add(1);
+                            if ccs_count > 2 {
+                                return Err(
+                                    "Fake-TLS framing error: too many consecutive ChangeCipherSpec records"
+                                        .to_string(),
+                                );
+                            }
                             buffered.clear();
                             *offset = 0;
                             continue;
@@ -904,7 +930,8 @@ async fn perform_socks5_handshake(
     target_port: u16,
 ) -> Result<(), String> {
     let has_creds = !username.is_empty() || !password.is_empty();
-    let methods: &[u8] = if has_creds { &[0x05, 0x02, 0x00, 0x02] } else { &[0x05, 0x01, 0x00] };
+    // Never silently downgrade to NO AUTH when user configured credentials.
+    let methods: &[u8] = if has_creds { &[0x05, 0x01, 0x02] } else { &[0x05, 0x01, 0x00] };
 
     stream
         .write_all(methods)
@@ -947,7 +974,7 @@ async fn perform_socks5_handshake(
                 .read_exact(&mut auth_resp)
                 .await
                 .map_err(|e| classify_io_error("SOCKS5 auth read failed", &e))?;
-            if auth_resp[1] != 0x00 {
+            if auth_resp[0] != 0x01 || auth_resp[1] != 0x00 {
                 return Err("SOCKS5 authentication failed (invalid username or password).".to_string());
             }
         }
@@ -1050,7 +1077,12 @@ pub(crate) fn parse_http_connect_response(buf: &[u8]) -> Result<Vec<u8>, String>
     if code == 407 {
         return Err("HTTP proxy requires authentication (407 Proxy Authentication Required).".to_string());
     }
-    Err(format!("HTTP proxy rejected CONNECT ({code} {reason})."))
+    let safe_reason: String = reason
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
+    Err(format!("HTTP proxy rejected CONNECT ({code} {safe_reason})."))
 }
 
 async fn perform_http_connect_handshake(
@@ -1716,6 +1748,7 @@ async fn probe_route_fast(settings: &ProxySettings) -> bool {
 
 type RouteCacheSlot = Mutex<Option<(std::time::Instant, ProxySettings)>>;
 const ROUTE_CACHE_TTL: Duration = Duration::from_secs(60);
+static ROUTE_CACHE_GEN: AtomicU64 = AtomicU64::new(1);
 
 fn route_cache() -> &'static RouteCacheSlot {
     static CACHE: OnceLock<RouteCacheSlot> = OnceLock::new();
@@ -1723,15 +1756,68 @@ fn route_cache() -> &'static RouteCacheSlot {
 }
 
 fn invalidate_route_cache() {
+    ROUTE_CACHE_GEN.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut guard) = route_cache().lock() {
         *guard = None;
     }
 }
 
-/// Silently discovers the first working native Telegram transport (saved proxy -> direct TCP -> OS SOCKS5/HTTP)
-/// using a staggered parallel race and a 60s TTL cache.
+fn store_route_cache(expected_gen: u64, winner: &ProxySettings) {
+    if ROUTE_CACHE_GEN.load(Ordering::Acquire) != expected_gen {
+        return;
+    }
+    if let Ok(mut guard) = route_cache().lock() {
+        if ROUTE_CACHE_GEN.load(Ordering::Acquire) == expected_gen {
+            *guard = Some((std::time::Instant::now(), winner.clone()));
+        }
+    }
+}
+
+/// Validates that a raw target host:port belongs to official Telegram production
+/// DC IP ranges or `*.web.telegram.org`, blocking loopback/LAN/metadata SSRF.
+pub(crate) fn is_allowed_telegram_target(raw_host: &str, port: u16) -> bool {
+    if !matches!(port, 443 | 80 | 5222) {
+        return false;
+    }
+    let host = raw_host.trim();
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let unbracketed = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    if let Ok(ip) = unbracketed.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => {
+                let o = v4.octets();
+                // Official Telegram DC prefixes (AS62041 / AS62014 / AS44907 / AS59930)
+                (o[0] == 149 && o[1] == 154 && (160..=175).contains(&o[2]))
+                    || (o[0] == 91
+                        && o[1] == 108
+                        && ((4..=23).contains(&o[2]) || (56..=59).contains(&o[2])))
+                    || (o[0] == 91 && o[1] == 105 && (192..=193).contains(&o[2]))
+                    || (o[0] == 185 && o[1] == 76 && o[2] == 151)
+            }
+            IpAddr::V6(v6) => {
+                let s = v6.segments();
+                (s[0] == 0x2001 && s[1] == 0x0b28 && matches!(s[2], 0xf23d | 0xf23f))
+                    || (s[0] == 0x2001 && s[1] == 0x067c && s[2] == 0x04e8)
+            }
+        };
+    }
+    let lower = unbracketed.to_ascii_lowercase();
+    lower.ends_with(".web.telegram.org")
+        && lower
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+}
+
+/// Silently discovers the first working native Telegram transport in priority order
+/// without ever silently bypassing an explicitly enabled user proxy.
 #[tauri::command]
 pub async fn discover_telegram_route(app: AppHandle) -> Option<ProxySettings> {
+    let cache_gen = ROUTE_CACHE_GEN.load(Ordering::Acquire);
     if let Ok(guard) = route_cache().lock() {
         if let Some((at, ref cfg)) = *guard {
             if at.elapsed() < ROUTE_CACHE_TTL {
@@ -1742,55 +1828,29 @@ pub async fn discover_telegram_route(app: AppHandle) -> Option<ProxySettings> {
     let saved = settings_path(&app)
         .map(|p| load_from_path(&p))
         .unwrap_or_default();
+
+    // Fail closed when the user explicitly configured a proxy: never race Direct
+    // or OS proxies behind their back and leak their real IP.
+    if saved.enabled && saved.proxy_type != ProxyType::Direct {
+        return if probe_route_fast(&saved).await {
+            store_route_cache(cache_gen, &saved);
+            Some(saved)
+        } else {
+            None
+        };
+    }
+
     // Run scutil / reg query off the Tokio async worker pool.
     let candidates = tauri::async_runtime::spawn_blocking(move || {
         collect_auto_route_candidates(&saved)
     })
     .await
     .ok()?;
-    if candidates.is_empty() {
-        return None;
-    }
-
-    let mut iter = candidates.into_iter().enumerate();
-    let mut set = tokio::task::JoinSet::new();
-    // Give the highest-priority candidate (saved proxy / direct) a brief head start
-    // without requiring tokio/macros (`tokio::select!`).
-    if let Some((idx, first)) = iter.next() {
-        set.spawn(async move { (idx, probe_route_fast(&first).await.then_some(first)) });
-        if let Ok(Some(Ok((_, Some(winner))))) =
-            timeout(Duration::from_millis(200), set.join_next()).await
-        {
-            if let Ok(mut guard) = route_cache().lock() {
-                *guard = Some((std::time::Instant::now(), winner.clone()));
-            }
-            return Some(winner);
+    for candidate in candidates {
+        if probe_route_fast(&candidate).await {
+            store_route_cache(cache_gen, &candidate);
+            return Some(candidate);
         }
-    }
-    for (idx, candidate) in iter {
-        set.spawn(async move { (idx, probe_route_fast(&candidate).await.then_some(candidate)) });
-    }
-    let mut best: Option<(usize, ProxySettings)> = None;
-    while let Some(joined) = set.join_next().await {
-        if let Ok((idx, Some(winner))) = joined {
-            if idx == 0 {
-                set.abort_all();
-                if let Ok(mut guard) = route_cache().lock() {
-                    *guard = Some((std::time::Instant::now(), winner.clone()));
-                }
-                return Some(winner);
-            }
-            // Return the first responsive fallback immediately.
-            best = Some((idx, winner));
-            set.abort_all();
-            break;
-        }
-    }
-    if let Some((_, winner)) = best {
-        if let Ok(mut guard) = route_cache().lock() {
-            *guard = Some((std::time::Instant::now(), winner.clone()));
-        }
-        return Some(winner);
     }
     None
 }
@@ -1805,19 +1865,19 @@ pub async fn proxy_socket_connect(
     on_data: Channel<InvokeResponseBody>,
     on_status: Channel<SocketStatusEvent>,
 ) -> Result<u64, String> {
-    let cleaned = sanitize_settings(&settings);
-    {
-        let map = state
-            .sockets
-            .lock()
-            .map_err(|_| "Proxy socket state lock poisoned.".to_string())?;
-        if map.len() >= 64 {
-            return Err("Too many open proxy sockets (limit 64).".to_string());
-        }
+    let trimmed_host = target_host.trim();
+    if !is_allowed_telegram_target(trimmed_host, target_port) {
+        return Err("Refused non-Telegram proxy target host or port.".to_string());
     }
+    let cleaned = sanitize_settings(&settings);
+    let permit = state
+        .permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| "Too many open proxy sockets (limit 64).".to_string())?;
 
     let (mut reader, writer, _) =
-        connect_through_proxy(&cleaned, target_host.trim(), target_port).await?;
+        connect_through_proxy(&cleaned, trimmed_host, target_port).await?;
 
     let socket_id = state.next_id.fetch_add(1, Ordering::Relaxed);
     let writer_arc = Arc::new(AsyncMutex::new(Some(writer)));
@@ -1867,6 +1927,7 @@ pub async fn proxy_socket_connect(
     let entry = Arc::new(SocketEntry {
         writer: writer_arc,
         reader_handle,
+        _permit: permit,
     });
     match state.sockets.lock() {
         Ok(mut map) => {

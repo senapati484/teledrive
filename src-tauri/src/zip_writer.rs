@@ -183,11 +183,21 @@ impl ZipSession {
         }
         static ZIP_SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = ZIP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let temp_path = temp_sibling(&final_path, &format!("{}-{seq}.part", std::process::id()))?;
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
+        let mut rand_bytes = [0u8; 8];
+        let _ = getrandom::fill(&mut rand_bytes);
+        let rand_hex = u64::from_le_bytes(rand_bytes);
+        let temp_path = temp_sibling(
+            &final_path,
+            &format!("{}-{seq}-{rand_hex:016x}.part", std::process::id()),
+        )?;
+        let mut opts = OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts
             .open(&temp_path)
             .map_err(|e| format!("Failed to create temp ZIP {}: {e}", temp_path.display()))?;
         Ok(Self {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import DOMPurify from "dompurify";
+import { sanitizePreviewHtml } from "@/lib/files/sanitizeHtml";
+import { runtimeOpenUrl } from "@/lib/runtime/bridge";
 import {
   Buildings,
   CalendarBlank,
@@ -132,10 +133,7 @@ export function EmailPreviewView({ data }: { data: EmailPreviewData }) {
   const safeHtml = useMemo(
     () =>
       data.htmlBody
-        ? DOMPurify.sanitize(data.htmlBody, {
-            FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form"],
-            FORBID_ATTR: ["style", "srcset"],
-          })
+        ? sanitizePreviewHtml(data.htmlBody)
         : "",
     [data.htmlBody]
   );
@@ -215,6 +213,15 @@ export function EmailPreviewView({ data }: { data: EmailPreviewData }) {
           {viewMode === "html" && safeHtml ? (
             <div
               className="prose prose-sm dark:prose-invert max-w-none break-words"
+              onClick={(e) => {
+                const anchor = (e.target as HTMLElement | null)?.closest("a[href]");
+                if (!anchor) return;
+                const href = anchor.getAttribute("href") || "";
+                e.preventDefault();
+                if (/^(?:https?|mailto|tel):/i.test(href.trim())) {
+                  void runtimeOpenUrl(href).catch(() => {});
+                }
+              }}
               dangerouslySetInnerHTML={{ __html: safeHtml }}
             />
           ) : (

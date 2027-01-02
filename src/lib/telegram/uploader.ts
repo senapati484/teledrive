@@ -423,9 +423,14 @@ export async function uploadFileToTelegram(
         activeCheckpoint.completedParts > 0 &&
         activeCheckpoint.completedParts < segTotalParts;
 
+      const randomFileId = () => {
+        const buf = new BigUint64Array(1);
+        crypto.getRandomValues(buf);
+        return bigInt((buf[0] & 0x7fff_ffff_ffff_ffffn).toString());
+      };
       const segFileId = canResume
         ? bigInt(activeCheckpoint!.fileIdStr)
-        : bigInt(Math.floor(Math.random() * 1e15));
+        : randomFileId();
       const resumeFromPart = canResume ? activeCheckpoint!.completedParts : 0;
 
       const targetConcurrency = segTotalParts > 1 ? requestedPartConcurrency : 1;

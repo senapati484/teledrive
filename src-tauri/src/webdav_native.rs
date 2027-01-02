@@ -659,7 +659,7 @@ fn escape_xml(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         let code = ch as u32;
-        if matches!(code, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f) {
+        if matches!(code, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f | 0xfffe | 0xffff) {
             continue;
         }
         match ch {
@@ -1031,6 +1031,16 @@ fn handle_get_or_head(
         let session_string = snapshot.session_string.clone();
         let proxy_settings = snapshot.proxy_settings.clone();
         let out_owned = output_path.to_string();
+        static NATIVE_GET_SEM: std::sync::OnceLock<tokio::sync::Semaphore> =
+            std::sync::OnceLock::new();
+        let get_sem = NATIVE_GET_SEM.get_or_init(|| tokio::sync::Semaphore::new(6));
+        let Ok(_get_permit) = get_sem.try_acquire() else {
+            return text_response(
+                503,
+                "Too many concurrent WebDAV downloads; retry shortly",
+                &[("Retry-After", "1".to_string())],
+            );
+        };
         let dl_guard = store.map(NativeCatalogStore::begin_download);
         let transfer_id = dl_guard.as_ref().map(|g| g.id.clone());
 

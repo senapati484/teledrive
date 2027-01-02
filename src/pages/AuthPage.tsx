@@ -1174,6 +1174,26 @@ export default function AuthPage() {
   const handleOpenTelegram = useCallback(
     async (url: string, oneTap = false) => {
       if (!url) return;
+      let parsed: URL;
+      try {
+        parsed = new URL(url.trim());
+      } catch {
+        toast.error(t("qr.openAppError"));
+        return;
+      }
+      const host = parsed.hostname.toLowerCase();
+      const isAllowedTg =
+        parsed.protocol === "tg:" ||
+        (parsed.protocol === "https:" &&
+          (host === "t.me" ||
+            host.endsWith(".t.me") ||
+            host === "telegram.org" ||
+            host.endsWith(".telegram.org")));
+      if (!isAllowedTg || /[\u0000-\u001f\u007f]/.test(url)) {
+        toast.error(t("qr.openAppError"));
+        return;
+      }
+      const safeUrl = parsed.toString();
       setOpeningTelegram(true);
       const toastMessage = oneTap
         ? t("qr.openedOneTapToast")
@@ -1182,7 +1202,7 @@ export default function AuthPage() {
       try {
         if (isTauriRuntime()) {
           try {
-            await invoke("open_telegram_app", { url });
+            await invoke("open_telegram_app", { url: safeUrl });
             toast.info(toastMessage);
             return;
           } catch (nativeErr) {
@@ -1194,7 +1214,7 @@ export default function AuthPage() {
         }
 
         try {
-          await runtimeOpenUrl(url);
+          await runtimeOpenUrl(safeUrl, { allowTelegramScheme: true });
           toast.info(toastMessage);
           return;
         } catch (openerErr) {
@@ -1203,11 +1223,15 @@ export default function AuthPage() {
 
         const isAndroid =
           typeof navigator !== "undefined" && /android/i.test(navigator.userAgent);
-        if (isAndroid && url.startsWith("tg://login?token=")) {
-          const token = url.replace(/^tg:\/\/login\?token=/, "");
-          window.location.href = `intent://login?token=${token}#Intent;scheme=tg;package=org.telegram.messenger;end`;
+        if (isAndroid && safeUrl.startsWith("tg://login?token=")) {
+          const token = parsed.searchParams.get("token") ?? "";
+          if (/^[A-Za-z0-9_-]+$/.test(token)) {
+            window.location.href = `intent://login?token=${encodeURIComponent(token)}#Intent;scheme=tg;package=org.telegram.messenger;end`;
+          } else {
+            throw new Error("Invalid Telegram login token");
+          }
         } else {
-          window.location.href = url;
+          window.location.href = safeUrl;
         }
         toast.info(toastMessage);
       } catch (err) {

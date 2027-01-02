@@ -65,10 +65,10 @@ describe("useAppLockStore", () => {
     useAppLockStore.getState().lockNow();
     expect(useAppLockStore.getState().isLocked).toBe(true);
 
-    // Unlock with biometrics
+    // Outside Tauri, biometric unlock must fail closed (never auto-unlock)
     const unlocked = await useAppLockStore.getState().unlockWithBiometrics();
-    expect(unlocked).toBe(true);
-    expect(useAppLockStore.getState().isLocked).toBe(false);
+    expect(unlocked).toBe(false);
+    expect(useAppLockStore.getState().isLocked).toBe(true);
   });
 
   it("sets custom PIN and verifies unlockWithPasscode", async () => {

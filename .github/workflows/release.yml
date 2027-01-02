@@ -19,6 +19,9 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   # ─── 1. Build Desktop Platforms (macOS, Windows, Linux) ─────────────────────
   build-desktop:

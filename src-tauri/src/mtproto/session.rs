@@ -202,15 +202,14 @@ pub fn to_session_data(imported: &ImportedSession) -> SessionData {
         if let Some(canon) = canonical_dc_ipv4(mapped_dc) {
             dc_opt.ipv4 = canon;
         }
-    } else if let Ok(ip) = imported.server_address.parse::<IpAddr>() {
-        match ip {
-            IpAddr::V4(v4) if v4.is_loopback() => {
-                if let Some(canon) = canonical_dc_ipv4(mapped_dc) {
-                    dc_opt.ipv4 = canon;
-                }
+    } else if crate::proxy::is_allowed_telegram_target(&imported.server_address, imported.port) {
+        if let Ok(ip) = imported.server_address.parse::<IpAddr>() {
+            match ip {
+                IpAddr::V4(v4) => dc_opt.ipv4 = SocketAddrV4::new(v4, imported.port),
+                IpAddr::V6(v6) => dc_opt.ipv6 = SocketAddrV6::new(v6, imported.port, 0, 0),
             }
-            IpAddr::V4(v4) => dc_opt.ipv4 = SocketAddrV4::new(v4, imported.port),
-            IpAddr::V6(v6) => dc_opt.ipv6 = SocketAddrV6::new(v6, imported.port, 0, 0),
+        } else if let Some(canon) = canonical_dc_ipv4(mapped_dc) {
+            dc_opt.ipv4 = canon;
         }
     } else if let Some(canon) = canonical_dc_ipv4(mapped_dc) {
         dc_opt.ipv4 = canon;

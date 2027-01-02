@@ -61,6 +61,9 @@ export function formatInline(text: string): React.ReactNode {
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
+      if (!/^https?:\/\//i.test(href.trim())) {
+        return <span key={i}>{label}</span>;
+      }
       return (
         <a
           key={i}

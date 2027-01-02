@@ -17,6 +17,9 @@ concurrency:
   group: build-windows-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
     name: Build Windows Installers
@@ -46,11 +49,13 @@ jobs:
 
       - name: Build Tauri Windows Installers
         shell: bash
+        env:
+          INPUT_BUNDLE_TYPE: ${{ github.event.inputs.bundle_type }}
         run: |
           BUNDLE_FLAG="--bundles nsis,msi"
-          if [ "${{ github.event.inputs.bundle_type }}" = "nsis" ]; then
+          if [ "$INPUT_BUNDLE_TYPE" = "nsis" ]; then
             BUNDLE_FLAG="--bundles nsis"
-          elif [ "${{ github.event.inputs.bundle_type }}" = "msi" ]; then
+          elif [ "$INPUT_BUNDLE_TYPE" = "msi" ]; then
             BUNDLE_FLAG="--bundles msi"
           fi
           echo "Building with $BUNDLE_FLAG..."

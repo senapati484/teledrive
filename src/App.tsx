@@ -134,10 +134,11 @@ function App() {
     // the whole session so enabling the server never races the first request.
     void startWebdavBridge();
     void useEncryptionStore.getState().initFromVault();
-    void useAppLockStore.getState().init();
+    const lockInitPromise = useAppLockStore.getState().init();
     let active = true;
     async function initSession() {
       try {
+        await lockInitPromise.catch(() => {});
         setSplashProgress(25);
         // Fast local check across saved accounts (desktop, mobile, and web):
         const savedAccounts = await listSavedAccounts();

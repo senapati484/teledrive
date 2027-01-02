@@ -23,6 +23,9 @@ on:
 
 concurrency:
   group: build-ios-${{ github.ref }}
+
+permissions:
+  contents: read
   cancel-in-progress: true
 
 jobs:

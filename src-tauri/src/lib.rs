@@ -40,10 +40,29 @@ async fn log_vault_state(app: tauri::AppHandle, state: String) {
             if meta.len() >= MAX_VAULT_LOG_BYTES {
                 let backup = log_path.with_extension("log.1");
                 let _ = std::fs::rename(&log_path, &backup);
+                let _ = restrict_permissions(&backup);
             }
         }
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(log_path) {
-            writeln!(file, "{state}").ok();
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(&log_path) {
+            let _ = restrict_permissions(&log_path);
+            let truncated = if state.len() > 16 * 1024 {
+                let mut end = 16 * 1024;
+                while !state.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &state[..end]
+            } else {
+                state.as_str()
+            };
+            let redacted = redact_diagnostics_text(truncated);
+            writeln!(file, "{redacted}").ok();
         }
     })
     .await;
@@ -95,23 +114,42 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
             "sessionstring",
             "session_string",
             "session=",
+            "session\":",
+            "session:",
             "auth_key",
             "authkey",
             "apihash",
             "api_hash",
+            "apikey",
+            "api_key",
             "password",
+            "passphrase",
+            "pass=",
+            "pwd=",
+            "proxypass",
+            "proxyuser",
             "e2eekey",
             "e2ee_key",
             "phone_code_hash",
+            "phone=",
+            "phone\":",
+            "phone:",
             "future_auth_token",
             "access_hash",
+            "bot_token",
             "token=",
+            "token\":",
+            "token:",
+            "cookie",
+            "lock_hash",
             "tg://login",
             "authorization:",
             "basic ",
             "secret=",
             "secret\":",
             "bearer ",
+            "salt\":",
+            "salt=",
         ]
         .iter()
         .any(|k| lower.contains(k));
@@ -119,8 +157,7 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
             out.push("[REDACTED_SECRET_LINE]".to_string());
             continue;
         }
-        // Scrub long base64/token/hex blobs (e.g. GramJS StringSession, MTProxy secrets,
-        // API hashes, 32-byte keys) and E.164 phone numbers.
+        // Scrub long base64/token/hex blobs, E.164/formatted phone numbers, and OS home paths.
         let mut tokens = Vec::new();
         for tok in line.split_whitespace() {
             let trimmed = tok.trim_matches(|c: char| matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'));
@@ -129,18 +166,25 @@ pub(crate) fn redact_diagnostics_text(input: &str) -> String {
                 && (8..=16).contains(&digit_count)
                 && trimmed[1..]
                     .chars()
-                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | ' '));
-            let is_secret_token = (trimmed.len() >= 80
+                    .all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '(' | ')'));
+            let is_hex_secret =
+                trimmed.len() >= 32 && trimmed.chars().all(|c| c.is_ascii_hexdigit());
+            let is_b64_secret = trimmed.len() >= 40
                 && trimmed
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-')))
-                || (trimmed.len() >= 32
-                    && trimmed.chars().all(|c| c.is_ascii_hexdigit())
-                    && digit_count > 0);
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-'))
+                && digit_count > 0
+                && trimmed.chars().any(|c| c.is_ascii_uppercase())
+                && trimmed.chars().any(|c| c.is_ascii_lowercase());
+            let is_home_path = trimmed.starts_with("/Users/")
+                || trimmed.starts_with("/home/")
+                || trimmed.to_ascii_lowercase().starts_with("c:\\users\\");
             if is_phone {
                 tokens.push("[REDACTED_PHONE]");
-            } else if is_secret_token {
+            } else if is_hex_secret || is_b64_secret {
                 tokens.push("[REDACTED_TOKEN]");
+            } else if is_home_path {
+                tokens.push("[REDACTED_PATH]");
             } else {
                 tokens.push(tok);
             }
@@ -156,11 +200,11 @@ async fn export_diagnostics(
     target_path: String,
     extra_summary: Option<String>,
 ) -> Result<(), String> {
-    let log_path = if let Ok(data_dir) = app.path().app_data_dir() {
-        data_dir.join("vault_state.log")
-    } else {
-        PathBuf::from("vault_state.log")
-    };
+    let log_path = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?
+        .join("vault_state.log");
     #[cfg(feature = "native-mtproto")]
     let active_route = mtproto::runtime::active_route()
         .await
@@ -638,12 +682,19 @@ pub(crate) fn atomic_write_with_perms(path: &Path, bytes: &[u8], private: bool) 
         .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
     static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = temp_sibling(path, &format!("tmp-{}-{seq}", std::process::id()))?;
+    let mut rand_bytes = [0u8; 8];
+    let _ = getrandom::fill(&mut rand_bytes);
+    let rand_hex = u64::from_le_bytes(rand_bytes);
+    let tmp = temp_sibling(path, &format!("tmp-{}-{seq}-{rand_hex:016x}", std::process::id()))?;
     let write_result = (|| -> Result<(), String> {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(if private { 0o600 } else { 0o644 });
+        }
+        let mut file = opts
             .open(&tmp)
             .map_err(|e| format!("Failed to create {}: {e}", tmp.display()))?;
         if private {
@@ -982,6 +1033,12 @@ fn append_backup_manifest_journal(
     generation: u64,
     line: String,
 ) -> Result<(), String> {
+    if line.contains('\n') || line.contains('\r') {
+        return Err("Manifest journal line must not contain newlines".to_string());
+    }
+    if line.len() > 1024 * 1024 {
+        return Err("Manifest journal line exceeds maximum length (1 MiB)".to_string());
+    }
     let _guard = manifest_lock()?;
     let (base_path, journal_path) = backup_manifest_paths(&app, &channel_id)?;
     let current = cached_manifest_generation(&channel_id, &base_path)?;
@@ -990,11 +1047,17 @@ fn append_backup_manifest_journal(
             "manifest generation changed (expected {generation}, found {current})"
         ));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
         .open(&journal_path)
         .map_err(|e| format!("Failed to open manifest journal: {e}"))?;
+    let _ = restrict_permissions(&journal_path);
     file.write_all(line.as_bytes())
         .and_then(|_| file.write_all(b"\n"))
         .map_err(|e| format!("Failed to append manifest journal: {e}"))?;
@@ -1031,8 +1094,11 @@ fn quarantine_backup_manifest(
     let quarantine_journal = dir.join(format!("{name}-corrupt-{safe_suffix}.jsonl"));
     std::fs::copy(&base_path, &quarantine_base)
         .map_err(|e| format!("Failed to quarantine manifest: {e}"))?;
-    if journal_path.exists() {
-        let _ = std::fs::copy(&journal_path, &quarantine_journal);
+    let _ = restrict_permissions(&quarantine_base);
+    if journal_path.exists()
+        && std::fs::copy(&journal_path, &quarantine_journal).is_ok()
+    {
+        let _ = restrict_permissions(&quarantine_journal);
     }
     std::fs::remove_file(&base_path)
         .map_err(|e| format!("Failed to remove corrupt manifest: {e}"))?;
@@ -1528,6 +1594,10 @@ fn is_allowed_android_storage_path(candidate: &Path, data_dir: &Path) -> bool {
         return false;
     }
     if candidate.starts_with(data_dir) {
+        if let Ok(canon) = std::fs::canonicalize(candidate) {
+            let canon_data = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+            return canon.starts_with(&canon_data);
+        }
         return true;
     }
 
@@ -1549,6 +1619,9 @@ fn is_allowed_android_storage_path(candidate: &Path, data_dir: &Path) -> bool {
     // still lands inside app data or shared storage volumes rather than private OS directories.
     if let Ok(canon) = std::fs::canonicalize(candidate) {
         let canon_data = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        if canon == Path::new("/storage") || canon == Path::new("/storage/emulated") {
+            return false;
+        }
         return canon.starts_with(&canon_data)
             || canon.starts_with(Path::new("/storage"))
             || canon.starts_with(Path::new("/mnt/sdcard"));
@@ -2083,6 +2156,9 @@ async fn read_file_chunk(
                 let meta = f
                     .metadata()
                     .map_err(|e| format!("metadata({path}) failed: {e}"))?;
+                if !meta.is_file() {
+                    return Err(format!("{path} is not a regular file"));
+                }
                 (f, meta.len(), meta.modified().ok())
             }
         } else {
@@ -2091,6 +2167,9 @@ async fn read_file_chunk(
             let meta = f
                 .metadata()
                 .map_err(|e| format!("metadata({path}) failed: {e}"))?;
+            if !meta.is_file() {
+                return Err(format!("{path} is not a regular file"));
+            }
             (f, meta.len(), meta.modified().ok())
         };
         if offset > file_len || offset.saturating_add(length) > file_len {
@@ -2783,6 +2862,11 @@ async fn convert_image_for_preview(
                 }
             }
             let _src_guard = RemoveOnDrop(cleanup_src);
+            let src = std::fs::canonicalize(&src)
+                .map_err(|e| format!("Failed resolving source image path: {e}"))?;
+            if !std::fs::metadata(&src).is_ok_and(|m| m.is_file()) {
+                return Err("Source image path is not a regular file".to_string());
+            }
 
             let tmp = temp_sibling(&dest, "jpg")?;
             let dim_str = max_dim.to_string();
@@ -3112,12 +3196,28 @@ fn quick_look_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
 #[tauri::command]
 fn open_telegram_app(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("tg://") || trimmed.starts_with("https://")) {
-        return Err("Only tg:// and https:// URLs are allowed.".to_string());
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Invalid Telegram URL.".to_string());
+    }
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| "Malformed Telegram URL.".to_string())?;
+    let allowed = match parsed.scheme() {
+        "tg" => true,
+        "https" => parsed.host_str().is_some_and(|h| {
+            let lower = h.to_ascii_lowercase();
+            matches!(
+                lower.as_str(),
+                "t.me" | "telegram.org" | "fragment.com" | "teledrive.space"
+            ) || lower.ends_with(".t.me")
+                || lower.ends_with(".telegram.org")
+        }),
+        _ => false,
+    };
+    if !allowed {
+        return Err("Only tg:// and allowlisted Telegram https:// URLs are allowed.".to_string());
     }
     use tauri_plugin_opener::OpenerExt;
     app.opener()
-        .open_url(trimmed, None::<&str>)
+        .open_url(parsed.as_str(), None::<&str>)
         .map_err(|e| format!("Failed to open Telegram app: {e}"))
 }
 

@@ -1,4 +1,4 @@
-import { gzipSync, gunzipSync, strFromU8, strToU8 } from "fflate";
+import { gzipSync, Gunzip, strFromU8, strToU8 } from "fflate";
 import type { RemoteVaultMetadata, TeleFile } from "../types";
 import { normalizeFolderPath } from "../files/pathUtils";
 
@@ -154,10 +154,61 @@ export function serializeChunk(chunk: IndexChunkPayload): string {
   return COMPRESSED_PREFIX + bytesToBase64(compressed);
 }
 
+const MAX_DECOMPRESSED_INDEX_CHUNK_BYTES = 2 * 1024 * 1024;
+const UNSAFE_ID_OR_NAME_RE = /[/\\\0\u0001-\u001f\u007f]/;
+
+function safeGunzipChunk(bytes: Uint8Array, maxBytes = MAX_DECOMPRESSED_INDEX_CHUNK_BYTES): Uint8Array {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  let overflow = false;
+  const gz = new Gunzip((chunk) => {
+    total += chunk.length;
+    if (total > maxBytes) {
+      overflow = true;
+      return;
+    }
+    parts.push(chunk);
+  });
+  gz.push(bytes, true);
+  if (overflow) {
+    throw new Error("Compressed index chunk exceeds safe size limit.");
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function isSafeRemoteFileId(id: string): boolean {
+  return (
+    id.length > 0 &&
+    id.length <= 128 &&
+    id !== "." &&
+    id !== ".." &&
+    !id.includes("..") &&
+    !UNSAFE_ID_OR_NAME_RE.test(id)
+  );
+}
+
+function isSafeRemoteEntryName(name: unknown): boolean {
+  if (typeof name !== "string" || name.length === 0) return false;
+  return name !== "." && name !== ".." && !UNSAFE_ID_OR_NAME_RE.test(name);
+}
+
+function isSafeRemoteFolderPath(raw: unknown): boolean {
+  if (raw === undefined || raw === null || raw === "") return true;
+  if (typeof raw !== "string") return false;
+  if (/[\\\0\u0001-\u001f\u007f]/.test(raw)) return false;
+  return !raw.split("/").some((seg) => seg === "..");
+}
+
 function decodeChunkText(text: string): any {
   if (text.startsWith(COMPRESSED_PREFIX)) {
     const bytes = base64ToBytes(text.slice(COMPRESSED_PREFIX.length));
-    return JSON.parse(strFromU8(gunzipSync(bytes)));
+    return JSON.parse(strFromU8(safeGunzipChunk(bytes)));
   }
   return JSON.parse(text);
 }
@@ -192,7 +243,14 @@ export function parseIndexMessage(msg: any): ParsedIndexChunk | null {
   if (!Number.isFinite(msgId) || msgId <= 0) return null;
 
   const files = (data.files as TeleFile[])
-    .filter((f) => f && typeof f.id === "string" && f.id.length > 0)
+    .filter(
+      (f) =>
+        f &&
+        typeof f.id === "string" &&
+        isSafeRemoteFileId(f.id) &&
+        isSafeRemoteEntryName(f.name) &&
+        isSafeRemoteFolderPath(f.folderPath)
+    )
     .map((f) => stripLocalOnlyFields({ ...f, folderPath: normalizeFolderPath(f.folderPath) }));
 
   let chunkMsgIds: number[] | undefined;

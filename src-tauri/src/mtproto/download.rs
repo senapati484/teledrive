@@ -1018,10 +1018,15 @@ pub async fn download_range_to_path_tracked(
             if range_start > clamped_end {
                 (Err("Requested byte range exceeds file size.".to_string()), Ok(()))
             } else {
-                let file = OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(true)
+                let mut opts = OpenOptions::new();
+                opts.create_new(true).write(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                let _ = std::fs::remove_file(&part_path);
+                let file = opts
                     .open(&part_path)
                     .map_err(|e| format!("Failed to create download temp file: {e}"))?;
                 let (chunk_tx, mut chunk_rx) =

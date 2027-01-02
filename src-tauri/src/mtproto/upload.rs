@@ -628,7 +628,7 @@ pub async fn upload_file_native(
     let cp_path = app
         .path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir())
+        .map_err(|e| format!("Failed to resolve app data dir for checkpoints: {e}"))?
         .join(CHECKPOINTS_FILE_NAME);
     let cp_store = CheckpointStore::new(cp_path);
     let cp_key = req
@@ -716,15 +716,18 @@ pub async fn upload_file_native(
         let total_parts = wire_size.div_ceil(UPLOAD_CHUNK_SIZE as u64) as i32;
         let is_big = wire_size > BIG_FILE_THRESHOLD_BYTES;
 
-        let resume_cp = existing_cp
-            .as_ref()
-            .filter(|cp| cp.segment_index == seg.index && cp.total_parts == total_parts);
+        let resume_cp = existing_cp.as_ref().filter(|cp| {
+            cp.segment_index == seg.index
+                && cp.total_parts == total_parts
+                && cp.completed_parts >= 0
+                && cp.completed_parts <= total_parts
+        });
 
         let file_id = match resume_cp.and_then(|cp| cp.file_id_str.parse::<i64>().ok()) {
             Some(id) => id,
             None => random_i64()?,
         };
-        let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0).max(0);
+        let resume_completed_parts = resume_cp.map(|cp| cp.completed_parts).unwrap_or(0);
 
         let encryptor = if let Some(key) = e2ee_key.as_ref() {
             let salt = match file_salt_b64
@@ -736,9 +739,9 @@ pub async fn upload_file_native(
                         .and_then(decode_salt_b64)
                 }) {
                 Some(s) => s,
-                None if seg.index > 0 || !include_e2ee_header => {
+                None if seg.index > 0 || !include_e2ee_header || resume_completed_parts > 0 => {
                     return Err(
-                        "Missing E2EE file salt for continuation segment; restart upload to avoid corrupting encryption."
+                        "Missing E2EE file salt for resumed upload; restart upload to avoid corrupting encryption."
                             .to_string(),
                     );
                 }

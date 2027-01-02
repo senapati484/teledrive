@@ -151,8 +151,9 @@ impl CooldownGate {
     }
 
     pub fn remaining(&self) -> Duration {
-        let Ok(guard) = self.until.lock() else {
-            return Duration::ZERO;
+        let guard = match self.until.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
         };
         match *guard {
             Some(deadline) => deadline.saturating_duration_since(Instant::now()),

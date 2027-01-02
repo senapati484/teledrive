@@ -17,7 +17,7 @@ export function sanitizePreviewHtml(html: string): string {
     ALLOWED_ATTR: [
       "href", "src", "alt", "title", "class", "target", "rel", "type", "checked", "disabled",
     ],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel|blob):|data:image\/(?:png|jpeg|gif|webp|avif);base64,|#(?!\/)|\/(?!\/))/i,
     FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "base", "link", "style"],
     FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus", "onblur", "style"],
   });

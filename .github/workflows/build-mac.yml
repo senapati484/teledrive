@@ -17,6 +17,9 @@ concurrency:
   group: build-mac-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build-mac:
     name: Build macOS Universal DMG
@@ -59,11 +62,12 @@ jobs:
       - name: Build Tauri macOS app
         env:
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+          INPUT_TARGET_ARCH: ${{ github.event.inputs.target_arch }}
         run: |
           TARGET_FLAG="--target universal-apple-darwin"
-          if [ "${{ github.event.inputs.target_arch }}" = "aarch64" ]; then
+          if [ "$INPUT_TARGET_ARCH" = "aarch64" ]; then
             TARGET_FLAG="--target aarch64-apple-darwin"
-          elif [ "${{ github.event.inputs.target_arch }}" = "x86_64" ]; then
+          elif [ "$INPUT_TARGET_ARCH" = "x86_64" ]; then
             TARGET_FLAG="--target x86_64-apple-darwin"
           fi
           echo "Building with $TARGET_FLAG..."

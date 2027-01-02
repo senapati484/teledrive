@@ -55,7 +55,7 @@ android {
     compileSdk = 36
     namespace = "com.teledrive.app"
     defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "true"
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.teledrive.app"
         minSdk = 24
         targetSdk = 36

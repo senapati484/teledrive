@@ -576,6 +576,12 @@ pub async fn set_webdav_settings(
         password,
     };
     settings = normalize_settings(settings);
+    if settings.username.contains(':') || settings.username.chars().any(|c| c.is_control()) {
+        return Err("WebDAV username cannot contain ':' or control characters".to_string());
+    }
+    if settings.enabled && !settings.password.is_empty() && settings.password.len() < 12 {
+        return Err("WebDAV password must be at least 12 characters (or leave empty to auto-generate)".to_string());
+    }
     if settings.enabled && settings.password.is_empty() {
         settings.password = generate_password();
         if settings.password.is_empty() {
@@ -652,6 +658,9 @@ pub async fn webdav_sync_catalog(
     state: State<'_, WebdavState>,
     snapshot: crate::webdav_native::NativeCatalogSnapshot,
 ) -> Result<(), String> {
+    if snapshot.files.len() > 100_000 {
+        return Err("WebDAV catalog exceeds maximum supported file count (100,000)".to_string());
+    }
     let catalog = state.native_catalog.clone();
     tauri::async_runtime::spawn_blocking(move || catalog.set(snapshot))
         .await
@@ -855,6 +864,7 @@ fn start_server_with_limits_and_tracker(
                 };
                 if active.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
                     let mut stream = stream;
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
                     let _ = write_simple_response(
                         &mut stream,
                         503,
@@ -926,7 +936,7 @@ fn handle_connection(
     };
     let mut reader = BufReader::new(reader_stream);
 
-    let head = match read_head(&mut reader) {
+    let head = match read_head(&mut reader, stream) {
         Ok(head) => head,
         Err(status) => {
             let _ = write_simple_response(
@@ -1006,6 +1016,16 @@ fn handle_connection(
             );
             return;
         }
+    } else if request_line.contains("HTTP/1.1") {
+        let _ = write_simple_response(
+            stream,
+            400,
+            "Bad Request",
+            &[],
+            b"Missing Host header",
+            false,
+        );
+        return;
     }
 
     if !authorized(&headers, config) {
@@ -1392,17 +1412,23 @@ fn read_bounded_line(
     Ok(raw)
 }
 
-fn read_head(reader: &mut BufReader<TcpStream>) -> Result<Vec<String>, u16> {
+fn read_head(reader: &mut BufReader<TcpStream>, stream: &TcpStream) -> Result<Vec<String>, u16> {
+    let deadline = Instant::now() + HEADER_TIMEOUT;
     let mut lines: Vec<String> = Vec::new();
     let mut total = 0usize;
     loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return Err(408);
+        }
+        let _ = stream.set_read_timeout(Some(rem));
         let remaining = MAX_HEADER_BYTES.saturating_sub(total);
         let raw = read_bounded_line(reader, remaining, 431)?;
         total = total.saturating_add(raw.len());
         if total > MAX_HEADER_BYTES {
             return Err(431);
         }
-        let mut line = String::from_utf8_lossy(&raw).to_string();
+        let mut line = String::from_utf8(raw).map_err(|_| 400u16)?;
         while line.ends_with('\n') || line.ends_with('\r') {
             line.pop();
         }
@@ -1573,17 +1599,16 @@ fn is_loopback_host(host: &str) -> bool {
                 let valid_suffix = suffix.is_empty()
                     || suffix
                         .strip_prefix(':')
-                        .is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+                        .is_some_and(|p| p.parse::<u16>().is_ok_and(|n| n > 0));
                 return valid_suffix && inner.eq_ignore_ascii_case("::1");
             }
             None => return false,
         }
     } else if let Some((name, port)) = value.rsplit_once(':') {
-        if port.chars().all(|c| c.is_ascii_digit()) {
-            name
-        } else {
-            value
+        if port.is_empty() || !port.parse::<u16>().is_ok_and(|n| n > 0) {
+            return false;
         }
+        name
     } else {
         value
     };
@@ -1619,11 +1644,11 @@ fn authorized(headers: &HashMap<String, String>, config: &ServerConfig) -> bool 
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
+    use sha2::{Digest, Sha256};
+    let ha = Sha256::digest(a);
+    let hb = Sha256::digest(b);
     let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
+    for (x, y) in ha.iter().zip(hb.iter()) {
         diff |= x ^ y;
     }
     diff == 0
@@ -1849,6 +1874,32 @@ impl HttpResponse {
             headers.push(("Content-Type".to_string(), default_type.to_string()));
         }
 
+        if method.eq_ignore_ascii_case("GET") && !matches!(body, Body::Empty) {
+            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("x-content-type-options")) {
+                headers.push(("X-Content-Type-Options".to_string(), "nosniff".to_string()));
+            }
+            if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("content-security-policy")) {
+                headers.push(("Content-Security-Policy".to_string(), "sandbox".to_string()));
+            }
+            let active_mime = headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case("content-type"))
+                .map(|(_, v)| v.to_ascii_lowercase())
+                .is_some_and(|v| {
+                    v.starts_with("text/html")
+                        || v.starts_with("image/svg+xml")
+                        || v.starts_with("application/xhtml+xml")
+                        || v.starts_with("text/xml")
+                });
+            if active_mime
+                && !headers
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case("content-disposition"))
+            {
+                headers.push(("Content-Disposition".to_string(), "attachment".to_string()));
+            }
+        }
+
         // A HEAD response must not download a body; the bridge reports the
         // entity length through Content-Length instead.
         let _ = method;
@@ -1861,7 +1912,11 @@ impl HttpResponse {
 }
 
 fn valid_header(name: &str, value: &str) -> bool {
-    if name.is_empty() || value.contains('\r') || value.contains('\n') {
+    if name.is_empty()
+        || value
+            .bytes()
+            .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+    {
         return false;
     }
     name.bytes()
