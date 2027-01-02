@@ -22,7 +22,7 @@
     "account": "Telegram session, sync, accounts",
     "backup": "Folders, schedule, rules",
     "people": "On-device face grouping",
-    "security": "App lock, biometrics, encryption",
+    "security": "App lock, biometrics, privacy shield",
     "general": "Notifications, transfers, startup",
     "network": "MTProxy, SOCKS5, routing",
     "webdav": "Mount local WebDAV drive",

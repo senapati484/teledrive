@@ -94,7 +94,7 @@ Telegram offers virtually unlimited cloud storage in private channels, but lacks
 
 - **Zero Relay Backend**: All file operations and MTProto connections happen directly from your local machine to Telegram data centers.
 - **Virtual Drive**: Nested directories, instant search, starred files, archive, and trash are indexed in a gzipped Schema v3 catalog pinned inside your channel and cached locally in IndexedDB.
-- **Client-Side Privacy & Vault**: Local credentials reside in an atomic Rust key-value vault / Tauri Stronghold snapshot, with optional zero-knowledge `TDE1` AES-256-GCM encryption for uploaded files.
+- **Client-Side Privacy & Vault**: Local credentials reside in an atomic Rust key-value vault (`0600` permissions on Unix). New uploads are currently stored as standard Telegram cloud documents (not client-side encrypted by TeleDrive); existing legacy `TDE1` AES-256-GCM files remain transparently decryptable.
 - **Multi-Account**: Switch between multiple phone numbers with complete session and local vault isolation.
 
 > 📱 **Quick Overview Short:** [*"Storage Full? Turn Telegram Into Your Cloud Drive"*](https://youtube.com/shorts/4-FxCzzUVKE) — *60-second look at direct MTProto storage with no middle server.*
@@ -155,7 +155,7 @@ shasum -a 256 <filename>
 - **Live In-App Update Checker (v0.1.5)**: Automated background and on-demand semantic version checks against official releases with in-app release alerts and direct SourceForge installer access.
 - **Unlimited Cloud**: Uses your private Telegram channel as the backing store with `0` recurring fees, SHA-256 duplicate detection (`<= 2 GiB` zero-upload message cloning), and resumable upload checkpoints.
 - **Bypass Single-File Caps (`> 2/4 GB`)**: Automatically splits oversized files into deterministic ordered segments and seamlessly streams them back together on download.
-- **Optional Zero-Knowledge E2EE (`TDE1`)**: Client-side PBKDF2-SHA256 + 512 KiB chunked AES-256-GCM encryption with random-access block seeking.
+- **Legacy `TDE1` Decryption Support**: Existing `TDE1` (PBKDF2-SHA256 + 512 KiB chunked AES-256-GCM) files remain decryptable with random-access block seeking. Client-side `TDE1` upload encryption has no UI toggle in v0.1.9 (new uploads are stored unencrypted in Telegram's cloud storage); an opt-in, passphrase-only zero-knowledge E2EE UI is planned for v0.2.0.
 - **Universal In-App Previewer & Grid Thumbnails**:
   - Real Grid thumbnails for images, browser-playable videos, and PDFs (page 1).
   - Native viewers for PDFs (`pdf.js`), Office & OpenDocument files (`.docx`, `.odt`, `.rtf`, `.epub`), multi-sheet spreadsheets (`.xlsx`, `.ods`, `.csv`, `.tsv`), presentation decks (`.pptx`, `.odp`), interactive archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`, `.gz`, `.apk`, `.jar`), sandboxed HTML, CodeMirror 6 code editing (50+ languages), UTF-16 text, HEIC images, and media streaming.
@@ -182,13 +182,13 @@ shasum -a 256 <filename>
 ┌──────────────▼──────────┐              ┌─────────▼──────────────┐
 │     Tauri Rust Core     │              │   Telegram Cloud API   │
 │  ┌───────────────────┐  │              │  (Private Channel)     │
-│  │ Stronghold Vault  │  │              └────────────────────────┘
+│  │ Atomic JSON Vault │  │              └────────────────────────┘
 │  └───────────────────┘  │
 └─────────────────────────┘
 ```
 
 1. **Direct Connection**: Authenticates directly with Telegram's MTProto servers over TLS port 443.
-2. **Pipelined Media Transfer**: Slices files into 512 KiB chunks with resumable checkpoints, optional `TDE1` AEAD encryption, and multi-segment splitting for files past 2/4 GiB.
+2. **Pipelined Media Transfer**: Slices files into 512 KiB chunks with resumable checkpoints, legacy `TDE1` AEAD decryption, and multi-segment splitting for files past 2/4 GiB.
 3. **Pinned Catalog Index & Local Cache**: Maintains a gzip-compressed Schema v3 JSON index pinned to your channel via a coalescing single-writer `IndexQueue`, hydrated on startup from IndexedDB (`teledrive_cache_v1`).
 
 > 📘 **Deep Dive:** Explore system boundaries, sequence diagrams, Tauri Rust IPC commands, encryption wire layout, and module references in the [**Technical Architecture & Engineering Guide (`docs/ARCHITECTURE.md`)**](docs/ARCHITECTURE.md).

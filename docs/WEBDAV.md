@@ -145,8 +145,11 @@ sudo mount -t davfs http://127.0.0.1:8747/ /mnt/teledrive
 - **Writes** go through the same uploader and catalog path as in-app uploads.
   WebDAV honors the persisted `encryptNewUploads` policy: if it is enabled,
   `PUT` uploads are encrypted with `TDE1`; otherwise they are stored as plain
-  Telegram documents. Plaintext is never written when encryption is configured
-  for new uploads, and a locked vault rejects writes with `403`.
+  Telegram documents. *(In v0.1.9 there is no UI toggle to enable
+  `encryptNewUploads`, so new `PUT` uploads are stored unencrypted in Telegram
+  while existing `TDE1` files remain transparently decryptable.)* Plaintext is
+  never written when encryption is configured for new uploads, and a locked
+  vault rejects writes with `403`.
 - **Catalog consistency.** Every mutation is applied to the local store and
   persisted through the existing `IndexQueue`. A failed `PUT` deletes any
   partially uploaded segment messages, and a failed catalog commit deletes the
